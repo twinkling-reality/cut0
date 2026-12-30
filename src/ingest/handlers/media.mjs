@@ -15,6 +15,7 @@ import {
 import { sidecarTaken } from '../sidecar.mjs';
 import { finerFacesHere } from './faces.mjs';
 import { LOOK_HERE } from '../../happenings/by-mac.mjs';
+import { ownNumbers } from '../../clip-numbers.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
@@ -103,7 +104,8 @@ export function createMediaHandlers(ctx) {
       files: files.length, added, failed, skipped: skipped.length, closed: closed.length, kinds: unread.length,
       left: left.slice(0, NAMES_MAX), kind_names: unread.slice(0, NAMES_MAX),
     });
-    for (const [i, file] of files.entries()) {
+    const numbers = ownNumbers(store, job.project, files);
+    try { for (const [i, file] of files.entries()) {
       // The folder was taken out of the film, or cut0 stops.
       if (jobSignalNow()?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
       // How many files were looked at, of how many: kept as the job's live progress too.
@@ -117,7 +119,7 @@ export function createMediaHandlers(ctx) {
         const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
         if (split && store.assetPaths(id, job.project).some((p) => p.path === real)) continue;
         const info = await inspect(real, 'path', { id });
-        const { asset, added: isNew } = await ctx.takeIn(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
+        const { asset, added: isNew } = await ctx.takeIn(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info), own: numbers.of(file) });
         if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
         if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
@@ -130,7 +132,7 @@ export function createMediaHandlers(ctx) {
         if (left.length < NAMES_MAX) left.push({ name: path.relative(folder, file), why, ...(saw ? { saw } : {}), ...(why === 'other' ? { said: error } : {}) });
         log(`scan: ${JSON.stringify(path.basename(file))}: ${e.message.split('\n')[0]}`);
       }
-    }
+    } } finally { numbers.done(); }
     if (files.length) report(1, undefined, { done: files.length, total: files.length });
     return {
       note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}${unread.length ? `; ${unread.length} of a kind cut0 does not read` : ''}`,

@@ -128,7 +128,7 @@ function clipAt(text, names) {
   return { name: words[0], rest: text.slice(words[0].length), unknown: true };
 }
 
-export const LINE_IS = 'A line is: the clip, what of it, how | why. Of it: 3-9, from 3, has 5.5, "first words" ... "last words". Length: 2 bars, 4 beats, 3 s, long, short. Landing: 5 on big, starts on stop, ends on 0:52. Sound: hear, silent, 12 dB over, 1 s early, runs on 1 s. Also: dissolve, fade 2 s, speed 50, closer 120, fit, keep left, crop bottom 12.';
+export const LINE_IS = 'A line is: the clip (its name, or its number as #358), what of it, how | why. Of it: 3-9, from 3, has 5.5, "first words" ... "last words". Length: 2 bars, 4 beats, 3 s, long, short. Landing: 5 on big, starts on stop, ends on 0:52. Sound: hear, silent, 12 dB over, 1 s early, runs on 1 s. Also: dissolve, fade 2 s, speed 50, closer 120, fit, keep left, crop bottom 12.';
 export const CHANGE_IS = 'A change is: V5: what is new in it | why; after V5: a new line; before V5: a new line; drop V5; move V5 after V8.';
 export const WISH_IS = 'Of a cut they have seen: a shot is V5, Monday V5, 0:26 or 0:26 of cut-1. Then: half as long, 1.5 s shorter, a bit longer, longer again, as in cut-1, no music. Also: back 0:26 of cut-1; keep 0:40-1:10; Monday on the beat; film at most 4:20, Monday 5 s shorter; last words "..."; by its time: a new line.';
 const SHOT_ID = String.raw`[A-Za-z]{1,3}\d+[a-z]?`;
@@ -145,7 +145,8 @@ export function readStory(text, names) {
     if (!line || /^(?:\/\/|```)/.test(line)) return;
     // A line of a hundred thousand letters takes minutes to read, and all of cut0 would wait for it.
     if (line.length > LONGEST) { wrong(n, `It is ${line.length} letters long, and a line is at most ${LONGEST}: one shot on each line.`); return; }
-    const head = /^#+\s*(.+?)\s*:?$/.exec(line) ?? /^(?:part|chapter)(?:\s*\d+)?\s*[:.\u2013-]\s*([^,|]+?)\s*:?$/i.exec(line) ?? /^\[([^\],|]+)\]$/.exec(line) ?? /^\*\*([^*]+?):?\*\*:?$/.exec(line) ?? /^([^,|"]+):$/.exec(line);
+    // "#358 3-9" is the clip with that number. A name of a part has a space after its #.
+    const head = /^#\d+(?=$|[\s,;|])/.test(line) ? null : /^#+\s*(.+?)\s*:?$/.exec(line) ?? /^(?:part|chapter)(?:\s*\d+)?\s*[:.\u2013-]\s*([^,|]+?)\s*:?$/i.exec(line) ?? /^\[([^\],|]+)\]$/.exec(line) ?? /^\*\*([^*]+?):?\*\*:?$/.exec(line) ?? /^([^,|"]+):$/.exec(line);
     if (head) { part = head[1].trim(); if (!parts.includes(part)) parts.push(part); return; }
     // Without a bar, a dash before words may stand for it; one in the name of the file ("Artist - Title.mp3") does not.
     const lead = LEAD.exec(line)[0].length; const own = clipAt(line.slice(lead), names); const past = own.unknown ? 0 : line.slice(0, line.length - own.rest.length).trimEnd().length;

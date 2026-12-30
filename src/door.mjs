@@ -31,6 +31,7 @@ import { createOwnFilm, shownAgain } from './own-film.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
 import { withoutNames } from './named-clips.mjs';
+import { numbersToIds } from './clip-numbers.mjs';
 import { LOOP_TOOLS, loopArgsForLog } from './agent-loop/loop.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
 import { TOOLS, FULL_TOOLS } from './mcp.mjs';
@@ -473,7 +474,7 @@ export function createDoor({
     return out;
   }
 
-  const { tools, readUri, loop } = createDoorTools({
+  const { tools, readUri, loop, filmOf } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
     exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, filmCut, loopTiming, log,
@@ -574,6 +575,9 @@ export function createDoor({
     return e;
   };
 
+  // A clip that is named by its number, as "#358", with its id in place of that (clip-numbers.mjs).
+  const byNumber = (ctx, args) => numbersToIds(store, args, { film: () => (ctx?.lane ? filmOf(ctx) : null), hears: (p) => filmsOf(ctx)?.includes(p) ?? true });
+
   // What a token may call.
   const toolsFor = (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (t !== 'open_shown' || ctx.views === true) && !(boundOf(ctx) && BOUND.tools[t] === 'refused') && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t)));
 
@@ -600,6 +604,7 @@ export function createDoor({
         let swapped = null;
         try {
           ({ args, swapped } = gate.asked(args));
+          args = byNumber(ctx, args);
           if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});
           // scene is where a writing lane says it works: landsOf has read it.
           if (FIELDS[name]) { const bad = unknownFields(args, FIELDS[name], { what: name, skip: ['lane', 'part', ...(TOOL_KINDS[name] === 'write' ? ['scene'] : [])] }); if (bad.length) throw new Refusal(bad); }
@@ -626,6 +631,7 @@ export function createDoor({
       let swapped = null;
       try {
         ({ args: uri, swapped } = gate.asked(uri));
+        uri = byNumber(ctx, uri);
         stillIn({ uri }, filmsOf(ctx));
         const res = readUri(uri, boundOf(ctx));
         const told = (r) => guard(swapped?.size ? shownAgain(r, swapped) : r);

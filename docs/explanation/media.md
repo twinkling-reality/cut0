@@ -45,6 +45,22 @@ picture. A video whose sound cannot be decoded still gets a picture-only proxy a
 queued only for local, unheld media files. Folders of derived files (frames, thumbnails, proxies,
 render files) are skipped, and so is any folder an ingest names in `skip`.
 
+## The number of a clip
+
+Every clip of a film has one number, `#358`: on its picture in Footage, beside its name, and in every answer that hands a
+clip to an agent. Typed in the search of Footage, `358` or `358, 650` finds those clips. An agent writes `#358` wherever it
+may name a clip. It needs the `#`, as a file may be called `358`.
+
+The number is written down with the first file of the clip that comes into the film, and stays when folders are added, taken
+out or added again. Another file of the same clip goes by the lowest number of theirs, and is found by its own too.
+
+A clip gets the next free number, unless the files of its folder carry a running number of their own at the start of their
+names (`662 21.29 Drive.mov`). Then it has that one. They do when the folder has at least 5 files, 9 of 10 begin with a number
+that no other clip of the folder has (up to five digits, then a space, `_`, `)`, `.` or `-`, and no digit after these two),
+the numbers lie no wider apart than 20 times as many as there are files, and no other clip of the film has one of them
+yet. It is the whole folder or none of it. The numbers cut0 gives go on after the next full thousand then, so that the
+folder has room to grow. In a film from before this, the folder with its own numbers has them even where another came first.
+
 ## Scheduling
 
 Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and

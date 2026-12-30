@@ -15,7 +15,7 @@ const SAY = {
   find: {
     what: 'Ask a film for anything in one plain sentence, in phrasings: ["quiet moments by the water with two people, not used yet"], or said a few ways. Each shot comes with its seconds and why, the best first, with how the sentence was read, how much was looked through, and the owner\'s rules and decisions beside them; or list one type.',
     fields: {
-      text: 'a name you know: every word must appear', phrasings: 'a sentence with all of it: what is seen, said and heard, who, where, when, how it moves and feels', pieces: 'or taken apart, as asked.pieces gives it back', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
+      text: 'a name you know: every word must appear; "#358" is the clip with that number', phrasings: 'a sentence with all of it: what is seen, said and heard, who, where, when, how it moves and feels', pieces: 'or taken apart, as asked.pieces gives it back', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
     },
   },
   read_many: { what: 'Read up to 50 cut0:// addresses in one call.', fields: {} },
@@ -28,7 +28,7 @@ const SAY = {
     fields: { image: 'a data URL, {data: base64}, {asset, t} or {path, t}', film: 'the sequence it came from', include_self: '' },
   },
   propose: {
-    what: 'Add what you made or concluded; the owner decides. Give any of the lists, all land together or none does. The ones you need most are spelled out, with * after what is needed; for another, read cut0://ask/propose/<list> first. A range is {asset, in, out} in seconds on the clip, or its address. Nothing you add overwrites anything; only the owner records rules, picks and lifts them.',
+    what: 'Add what you made or concluded; the owner decides. Give any of the lists, all land together or none does. The ones you need most are spelled out, with * after what is needed; for another, read cut0://ask/propose/<list> first. A range is {asset: id or "#358", in, out} in seconds, or its address. Nothing you add overwrites anything; only the owner records rules, picks and lifts them.',
     fields: {
       model: 'the model you run on', premise: 'the film in one sentence', story_plan: 'story & songs plan: {premise*, parts?, songs?}', stories: STORIES_SHORT, answers_asks: ASKS, scene: `${SCENE}: its standing rules come back`, topics: 'names from cut0://vocabulary',
       branches: 'versions of a part: {scene*, label*, ranges* [range, ...] in order, parent: the version it comes from, rationale*: why it is so, direction: 1 to 8 words, song, option: {decision, option}}',

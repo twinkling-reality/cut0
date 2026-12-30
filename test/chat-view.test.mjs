@@ -72,8 +72,8 @@ test('a chat is told to show clips in place of a sheet, and what comes back is i
   assert.equal(r.isError, false);
   const s = r.structuredContent;
   assert.deepEqual(s.items, [
-    { n: 1, clip: ids.ferry, in_s: 4.6, out_s: 8.6, why: 'The horn, then the pier slides off.' },
-    { n: 2, clip: ids.door, in_s: 2, out_s: 5.4, why: 'A hard start.' },
+    { n: 1, clip: ids.ferry, number: s.items[0].number, in_s: 4.6, out_s: 8.6, why: 'The horn, then the pier slides off.' },
+    { n: 2, clip: ids.door, number: s.items[1].number, in_s: 2, out_s: 5.4, why: 'A hard start.' },
   ]);
   assert.equal(s.open, `${d.origin}/?shown=${s.shown}`);
   // A chat with no views is handed the lines for the person (chat-states.test.mjs has them all).

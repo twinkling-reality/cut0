@@ -14,6 +14,7 @@
 // stays connected, and brings a clip back by using it in a timeline, not by having it. It is worked out from the tables alone, so it is the same after each event
 // as when all of the log is read again.
 import path from 'node:path';
+import { fileAt, readNumber } from './clip-numbers.mjs';
 import { byRun } from './newest.mjs';
 
 // The source of the owner's event, of the kind "connector": a cut0 from before it reads past it, and
@@ -134,6 +135,7 @@ function namedByVersions(db, project, files) {
   for (const s of said) if (typeof s?.asset === 'string') named.add(s.asset);
   const names = [...new Set(said.map((s) => s?.media).filter((m) => typeof m === 'string' && m))];
   if (names.length) for (const id of clipsNamed(names, files)) named.add(id);
+  for (const n of names.map(readNumber)) { const id = n === null ? null : fileAt(db, project, n); if (id) named.add(id); }
 
   const his = ["SELECT data AS said FROM checks WHERE project = ? AND status = 'standing' AND measure = 'shot.kept'",
     "SELECT shot_back AS said FROM agent_asks WHERE project = ? AND status = 'open' AND shot_back IS NOT NULL"];

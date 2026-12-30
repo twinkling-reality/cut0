@@ -1,4 +1,5 @@
 // CLI handler for `cut0 kit <begin|init|clips|footage|look|stories|song|lay|voices|preview|send|try|next|export|inspect|helpers>`.
+import { sayNumber } from '../clip-numbers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Said } from '../cli-said.mjs';
@@ -76,7 +77,7 @@ function clipsIn(store, project, dir) {
   const { root, files, reading } = filesIn(store, project, dir);
   // One that is held back whole is told to nobody.
   const clips = files.filter((x) => store.heldOf(x.asset.id) !== true).map((x) => x.clip);
-  const rows = [['file', 'media', 'type', 'seconds', 'fps', 'size'], ...clips.map((c) => [c.file, c.media, c.type, c.seconds ?? '', c.fps ?? '', c.size ?? ''])];
+  const rows = [['file', 'media', 'type', 'seconds', 'fps', 'size', 'number'], ...clips.map((c) => [c.file, c.media, c.type, c.seconds ?? '', c.fps ?? '', c.size ?? '', c.number ? sayNumber(c.number) : ''])];
   // Asked right after the folder was given: what is not there yet is no answer to what is in it.
   const more = clips.length ? 'cut0 is still reading the folder, so more may come. Ask again in a few seconds.' : 'cut0 is still reading the folder, and has none of its clips yet. Ask again in a few seconds.';
   // Said first, before any of them is used: a clip in which somebody asks that it stays out.

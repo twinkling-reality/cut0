@@ -41,6 +41,7 @@ import { boardCall, boardStep } from './reasons.mjs';
 import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { clipNumbers, numberOf } from './clip-numbers.mjs';
 import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { keepsOf } from './keeps.mjs';
@@ -125,14 +126,15 @@ const IDS_MOST = 120;
 
 // Two shorter forms of the media read, for a view that must not wait on everything found in every clip:
 //   index=1   every clip in one short row, up to INDEX_MOST at a time: its id, its shape and its day
-//             (by their places in `shapes` and `days`), and INDEX_BITS. A clip that is there in more files
+//             (by their places in `shapes` and `days`), INDEX_BITS and its number (clip-numbers.mjs). A clip that is there in more files
 //             than one (copies.mjs) is one row, and `copies` has the ids of the others under its own
-//   ids=a,b   up to IDS_MOST clips by their ids, each as the whole read gives it, and no facets
+//   ids=a,b   up to IDS_MOST clips by their ids, each as the whole read gives it, and no facets; numbers=1,2 the
+//             same by their numbers, in that order
 export function shortRows(rows) {
   const bits = Object.values(INDEX_BITS);
   const tables = { shapes: new Map(), days: new Map() };
   const at = (table, key) => { if (!table.has(key)) table.set(key, table.size); return table.get(key); };
-  const clips = rows.map((row) => [row.asset.id, at(tables.shapes, `${row.asset.width ?? 0} ${row.asset.height ?? 0}`), at(tables.days, row.day ?? null), bits.reduce((sum, is, i) => sum + (is(row) ? 2 ** i : 0), 0)]);
+  const clips = rows.map((row) => [row.asset.id, at(tables.shapes, `${row.asset.width ?? 0} ${row.asset.height ?? 0}`), at(tables.days, row.day ?? null), bits.reduce((sum, is, i) => sum + (is(row) ? 2 ** i : 0), 0), row.number ?? 0]);
   return { bits: Object.keys(INDEX_BITS), shapes: [...tables.shapes.keys()].map((x) => x.split(' ').map(Number)), days: [...tables.days.keys()], clips };
 }
 
@@ -329,6 +331,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         uses.get(r.asset).sequences.push(r.seq);
       }
     }
+    const numbers = clipNumbers(store, project).of;
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
     const profiles = projectClipProfiles(store, project, OWNER_READER);
     // What each is called where there is little room. An entry of Final Cut's and its file are one clip,
@@ -373,7 +376,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const tags = tagsByAsset.get(a.id) ?? [];
         const prof = away ? null : profiles.clips.get(a.id) ?? (fileId ? profiles.clips.get(fileId) ?? null : null);
         return [{
-          asset: a, library, file: fileId, name,
+          asset: a, library, file: fileId, name, number: numbers.get(a.id) ?? null,
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
           day: local ? dayOf(local) : dayOfClip(d.taken, a), at: Number.isFinite(when) ? when : null, device,
           place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open', like: hold ? likeOf(store, a.id) : null,
@@ -453,7 +456,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       ...card(row.asset, project),
       ...(soundStatus ? { sound_status: soundStatus } : {}),
       ...(note ? { note } : {}),
-      file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
+      file: row.file, name: row.name, ...(row.number ? { number: row.number } : {}), label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
       ...(row.label_short ? { label_short: row.label_short } : {}),
       day: row.day, device: row.device, place: row.place, held: row.held, ...(row.like ? { like: row.like } : {}),
       uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
@@ -470,7 +473,13 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     };
   }
 
-  function idsOf(q) {
+  function idsOf(q, project) {
+    if (q.has('numbers')) {
+      const list = q.get('numbers').split(',').map(Number);
+      if (list.length > IDS_MOST || list.some((n) => !Number.isSafeInteger(n) || n < 1)) throw new Refusal({ field: 'numbers', fix: `numbers is up to ${IDS_MOST} numbers of clips with commas between them.` });
+      const { clipAt } = clipNumbers(store, project);
+      return Object.assign(new Set(list.map(clipAt).filter(Boolean)), { none: list.filter((n) => !clipAt(n)) });
+    }
     if (!q.has('ids')) return null;
     const ids = q.get('ids').split(',');
     if (ids.length > IDS_MOST || ids.some((x) => !/^a[0-9a-f]{16}$/.test(x))) throw new Refusal({ field: 'ids', fix: `ids is up to ${IDS_MOST} clip ids with commas between them.` });
@@ -505,7 +514,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const filterEntries = Object.entries(filters);
     const hasFilters = filterEntries.length > 0;
     const keep = (row, except) => filterEntries.every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
-    const only = idsOf(q);
+    const only = idsOf(q, project);
     // `rows` is pre-sorted as it was filmed (byFilmed) inside mediaData().
     const hits = !hasFilters && !only ? rows : rows.filter((row) => keep(row, null) && (!only || only.has(row.asset.id)));
     const kept = (body) => {
@@ -522,7 +531,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         copies: Object.fromEntries(part.filter((row) => copies[row.asset.id]).map((row) => [row.asset.id, copies[row.asset.id]])),
       });
     }
-    if (only) return { project, sources, total: rows.length, matching: hits.length, assets: hits.map((row) => clipOf(row, project)) };
+    if (q.has('numbers')) { const at = [...only]; hits.sort((a, b) => at.indexOf(a.asset.id) - at.indexOf(b.asset.id)); }
+    if (only) return { project, sources, total: rows.length, matching: hits.length, ...(only.none?.length ? { no_clip: only.none } : {}), assets: hits.map((row) => clipOf(row, project)) };
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
     // Unfiltered facets are cached on mediaData so paginating across offsets is O(pageSize).
     let facets;
@@ -617,7 +627,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const runHistory = db.prepare('SELECT id, time, extractor, tool, version, params FROM runs WHERE project = ? AND (asset = ? OR id IN (SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ?)) ORDER BY event DESC').all(project, targetAsset, project, targetAsset)
       .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
     return {
-      project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
+      project, ...(numberOf(store, project, id) ? { number: numberOf(store, project, id) } : {}), asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
       camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), who: away ? [] : peopleOf(store, project).inClip(targetAsset),

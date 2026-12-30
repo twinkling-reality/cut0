@@ -7,12 +7,18 @@ const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const upper = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const TOLD = { owner_words: (t) => `Your words: "${clip(t, 90)}"`, note: (t) => `Your comment: "${clip(t, 90)}"`, claim: (t) => `Noted: ${clip(t, 90)}`, music: (t) => `Music: ${clip(t, 90)}`, name: () => 'Found by its name' };
+// "358", "#358" or "358, 650": clips by their numbers (src/clip-numbers.mjs).
+const NUMBERS = /^#?[1-9]\d{0,6}(?:(?:\s*,\s*|\s+and\s+|\s+)#?[1-9]\d{0,6})*$/;
+const numbersOf = (q) => (NUMBERS.test(q) ? [...new Set(q.match(/\d+/g).map(Number))] : []);
+const NUMBER_FIELDS = 'id,type,number,label,label_source,file_name,name,poster,url,duration,width,height,held';
 
 // { q, rows, fit, near, said, typed, left, emptied, order, unread }: `rows` each { clip, at: { in_s, out_s } or null,
 // why, kind, lacks }, the first `fit` of them fit all of it, `near` whether any only comes close, `lacks` in a word or
 // two what such a one has not of it, `said` what went wrong. clipOf(id, card): the page's own clip of a file, and
 // whether it is a clip, a photo or a sound.
 export async function foundBy(api, project, q, clipOf) {
+  const numbers = numbersOf(q);
+  if (numbers.length) return byNumber(api, project, q, numbers, clipOf);
   const [film, told] = await Promise.all([
     api.read(`/api/board/footage?${new URLSearchParams({ project, view: 'clips', short: 'true', fields: 'asset,from_s,to_s,why,without,in_short', q })}`).catch((e) => ({ failed: e })),
     api.read(`/api/board/search?${new URLSearchParams({ project, q, kind: Object.keys(TOLD).join(','), limit: String(MOST), per: '1' })}`).catch(() => null),
@@ -51,6 +57,23 @@ export async function foundBy(api, project, q, clipOf) {
     unread: /\d[^.]* not read yet\./.exec(film.looked ?? '')?.[0].replace(' more ', ' ') ?? null,
   };
 }
+
+// Those with these numbers, in the order typed; where a # was not typed, under them those with the digits in their name.
+async function byNumber(api, project, q, numbers, clipOf) {
+  const words = !q.includes('#');
+  const [film, told] = await Promise.all([
+    api.read(`/api/board/media?${new URLSearchParams({ project, sources: 'files', numbers: numbers.slice(0, NUMBERS_MOST).join(','), fields: NUMBER_FIELDS })}`).catch((e) => ({ failed: e })),
+    words ? api.read(`/api/board/search?${new URLSearchParams({ project, q, kind: 'name', limit: String(MOST), per: '1' })}`).catch(() => null) : null,
+  ]);
+  const rows = [];
+  const add = (clip, why) => { if (clip && !rows.some((x) => x.clip === clip)) rows.push({ clip, at: null, why, kind: 'name' }); };
+  for (const a of film.assets ?? []) add(clipOf(a.id, a), 'Found by its number');
+  const has = rows.length;
+  for (const g of told?.groups ?? []) if (g.asset?.id) add(clipOf(g.asset.id, g.asset), TOLD.name());
+  const no = film.no_clip ?? []; const none = `No clip has the number${no.length > 1 ? 's' : ''} ${no.map((n) => `#${n}`).join(', ')}.`;
+  return { q, rows, fit: rows.length, near: false, said: film.failed ? `The search did not answer. ${film.failed.line ?? ''}`.trim() : no.length && (has || !rows.length) ? none : null, typed: [], left: [], emptied: [], order: [], unread: null };
+}
+const NUMBERS_MOST = 120;
 
 // So few are seen at once: they stand larger (library.js), and nothing says how many.
 export const FEW = 6;

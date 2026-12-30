@@ -1,4 +1,5 @@
 // Door tool handlers for find, propose_many, and propose.
+import { numbersBeside, numbersIn } from '../clip-numbers.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from '../refusal.mjs';
 import { readTime, round6, ASSET_ID } from '../records.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
@@ -41,10 +42,13 @@ export function createProposeTools({
     speechAllowed, privateAllowed, heldOf, clipsTold, visible, clipNames, checkModel, resolveModel, line,
   } = views;
 
+  const clipItems = (project, { type, only = null } = {}) => clipsTold(project, { type }).filter((x) => !only || only.has(x.id)).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
   function findRaw(ctx, a = {}) {
     need(ctx, 'read');
     const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
     if (a.project !== undefined) store.needProject(a.project);
+    const numbers = a.project && isStr(a.text) ? numbersIn(store, a.project, a.text) : null;
+    if (numbers?.asset) a = { ...a, asset: numbers.asset, text: numbers.text };
     const types = a.type ? [].concat(a.type) : undefined;
     const known = ['claim', 'observation', 'post', 'owner_words', 'asset', 'fact', 'range_fact', ...GRAPH_TYPES];
     if (types && types.some((t) => !known.includes(t))) throw new Refusal({ field: 'type', fix: `type is one of ${known.join(', ')}.` });
@@ -96,6 +100,7 @@ export function createProposeTools({
         ...(all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,
       };
     };
+    if (numbers?.clips) return out(clipItems(a.project, { only: new Set(numbers.clips) }).slice(0, limit), Math.max(0, numbers.clips.length - limit));
     if (phrasings.length || pieces) return inFootage();
     if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
       if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
@@ -155,7 +160,7 @@ export function createProposeTools({
     if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
     const t = types?.[0] ?? 'asset';
     const overlap = a.asset && a.in !== undefined && a.out !== undefined ? [Number(readTime(a.in)?.toNumber()), Number(readTime(a.out)?.toNumber())] : undefined;
-    if (t === 'asset') items = clipsTold(a.project, { type: a.kind }).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
+    if (t === 'asset') items = clipItems(a.project, { type: a.kind });
     if (t === 'claim') items = store.listClaims({ project: a.project, asset: a.asset, predicate: a.predicate, status: a.status, author: a.author, overlap }).map((c) => line({ type: 'claim', ref: c.id })).filter(Boolean);
     if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
     if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
@@ -167,7 +172,7 @@ export function createProposeTools({
 
   function find(ctx, a = {}) {
     const r = findRaw(ctx, a);
-    const say = (x) => askedFirst(a.project, x);
+    const say = (x) => askedFirst(a.project, numbersBeside(store, a.project, 'find', x));
     return typeof r?.then === 'function' ? r.then(say) : say(r);
   }
 

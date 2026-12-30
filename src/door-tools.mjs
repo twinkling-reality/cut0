@@ -139,5 +139,5 @@ export function createDoorTools({
     },
   };
 
-  return { tools: { ...tools, ...loop.tools }, readUri, loop };
+  return { tools: { ...tools, ...loop.tools }, readUri, loop, filmOf };
 }

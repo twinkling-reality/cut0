@@ -246,7 +246,8 @@ again. Of a clip somebody edited before, `shots` in `cut0://asset/<id>` says whe
 
 Use `class: "D"` for general editing craft rules with no personal names so agents can follow them without turning on `share.private`; keep quotes with personal details as `class: "P"`. Never widen a `no`.
 
-Name media by asset id or `cut0://` address. Where `propose` takes an `asset` you may give `file` with
+Name media by asset id, by the clip's number in its film (`#358`, `number` in answers) or by `cut0://` address
+(`cut0://asset/#358` too). Where `propose` takes an `asset` you may give `file` with
 the clip's whole file name instead: the answer gives the id under `named`, for every call after it. In
 words (a label, a reason, a title) a path or a media file name is refused.
 

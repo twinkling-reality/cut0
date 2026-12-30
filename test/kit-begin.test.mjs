@@ -39,11 +39,11 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   for (const text of SAID) assert.ok(!page.includes(text), text);
   assert.doesNotMatch(page, /held\.mp4|^held |secret|vault|Behind the shutter/m, 'a clip that is held back is told to nobody, nor what is in the held part of another');
   // Each clip on a line, with what is known of it.
-  assert.match(page, /^jetty 07:12 6s \| 2 people, A boat leaves the jetty\. \| laughs 0\.5 \| same moment: far 0-4 \| best 3-6$/m);
-  assert.match(page, /^small 07:12 6s \| the same footage as jetty$/m);
-  assert.match(page, /^talk 10:05 6s \| upright, 1 person, kitchen \| they talk 1\.2-4 \| best /m);
-  assert.match(page, /^asks 11:20 6s \| ASKS TO STAY OUT \| /m);
-  assert.match(page, /^partly 6s \| HELD BACK 2-4: no shot may show it \| /m);
+  assert.match(page, /^jetty #\d+ 07:12 6s \| 2 people, A boat leaves the jetty\. \| laughs 0\.5 \| same moment: far 0-4 \| best 3-6$/m);
+  assert.match(page, /^small #\d+ 07:12 6s \| the same footage as jetty$/m);
+  assert.match(page, /^talk #\d+ 10:05 6s \| upright, 1 person, kitchen \| they talk 1\.2-4 \| best /m);
+  assert.match(page, /^asks #\d+ 11:20 6s \| ASKS TO STAY OUT \| /m);
+  assert.match(page, /^partly #\d+ 6s \| HELD BACK 2-4: no shot may show it \| /m);
   assert.match(page, /^song 48s \| 96 bpm, a bar is 2\.5 s from 0 \| BIG 10-30 \| parts at 0 \(-28 dB\), 10 \(-14 dB\), 30 \(-20 dB\) \| stops 29-30 \| drops 10 \| lifts 20\? \| fades from 40, over at 44\.9$/m);
   // The next command as it is typed, with this film's song and clips in it, and no clip that asks to stay out.
   const story = /run cut0 kit lay \. - --make --name cut-1 <<'STORY'\n([^]*?)\nSTORY$/m.exec(page)[1].split('\n');
@@ -72,10 +72,10 @@ test('the pictures: each second that may be seen on one page, one that is held b
   assert.deepEqual(kept.map(([m]) => m).includes(idOf(CLIPS.held.n)), false);
   assert.ok(kept.find(([m]) => m === idOf(CLIPS.partly.n))[1].every((t) => t < 2 || t >= 4));
   // One day has a page of its own, with a line for each clip.
-  const day = begin(f, '--day', '2026-07-05'); assert.match(day, /^cut 08:00/m); assert.doesNotMatch(day, /^jetty 07:12/m); assert.ok(pagesIn(f).includes('2026-07-05-1.jpg'));
+  const day = begin(f, '--day', '2026-07-05'); assert.match(day, /^cut #\d+ 08:00/m); assert.doesNotMatch(day, /^jetty #\d+ 07:12/m); assert.ok(pagesIn(f).includes('2026-07-05-1.jpg'));
   // The person holds back one more: no page shows it from the next time on.
   const store = openStore(path.join(f.data, 'cut0.db')); store.hold(DAEMON, { asset: idOf(CLIPS.cut.n), hold: true, project: P }); store.close();
-  const next = begin(f); assert.doesNotMatch(next, /^cut 08:00/m); assert.deepEqual(pagesIn(f), ['all-1.jpg'], 'the page of the day showed it');
+  const next = begin(f); assert.doesNotMatch(next, /^cut #\d+ 08:00/m); assert.deepEqual(pagesIn(f), ['all-1.jpg'], 'the page of the day showed it');
   assert.ok(!fs.readFileSync(path.join(f.dir, 'frames', '.pages.json'), 'utf8').includes(idOf(CLIPS.cut.n)));
 });
 
@@ -179,7 +179,7 @@ test('from no question over the yes to the page: it waits by itself, and keeps t
   const waits = kit('--asked', file); await new Promise((r) => { setTimeout(r, 2500); });
   assert.equal(d.store.listProjects().length, 0, 'nothing is on before the press');
   const { seen } = ok(await boardGet(d, `/api/board/setup?id=${offer}`)); ok(await ownerPost(d, 'turn_on', { offer, seen, take: ['hear', 'follow', 'footage:0'] }), 201);
-  const on = await waits; assert.equal(on.code, 0, on.err); assert.match(on.out, /^Harbour film: 2 clips\./, on.out); assert.match(on.out, /^Kept in their own words, 3 wishes: every chat after you reads them too\./m); assert.match(on.out, /^clip30 4s/m); assert.match(on.out, /^tone 10s \| sound alone/m);
+  const on = await waits; assert.equal(on.code, 0, on.err); assert.match(on.out, /^Harbour film: 2 clips\./, on.out); assert.match(on.out, /^Kept in their own words, 3 wishes: every chat after you reads them too\./m); assert.match(on.out, /^clip30 #\d+ 4s/m); assert.match(on.out, /^tone #\d+ 10s \| sound alone/m);
   assert.match(on.out, /It is off, also where they wrote that you may: only they can turn it on, here: http:\/\/localhost:\d+\/\?project=harbour-film&view=settings&at=permissions$/m);
   assert.match(on.out, /^You are chat-1 there\. As a turn begins, what they said or chose: cut0 inbox\./m);
   const kept = d.store.db.prepare("SELECT author, kind, json_extract(data, '$.text') AS text FROM precedents ORDER BY event").all().map((r) => ({ ...r })); assert.deepEqual(kept, ['A film of the harbour, 40 seconds.', 'Please: the boat at the end', 'Please: no clock in it'].map((text) => ({ author: 'relayed', kind: 'note', text })));

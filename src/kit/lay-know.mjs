@@ -18,6 +18,7 @@ import { endsByVoice } from '../word-times.mjs';
 import { createProjectContext } from '../timeline-expand.mjs';
 import { shotsAgainst } from '../learned.mjs';
 import { plain, quoted } from '../agent-loop/words.mjs';
+import { numbersOf } from '../clip-numbers.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
@@ -68,6 +69,7 @@ function barsOf(map, known = true) {
 // cut0 names no file to: what a file is called may say who is in it.
 export function knowledge(store, project, { root, files, reading = false }, { reader = createGraphDoor({ store }).reader(), by_id = false } = {}) {
   const muted = mutedBy(store); const names = by_id ? new Map(files.map((f) => [f.asset.id, [f]])) : namesOf(files);
+  for (const [n, f] of numbersOf(store, project, files)) names.set(n, [f]);
   const shared = reader.speechSeen(project, 'P');
   let ctx = null; const spoken = (asset) => { ctx ??= createProjectContext(store, project, reader); return helpersOf(ctx).speechInfoOf(asset); };
   let meta = null; const linesOf = (asset) => { meta ??= speechMetaOfProject(store, project, { limit: Infinity }, reader).lines; return meta.filter((l) => l.asset === asset); };
