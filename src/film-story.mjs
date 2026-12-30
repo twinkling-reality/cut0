@@ -168,15 +168,8 @@ export function createFilmStory({ store, followed = null, filmCut }) {
     };
   }
 
-  // What the film is about: as its owner agreed to it in the plan, else as it is said on the film, else as an agent
-  // proposed it in the plan. { premise, premise_by }: whose word it is, 'owner' or 'agent', left out where nobody said it.
-  function premiseOf(project) {
-    const plan = plannedStory(store, project);
-    const of = (premise, by) => ({ premise, premise_by: by });
-    return (plan?.agreed && plan.premise ? of(plan.premise, 'owner') : null)
-      ?? resolveFilmPremise(store, project, { reader: READER, sentence: (text, by, _at, { actorType } = {}) => of(text.trim(), actorType === 'owner' || by === OWNER.actor ? 'owner' : 'agent') })
-      ?? (plan?.premise ? of(plan.premise, 'agent') : { premise: null });
-  }
+  // What the film is about (explain.mjs). { premise, premise_by }: whose word it is, 'owner' or 'agent', left out where nobody said it.
+  const premiseOf = (project) => resolveFilmPremise(store, project, { reader: READER, sentence: (text, by, _at, { actorType } = {}) => ({ premise: text.trim(), premise_by: actorType === 'owner' || by === OWNER.actor ? 'owner' : 'agent' }) }) ?? { premise: null };
   // The parts of a cut with what each does in the film and why it is there, from the part of the film of that name.
   // for_: what its own list says of each, where it was laid from a story the person chose (kit/lay-story.mjs).
   function partsOf(project, tl, for_ = new Map()) {

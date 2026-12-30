@@ -36,6 +36,7 @@ import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
 import { repliesTo } from './notes.mjs';
 import { repliesByNote, sentMark } from './sent-films.mjs';
+import { plannedStory } from './story-plan.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -310,9 +311,13 @@ function withMeasured(methods, found, lookupConcept, by) {
   ];
 }
 
-// What the film is about, as said on the film itself: by its owner or an agent, else as an agent claims it.
-export function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
+// What the film is about: as its owner agreed to it in the story plan, else as it is said on the film itself, by them or an
+// agent, else as an agent claims it or proposed it in the plan.
+export function resolveFilmPremise(store, project, { reader, sentence }) {
   const isOwner = !!reader.owner;
+  const plan = plannedStory(store, project, { reader });
+  const planned = () => sentence(plan?.premise, plan?.by, plan?.time, { actorType: plan?.by_type });
+  if (plan?.agreed && plan.premise) return planned();
   const prem = store.getProjectPremise?.(project) ?? null;
   if (prem && prem.text) {
     if (isOwner || reader.seen(project, prem.class ?? 'D')) {
@@ -334,7 +339,7 @@ export function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
       return sentence(txt, ownerEdited ? OWNER.actor : c.author, c.time, { actorType: ownerEdited ? 'owner' : c.actor_type });
     }
   }
-  return null;
+  return plan?.premise ? planned() : null;
 }
 
 function reasonForBranch(b, { revealed, mine, sentence }) {
@@ -1411,7 +1416,7 @@ function* explainSteps(store, project, { version = null, compareTo = null, follo
     publicArc.push({ ...rest, methods: withMeasured(rest.methods, foundIn(rest.id, b), lookupConcept, b ? { by: byOf(b.author), at: b.time } : { by: null, at: null }) });
   }
   const totalDuration = round6(arc.reduce((acc, p) => acc + p.duration_s, 0));
-  const premise = resolveFilmPremise(store, project, { reader, byOf, sentence });
+  const premise = resolveFilmPremise(store, project, { reader, sentence });
 
   const base = {
     project: { id: proj.id, title: proj.title },
