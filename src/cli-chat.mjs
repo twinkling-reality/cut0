@@ -37,16 +37,18 @@ export async function inbox(a, at) {
   if (!r.why) await tell(r);
   return 0;
 }
-// What is wrong with a version: of a file, or by its id.
+// What is wrong with a version: of a file, or by its id. --at end that got no answer says so beside its answer, and still ends well:
+// no words would read as nothing wrong, and a program that runs it by itself is not to fail. --wait: as in brief.
 export async function check(a, rest, at) {
   const step = a.at !== undefined;
   if (!rest.length && !step) throw new Said('Name the version: cut0 check <its file, or its id such as b12>.');
   const id = rest.length === 1 && /^b\d+$/.test(rest[0]);
   const args = { ...of(a), ...(id ? { version: rest[0] } : rest.length ? { files: rest.map((f) => path.resolve(f)) } : {}), ...(step ? { at: String(a.at), cwd: process.cwd() } : {}) };
-  const r = await askCut0({ ...(await whose(a, at)), tool: 'version_faults', args, most: step ? LIMIT.step : LIMIT.start });
+  const r = await askCut0({ ...(await whose(a, at)), tool: 'version_faults', args, most: a.wait === true ? 0 : step ? LIMIT.step : LIMIT.start });
   if (r.why === 'ended') throw new Said(ENDED);
   if (r.why === 'refused') throw new Said(r.line ?? ENDED);
   if (r.why && !step) { console.error('cut0 did not answer, so nothing was checked.'); return 1; }
+  if (r.why && String(a.at) === 'end') console.error('cut0 did not answer in time, so nothing was checked. Run it again with --wait.');
   if (!r.why) await tell(r);
   return 0;
 }

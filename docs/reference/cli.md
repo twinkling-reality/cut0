@@ -610,13 +610,14 @@ place of its token.
 
 ```sh
 cut0 check <version file | version id> [--lane <chat>]
-cut0 check --at step|end --session <id> [--helper <id>] [<file> ...]
+cut0 check --at step|end --session <id> [--helper <id>] [--wait] [<file> ...]
 ```
 
 What is wrong with a version: the rule and the time it is broken at, a kept shot that is gone, a locked
 part that changed, no preview movie, and the form to give a reason in where the version or a shot has none. The first form says everything, as often as it
 is asked. The second is for an agent's program, after a step and at the end of a turn: only what this
-session was not told, of the files named and of what it saved, and nothing when nothing is wrong.
+session was not told, of the files named and of what it saved, and nothing when nothing is wrong. A busy cut0 has 1.5 seconds,
+or up to a minute with `--wait`. With `--at end`, no answer in that time is said on stderr, and the command still ends with 0.
 
 ## read
 

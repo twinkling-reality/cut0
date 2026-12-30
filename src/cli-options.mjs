@@ -60,7 +60,7 @@ export const COMMANDS = {
   post: asks({ values: 'file' }),
   withdraw: asks({ values: 'project', lists: 'why', count: Infinity }),
   inbox: asks({ values: 'after lane session helper' }),
-  check: asks({ values: 'lane session helper at', count: Infinity }),
+  check: asks({ values: 'lane session helper at', flags: 'wait', count: Infinity }),
   // What Claude Code runs for a connected chat, and the owner putting it in a project's settings.
   hook: takes({ values: 'keys data as', flags: 'wait again', count: 1 }),
   hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes tools', count: 1 }), remove: takes({ values: 'keys data folder', flags: 'yes', count: 1 }) } }),

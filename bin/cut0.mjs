@@ -113,7 +113,7 @@ const USAGE = `usage: cut0 <command> [options]
   brief      --project <id> [--scene <scene>] [--topics song,pace]
              [--session <id>] [--helper <id>] [--lane <chat>] [--wait]   (without a project: the short one a chat starts with;
                                              --wait gives a busy cut0 up to a minute)
-  check      <version file | version id> [--lane <chat>]   (what is wrong with a version)
+  check      <version file | version id> [--lane <chat>] [--wait]   (what is wrong with a version)
              --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
   run        [--keys <dir>] [--data <dir>] <command> [its arguments]
                                             (a heavy command, such as ffmpeg, inside the limits of Settings, This Mac:
