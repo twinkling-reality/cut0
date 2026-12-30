@@ -40,8 +40,11 @@ import { createMomentSearch } from './moment-search.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { SPEECH, SPEECH_AT } from './speech-switch.mjs';
 import { wordsIn, loudIn, momentOf, clock } from './stretch-facts.mjs';
-import { answersOf } from './moments-said.mjs';
-import { momentWords, ofMoment } from './note-origin.mjs';
+import { answersOf, notesOn } from './moments-said.mjs';
+import { momentWords, ofMoment, ofUnsure } from './note-origin.mjs';
+import { playedIn } from './moments.mjs';
+import { daysOf } from './footage/zones.mjs';
+import { formatClock } from './clock.mjs';
 
 export const SWITCH = 'chat.pictures';
 // The switch as the owner's Settings names it: every line that sends him there uses this.
@@ -51,6 +54,7 @@ export const MOST_CLIPS = 40;
 export const TICKET_S = 20;
 export const PASS_S = 30 * 60;
 const WHY_MAX = 200;
+const LOOKED = ['seen', 'reaction']; // what the agent saw in a clip, for the person to read
 const NAME_MAX = 60;
 // The showings kept in a data folder, and the passes alive at once; past either the oldest goes.
 const KEPT = 500;
@@ -83,6 +87,8 @@ export const SHOW_TOOL = {
             out: { type: ['number', 'string'], description: `seconds, at most ${MAX_RANGE_S} after in` },
             name: { type: 'string', maxLength: NAME_MAX, description: 'a few words the person knows the clip by, such as "Ferry leaves the pier"; the owner\'s own name for it goes first' },
             why: { type: 'string', maxLength: WHY_MAX, description: 'one line the person reads: why this clip is here' },
+            seen: { type: 'string', maxLength: WHY_MAX, description: 'what happens in these seconds, as you saw it in the pictures; left out where you did not look' },
+            reaction: { type: 'string', maxLength: WHY_MAX, description: 'how somebody reacts in it; left out where nobody does, or you do not know' },
           },
           required: ['asset', 'in', 'out', 'why'], additionalProperties: false,
         },
@@ -172,8 +178,8 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     list.forEach((c, i) => {
       const field = `clips[${i}]`;
       if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Refusal({ field, fix: `${field} is {"asset", "in", "out", "why"}.` });
-      const extra = Object.keys(c).find((k) => !['asset', 'in', 'out', 'name', 'why'].includes(k));
-      if (extra !== undefined) throw new Refusal({ field: `${field}.${extra.slice(0, 40)}`, fix: 'one of clips has asset, in, out, name and why.' });
+      const extra = Object.keys(c).find((k) => !['asset', 'in', 'out', 'name', 'why', ...LOOKED].includes(k));
+      if (extra !== undefined) throw new Refusal({ field: `${field}.${extra.slice(0, 40)}`, fix: 'one of clips has asset, in, out, name, why, seen and reaction.' });
       const why = isStr(c.why) ? singleLine(c.why) : '';
       if (!why || why.length > WHY_MAX) throw new Refusal({ field: `${field}.why`, fix: `say in one line of at most ${WHY_MAX} characters why the person sees this clip.` });
       checkShape(why, `${field}.why`);
@@ -181,6 +187,12 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
       if (c.name !== undefined && (!called || called.length > NAME_MAX)) throw new Refusal({ field: `${field}.name`, fix: `name is a few words the person knows the clip by, at most ${NAME_MAX} characters.` });
       checkShape(called, `${field}.name`);
       const name = called ? { name: called } : {};
+      const looked = Object.fromEntries(LOOKED.filter((k) => c[k] !== undefined).map((k) => {
+        const text = isStr(c[k]) ? singleLine(c[k]) : '';
+        if (!text || text.length > WHY_MAX) throw new Refusal({ field: `${field}.${k}`, fix: `${k} is one line of at most ${WHY_MAX} characters. Leave it out where you do not know.` });
+        checkShape(text, `${field}.${k}`);
+        return [k, text];
+      }));
       let from; let to;
       try { from = seconds(c.in); to = seconds(c.out); } catch { throw new Refusal({ field, fix: 'in and out are seconds from the start of the clip, as numbers (3.5) or exactly ("7007/2000").' }); }
       const t = { in: from.toString(), out: to.toString(), in_s: round6(from.toNumber()), out_s: round6(to.toNumber()) };
@@ -192,7 +204,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
       if (!(t.in_s >= 0) || !(t.out_s > t.in_s)) throw new Refusal({ field, fix: 'out is later than in, and in is 0 or more.' });
       if (asset.duration > 0 && t.out_s > asset.duration + 0.1) throw new Refusal({ field: `${field}.out`, fix: `${c.asset} is ${round6(asset.duration)} s long: out is at most that.` });
       if (t.out_s - t.in_s > MAX_RANGE_S) throw new Refusal({ field, fix: `at most ${MAX_RANGE_S} s of a clip is shown at once: show the part that matters.` });
-      const it = { kind: 'clip', n: i + 1, asset: c.asset, ...t, ...name, why };
+      const it = { kind: 'clip', n: i + 1, asset: c.asset, ...t, ...name, why, ...looked };
       if (heldNow(it)) { out.held++; return; }
       try { previews.lookup(askOf(project, it)); } catch (e) {
         if (e instanceof Refusal) throw new Refusal(e.problems.map((p) => ({ ...p, field: field + (p.field.startsWith('of') ? p.field.slice(2) : '') })), e.status);
@@ -501,6 +513,16 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
 
   // ---------- the owner's board ----------
 
+  // Of a stretch: where the film as it is now plays it, in a few words. Where some of the film cannot be read, that is said.
+  function inFilm(project) {
+    const { uses, not_known } = playedIn(store, project, null);
+    return ({ asset, in_s, out_s }) => {
+      const all = uses.get(asset)?.uses ?? []; const [u, ...more] = all.filter((x) => Math.min(x.out_s, out_s) - Math.max(x.in_s, in_s) > 0.04);
+      if (!u) return not_known ? 'Unknown' : all.length ? 'Other seconds only' : 'No';
+      return `${[store.sceneRow(project, u.scene)?.name, u.at_s === null ? null : formatClock(u.at_s, { hours: true, floor: true })].filter(Boolean).join(' \u00b7 ') || 'Yes'}${more.length ? `, and ${more.length} more` : ''}`;
+    };
+  }
+
   function route(p, q) {
     if (p !== '/api/board/shown') return undefined;
     const rec = read(q.get('shown'));
@@ -508,12 +530,20 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     const r = told(rec, MOST_CLIPS + 1);
     const number = (x) => (x.n ? `${rec.of === 'version' ? 'Shot' : 'Clip'} ${x.n}` : null);
     const items = r.items.map((x) => ({
-      i: x.i, n: x.n, number: number(x), at: span(x), name: x.name, why: x.why, said: x.words.map((w) => w.text).join(' ') || null, loud: x.loud.map(span).join(', ') || null, sound: x.sound,
+      i: x.i, n: x.n, number: number(x), at: span(x), in_s: x.in_s, out_s: x.out_s, name: x.name, why: x.why, said: x.words.map((w) => w.text).join(' ') || null, loud: x.loud.map(span).join(', ') || null, sound: x.sound,
       still: x.asset ? { asset: x.asset, in_s: momentOf(store, rec.project, x.asset, x.in_s, x.out_s), out_s: x.out_s } : {}, ask: askOf(rec.project, rec.items[x.i]),
     }));
-    // One of these he keeps or leaves out there (moments-said.mjs); a shot of a version he keeps on the version's own page.
-    const said = rec.of === 'version' ? null : answersOf(store, rec.project);
-    if (said) r.items.forEach(({ asset, in_s, out_s }, k) => Object.assign(items[k], { moment: { asset, in: in_s, out: out_s, origin: ofMoment(asset, in_s, out_s), words: momentWords({ clip: asset, in_s, out_s }) }, answer: said({ asset, in_s, out_s }) }));
+    // To one of these he says yes, no or not sure there (moments-said.mjs); a shot of a version he keeps on the version's own page.
+    if (rec.of !== 'version') {
+      const [said, notes, plays, dayOn] = [answersOf(store, rec.project), notesOn(store, rec.project), inFilm(rec.project), daysOf(store, rec.project)];
+      r.items.forEach(({ i, asset, in_s, out_s }, k) => {
+        const range = { asset, in_s, out_s }; const { seen = null, reaction = null } = rec.items[i];
+        Object.assign(items[k], {
+          moment: { asset, in: in_s, out: out_s, origin: ofMoment(asset, in_s, out_s), unsure: ofUnsure(asset, in_s, out_s), words: momentWords({ clip: asset, in_s, out_s }) },
+          answer: said(range), notes: notes(range), seen, reaction, in_film: plays(range), day: dayOn(asset), clip_s: store.getAsset(asset).duration ?? null,
+        });
+      });
+    }
     const missing = r.missing.map((m, i) => ({ i: -1 - i, n: m.n, number: number(m), at: span(m), name: m.name ?? null, why: m.why, ask: null, still: null }));
     return {
       shown: rec.id, project: rec.project, line: countOf({ of: rec.of, question: rec.question, title: r.title, count: items.length, missing: missing.length, held: r.held }), held: r.held,
@@ -542,9 +572,10 @@ export function showLines(r, { views = false } = {}) {
   const you = [];
   if (!views && r.of === 'clips' && r.items.some((x) => !x.name)) you.push('Give each clip a name, a few words, when you call this: here the person has no picture to tell them apart by.');
   if (!views && r.items.length) you.push(`The clips, in order: ${r.items.map((x) => x.clip ?? `version ${x.version}`).join(', ')}.`);
-  if (r.items.some((x) => x.clip)) you.push('What they say to one of these, before any cut too: relay, {verdict: yes or no, clip, in, out, text}, each clip by itself. A yes is kept for the film, a no left out.');
-  const before = ['yes', 'no'].map((says) => [says, r.items.filter((x) => x.they_said === says).map((x) => x.n)]).filter(([, of]) => of.length);
-  if (before.length) you.push(`They answered already, so do not ask again: ${before.map(([says, of]) => `${says} to ${of.join(', ')}`).join('; ')}.`);
+  if (r.items.some((x) => x.clip)) you.push('What they say to these, before any cut too: relay, {verdict: yes, no or unsure, clip, in, out, text: their words}, one for each clip, also where they answer several at once. A yes is kept for the film, a no left out.');
+  const [yes, no, unsure] = ['yes', 'no', 'unsure'].map((says) => r.items.filter((x) => x.they_said === says).map((x) => x.n).join(', '));
+  if (yes || no) you.push(`They answered already, so do not ask again: ${[yes && `yes to ${yes}`, no && `no to ${no}`].filter(Boolean).join('; ')}.`);
+  if (unsure) you.push(`They were not sure about ${unsure}: ask about that again.`);
   if (r.missing.length) you.push(`cut0 knows clips by the ids find gives. To bring a clip in, ask the person with: ${r.bring_in}`);
   if (r.unsearched) you.push(`What is said in the footage was not searched: the owner has not shared it. ${SPEECH_AT}`);
   if (you.length) lines.push('', 'For you, not the person:', ...you);

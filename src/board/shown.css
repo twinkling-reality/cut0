@@ -1,0 +1,84 @@
+/* What a chat showed (shown.js), on the boxes and with the looks of the Film page (cut.css). Only what that page has not stands here. */
+.cut.shown { z-index: 10; color: var(--ink); user-select: none; -webkit-user-select: none; }
+.shown :is(.cut-player, .cut-side, .cut-none, .shown-strip, .shown-few, .shown-speech, .shown-track)[hidden], .shown .cut-picture > video[hidden] { display: none; }
+.cut:not(.small) > .cut-page > :is(.cut-none, .shown-speech, .shown-strip) { position: absolute; }
+.shown .cut-none { padding: 0; }
+
+/* The clip in hand, and under it the two ways to play it and the line of the whole clip, its chosen seconds marked. */
+.shown .cut-player { padding: 8px 8px 0; }
+.shown-still { position: absolute; inset: 0; }
+.shown .cut-picture :is(img, video) { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: contain; }
+.shown-play { display: flex; align-items: center; gap: var(--block); height: 36px; padding: 0 6px; }
+.shown-ways { display: flex; align-items: center; gap: var(--gap); white-space: nowrap; }
+.shown-ways > .cut-clock:not(:last-child) { min-width: 68px; margin-right: var(--gap); }
+.shown-ways.short .frame-key { display: none; }
+.shown-ways [aria-pressed="true"] > .frame-key { background: var(--ink); color: var(--page); }
+.shown-ways [aria-pressed="true"] > .frame-label { color: var(--ink); font-weight: 600; }
+.shown-track { position: relative; flex: 1; min-width: 60px; height: 36px; }
+.shown-track::before { content: ''; position: absolute; left: 0; right: 0; top: 17px; height: 2px; background: var(--rule); }
+.shown-part { position: absolute; top: 15px; min-width: 3px; height: 6px; background: var(--ink-3); }
+.shown-track > .cut-now { left: 0; top: 8px; height: 20px; }
+.shown-track > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.shown-track:has(> input:focus-visible) { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+/* Beside it: the name, one line of facts, the rows, and at the foot his answer and his note. */
+.shown .cut-title { align-items: flex-start; gap: var(--gap); height: auto; min-height: 28px; padding: 8px 10px 0; box-sizing: border-box; }
+.shown-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shown .cut-title > .story-role { font-weight: 400; line-height: var(--text-line); white-space: nowrap; }
+.shown-facts { flex: none; min-height: var(--label-line); margin: 2px 10px 14px; font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.shown-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 0 10px; user-select: text; -webkit-user-select: text; }
+.shown-rows > dt { color: var(--ink-3); }
+.shown-rows > dd { margin: 0; overflow-wrap: anywhere; }
+.shown .cut-foot { padding-top: 10px; }
+.shown .reading-answers { flex-direction: row; margin-bottom: 8px; }
+.shown .reading-answers > li { flex: 1; }
+.shown .reading-choice { padding-right: 5px; }
+.shown .reading-choice.on { font-weight: 600; }
+.shown .cut-field { padding-left: 10px; }
+.shown .cut-say > .frame-key { align-self: center; margin-right: 7px; background: var(--card); color: var(--ink-3); }
+.shown .cut-say:focus-within > .frame-key { visibility: hidden; }
+
+/* All of them, small: the one in hand has a line around it, one he said no to is paler, and one that is taken in with others has the round. */
+.shown-strip { display: flex; gap: 10px; margin: -5px; padding: 5px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.shown-strip::-webkit-scrollbar { display: none; }
+.shown-clip { position: relative; flex: none; width: 103px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.shown-clip:disabled { cursor: default; opacity: 0.45; }
+.shown-clip > .cut-still { display: block; }
+.shown-clip > .cut-still > img { width: 100% !important; height: 100% !important; }
+.shown-clip.now > .cut-still { outline: 2px solid var(--ink); outline-offset: 2px; }
+.shown-clip.out > .cut-still > img { opacity: 0.45; }
+.shown-clip > .cut-under { margin-top: 6px; }
+.shown-clip > .cut-under > b { font-weight: 600; color: var(--ink); }
+.cut.shown .shown-clip > .cut-choose { position: absolute; right: 4px; top: 4px; width: 20px; }
+.shown-clip > .cut-choose > .icon { width: 20px; height: 20px; background: var(--card); }
+.shown-clip[aria-pressed="true"] > .cut-choose { color: var(--card); }
+.shown-clip[aria-pressed="true"] > .cut-choose > .icon { border-color: var(--ink); background: var(--ink); }
+
+/* Where what was said was not searched, and the owner can turn it on. */
+.shown-speech { display: flex; align-items: center; gap: var(--gap); box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--card); }
+.shown-speech-words { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); }
+.shown-speech-words > b { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); }
+.shown-speech-words > .shown-speech-wrong { color: var(--fault); }
+.shown-speech-saved { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.shown .shown-speech-undo { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); cursor: pointer; }
+.shown-speech-undo:hover { background: var(--hair); }
+
+/* On a phone the clips go by under the picture, and his answer and his note stay over the pages at the foot. */
+.cut.small.shown > .cut-page { padding-bottom: 210px; }
+.cut.small.shown .shown-speech { margin-bottom: 10px; }
+.cut.small.shown .shown-play { flex-wrap: wrap; gap: 0 var(--gap); height: auto; }
+.cut.small.shown .shown-ways { flex: 1; }
+.cut.small.shown .shown-ways > .cut-clock { height: auto; margin-left: 0; margin-right: auto; }
+.cut.small.shown :is(.shown-ways, .shown-few) > .frame-command { min-height: 44px; }
+.cut.small.shown .shown-track { flex: 1 0 100%; height: 44px; margin-top: -8px; }
+.cut.small.shown .shown-track::before { top: 21px; }
+.cut.small.shown .shown-part { top: 19px; }
+.cut.small.shown .shown-track > .cut-now { top: 12px; }
+.shown-few { display: flex; justify-content: flex-end; gap: var(--block); }
+.cut.small.shown .shown-strip { flex: none; margin: 0 -5px; }
+.cut.small.shown .shown-facts { order: 1; }
+.cut.small.shown .cut-foot { padding-top: 8px; }
+.cut.small.shown .cut-field { padding-left: 14px; }
+.cut.small.shown .reading-choice { min-height: 44px; align-items: center; justify-content: center; border-radius: 22px; }
+.cut.small.shown .frame-key { display: none; }
+.cut.small.shown .reading-choice.on { background: var(--ink); color: var(--page); }

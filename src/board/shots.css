@@ -5,17 +5,6 @@
 
 /* The top line is the frame's (frame.js): the film's name, then the version in hand, pale. */
 .shots-view .sv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.shots-view .sv-unsearched { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: 10px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--hair); }
-.shots-view .sv-unsearched[hidden] { display: none; }
-.shots-view .sv-unsearched-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.shots-view .sv-unsearched-title { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); }
-.shots-view .sv-unsearched-line { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); }
-.shots-view .sv-unsearched-err { font-size: var(--label-size); line-height: var(--label-line); color: var(--fault); }
-.shots-view .sv-unsearched-acts { display: flex; align-items: center; gap: 10px; flex: none; }
-.shots-view .sv-unsearched-saved { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
-.shots-view .sv-unsearched-undo { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); cursor: pointer; }
-.shots-view .sv-unsearched-undo:hover { background: var(--hair); }
-.shots-view .sv-unsearched-undo:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 
 /* The parts are the shared left list (groups.js, board.css). The version in the film carries a
    short line in the film's colour at its row's left, under the headings' bars, where the film
@@ -60,12 +49,6 @@
    place runs a little past it on both sides (14 each), where its neighbours have room. A fact that
    holds a name or an agent's words takes two lines at most, then dots, as on the film. */
 .shots-view .sv-tile .sv-kept { font-weight: 600; color: var(--ink); }
-/* A clip shown in a chat (shown.js) has a longer time before that word: where a picture is narrow the time gives way and the
-   word stays whole. One he left out is paler. */
-.shots-view .sv-tile-at:has(> .sv-when) { display: flex; justify-content: center; gap: 4px; }
-.shots-view .sv-tile-at > .sv-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.shots-view .sv-tile-at > .sv-when + .sv-kept { flex: none; }
-.shots-view .sv-tile.out .sv-pic .picture { opacity: 0.45; }
 /* The technique a shot uses, after its time: the first ink, in the line's own weight. */
 .shots-view .sv-tile .sv-uses { color: var(--ink); }
 .shots-view .sv-tile .sv-tile-at.long { left: -14px; right: -14px; }

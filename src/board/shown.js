@@ -1,37 +1,50 @@
-// Shown: what an agent put in front of the person in their chat (chat-view.mjs), the same stretches
-// in the same order, opened here from the chat's OPEN IN CUT0 or from the address its answer gives.
+// Shown: what an agent put in front of the person in their chat (chat-view.mjs), the same clips in the same order, opened here from the
+// chat's Open in cut0 or from the address its answer gives. It is where he answers them, before there is any cut.
 //
-// It is the version page (shots.js) with a chat's selection in place of a version's shots, and it is
-// drawn with that page's own parts and its sheet (shots.css): the pictures in Review's grid (grid.js)
-// with one line under each, the chosen mark, and on the right the one in hand, large and playing,
-// with its name, where it is, why it is there and its facts. There is no left list: the grid has
-// that room. Left and Right take a stretch, Space plays from it to the last, Esc goes to the film.
+// It has the boxes of the Film page (cut-layout.js) and its looks (cut.css), with its own few in shown.css:
 //
-// Of a clip he can say yes or no before any cut: K keeps those seconds for the film, X leaves them out,
-// and the same key takes it back. It stands under the picture and in the facts, as on the version page,
-// and what he told his agent in the chat stands there too (moments-said.mjs).
+//   the player     the clip in hand, large, and under it the two ways to play it: its chosen seconds alone, or with Whole Clip all that was
+//                  filmed around them. The line beside them is the whole clip with those seconds marked on it
+//   beside it      its name, one line with its number, its seconds and its day, what is known of it in short rows, and at the foot his
+//                  answer (Yes, No, Not Sure) and a note. Words that stand in the field as he answers are his reason, and go with the answer
+//   under both     all of them, small, each with what he said
 //
-// Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
-// /api/board/preview (the picture of each, and a small copy of the one in hand).
+// Several of them (S) are answered at once: one answer, with its words, is saved for each. An answer is saved as it is pressed, and the same
+// press takes it back; moments-said.mjs reads it together with what he told his agent in the chat. A version that was shown is only played
+// here: he answers it on its own page.
+//
+// Read: /api/board/shown (every word on a clip is said by cut0), /api/board/stills and /api/board/preview (the pictures, and a small copy of
+// the seconds in hand), /media/asset/<id>/file (the whole clip, once it is asked for).
 import { h, fill } from './view.js';
-import { filmTitle, frameLine, frameBar, viewsRow, message } from './frame.js';
+import { filmTitle, frameOf, frameLine, frameBar, commandButton, viewsRow, message } from './frame.js';
+import { boxesOf, phone } from './cut-layout.js';
 import { PAGES } from './page-words.js';
-import { setPicture } from './picture.js';
-import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
-import { styled, markEl } from './shots.js';
+import { sheet } from './live.js';
+import { stillsKeeper, clipAsk } from './grid.js';
+import { icon } from './icons.js';
+import { clock } from './film-shape.js';
+import { dayWords } from './story-days.js';
 import { byYou, refusalLine } from './kept.js';
 import { unlike } from './cut-said.js';
 
 const AGAIN_MS = 1000;
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const MOST = 50; // so many steps go in one act (claims.mjs)
+// What he typed and did not send, by the clip it is of, for as long as the page is open.
+const drafts = new Map();
 let S = null;
 export const shownOpen = () => !!S;
 
 export async function openShown({ api, project, title, shown, closed = () => {} } = {}) {
   if (S || !api || !project) return;
-  S = { api, project, title, closed, read: null, again: () => api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`), acts: Promise.resolve(), refusal: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null };
-  const me = S;
-  await styled();
+  const me = S = {
+    api, project, title, closed, shown: shown ?? '', read: null, line: null, list: [], at: 0,
+    again: () => api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`),
+    several: null, // the clips that are answered together, by their i, or null
+    acts: Promise.resolve(), wrong: null, copies: new Map(), later: 0,
+    whole: false, wants: false, url: null, from: null, // what the video plays, whether he wants it to, and where it begins
+    k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null,
+  };
+  await Promise.all([sheet('cut'), sheet('shown')]);
   if (S !== me) return;
   build();
   addEventListener('keydown', onKey, true);
@@ -47,25 +60,36 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
 export function closeShown() {
   if (!S) return;
   const was = S;
-  drop();
+  S = null;
+  if (was.video) { was.video.pause(); was.video.removeAttribute('src'); was.video.load(); }
   was.k.stop();
   clearTimeout(was.later);
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   was.el?.remove();
-  document.getElementById('board')?.removeAttribute('aria-hidden');
-  S = null;
+  document.getElementById('board')?.removeAttribute('inert');
   was.closed();
 }
 
 function build() {
-  const list = h('div', { class: 'sv-list' }, h('div', { class: 'sv-space' }));
-  list.addEventListener('scroll', () => list.classList.toggle('scrolled', list.scrollTop > 0), { passive: true });
-  const P = { top: h('header', { class: 'sv-top' }), banner: h('div', { class: 'sv-unsearched', hidden: true }), list, large: h('div', { class: 'sv-large', onclick: () => play() }), words: h('div', { class: 'sv-words' }), commands: h('div', { class: 'sv-commands' }) };
-  S.el = h('section', { class: 'shots-view', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, P.banner, P.list, P.large, P.words, P.commands);
-  S.parts = P;
-  document.body.append(S.el);
-  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
+  const me = S;
+  const video = me.video = h('video', { playsinline: '', preload: 'auto' });
+  const line = h('input', { type: 'range', min: '0', step: '0.1', 'aria-label': 'Position', oninput: (ev) => seek(Number(ev.currentTarget.value)), onpointerup: (ev) => ev.currentTarget.blur() });
+  me.parts = {
+    top: h('header'), speech: h('div', { class: 'shown-speech', hidden: true }), none: h('p', { class: 'cut-none', role: 'status' }), still: h('span', { class: 'shown-still' }), ways: h('div', { class: 'shown-ways' }),
+    line, track: h('div', { class: 'shown-track' }, h('i', { class: 'shown-part' }), h('i', { class: 'cut-now' }), line), side: h('aside', { class: 'cut-side' }), strip: h('div', { class: 'shown-strip' }), few: h('div', { class: 'shown-few' }), commands: h('div'),
+  };
+  const P = me.parts;
+  me.player = h('section', { class: 'cut-player' }, h('div', { class: 'cut-picture', onclick: play }, P.still, video), h('div', { class: 'shown-play' }, P.ways, P.track));
+  me.el = h('section', { class: 'cut shown', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, h('div', { class: 'cut-page' }, P.speech, P.none, me.player, P.side, P.few, P.strip), P.commands);
+  const mine = (f) => () => { if (S === me && me.url) f(); };
+  video.addEventListener('loadedmetadata', mine(() => { if (me.from !== null) { video.currentTime = me.from; me.from = null; } draw(); }));
+  for (const on of ['loadeddata', 'play', 'pause', 'ended']) video.addEventListener(on, mine(draw));
+  video.addEventListener('timeupdate', mine(place));
+  video.addEventListener('error', mine(failed));
+  document.body.append(me.el);
+  // The page under it is out of reach, for the keys too.
+  document.getElementById('board')?.setAttribute('inert', '');
 }
 
 async function toggleSpeech(next, { isUndo = false } = {}) {
@@ -88,215 +112,329 @@ async function toggleSpeech(next, { isUndo = false } = {}) {
   draw();
 }
 
-// ---------- his yes and his no ----------
+// ---------- his answers ----------
 
-const SAYS = { yes: 'Kept', no: 'Left Out' };
+const ANSWERS = [{ says: 'yes', key: 'Y', label: 'Yes' }, { says: 'no', key: 'N', label: 'No' }, { says: 'unsure', key: 'U', label: 'Not Sure' }];
+const labelOf = (says) => ANSWERS.find((a) => a.says === says)?.label ?? null;
+const here = () => S.list[S.at] ?? null;
 // What he said of a clip: as he pressed just now, else as cut0 has it.
 const saysOf = (x) => (x.doing ? x.doing.says : x.answer?.says ?? null);
-const answers = (x) => (!x?.moment ? [] : [
-  { id: 'keep', keys: ['K'], ...(saysOf(x) === 'yes' ? { label: 'Stop Keeping', says: null } : { label: 'Keep', says: 'yes' }) },
-  { id: 'out', keys: ['X'], ...(saysOf(x) === 'no' ? { label: 'Put Back', says: null } : { label: 'Leave Out', says: 'no' }) },
-]);
-const PUT = {
-  yes: (m) => ({ op: 'keep', asset: m.asset, in: m.in, out: m.out, moment: true }),
-  no: (m) => ({ op: 'precedent', kind: 'rejection', scope: 'item', origin: m.origin, rejected: [{ option: m.words }] }),
+// Those an answer goes to now, and the words that stand in the field for them.
+const inHand = () => (S.several ? S.list.filter((x) => S.several.has(x.i)) : [here()].filter((x) => x?.moment));
+const keyNow = () => `${S.shown} ${S.several ? 'several' : here()?.i}`;
+const typed = () => (drafts.get(keyNow()) ?? '').trim();
+
+const STEPS = {
+  yes: (m, text) => ({ op: 'keep', asset: m.asset, in: m.in, out: m.out, moment: true, ...text }),
+  no: (m, text) => ({ op: 'precedent', kind: 'rejection', scope: 'item', origin: m.origin, rejected: [{ option: m.words }], ...text }),
+  unsure: (m, text) => ({ op: 'precedent', kind: 'note', scope: 'item', origin: m.unsure, ...text }),
+  note: (m, text) => ({ op: 'precedent', kind: 'note', scope: 'item', origin: m.origin, ...text }),
 };
-// Shown as done at once and sent after the one before it: what he said before is taken back, and the new word put in its place.
-// Refused, cut0's line says why, and the page shows what there is.
-function say(x, says) {
+const TAKEN_BACK = { yes: 'Not kept any more.', no: 'Not left out any more.', unsure: 'Not open any more.' };
+const takeBack = (x) => (x.answer ? unlike(S.project, x.answer.of, TAKEN_BACK[x.answer.says]) : []);
+
+function say(says) {
+  const list = inHand();
+  const words = typed();
+  if (!list.length || list.some((x) => x.doing)) return;
+  if (!words && list.every((x) => saysOf(x) === says)) return save(list, null, takeBack);
+  save(list, says, (x) => (x.answer?.says !== says ? [...takeBack(x), step(says, x, words)] : words ? [step('note', x, words)] : []));
+}
+// Words of his with no answer to them, or after it: a note, which settles nothing.
+function note() {
+  const list = inHand();
+  const words = typed();
+  if (words && list.length && !list.some((x) => x.doing)) save(list, undefined, (x) => [step('note', x, words)]);
+}
+const step = (what, x, text) => ({ project: S.project, ...STEPS[what](x.moment, text ? { text } : {}) });
+
+// Shown as done at once, and sent after what was sent before. The steps of one clip stay in one act. Refused, the page shows what there is and
+// cut0's own line, and his words stay in the field.
+function save(list, says, stepsOf) {
   const me = S;
-  if (x.doing) return;
-  me.refusal = null;
-  x.doing = { says, time: new Date().toISOString() };
+  const key = keyNow();
+  const words = drafts.get(key);
+  me.wrong = null;
+  for (const x of list) x.doing = { says: says === undefined ? x.answer?.says ?? null : says, time: says === undefined ? x.answer?.time : new Date().toISOString() };
   draw();
   me.acts = me.acts.then(async () => {
-    try {
-      await me.api.act([...unlike(me.project, x.answer?.of ?? [], x.answer?.says === 'no' ? 'Not left out any more.' : undefined), ...(says ? [{ project: me.project, ...PUT[says](x.moment) }] : [])]);
-    } catch (e) { me.refusal = { of: x, line: refusalLine(e) }; }
+    const acts = [[]];
+    for (const steps of list.map(stepsOf)) { if (acts.at(-1).length + steps.length > MOST) acts.push([]); acts.at(-1).push(...steps); }
+    let line = null;
+    try { for (const ops of acts) if (ops.length) await me.api.act(ops); } catch (e) { line = refusalLine(e); }
     const now = await me.again().catch(() => null);
-    for (const y of now?.items ?? []) Object.assign(me.list.find((z) => z.i === y.i) ?? {}, { answer: y.answer });
-    x.doing = null;
-    if (S === me) draw();
+    for (const { i, answer, notes, in_film } of now?.items ?? []) Object.assign(me.list.find((x) => x.i === i) ?? {}, { answer, notes, in_film });
+    for (const x of list) x.doing = null;
+    if (!line && drafts.get(key) === words) drafts.delete(key);
+    if (S !== me) return;
+    if (line) me.wrong = { key, line }; else if (me.several && keyNow() === key) me.several = null;
+    draw();
   });
 }
 
-// ---------- the copy that plays ----------
+// ---------- several at once ----------
 
-const here = () => S.list[S.at] ?? null;
-const copyOf = (x) => S.copies.get(x?.i) ?? null;
-// The small copy of the stretch in hand, asked for once and read again until it is made.
-async function want(x, again = false) {
-  if (!x?.ask || (copyOf(x) && !again)) return;
-  const me = S;
-  S.copies.set(x.i, { status: 'asked' });
-  const r = await me.api.post('/api/board/preview', x.ask).catch(() => ({ status: 'failed' }));
-  if (S !== me) return;
-  S.copies.set(x.i, r);
-  if (r.status === 'pending' || r.status === 'waiting') me.later = setTimeout(() => { if (S === me && here() === x) want(x, true); else S?.copies.delete(x.i); }, AGAIN_MS);
+const several = () => { S.several = S.several ? null : new Set(inHand().map((x) => x.i)); S.wrong = null; draw(); };
+function pick(x) {
+  if (!x?.moment) return;
+  if (!S.several.delete(x.i)) S.several.add(x.i);
   draw();
 }
-function drop() {
-  const v = S.video;
-  if (!v) return;
-  S.video = null;
-  v.el.pause();
-  v.el.removeAttribute('src');
-  v.el.load();
-  v.el.remove();
+const allIn = () => S.list.every((x) => !x.moment || S.several.has(x.i));
+const all = () => { S.several = new Set(allIn() ? [] : S.list.filter((x) => x.moment).map((x) => x.i)); draw(); };
+
+// ---------- what plays ----------
+
+const long = (x) => (S.whole ? x.clip_s ?? (S.video.duration || 0) : x.out_s - x.in_s);
+const playing = () => !!S.url && !S.video.paused && !S.video.ended;
+const canPlay = (x) => !!x?.ask && S.copies.get(x.i)?.status !== 'failed';
+// The small copy of the seconds in hand, asked for once and read again until it is made.
+async function want(x, again = false) {
+  const me = S;
+  if (!x?.ask || (me.copies.has(x.i) && !again)) return;
+  me.copies.set(x.i, { status: 'asked' });
+  const r = await me.api.post('/api/board/preview', x.ask).catch((e) => ({ status: e?.status === 429 ? 'waiting' : 'failed' }));
+  if (S !== me) return;
+  const comes = r?.status === 'pending' || r?.status === 'waiting';
+  me.copies.set(x.i, comes || r?.status === 'ready' ? r : { status: 'failed' });
+  if (comes) me.later = setTimeout(() => { if (S === me && here() === x) want(x, true); else me.copies.delete(x.i); }, AGAIN_MS);
+  draw();
 }
-function videoOf(x) {
-  const c = copyOf(x);
-  if (S.video?.x === x) return S.video.el;
-  drop();
-  if (c?.status !== 'ready' || !c.url) return null;
-  const el = h('video', { class: 'picture sv-video', playsinline: '', preload: 'auto' });
-  const mine = () => S?.video?.el === el;
-  el.addEventListener('loadeddata', () => { if (mine()) draw(); });
-  el.addEventListener('ended', () => {
-    if (!mine()) return;
-    const then = S.list.findIndex((y, i) => i > S.at && y.ask);
-    if (then < 0) { S.playing = false; draw(); } else take(then);
-  });
-  el.addEventListener('error', () => { if (mine()) { drop(); S.copies.set(x.i, { status: 'failed' }); draw(); } });
-  el.src = c.url;
-  S.video = { x, el };
-  return el;
-}
-function run() {
-  const el = S.video?.el;
-  if (!el || !S.playing || !el.paused || el.ended) return;
-  el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+// The one video has what is in hand, and plays it where he wants it to.
+function load() {
+  const me = S;
+  const x = here();
+  const copy = me.copies.get(x?.i);
+  const url = (me.whole ? x?.moment && `/media/asset/${x.moment.asset}/file` : copy?.status === 'ready' && copy.url) || null;
+  if (url !== me.url) {
+    me.url = url;
+    if (url) me.video.src = url; else { me.video.removeAttribute('src'); me.video.load(); }
+  }
+  if (me.wants && url && me.video.paused && !me.video.ended) me.video.play().catch((e) => { if (S === me && e.name === 'NotAllowedError') { me.wants = false; draw(); } });
 }
 function play() {
-  if (!here()?.ask) return;
-  S.playing = !S.playing;
-  if (S.playing && S.video?.el.ended) S.video.el.currentTime = 0;
-  if (!S.playing) S.video?.el.pause();
+  const me = S;
+  if (!me.whole && !canPlay(here())) return;
+  me.wants = !(me.wants && (playing() || me.video.readyState < 3));
+  if (!me.wants) me.video.pause(); else if (me.video.ended) me.video.currentTime = 0;
+  draw();
+}
+// All of the clip from its start, or from a place on its line, and back to the chosen seconds.
+function whole(from = 0) {
+  const me = S;
+  if (!here()?.moment) return;
+  Object.assign(me, { whole: !me.whole, from: me.whole ? null : from, wrong: null });
+  if (me.whole) me.wants = true;
+  draw();
+}
+function seek(t) {
+  const me = S;
+  const x = here();
+  if (me.whole && me.from !== null) me.from = t; else if (me.whole) me.video.currentTime = t;
+  else if (t >= x.in_s && t <= x.out_s && me.url) me.video.currentTime = t - x.in_s;
+  else return whole(t);
+  place();
+}
+// Of a clip that does not play, cut0 says why. Its chosen seconds are a file of their own, and may play still.
+async function failed() {
+  const me = S;
+  const x = here();
+  const { url } = me;
+  if (!me.whole) { me.copies.set(x.i, { status: 'failed' }); return draw(); }
+  const r = await fetch(url, { credentials: 'same-origin', headers: { range: 'bytes=0-0' } }).catch(() => null);
+  const said = r && !r.ok ? await r.json().catch(() => null) : null;
+  if (S !== me || me.url !== url) return;
+  Object.assign(me, { whole: false, wants: false, wrong: { key: keyNow(), line: said?.line ?? 'This clip does not play here.' } });
   draw();
 }
 function take(i) {
-  S.at = clamp(i, 0, S.list.length - 1);
-  if (!here()?.ask) S.playing = false;
+  const me = S;
+  const to = Math.min(me.list.length - 1, Math.max(0, i));
+  if (to === me.at || to < 0) return;
+  Object.assign(me, { at: to, whole: false, from: null, wrong: null });
   draw();
-  const t = S.tiles[S.at];
-  t?.scrollIntoView({ block: 'nearest' });
+  me.parts.strip.children[to]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 // ---------- drawing ----------
 
 const stillOf = (x) => (x?.still ? (x.still.asset ? clipAsk(S.project, x.still.asset, x.still.in_s, x.still.out_s) : x.ask) : null);
-const pictureOf = (x, place) => { const ask = stillOf(x); return ask ? S.k.pick([ask], place) : null; };
+const pictureOf = (x, place) => { const ask = stillOf(x); return ask ? S.k.pick([ask], place)?.img ?? null : null; };
 
 function draw() {
-  if (!S?.el) return;
-  const lay = layoutOf(innerWidth, innerHeight);
-  lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
-  frameLine(S.parts.top, lay.fr, [filmTitle(S.title), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film', true));
-  const showSpeechBar = S.read?.unsearched === 'speech';
-  S.parts.banner.hidden = !showSpeechBar;
-  if (showSpeechBar) {
-    const on = S.read.speech_shared === true;
-    fill(S.parts.banner, [
-      h('div', { class: 'sv-unsearched-copy' },
-        h('span', { class: 'sv-unsearched-title', text: 'Spoken Words' }),
-        h('span', { class: 'sv-unsearched-line', text: 'What people say was not searched. Agents can search what is said in your footage. The words leave this Mac.' }),
-        S.speechError ? h('span', { class: 'sv-unsearched-err', text: S.speechError }) : null),
-      h('div', { class: 'sv-unsearched-acts' },
-        S.speechSaved ? h('span', { class: 'sv-unsearched-saved', role: 'status', 'aria-live': 'polite', text: S.speechSaved.line }) : null,
-        S.speechSaved?.undoValue !== null && S.speechSaved?.undoValue !== undefined ? h('button', { type: 'button', class: 'sv-unsearched-undo', 'data-undo': 'shown-speech', disabled: S.speechBusy, text: 'Undo', onclick: () => toggleSpeech(S.speechSaved.undoValue, { isUndo: true }) }) : null,
-        h('button', { type: 'button', class: 'st-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Spoken Words', 'data-speech-switch': 'shown', disabled: S.speechBusy, onclick: () => toggleSpeech(!on) },
-          h('span', { class: `switch-sign${on ? ' on' : ''}` }))),
-    ]);
-    Object.assign(S.parts.banner.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.left.x}px` });
-    const barH = Math.ceil(S.parts.banner.getBoundingClientRect().height) + 12;
-    lay.top += barH;
-    lay.list = { ...lay.list, y: lay.list.y + barH, h: Math.max(80, lay.list.h - barH) };
+  const me = S;
+  if (!me?.el) return;
+  const small = phone();
+  const P = me.parts;
+  const fr = frameOf();
+  me.el.classList.toggle('small', small);
+  const box = (el, b) => Object.assign(el.style, small ? { left: '', top: '', width: '', height: '' } : { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: b.h ? `${b.h}px` : '' });
+  frameLine(P.top, fr, [filmTitle(me.title), me.read ? h('span', { class: 'frame-count', text: me.read.line }) : null].filter(Boolean), viewsRow('film', true));
+  if (me.gone && !me.el.querySelector('.only')) me.el.append(message(PAGES.shownGone));
+  drawSpeech();
+  box(P.speech, { x: fr.left, y: fr.top, w: fr.right - fr.left });
+  const under = P.speech.hidden ? 0 : Math.ceil(P.speech.getBoundingClientRect().height) + 12;
+  // As the Film page, without the names over its strip.
+  const lay = boxesOf(16 / 9, under - 20);
+  if (!small) {
+    for (const b of [lay.player, lay.side, lay.strip]) b.y += under;
+    // In a narrow window the picture is low, and what is known of the clip has the room under it.
+    const free = lay.strip.y - 20 - lay.side.y - lay.side.h;
+    if (free > 60) lay.side.h += free;
   }
-  if (S.gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.shownGone));
-  S.k.wants.clear();
-  want(here());
-  drawChosen(lay);
-  drawTiles(lay);
-  const plays = S.list.some((x) => x.ask);
-  const own = answers(here());
-  // In a window too narrow for all of them the arrows give way, and keep working.
-  frameBar(S.parts.commands, lay.fr, [
-    S.list.length > 1 && !(own.length && innerWidth < 580) && { id: 'lines', keys: ['←', '→'], label: 'Clips' },
-    plays && { id: 'play', keys: ['Space'], label: S.playing ? 'Pause' : 'Play' },
-    ...own,
-    { id: 'film', keys: ['Esc'], label: 'Film' },
-  ].filter(Boolean), (id) => (id === 'lines' ? take(S.at + 1) : id === 'play' ? play() : id === 'film' ? closeShown() : say(here(), own.find((c) => c.id === id).says)), S.at);
-  run();
-  S.k.askSoon();
-}
-
-function drawTiles(lay) {
-  const box = S.parts.list;
-  const space = box.firstChild;
-  Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
-  if (!S.list.length) { space.replaceChildren(...(S.line && !S.gone ? [h('p', { class: 'sv-pale sv-empty', text: S.line })] : [])); return; }
-  const { cols, cw, rowH } = tileLay(lay);
-  if (S.tiles.length !== S.list.length) {
-    S.tiles = S.list.map((_, i) => h('button', { class: 'sv-tile', type: 'button', onclick: () => take(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at' })));
-    S.mark = markEl();
-    space.replaceChildren(...S.tiles, S.mark);
-  }
-  S.list.forEach((x, i) => {
-    const el = S.tiles[i];
-    const [left, top] = [8 + (i % cols) * (cw + GAP), 8 + Math.floor(i / cols) * rowH];
-    Object.assign(el.style, { transform: `translate(${left}px, ${top}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
-    const pic = pictureOf(x, `tile ${i}`);
-    const [pw, ph] = sizeIn(cw, pic?.img);
-    setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
-    Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-    const said = SAYS[saysOf(x)];
-    el.setAttribute('aria-label', [x.name, x.at, x.ask ? null : 'Not in cut0', said].filter(Boolean).join(', '));
-    fill(el.lastChild, said ? [h('span', { class: 'sv-when', text: x.at }), ' ', h('span', { class: 'sv-kept', text: said })] : [x.at]);
-    el.classList.toggle('out', saysOf(x) === 'no');
-    el.lastChild.style.top = `${cw + UNDER}px`;
-    el.classList.toggle('chosen', i === S.at);
-    if (i === S.at) Object.assign(S.mark.style, { transform: `translate(${left + (cw - pw) / 2 - 4}px, ${top + cw - ph - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
-  });
-  space.style.height = `${8 + Math.ceil(S.list.length / cols) * rowH + FADE}px`;
-}
-
-// The one in hand, as the version page has it: the picture with the words under it, or beside it
-// where it is upright.
-function drawChosen(lay) {
-  const P = S.parts;
   const x = here();
-  const rw = lay.right.r - lay.right.x;
-  P.large.style.display = x ? '' : 'none';
-  if (!x) { P.words.replaceChildren(); return; }
-  const says = saysOf(x);
-  const facts = [says && [SAYS[says], byYou((x.doing ?? x.answer).time)], ['Said', x.said], ['Loud', x.loud], x.sound === false && ['Sound', 'None'], !x.ask && ['Clip', 'Not in cut0'], copyOf(x)?.status === 'failed' && ['Copy', 'Could not be made']].filter((f) => f && f[1]);
-  fill(P.words, [
-    h('p', { class: 'sv-name', text: x.name ?? x.number ?? '' }),
-    h('p', { class: 'sv-sub', text: [x.name ? x.number : null, x.at].filter(Boolean).join(', ') }),
-    ...(S.refusal?.of === x ? [h('p', { class: 'sv-sentence', 'data-said': 'refused', role: 'alert', text: S.refusal.line })] : []),
-    ...(x.why ? [h('p', { class: 'sv-sentence', text: x.why })] : []),
-    ...(facts.length ? [h('dl', { class: 'sv-rows' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))] : []),
-  ]);
-  const el = x.ask ? videoOf(x) : null;
-  // The still until the copy can be seen.
-  const img = el?.readyState >= 2 ? el : pictureOf(x, 'large')?.img ?? null;
-  const a = img ? shapeOf(img) : 16 / 9;
-  Object.assign(P.words.style, { width: `${rw}px`, maxHeight: '' });
-  const wide = a >= 1;
-  const ph = wide ? Math.max(80, Math.min(0.5 * innerHeight, lay.bottom - lay.top - P.words.scrollHeight - 24, rw / a)) : Math.max(120, Math.min(0.68 * innerHeight, lay.bottom - lay.top, (0.5 * rw - 32) / a));
-  const at = wide ? { x: lay.right.x, y: lay.top + ph + 24 } : { x: lay.right.x + ph * a + 32, y: lay.top };
-  Object.assign(P.words.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${lay.right.r - at.x}px`, maxHeight: `${Math.max(0, lay.bottom - at.y)}px` });
-  Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
-  setPicture(P.large, ph * a, ph, img);
+  P.none.hidden = !!x || !!me.gone;
+  fill(P.none, [me.line ?? 'Loading']);
+  box(P.none, { x: fr.left, y: fr.top + under, w: fr.right - fr.left });
+  for (const el of [me.player, P.side, P.few, P.strip]) el.hidden = !x;
+  me.k.wants.clear();
+  if (x) {
+    want(x);
+    load();
+    box(me.player, lay.player);
+    Object.assign(me.player.firstChild.style, { width: `${lay.player.pw}px`, height: `${lay.player.ph}px` });
+    P.ways.classList.toggle('short', !small && lay.player.pw < 460);
+    drawPlayer(x);
+    box(P.side, lay.side ?? {});
+    drawSide(x);
+    box(P.strip, lay.strip);
+    drawStrip(small);
+  }
+  P.commands.hidden = small;
+  if (!small) frameBar(P.commands, fr, commands(), run, me.at);
+  me.k.askSoon();
 }
+
+function drawSpeech() {
+  const me = S;
+  const { speech } = me.parts;
+  speech.hidden = me.read?.unsearched !== 'speech';
+  if (speech.hidden) return;
+  const on = me.read.speech_shared === true;
+  const undo = me.speechSaved?.undoValue ?? null;
+  fill(speech, [
+    h('div', { class: 'shown-speech-words' }, h('b', { text: 'Spoken Words' }), h('span', { text: 'What people say was not searched. Agents can search what is said in your footage. The words leave this Mac.' }), me.speechError ? h('span', { class: 'shown-speech-wrong', role: 'alert', text: me.speechError }) : null),
+    me.speechSaved ? h('span', { class: 'shown-speech-saved', role: 'status', text: me.speechSaved.line }) : null,
+    undo !== null ? h('button', { type: 'button', class: 'shown-speech-undo', 'data-undo': 'shown-speech', disabled: me.speechBusy, text: 'Undo', onclick: () => toggleSpeech(undo, { isUndo: true }) }) : null,
+    h('button', { type: 'button', class: 'st-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Spoken Words', 'data-speech-switch': 'shown', disabled: me.speechBusy, onclick: () => toggleSpeech(!on) }, h('span', { class: `switch-sign${on ? ' on' : ''}` })),
+  ]);
+}
+
+// The still until the film of it can be seen, and what plays it. Of a clip cut0 does not have there is neither.
+function drawPlayer(x) {
+  const me = S;
+  const { still, ways, track } = me.parts;
+  const img = pictureOf(x, 'large');
+  fill(still, img ? [img] : [], me.at);
+  me.video.hidden = !me.url || me.video.readyState < 2;
+  const status = me.copies.get(x.i)?.status;
+  const waits = me.wants && !me.whole && ['asked', 'pending', 'waiting'].includes(status);
+  const way = (id, key, label, more = {}) => { const b = commandButton({ id, keys: [key], label }, run); for (const [k, v] of Object.entries(more)) b.setAttribute(k, v); return b; };
+  fill(ways, !x.ask ? [h('span', { class: 'cut-under', text: 'Not in cut0' })] : [
+    canPlay(x) || me.whole ? way('play', 'Space', playing() || waits ? 'Pause' : 'Play') : null,
+    h('span', { class: 'cut-clock', text: status === 'failed' && !me.whole ? 'These seconds could not be prepared.' : waits ? 'Preparing' : '' }),
+    x.moment ? way('whole', 'W', 'Whole Clip', { 'aria-pressed': String(me.whole) }) : null,
+  ], me.at);
+  track.hidden = !x.moment || !(x.clip_s > 0);
+  if (!track.hidden) Object.assign(track.querySelector('.shown-part').style, { left: `${100 * x.in_s / x.clip_s}%`, width: `${100 * (x.out_s - x.in_s) / x.clip_s}%` });
+  place();
+}
+// How far in it is: in words, and on the line.
+function place() {
+  const { video, parts: { ways, track, line }, whole: all, from } = S;
+  const x = here();
+  const t = S.url && from === null ? video.currentTime : from ?? 0;
+  const of = long(x);
+  const said = of < 60 ? `${(Math.floor(Math.min(t, of) * 10 + 1e-6) / 10).toFixed(1)} / ${of.toFixed(1)} s` : `${clock(t)} / ${clock(of)}`;
+  const el = ways.querySelector('.cut-clock');
+  if (el && (!el.textContent || /\d/.test(el.textContent))) el.textContent = said;
+  if (track.hidden) return;
+  const at = Math.min(x.clip_s, all ? t : x.in_s + t);
+  track.querySelector('.cut-now').style.left = `calc(${100 * at / x.clip_s}% - 1px)`;
+  Object.assign(line, { max: String(x.clip_s), value: String(at) });
+  line.setAttribute('aria-valuetext', `${clock(at)} of ${clock(x.clip_s)}`);
+}
+
+function drawSide(x) {
+  const me = S;
+  const of = inHand();
+  const key = keyNow();
+  const says = of.length && of.every((y) => saysOf(y) === saysOf(of[0])) ? saysOf(of[0]) : null;
+  const many = !!me.several;
+  const n = me.several?.size ?? 0;
+  const rows = many ? [] : [['Seen', x.seen], ['Reaction', x.reaction], ['In Film', x.in_film], ['Said', x.said], ['Loud', x.loud], ['Sound', x.sound === false ? 'None' : null], ['Reason', x.why],
+    ...[x.answer?.text, ...(x.notes ?? []).map((y) => y.text)].map((text) => ['Note', text])].filter(([, text]) => text);
+  const time = many ? null : x.doing ? x.doing.time : x.answer?.time;
+  const words = drafts.get(key) ?? '';
+  fill(me.parts.side, [
+    h('h2', { class: 'cut-title' }, h('span', { class: 'shown-name', text: many ? `${n || 'No'} ${n === 1 ? 'Clip' : 'Clips'}` : x.name ?? x.number ?? '' }), says && time ? h('span', { class: 'story-role', text: byYou(time) }) : null),
+    h('p', { class: 'shown-facts', text: many ? of.map((y) => y.n).join(', ') : [x.name ? x.number : null, x.at, x.day ? dayWords(x.day) : null].filter(Boolean).join(' \u00b7 ') }),
+    h('div', { class: 'cut-comments' }, rows.length ? h('dl', { class: 'shown-rows' }, ...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])) : null),
+    me.wrong?.key === key ? h('p', { class: 'cut-wrong', 'data-said': 'refused', role: 'alert', text: me.wrong.line }) : null,
+    many || x.moment ? h('div', { class: 'cut-foot' },
+      h('ol', { class: 'reading-answers' }, ...ANSWERS.map((a) => h('li', {}, h('button', { class: `reading-choice${says === a.says ? ' on' : ''}`, type: 'button', 'data-answer': a.key, disabled: !of.length, 'aria-pressed': String(says === a.says), onmousedown: (ev) => ev.preventDefault(), onclick: () => say(a.says) }, h('span', { class: 'frame-key', text: a.key }), h('span', { class: 'reading-answer', text: a.label }))))),
+      h('div', { class: 'cut-say' },
+        h('textarea', { class: 'cut-field', rows: '1', enterkeyhint: 'done', placeholder: 'Note', 'aria-label': 'Note', disabled: !of.length, oninput: (ev) => { drafts.set(key, ev.currentTarget.value); draw(); } }),
+        words.trim() ? h('button', { class: 'cut-send', type: 'button', 'data-act': 'note', 'aria-label': 'Save Note', title: 'Save Note (Return)', onmousedown: (ev) => ev.preventDefault(), onclick: note }, icon('send')) : h('span', { class: 'frame-key', 'aria-hidden': 'true', text: '/' }))) : null,
+  ], key);
+  const field = me.parts.side.querySelector('.cut-field');
+  if (!field) return;
+  if (field.value !== words) field.value = words;
+  field.style.height = '';
+  field.style.height = `${Math.min(140, field.scrollHeight)}px`;
+}
+
+function drawStrip(small) {
+  const me = S;
+  const many = !!me.several;
+  fill(me.parts.few, small ? commands().filter((c) => ['several', 'all', 'back'].includes(c.id)).map((c) => commandButton(c, run)) : []);
+  fill(me.parts.strip, me.list.map((x, i) => {
+    const says = labelOf(saysOf(x));
+    const picked = many && me.several.has(x.i);
+    return h('button', {
+      class: `shown-clip${i === me.at ? ' now' : ''}${saysOf(x) === 'no' ? ' out' : ''}`, type: 'button', 'data-clip': String(i), disabled: many && !x.moment,
+      'aria-label': [x.number, x.name, x.at, x.ask ? null : 'Not in cut0', says].filter(Boolean).join(', '), ...(many ? { 'aria-pressed': String(picked) } : { 'aria-current': i === me.at ? 'true' : null }),
+      onmousedown: (ev) => ev.preventDefault(), onclick: () => { take(i); if (S.several) pick(x); },
+    }, h('span', { class: 'cut-still' }, pictureOf(x, `clip ${i}`)), many && x.moment ? h('span', { class: 'cut-choose', 'aria-hidden': 'true' }, icon('yes')) : null,
+    h('span', { class: 'cut-under' }, x.n ? String(x.n) : x.at, says ? [' \u00b7 ', h('b', { text: says })] : null));
+  }));
+}
+
+// ---------- commands and keys ----------
+
+function commands() {
+  const me = S;
+  const step_ = me.list.length > 1 && { id: 'step', keys: ['\u2190', '\u2192'], label: 'Clips' };
+  if (me.several) return [step_, { id: 'pick', keys: ['Return'], label: me.several.has(here()?.i) ? 'Deselect' : 'Select' }, { id: 'all', keys: ['\u2318', 'A'], label: allIn() ? 'None' : 'All' }, { id: 'back', keys: ['Esc'], label: 'Back' }].filter(Boolean);
+  return [step_, me.list.filter((x) => x.moment).length > 1 && { id: 'several', keys: ['S'], label: 'Select' }, { id: 'film', keys: ['Esc'], label: 'Film' }].filter(Boolean);
+}
+const RUN = { play, whole: () => whole(), several, back: several, all, pick: () => pick(here()), step: () => take(S.at + 1), film: closeShown };
+const run = (id) => RUN[id]();
 
 function onKey(ev) {
-  if (!S || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
+  const me = S;
+  if (!me || ev.defaultPrevented) return;
+  const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  const at = ev.target;
+  if (at.matches?.('.shown .cut-field')) {
+    ev.stopPropagation();
+    if (key !== 'Escape' && (key !== 'Enter' || ev.shiftKey || ev.isComposing)) return;
+    ev.preventDefault();
+    if (key === 'Escape') at.blur(); else note();
+    return;
+  }
+  if (at.matches?.('textarea, input:not([type=range])')) return;
   ev.stopPropagation();
+  // A by itself opens the chats, on every page (one-place.js).
+  if (me.several && key === 'a' && (ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); return all(); }
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const own = answers(here()).find((c) => c.keys[0] === ev.key.toUpperCase());
-  const run = own ? () => { if (!ev.repeat) say(here(), own.says); } : { ArrowLeft: () => take(S.at - 1), ArrowUp: () => take(S.at - 1), ArrowRight: () => take(S.at + 1), ArrowDown: () => take(S.at + 1), ' ': play, Escape: closeShown }[ev.key];
-  if (!run) return;
+  // Return and Space on a button are that button's, and the arrows on the line are the line's.
+  if ((['Enter', ' '].includes(key) && at.closest?.('button')) || (at === me.parts.line && /^(Arrow|Home|End|Page)/.test(key))) return;
+  const answer = ANSWERS.find((a) => a.key.toLowerCase() === key);
+  const does = answer ? () => { if (!ev.repeat) say(answer.says); }
+    : { ArrowLeft: () => take(me.at - 1), ArrowUp: () => take(me.at - 1), ArrowRight: () => take(me.at + 1), ArrowDown: () => take(me.at + 1), ' ': play, w: () => whole(), '/': () => me.parts.side.querySelector('.cut-field')?.focus(), Escape: me.several ? several : closeShown,
+      ...(me.several ? { s: several, Enter: () => pick(here()) } : commands().some((c) => c.id === 'several') ? { s: several } : {}) }[key];
+  if (!does) return;
   ev.preventDefault();
-  run();
+  does();
 }
