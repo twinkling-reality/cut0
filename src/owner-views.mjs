@@ -56,6 +56,7 @@ import { underHold } from './holds.mjs';
 import { dayOf, dayOfClip } from './footage/common.mjs';
 import { byFilmed, zonesOf } from './footage/zones.mjs';
 import { peopleOf } from './people.mjs';
+import { wordsOfClip } from './words-read.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -620,7 +621,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
-      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
+      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,

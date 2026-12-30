@@ -88,7 +88,7 @@ test('each line that ends in a laugh, the cleanest first, with its seconds and w
   // What is not there is said: a laugh on no line, and a clip whose words are not written down yet. Nothing of
   // the clip that is held, and of the one with a held line only what is heard outside it.
   assert.match(r.looked, /^Listened to 11 clips; a laugh was heard in 10\. 1 more laugh follows no line/);
-  assert.match(r.looked, /In 1 clip with a laugh what is said is not written down yet/);
+  assert.match(r.looked, /In 1 clip with a laugh what is said is not read yet, which does not say that nobody talks/);
   assert.ok(!r.text.includes(id(7)) && !r.text.includes(id(8)), r.text);
 });
 

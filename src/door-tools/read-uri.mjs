@@ -8,7 +8,9 @@ import { parseSubject, round6, ASSET_ID } from '../records.mjs';
 import { coveredBy, filmIn } from '../not-searched.mjs';
 import { withAskedOut } from '../asks-out.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
+import { doubtsOf } from '../footage/doubt.mjs';
 import { copyOf } from '../copies.mjs';
+import { wordsOfClip } from '../words-read.mjs';
 import { placementOf } from '../levels.mjs';
 import { heard, hears } from '../own-film.mjs';
 import { firstAssets, projectForAgent } from '../read-budget.mjs';
@@ -49,6 +51,14 @@ export function createUriReader({
   const shotsIn = (obs, hold, within) => { const shots = shotsTold(obs.find((o) => o.name === SHOTS)?.value, within, hold); return shots ? { shots } : {}; };
   // And what was put on it before it came here, or on that stretch of it.
   const marksOn = (obs, within) => { const words = obs.find((o) => o.name === MARK_WORDS); const on = marksTold(obs.find((o) => o.name === MARKS)?.value ?? null, { words: words && observationView(words, { full: true })?.withheld === undefined ? words.value : null, within }); return on ? { on_the_picture: on } : {}; };
+  // Whether what is said in a clip was read yet, beside its lines: no lines are not nobody talking. within: a stretch of it was asked for,
+  // and of a clip in which somebody talks elsewhere only that is said.
+  const wordsIn = (project, id, lines, within = false) => {
+    const words = wordsOfClip(store, project, id); if (!words) return {};
+    return { words: within && !lines && words.state === 'talk' ? { state: 'elsewhere', line: 'Somebody talks in this clip, and no words were found in these seconds.' } : words };
+  };
+  // A line under which hardly any speech is heard says why it may be none.
+  const lineOf = (project, id) => { const doubt = doubtsOf(store, project); return (s) => { if (s.withheld) return { id: s.id, about: s.about, withheld: s.withheld }; const why = doubt(id, s.about.in_s, s.about.out_s); return { id: s.id, about: s.about, text: s.value.text, ...(why ? { doubtful: why } : {}) }; }; };
   const decoded = (s) => { try { return decodeURIComponent(s); } catch { throw new Refusal({ field: 'uri', fix: 'This address is cut0://so-far/<project>, or one of /said, /shots, /tried, /decided, /left after it, as start_here gives it.' }); } };
 
   // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
@@ -83,7 +93,7 @@ export function createUriReader({
       return {
         uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
-        ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map((s) => (s.withheld ? { id: s.id, about: s.about, withheld: s.withheld } : { id: s.id, about: s.about, text: s.value.text })),
+        ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),
         ...couldBe(project, a.id),
       };
@@ -132,8 +142,8 @@ export function createUriReader({
         vision: frames.length ? { people_max: Math.max(...frames.map((f) => f.people ?? 0)), labels: plainLabels(frames.flatMap((f) => (f.labels ?? []).map((l) => l[0]))).slice(0, 8) } : null,
         moments: obs.filter((o) => o.name === 'segment.moment' && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why })),
         music: beats ? { beats: beats.beats.filter(within), downbeats: beats.downbeats.filter(within), sections: spans('music.section'), marks: spans('music.mark') } : null,
-        speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean)
-          .map((v) => (v.withheld ? { id: v.id, about: v.about, withheld: v.withheld } : { id: v.id, about: v.about, text: v.value.text })),
+        speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean).map(lineOf(project, a.id)),
+        ...wordsIn(project, a.id, obs.some((o) => o.name === 'speech.text' && overlap(o)), true),
         analyzers: rangeAnalyzers,
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),
         owner_words: store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean),

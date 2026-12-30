@@ -3,6 +3,7 @@
 // the film, the owner's switches and the shape of the question, never from what is kept back.
 import { leftOutLine, notSearched } from '../not-searched.mjs';
 import { SPEECH_SWITCH } from '../speech-switch.mjs';
+import { NOT_NOBODY } from '../words-read.mjs';
 
 const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
 const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
@@ -68,8 +69,9 @@ export function heardLine(c, shared, { finding = false } = {}) {
   if (finding && !all) return FINDING;
   const more = finding ? ` ${MORE_COME}` : '';
   if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was looked through: the question is about what people say.${more}`;
-  const left = c.unread ? ` What is said in ${c.unread} more${lasting(c.unread_s)} is not written down yet.` : '';
-  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}${more}`;
+  const left = c.unread ? ` What is said in ${c.unread} more${lasting(c.unread_s)} is not read yet, ${NOT_NOBODY} in ${c.unread === 1 ? 'it' : 'them'}.` : '';
+  const failed = c.failed ? ` In ${c.failed} it could not be read.` : '';
+  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}${failed}${more}`;
 }
 
 export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';

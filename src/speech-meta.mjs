@@ -8,6 +8,7 @@
 //   read("cut0://speech-meta/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
+import { wordsByClip, wordsLeft, wordsOfClip } from './words-read.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
@@ -275,6 +276,9 @@ export function speechMetaOfProject(store, project, opts = {}, reader = OWNER_RE
   const bg = list.length - toCam;
   const nameFlags = list.filter((x) => x.mentions_person_name).length;
   const limit = opts.limit ?? 200;
+  // No lines of a clip that was not read yet are not nobody talking.
+  const owner = !!reader?.owner; const words = opts.asset && store.inProject(project, opts.asset) ? wordsOfClip(store, project, opts.asset, { owner }) : null;
+  const read = opts.told === false ? null : opts.asset ? (words && (words.state !== 'talk' || words.partly) ? words.line : null) : wordsLeft(store, project, { owner });
 
   return {
     project,
@@ -285,7 +289,7 @@ export function speechMetaOfProject(store, project, opts = {}, reader = OWNER_RE
     background_count: bg,
     mentions_person_name_count: nameFlags,
     lines: list.slice(0, limit),
-    line: `Speech timings for ${project}: ${list.length} lines (${toCam} to camera, ${bg} background, ${nameFlags} flagged for name spoken; words remain withheld).`,
+    line: `Speech timings for ${project}: ${list.length} lines (${toCam} to camera, ${bg} background, ${nameFlags} flagged for name spoken; words remain withheld).${read ? ` ${read}` : ''}`,
   };
 }
 
@@ -296,9 +300,11 @@ export function createSpeechMetaViews({ store }) {
       const project = q.get('project');
       checkProjectId(project, 'project');
       if (q.get('clips') === '1') {
-        const { lines } = speechMetaOfProject(store, project, { limit: Infinity }, OWNER_READER);
+        const { lines } = speechMetaOfProject(store, project, { limit: Infinity, told: false }, OWNER_READER);
         const of = (delivery) => [...new Set(lines.filter((x) => x.delivery === delivery).map((x) => x.asset))];
-        return { project, clips: { to_camera: of('to_camera'), background: of('background') } };
+        // Which clips have no words because they were not read yet, or could not be.
+        const states = [...wordsByClip(store, project, { owner: true })]; const at = (...s) => states.filter(([, x]) => s.includes(x.state)).map(([id]) => id);
+        return { project, clips: { to_camera: of('to_camera'), background: of('background') }, words: { not_read: at('not_read', 'no_file'), failed: at('failed') } };
       }
       return speechMetaOfProject(store, project, parseSpeechMetaQuery(q), OWNER_READER);
     },

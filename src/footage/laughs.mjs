@@ -5,6 +5,8 @@
 import { heardHeld, mutedBy, overlaps } from '../holds.mjs';
 import { newestRuns } from '../newest.mjs';
 import { SPEECH_AT } from '../speech-switch.mjs';
+import { VOICE, hardlyHeard, surest } from './doubt.mjs';
+import { NOT_NOBODY, wordsByClip } from '../words-read.mjs';
 import { OWNER_READER, SOUND_EVENT_FLOOR, SOUND_MERGE_GAP_S, SPEECH_GATE, canSeeSpeech, mergeSpans, n, round2, safeJson } from './common.mjs';
 
 const LAUGH = /laugh|giggl|chuckl|snicker|cackle/i;
@@ -19,14 +21,11 @@ const TALK_OVER_S = 0.3;
 // Under this a line is a word or two, and stands after the longer ones that are as clean.
 const SHORT_S = 0.8;
 
-// What a voice makes: none of these speaks against a line.
-const VOICE = /speech|talk|babble|chatter|whisper|shout|yell|scream|sing|hum|choir|rap|crowd|cheer|cry|sob|sigh|gasp|cough|laugh|giggl|chuckl|snicker|cackle/i;
 
 // What a clip's profile keeps of its sound for this: every window, with how sure a voice was heard speaking
 // in it, a laugh, and what else. The pieces in a held part are gone by then. Null where there is no laugh.
 export function laughWindows(windows) {
   const out = [];
-  const surest = (top, which) => top.filter(which).sort((a, b) => b[1] - a[1])[0] ?? null;
   for (const w of Array.isArray(windows) ? windows : []) {
     if (!Number.isFinite(Number(w.t))) continue;
     const top = Array.isArray(w.top) ? w.top : [];
@@ -85,19 +84,8 @@ function lineBefore(lines, laugh) {
   return ended ?? lines.filter((l) => l.from < laugh.from + IN_WINDOW_S && l.to > laugh.from && l.to <= laugh.to - 0.5).sort((a, b) => b.to - a.to)[0] ?? null;
 }
 
-// What was written down as a line may be nothing anybody said: wind and water are taken for words at times.
-// The sound under it tells, in the windows before the laugh where there are any: over a whole line a voice is
-// heard as speech at 0.9 in the middle, and at 0.66 when the wind is three times as loud as it, where wind alone
-// comes to 0.02 at most (12 lines and 24 winds made up for this). One window alone may be mistaken, and is
-// enough for a line to be written down, so the middle of them all counts. Null where speech is heard.
-function nothingSaid(line, laugh, windows) {
-  const over = windows.filter((w) => Math.min(w.t + w.d, line.to) - Math.max(w.t, line.from) >= Math.min(0.5, (line.to - line.from) / 2));
-  const before = over.filter((w) => w.t + w.d <= laugh.from + 0.5);
-  const on = before.length ? before : over;
-  if (!on.length || on.reduce((x, w) => x + w.speech, 0) / on.length >= SPEECH_GATE) return null;
-  const [label, sure] = on.map((w) => w.other).filter(Boolean).sort((a, b) => b[1] - a[1])[0] ?? [];
-  return `${on.some((w) => w.speech >= SPEECH_GATE) ? 'speech is hardly heard' : 'no speech is heard'} where the line is${sure >= SOUND_EVENT_FLOOR ? `, ${String(label).replace(/_/g, ' ')} is` : ''}`;
-}
+// Why a line that is laughed at may be nothing anybody said (doubt.mjs), by the sound before the laugh where there is any.
+const nothingSaid = (line, laugh, windows) => hardlyHeard(line.from, line.to, windows, { before: laugh.from + 0.5 });
 
 // Who laughs, where that can be told at all: by a laugh that was written down with a voice of its own, or
 // because the one who spoke goes on speaking through it. Voices are told apart by their sound alone.
@@ -207,13 +195,16 @@ export function laughsView(store, project, prof, reader, { fits, some, has, agai
   const asked = [...prof.clips.values()].filter((c) => fits(c) && ['video', 'audio'].includes(c.asset.type));
   const heard = asked.filter((c) => c.analyzers.sound).length;
   const among = [...clips].filter(([id]) => fits(prof.clips.get(id))).map(([, c]) => c);
+  // A laugh with no line before it may be for want of the words (words-read.mjs).
+  const states = wordsByClip(store, project); const unheard = (...s) => [...clips].filter(([id, c]) => !c.written && fits(prof.clips.get(id)) && s.includes(states.get(id)?.state)).length;
   const alone = among.filter((c) => c.written).reduce((x, c) => x + c.alone, 0);
-  const unwritten = among.filter((c) => !c.written).length;
+  const unwritten = unheard('not_read', 'no_file'); const failed = unheard('failed');
   const looked = [
     heard ? `Listened to ${n(heard, 'clip')}; a laugh was heard in ${among.length || 'none'}.` : 'No clip was listened to.',
     asked.length - heard ? `${n(asked.length - heard, 'clip')} ${asked.length - heard === 1 ? 'is' : 'are'} not listened to yet.` : null,
     alone ? `${n(alone, 'more laugh')} ${alone === 1 ? 'follows' : 'follow'} no line: sound=laughter finds ${alone === 1 ? 'it' : 'them'}.` : null,
-    unwritten ? `In ${n(unwritten, 'clip')} with a laugh what is said is not written down yet.` : null,
+    unwritten ? `In ${n(unwritten, 'clip')} with a laugh what is said is not read yet, ${NOT_NOBODY}.` : null,
+    failed ? `In ${n(failed, 'clip')} with a laugh what is said could not be read.` : null,
   ].filter(Boolean).join(' ');
   const clean = all.filter((l) => l.clean).length;
   const doubtful = all.filter((l) => l.doubtful).length;

@@ -427,6 +427,20 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
 });
 
 // The reads of what is unused and what is said: Best unused, the last row of CLIPS (ledger view unused), its clips at their peak;
+// A clip with no words is not among those without speech while it was not read, or could not be.
+test('Footage tells the clips that were not listened to yet, and those that could not be, from the ones in which nobody talks', { skip, timeout: 300000 }, async () => {
+  const lib = madeLibrary(); const silent = lib.clips.filter((c) => c.held !== 'held' && !lib.records.get(c.id).obs.some((o) => o.name === 'speech.text')).map((c) => c.id);
+  lib.words = { not_read: silent.slice(0, 2), failed: silent.slice(2, 3) }; const d = await serveLibrary(lib, { clipDir: await makeCanvasMedia(tmpDir('library-unread')) }); const chrome = await launchChrome();
+  try {
+    const p = await open(chrome, `${d.url}#code=made-up`, { width: 1380, height: 800 }); await p.library();
+    await p.wait("return !!document.querySelector('.pg-groups .grp-strip[data-section=said]')"); await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=said]').click();");
+    await p.wait("return !!document.querySelector('.pg-groups .grp-row[data-row=\"said:unread\"]')");
+    const rows = Object.fromEntries(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"said:\"]')].map((r) => [r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent]);"));
+    assert.deepEqual([rows['Not read yet'], rows['Could not be read']], ['2', '1'], JSON.stringify(rows)); assert.equal(Number(rows['Without speech']) + 3 + Number(rows['With speech']), lib.clips.filter((c) => c.held !== 'held').length, JSON.stringify(rows));
+    await p.shot('words-not-read'); assert.deepEqual(p.errors, []); await p.close();
+  } finally { await chrome.close?.(); await d.close?.(); }
+});
+
 // SAID's To camera and Background (speech-meta, timings only); a clip that is there in two files is one card,
 // which says so, and says when he holds it back. A daemon
 // that answers none of them shows the clips without them.

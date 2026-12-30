@@ -205,9 +205,9 @@ function buildCoverageSnapshot(store, project) {
 }
 
 // Whether the words are all there, so that nobody waits for more of them.
-function wordsLine({ covered, total, nothing_found: none = 0 }) {
+function wordsLine({ covered, total, nothing_found: none = 0 }, project) {
   const has = `${covered - none} ${covered - none === 1 ? 'has' : 'have'} words${none ? ` and ${none} ${none === 1 ? 'has' : 'have'} none` : ''}`;
-  return covered === total ? `Listened to every video for spoken words: ${has}.` : `Listened to ${covered} of ${total} videos for spoken words${covered ? `: ${has}` : ''}. Not to the rest yet.`;
+  return covered === total ? `Listened to every video for spoken words: ${has}.` : `Listened to ${covered} of ${total} videos for spoken words${covered ? `: ${has}` : ''}. Not to the rest yet, or it could not be read: the line of cut0://speech/${project} says how many of each, and why.`;
 }
 
 export function projectCoverage(store, project, opts = {}, reader = OWNER_READER) {
@@ -301,7 +301,7 @@ export function projectCoverage(store, project, opts = {}, reader = OWNER_READER
     by_source: bySource,
     missing_by_layer: missingByLayer,
     ...(assetsOut ? { missing_assets: assetsOut } : {}),
-    line: `Coverage for ${project}: ${fullyLabelled}/${total} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${total}, segment ${layers.segment.covered}/${total}, faces_reid ${layers.faces_reid.covered}/${total}).${total ? ` ${wordsLine(layers.speech)}` : ''}`,
+    line: `Coverage for ${project}: ${fullyLabelled}/${total} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${total}, segment ${layers.segment.covered}/${total}, faces_reid ${layers.faces_reid.covered}/${total}).${total ? ` ${wordsLine(layers.speech, project)}` : ''}`,
   };
   if (isUnfilteredOwner) snap.ownerDefault = out;
   return out;
