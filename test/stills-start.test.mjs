@@ -20,7 +20,7 @@ test('what a start would do is said before it, nothing goes until it is pressed,
     assert.deepEqual(s.models, [{ id: 'claude-haiku-5-5', keeps: false }, { id: 'claude-sonnet-5-6', keeps: false }, { id: 'claude-opus-5-6', keeps: true }, { id: 'claude-fable-5-2', keeps: true }]);
     const { only_new: { usd, ...first }, all, ...plan } = s.plan;
     assert.deepEqual([first, all], [{ clips: 10, stills: 36 }, { clips: 10, stills: 36, usd }], 'ten clips, one of them for nothing as another file of the first');
-    assert.deepEqual(plan, { described: 0, room: true, left_out: { held: 1, asks_out: 0, not_here: 1, unread: 0, declined: 0, photos: 1 } });
+    assert.deepEqual(plan, { described: 0, room: true, left_out: { held: 1, asks_out: 0, unheard: 0, not_here: 1, unread: 0, declined: 0, photos: 1 } });
     // Four stills of 640 by 360 pixels are 4 x 299 tokens; with the question and an answer of about 1,200 tokens nine clips are some 15 cents.
     assert.ok(usd > 0.12 && usd < 0.2, String(usd));
     assert.equal((await start()).status, 403, 'off: it cannot be started');
@@ -51,12 +51,16 @@ test('a clip in which somebody asks to stay out is not sent, also where only ano
     store.createProject({ actor: 'lead', type: 'agent' }, { id: 'old', title: 'A made-up old film' }); x.add(there, { project: 'old' });
     const asks = (project, asset) => store.observe(store.startRun(extractorActor('cut0.speech', 'made', 'test'), project, { asset }), [{ name: 'speech.text', class: 'P', about: { asset, in: '1', out: '3' }, value: { text: 'Do not put this in the video, okay?', words: [] } }]);
     asks('ferry', here); asks('old', there);
+    // Two whose words are still to be read: the one was read for the old film, so that is known, and the other waits.
+    const [read, waits] = [OPEN[5], OPEN[6]]; x.add(read, { project: 'old' }); store.observe(store.startRun(extractorActor('cut0.speech', 'made', 'test'), 'old', { asset: read }), [{ name: 'speech.text', class: 'P', about: { asset: read, in: '1', out: '3' }, value: { text: 'What a green field.', words: [] } }]);
+    for (const ref of [read, waits]) store.db.prepare('UPDATE jobs SET waiting = 1 WHERE id = ?').run(Number(String(store.enqueueJob({ kind: 'speech', project: 'ferry', ref }).id).replace(/\D/g, '')));
     await x.set('vlm.cloud', true);
-    const { plan } = await x.said(); assert.deepEqual([plan.only_new.clips, plan.all.clips, plan.left_out.asks_out], [8, 8, 2]);
+    const { plan } = await x.said(); assert.deepEqual([plan.only_new.clips, plan.all.clips, plan.left_out.asks_out], [7, 7, 2]); assert.equal(plan.left_out.unheard, 1);
     for (const assetId of [here, there]) assert.equal((await analyseAssetVlm({ store, project: 'ferry', assetId, file: x.clip(), backend: 'cloud', force: true, callCloud: () => assert.fail('it was sent') })).reason, 'asks_to_stay_out');
-    assert.equal((await x.start()).json.queued, 8); await x.ended();
+    assert.equal((await analyseAssetVlm({ store, project: 'ferry', assetId: waits, file: x.clip(), backend: 'cloud', force: true, callCloud: () => assert.fail('it was sent') })).reason, 'words_not_read');
+    assert.equal((await x.start()).json.queued, 7); await x.ended();
     const sent = new Set(store.db.prepare("SELECT DISTINCT asset FROM runs WHERE extractor = 'cut0.vlm-sent'").all().map((a) => a.asset));
-    assert.deepEqual([sent.size, sent.has(here), sent.has(there)], [7, false, false]);
+    assert.deepEqual([sent.size, sent.has(here), sent.has(there), sent.has(waits), sent.has(read)], [6, false, false, false, true]);
   });
 });
 

@@ -7,7 +7,7 @@ import { checkInput, jobSignalNow } from '../../media.mjs';
 import { partDone } from '../../heavy/job.mjs';
 import { OTHER_PROVIDER, VLM_SYSTEM_CLIP, analyseAssetVlm, hasCompletedVlmRun, selectUnheldTimestamps, startLocalVlmServer, stillsRoute, whoPays } from '../../vlm.mjs';
 import { SENT_EXTRACTOR, STILLS_MAX_PX, cloudCostOf, cloudModelOf, roomUnder, sameQuestion, stillTokens, stillsLimits, stillsSpentUsd } from '../../stills-sent.mjs';
-import { staysOnThisMac } from '../../asks-out.mjs';
+import { staysOnThisMac, wordsToCome } from '../../asks-out.mjs';
 import { round6 } from '../../records.mjs';
 import { HELD } from '../common.mjs';
 
@@ -69,8 +69,8 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
       if (!at || run > at.run) newest.set(m.asset, { run, moments: [m] }); else if (run === at.run) at.moments.push(m);
     }
     const linked = new Set(store.db.prepare("SELECT DISTINCT asset FROM observations WHERE project = ? AND name = 'copy.of'").all(project).map((r) => r.asset));
-    const asks = staysOnThisMac(store);
-    const left_out = { held: 0, asks_out: 0, not_here: 0, unread: 0, declined: 0, photos: 0 };
+    const [asks, unheard] = [staysOnThisMac(store), wordsToCome(store)];
+    const left_out = { held: 0, asks_out: 0, unheard: 0, not_here: 0, unread: 0, declined: 0, photos: 0 };
     const [seen, open, at_path] = [new Map(), new Map(), new Map()];
     for (const r of store.db.prepare("SELECT asset, path FROM asset_paths WHERE project = ? AND path LIKE '/%' ORDER BY event").all(project)) if (!at_path.has(r.asset)) at_path.set(r.asset, r.path);
     // Its file: where it came in from, which is looked at first and by itself for a film of many clips.
@@ -86,10 +86,11 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
       if (held === true || (file && a.duration > 0 && !at.length)) left_out.held += 1;
       else if (told.has(a.id) || before.has(a.id)) described += 1;
       else if (asks.has(a.id)) left_out.asks_out += 1;
+      else if (unheard.has(a.id)) left_out.unheard += 1;
       else if (!file) left_out.not_here += 1;
       else if (!(a.duration > 0)) left_out.unread += 1;
       else if (declined.has(a.id)) left_out.declined += 1;
-      if (at.length && !told.has(a.id) && !declined.has(a.id) && !asks.has(a.id)) open.set(a.id, { stills: at.length, tokens: at.length * tokensOf(a), whole: !held });
+      if (at.length && !told.has(a.id) && !declined.has(a.id) && !asks.has(a.id) && !unheard.has(a.id)) open.set(a.id, { stills: at.length, tokens: at.length * tokensOf(a), whole: !held });
     }
     const each = paid.length >= PAID ? paid.reduce((a, b) => a + b, 0) / paid.length : null;
     // `known`: whether the clip that one is another file of is described, `said`: the clips that are, for another film.

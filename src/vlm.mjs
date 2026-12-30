@@ -19,7 +19,7 @@ import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
 import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
-import { staysOnThisMac } from './asks-out.mjs';
+import { staysOnThisMac, wordsToCome } from './asks-out.mjs';
 import { overlaps, spansOutside } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { readClip, stretchesOf } from './clip-seconds.mjs';
@@ -765,6 +765,7 @@ export async function analyseAssetVlm({
   }
   // Somebody in it asks that it stays out, and the person has not said that it may be used: nothing of it leaves this Mac.
   if (backend === 'cloud' && staysOnThisMac(store).has(asset.id)) return { status: 'skipped', reason: 'asks_to_stay_out', asset: assetId };
+  if (backend === 'cloud' && wordsToCome(store).has(asset.id)) return { status: 'skipped', reason: 'words_not_read', asset: assetId };
   const mergedHold = Array.isArray(hold) || Array.isArray(pathHold)
     ? [...(Array.isArray(hold) ? hold : []), ...(Array.isArray(pathHold) ? pathHold : [])]
     : null;

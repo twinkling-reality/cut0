@@ -13,6 +13,7 @@ import { heardHeld, mutedBy, overlaps } from './holds.mjs';
 import { kept } from './newest.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
+import { wordsByClip } from './words-read.mjs';
 
 // One sentence may be written as two lines: they are read together where the second starts this soon after the first.
 const ONE_SENTENCE_S = 1.2;
@@ -115,6 +116,15 @@ export function staysOnThisMac(store) {
   for (const { project } of store.db.prepare('SELECT DISTINCT project FROM asset_paths').all()) for (const x of asksOutOf(store, project, { owner: true })) for (const id of x.ids) out.add(id);
   return out;
 }
+
+// The clips whose words this Mac is still to read, and has read for none of its films: whether somebody in one asks to stay out is
+// not known yet, so its stills wait too. Where no film has its words read, none waits.
+export function wordsToCome(store) {
+  const out = new Set(store.db.prepare("SELECT DISTINCT ref FROM jobs WHERE kind = 'speech' AND status IN ('queued', 'running')").all().map((r) => r.ref));
+  if (out.size) for (const { project } of store.db.prepare('SELECT DISTINCT project FROM asset_paths').all()) for (const [id, x] of wordsByClip(store, project, { owner: true })) if (READ.has(x.state)) out.delete(id);
+  return out;
+}
+const READ = new Set(['talk', 'nobody', 'unclear', 'no_sound']);
 
 const s1 = (x) => String(Math.round(x * 10) / 10);
 const at = (asks) => asks.map((a) => `${s1(a.in_s)} to ${s1(a.out_s)} s`).join(' and ');
