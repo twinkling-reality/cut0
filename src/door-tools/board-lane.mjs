@@ -264,7 +264,7 @@ export function createBoardLaneTools({
       const described = a.layer === 'vlm' && a.backend === 'cloud' && !ctx.scopes.includes('ingest') && typeof a.project === 'string' && mayStart(store, a.project, ctx);
       if (described) return describeClips(a);
       need(ctx, 'ingest');
-      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items'], { what: 'ingest' });
+      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items', 'stop'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
       if (a.layer !== undefined) {
@@ -275,6 +275,10 @@ export function createBoardLaneTools({
         const assets = a.assets === undefined ? null : (Array.isArray(a.assets) ? a.assets : [a.assets]);
         if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) {
           throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
+        }
+        if (a.stop !== undefined) {
+          if (a.layer !== 'moments' || a.stop !== true) throw new Refusal({ field: 'stop', fix: 'stop is true, with layer "moments": it ends the look at the clips in motion.' });
+          const n = ingest.stopMoments(a.project); return { project: a.project, layer: a.layer, stopped: n, line: n ? 'The look at the clips in motion stops: what was seen is kept, and it goes on from there when it is asked for again.' : 'No look at the clips in motion was going.' };
         }
         const r = ingest.reanalyseLayer(a.project, a.layer, {
           assets,
@@ -290,7 +294,7 @@ export function createBoardLaneTools({
         });
         return {
           ...r,
-          line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
+          line: r.layer === 'moments' ? `The model on this Mac looks at ${r.queued} clip${r.queued === 1 ? '' : 's'} of ${a.project} in motion, those with a laugh first, when nothing else is to be done. What was seen before is not looked at again. Read what it finds at cut0://turns/${a.project}.` : `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
         };
       }
       if (a.retry_failed !== undefined) {

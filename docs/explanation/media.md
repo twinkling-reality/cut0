@@ -598,6 +598,32 @@ which every second is known: how many of the things that happen are found within
 how often one of the pieces lies over the true one. Drawn people move plainly before plain places. How a real hand shakes, crowds, leaves and water,
 a look that lasts a moment and a face half turned away are not in it, so the numbers are the upper end.
 
+## Moments
+
+A moment is the level below a scene: how it was **before**, what **turns** it, and how it is **after**, each with its seconds, and with it who is in it by how
+they look, what somebody does because of it, its kind (joke, daring, tender, wonder, trouble, ritual) and what one has to know first. A stretch in which all
+goes on as it began has no moment, however much moves in it. `cut0://turns/<project>` gives them (`?kind=joke&q=boat&asset=<clip>`).
+
+**Asked for, never by itself.** `ingest` with `layer: "moments"`, and `assets` for some clips alone, has the model on this Mac look
+([check your Mac](../how-to/check-your-mac.md)). It runs when nothing else is to be done, clip by clip, those with a laugh or a bang first, and lets go of the model when something
+else comes. `"stop": true` ends it. What was seen stays, and it goes on from there. A stretch that was seen with the same words is never looked at again, also when
+the very same file is in another film.
+
+**Where it looks** is measured: around a laugh, a shout or a bang, a sudden movement, somebody who comes or goes, and everything that is said, with three seconds before and
+after. There it is shown four pictures a second and, in the same question, the words and sounds heard at them. It names a picture by its number and is never asked for a second. The second of
+a turn is that of what was measured in it (`at_by: "measured"`), or else that of the picture. An end that is as the beginning, a turn that was there from the first picture, and one in which nothing was
+measured and that is of no kind are not kept.
+
+**Seen in motion** (`src/seen-moving.mjs`) is a clip of which every such stretch was looked at. One in which nothing was measured is told apart from both: nobody looked, and nothing says that it
+is needed.
+
+**Who may read it.** What was told with spoken words beside it is as private as they are: an agent that may not have the words gets its seconds and its kind. Nothing of a held part is shown to the model, and what lies over
+one that is held later is not told.
+
+**How right it is.** `node scripts/moments-eval/run.mjs --models <data folder>/models` draws clips of which the turn is known and sends them all the way. Of nine planted turns it told eight within half a second, and of the ninth where it began,
+two seconds before; what turned was named rightly in the eight. In eleven clips without one it told two, both of somebody who opens their mouth to speak, and both of no kind (`kind: null`). An hour of such footage takes the model about 40 to 55 minutes on an M5 Max that is busy with other things. Drawn clips are plainer than filmed ones, so
+these are the upper end: how right it is about filmed clips is not known. It does not see that something said in one clip is answered in another.
+
 ## When a word is said
 
 The recogniser of macOS that knows the words best gives only roughly when each is said: it is a tenth or two off, and the

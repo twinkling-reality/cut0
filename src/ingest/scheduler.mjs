@@ -27,8 +27,8 @@ const FULL_MOST = 1;
 // background while they are all in use (FULL_MOST). They take no slot and no place that a first step could want.
 const REST_MOST = 2;
 const ROOM_MS = 250; // so often it is looked whether a first step waits for a place that one of them has
-// But for this: a model on this Mac that describes clips when nothing else is to be done.
-const IDLE_ONLY = ['look-here'];
+// But for these: a model on this Mac that describes clips, or says what turns in them, when nothing else is to be done.
+const IDLE_ONLY = ['look-here', 'moments'];
 // Steps that only read the head of one file after the other: next to no memory. One at a time they go on while the memory is short,
 // until the Mac runs out: a list of the clips, and stills of them, is what a first cut begins with.
 const SMALL_STEPS = ['scan', 'meta'];

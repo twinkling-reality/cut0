@@ -248,7 +248,7 @@ export function selectUnheldTimestamps({ durationS, moments = [], hold = null, r
 // Extract downscaled max-768px JPEGs ONLY for unheld timestamps; never decodes held assets or ranges.
 // Pictures of one clip that lie within so many seconds are taken in one pass.
 const CLOSE_S = 4;
-export async function extractUnheldKeyframes({ file, hold = null, timestamps = [], maxPx = VLM_MAX_PX, workDir = os.tmpdir() }) {
+export async function extractUnheldKeyframes({ file, hold = null, timestamps = [], maxPx = VLM_MAX_PX, close = CLOSE_S, workDir = os.tmpdir() }) {
   if (hold === true) return { frames: [], cleanup: async () => {} };
   const safeTs = (timestamps ?? []).filter((t) => {
     if (!Number.isFinite(t) || t < 0) return false;
@@ -267,7 +267,7 @@ export async function extractUnheldKeyframes({ file, hold = null, timestamps = [
     // Pictures that lie close together are taken in one pass: each by itself is read again from the last whole picture before it, which
     // in many files is seconds back. Where one is missing then, all are taken one by one.
     const [first, last] = [safeTs[0], safeTs.at(-1)];
-    if (safeTs.length > 1 && last - first <= CLOSE_S && safeTs.every((t, i) => !i || t > safeTs[i - 1])) {
+    if (safeTs.length > 1 && last - first <= close && safeTs.every((t, i) => !i || t > safeTs[i - 1])) {
       const since = safeTs.map((t) => Math.max(0, t - first - 0.0005).toFixed(4));
       const pick = ['isnan(prev_selected_t)', ...since.slice(1).map((s) => `gte(t,${s})*lt(prev_selected_t,${s})`)].join('+');
       await ffmpeg([
@@ -641,6 +641,7 @@ export async function callLocalQwenVlm({
   fallbackToCli = true,
   maxTokens = 1024,
   timeoutMs = 180000,
+  numbered = false, // the number of each picture before it, so that it can name one (moments-read.mjs)
 }) {
   // Words alone, about what it wrote itself (happenings/by-mac.mjs), are asked of the server.
   if (!Array.isArray(frames) || (!frames.length && !localServerUrl)) throw new Error('no keyframes to analyze');
@@ -650,8 +651,9 @@ export async function callLocalQwenVlm({
   if (localServerUrl) {
     if (!addressHere(localServerUrl)) throw new Error('localServerUrl must be loopback only');
     const content = [];
-    for (const fr of frames) {
+    for (const [i, fr] of frames.entries()) {
       const b64 = fs.readFileSync(fr.path).toString('base64');
+      if (numbered) content.push({ type: 'text', text: String(i + 1) });
       content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } });
     }
     content.push({ type: 'text', text: prompt });

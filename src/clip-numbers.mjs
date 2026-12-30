@@ -276,7 +276,7 @@ export function numbersIn(store, project, text) {
 
 // The reads and tools that hand out clips to choose from. What is told of a record is left as it was written,
 // since an agent may send it back as it stands.
-const TELLS = new Set(['asset', 'range', 'footage', 'moments', 'seconds', 'speech', 'happenings', 'fusion', 'faces', 'copies', 'find', 'show_footage']);
+const TELLS = new Set(['asset', 'range', 'footage', 'moments', 'turns', 'seconds', 'speech', 'happenings', 'fusion', 'faces', 'copies', 'find', 'show_footage']);
 const NAMES = new Set(['propose', 'propose_many']);
 // An answer with the number beside each clip in it. what: the kind of address, or the tool.
 export function numbersBeside(store, project, what, out) {

@@ -16,7 +16,7 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 
 export const COVERAGE_LAYERS = Object.freeze([
   'meta', 'vision', 'faces', 'faces_reid', 'speech', 'sound',
-  'motion', 'loudness', 'prints', 'segment', 'vlm', 'vlm_cloud', 'vlm_local', 'visual_embed',
+  'motion', 'loudness', 'prints', 'segment', 'vlm', 'vlm_cloud', 'vlm_local', 'visual_embed', 'moments',
 ]);
 
 // Core labelling layers required for a video to count as "fully labelled".
@@ -41,6 +41,7 @@ const OBS_TO_LAYER = Object.freeze({
   'frame.prints': 'prints',
   'segment.moment': 'segment',
   'vlm.shot': 'vlm',
+  'clip.motion': 'moments',
 });
 
 // What is read by hearing: of a clip with no sound there is nothing to wait for.

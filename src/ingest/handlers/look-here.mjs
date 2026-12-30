@@ -8,10 +8,10 @@ import { LOOK_HERE, lookNext, nextHere } from '../../happenings/by-mac.mjs';
 import { readHappenings } from '../../happenings.mjs';
 import { jobSignalNow } from '../../media.mjs';
 import { partDone } from '../../heavy/job.mjs';
+import { NO_LOOK_MODEL } from '../common.mjs';
 import { Refusal } from '../../refusal.mjs';
 import { callLocalQwenVlm, extractUnheldKeyframes, startLocalVlmServer } from '../../vlm.mjs';
 
-export const NO_LOOK_MODEL = 'the model that describes clips is not on this Mac: cut0 doctor says where it goes';
 const START_MS = 180000; const MOST_TOKENS = 420;
 
 export function createLookHere(ctx, { stepBack = () => null, start = startLocalVlmServer, call = callLocalQwenVlm, stills = extractUnheldKeyframes } = {}) {

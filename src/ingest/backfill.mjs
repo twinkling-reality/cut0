@@ -6,7 +6,7 @@ import { stillsLimits } from '../stills-sent.mjs';
 import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../visual-search.mjs';
-import { META_READER, META_TYPES, NO_PICTURE_MODEL, NO_SPEECH_MODEL } from './common.mjs';
+import { META_READER, META_TYPES, NO_LOOK_MODEL, NO_PICTURE_MODEL, NO_SPEECH_MODEL } from './common.mjs';
 import { SHOTS } from '../clip-cuts.mjs';
 import { MARKS } from '../clip-marks-told.mjs';
 import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
@@ -60,6 +60,7 @@ export const LAYER_TYPES = {
   shots: ['video'],
   marks: ['video'],
   follow: ['video'],
+  moments: ['video'],
 };
 
 export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
@@ -527,6 +528,13 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
         preserves_history: true,
         line: `Queued ${backend} ${pass} VLM batch for ${validItems.length} target${validItems.length === 1 ? '' : 's'} in ${project} (${skipped} skipped; previous runs kept).`,
       };
+    }
+
+    // One step for all of them, which goes on where it was (handlers/moments.mjs).
+    if (layer === 'moments') {
+      if (!ctx.lookMoving.here()) throw new Refusal({ field: 'layer', fix: `${NO_LOOK_MODEL}.` }, 409);
+      const open = all.filter((a) => store.heldOf(a.id) !== true); const job = open.length ? ctx.lookMoving.queue(project, filterSet ? open.map((a) => a.id) : null) : null; if (job) wakeAll();
+      return { project, layer, queued: open.length, skipped: all.length - open.length, jobs: job ? [job.id] : [], preserves_history: true };
     }
 
     const jobs = [];

@@ -30,6 +30,7 @@ export const META_TYPES = new Set(['video', 'image', 'audio']);
 export const HEARD_KINDS = new Set(['music', 'speech']);
 export const HELD = Object.freeze({ status: 'skipped', note: 'held by the owner: not analysed' });
 export const NO_PICTURE_MODEL = 'no SigLIP 2 models in the data folder';
+export const NO_LOOK_MODEL = 'the model that describes clips is not on this Mac: cut0 doctor says where it goes';
 export const NO_SPEECH_MODEL = 'no speech model installed';
 export const NO_SOUND = Object.freeze({ status: 'skipped', note: 'no sound stream' });
 export const NO_DECODER = Object.freeze({ status: 'skipped', note: 'sound cannot be decoded' });

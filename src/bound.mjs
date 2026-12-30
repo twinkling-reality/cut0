@@ -42,7 +42,7 @@ export const BOUND = Object.freeze({
     // The film's Final Cut projects and likely sections, and one scene laid out: by project.
     film: 'own', scene: 'own',
     // Version A/B diff, local craft continuity checks, ranked moments, timecode resolution, reference metrics, critic stage, opt-in local faces, beat-locked rough-cut assembly, glass-box explanation, unified range facts, speech search, open-until-answered notes, compound footage queries, analyzer provenance/comparison, and the editorial reads: by project.
-    compare: 'own', continuity: 'own', moments: 'own', seconds: 'own', pairs: 'own', resolve: 'own', references: 'own', critic: 'own', problems: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
+    compare: 'own', continuity: 'own', moments: 'own', turns: 'own', seconds: 'own', pairs: 'own', resolve: 'own', references: 'own', critic: 'own', problems: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
     coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', fusion: 'own', flags: 'own', places: 'own', happenings: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', acts: 'own', learning: 'own', readback: 'own', 'movie-compare': 'own', 'sent-films': 'own', 'sent-compare': 'own', 'so-far': 'own', repeats: 'own', 'film-shape': 'own', fits: 'own', batches: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
@@ -101,7 +101,7 @@ export const routeOf = (method, p) => `${method} ${/^\/api\/tools\/[a-z_]+$/.tes
 
 const RECORD_TABLES = { claim: 'claims', observation: 'observations', post: 'posts', run: 'runs', export: 'exports', decision: 'decisions', precedent: 'precedents', branch: 'branches', step: 'steps', guide: 'guides' };
 // The kinds whose address begins with the project it is of.
-const BY_PROJECT = new Set(['project', 'checks', 'levels', 'story', 'story-plan', 'stories', 'precedents', 'md', 'heard', 'film', 'scene', 'compare', 'continuity', 'moments', 'seconds', 'pairs', 'resolve',
+const BY_PROJECT = new Set(['project', 'checks', 'levels', 'story', 'story-plan', 'stories', 'precedents', 'md', 'heard', 'film', 'scene', 'compare', 'continuity', 'moments', 'turns', 'seconds', 'pairs', 'resolve',
   'references', 'critic', 'problems', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies',
   'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'fusion', 'flags', 'places', 'happenings', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning',
   'readback', 'movie-compare', 'sent-films', 'sent-compare', 'so-far', 'repeats', 'film-shape', 'fits', 'batches']);

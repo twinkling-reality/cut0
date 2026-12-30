@@ -26,6 +26,7 @@ import { createFaceHandlers } from './ingest/handlers/faces.mjs';
 import { createMouths } from './ingest/handlers/mouths.mjs';
 import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createLookHere } from './ingest/handlers/look-here.mjs';
+import { createMoments } from './ingest/handlers/moments.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
 import { MOVED, createMoved } from './ingest/handlers/moved.mjs';
@@ -79,6 +80,8 @@ export function createIngest({
   const { mouths, andMouths } = createMouths(ctx, { here });
   const vlmH = createVlmHandlers(ctx, { isStopping: () => scheduler?.isStopping() ?? false });
   const lookH = createLookHere(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
+  const momentsH = createMoments(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
+  ctx.lookMoving = momentsH;
   const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
@@ -97,6 +100,7 @@ export function createIngest({
     vlm: carried('vlm', seen(vlmH.vlm)),
     'vlm-batch': vlmH.vlmBatch,
     'look-here': lookH.lookHere,
+    moments: momentsH.moments,
     'visual-embed': carried('visual-embed', measuredOnce('visual-embed', seen(embedH.visualEmbed))),
     music: carried('music', measuredOnce('music', audioH.music)),
     segment: carried('segment', audioH.segment),
@@ -305,6 +309,7 @@ export function createIngest({
     // The pass that has Claude describe clips from stills, as the owner starts and stops it (handlers/vlm.mjs).
     cloudStarts: vlmH.cloudStarts,
     stopCloud: vlmH.stopCloud,
+    stopMoments: momentsH.stop,
     backfillFaces: backfills.backfillFaces,
     lookHere(project) { const job = lookH.queue(project); wakeAll(); return job; },
     queueAsset(project, asset, after = null) {
