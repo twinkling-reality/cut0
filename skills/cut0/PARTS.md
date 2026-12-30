@@ -78,6 +78,12 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   one go, with its best seconds; `/<happening>` gives its clips. Where it says that nobody looked yet, look once
   (`cut0 kit look`, or the tool `look_at_happenings`) and write a line for each clip: what happens, not what is there. Say who
   somebody is by how they look (`P1`), never by a name you guess. The person's own words stand over yours.
+- **Find what is funny between people**: it is seldom in one clip. First the evening: each clip a search gives says which
+  `happening` it is of, and `cut0://happenings/<project>/<happening>` has all that was filmed around it, in order.
+  `cut0://pairs/<project>/<happening>` gives leads there: something said, and what came otherwise. Then one clock:
+  `cut0://range/<asset>/<in>-<out>?view=clock` shows which word and which movement fall on the same instant. Then look at the
+  pictures of those seconds yourself. Then ask the person whether it is one. A lead, a laugh, a quote or a file name is never
+  a joke that was found: do not offer it as one, and say what you have not looked at.
 - **Choose the seconds of a clip**: `cut0://seconds/<project>/<clip>?long=2.5` gives the few pieces one would take for a place
   so long, each with why and with what only it has, and what happens in the clip when. Read it before you guess an in and an out, and look at each
   piece before you take one: the first is not known to be the best. Where somebody looked, what they saw happen stands there at its second.
