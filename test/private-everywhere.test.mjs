@@ -70,15 +70,17 @@ const NO_WORDS = new Set([
     'concepts', 'version_file', 'verdict', 'export', 'file', 'arc', 'setup', 'url', 'option', 'action', 'clip', 'pick', 'claims', 'range_facts', 'versions', 'ranges', 'said_at', 'chat_time', 'origin',
     'children', 'at_s', 'part', 'model', 'confidence', 'checked', 'verified', 'let_go', 'unlock', 'drop', 'take_back', 'suggestion'],
   // A song starts at a time; a step is done at a place on the screen, in words.
-  'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
+  'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.guides[].made.clips[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
   ...['scope', 'words_kind', 'topics', 't', 'lets_go'].map((k) => `relay.verdicts[].${k}`),
   'keep',
 ]);
+// The name of a file somebody worked in says what it is.
+const FILE_NAMED = 'propose.guides[].made.file';
 // The words a person gives with another act of the relay tool: each is an act of its own and takes no mark.
 const OTHER_ACTS = /^relay\.(story|practice|identity|outlet|placement|override|arc|series|reference)\./;
 const lastOf = (at) => at.replace(/\[\]$/, '').split('.').at(-1).replace(/\[\]$/, '');
-const holdsWords = (at, text) => !NO_WORDS.has(lastOf(text)) && !NO_WORDS.has(text) && !NO_WORDS.has(`${at}.${text}`) && !OTHER_ACTS.test(`${at}.${text}`);
+const holdsWords = (at, text) => `${at}.${text}` === FILE_NAMED || !NO_WORDS.has(lastOf(text)) && !NO_WORDS.has(text) && !NO_WORDS.has(`${at}.${text}`) && !OTHER_ACTS.test(`${at}.${text}`);
 // Fields that take one word, and a list of them.
 const ONE_WORD = new Set(['choice', 'kind', 'analyzer', 'topics', 'tag']);
 const words = (w, text) => (ONE_WORD.has(lastOf(text)) ? w : text === 'source' ? { note: `${w} said softly` } : `${w} said softly`);
@@ -112,7 +114,7 @@ const MADE = {
   'propose.version_states[]': async (f) => [{ branch: await f.unexplained(), only: /^why$/, refusable: true }, { branch: await f.unexplained(P), only: /^why$/ }, { branch: await f.unexplained(), ...held, verdict: { status: 'keep' }, export: {}, but: /^why$/ }],
   'propose.links[]': (f) => ({ from: f.range(f.a, 0, 1), to: 'j-cut', relation: 'uses' }),
   'propose.steps[]': (f) => ({ branch: f.v1 }),
-  'propose.guides[]': () => ({ subgoals: [{ label: 'cut', steps: [{}] }] }),
+  'propose.guides[]': (f) => ({ subgoals: [{ label: 'cut', steps: [{}] }], made: { clips: [f.a], ai_made: false } }),
   'propose.setups[]': (f) => ({ range: f.range(f.a, 0, 1) }),
   'propose.payoffs[]': async (f) => ({ range: f.range(f.b, 0, 1), setup: await f.promise() }),
   // A fact of a footage range, or of what a platform asks for: that one is for every film.
