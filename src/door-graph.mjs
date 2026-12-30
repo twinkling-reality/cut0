@@ -436,7 +436,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // The owner's precedents an agent must follow for a scene and topics, found without searching.
   // A lane given a scene or a thread (scene-work.mjs) gets those of its work when it names no scene.
-  function standing(project, { scene, topics } = {}, { conflicts = null } = {}) {
+  function standing(project, { scene, topics } = {}, { conflicts = null, every = false } = {}) {
     const work = scene ? null : scopeOf(store, calling.getStore());
     const mine = work?.project === project ? work : null;
     if (!project || (!scene && !mine && !topics?.length)) return undefined;
@@ -449,7 +449,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const deduped = dedupeStanding(raw);
     const annotated = annotateConflicts(deduped, { parseRule: readRule, atOdds, conflicts: conflicts ?? store.conflictsOf(project) });
     const ranked = rankStanding(annotated, { scene: activeScene, ancestorScenes: near, threads, topics: topics ?? [] });
-    return told(project, ranked);
+    return every ? { list: ranked, left: null } : told(project, ranked);
   }
   // Those rules as one answer carries them: { list, left }. Past STANDING_MOST the ones that apply least
   // are left out, never an active no or locked rule, and left says how many and where they all are.
@@ -1739,7 +1739,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // for the part a lane works on or names, else every one that reaches the film.
   const rulingsFor = (project, scene = null) => {
     const on = scopeOf(store, calling.getStore());
-    return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
+    return scene || on?.project === project ? standing(project, scene ? { scene } : {}, { every: true }) : { list: standingAll(project), left: null };
   };
   return { rulingsFor, asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

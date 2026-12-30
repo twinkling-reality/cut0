@@ -72,7 +72,9 @@ it is not running, and what starts it. A cut0 that was too slow to brief it as i
 starts says so in one line too, with the command that waits for the brief (`cut0 brief --wait`). After a cut0 that was too slow to
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
-address holds it. Once a cut was sent it is one page, under 1,200 tokens after 300 notes as after two.
+address holds it. A third of the room for your rules is for those that hold for all your films, however many this film has
+of its own, and each of them says so ("for every film of theirs"). Once a cut was sent it is one page, under 1,200 tokens
+after 300 notes as after two.
 
 First of what is found in a version stands a clip in which somebody asks that it stays out of the video: the clip, the
 seconds, the shots it is in, and that you are to be asked. It comes with each version that has the clip until you have said
