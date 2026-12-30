@@ -94,6 +94,15 @@ give them.
 It is off until the owner turns on `share.frames` for the film. The owner's `share.frames_call` (12)
 and `share.frames_day` (120) limit it. A run of cut0's own never gets pictures.
 
+### What `propose_many` does with a wrong item
+
+A claim or a label that is wrong is not written, and the others are. The answer has it in `left_out`: `item`, its place in the list
+from 0, and `problems`, each a `field` and what puts it right. Send those alone, put right. Where all of them are wrong, the call
+is refused. A bundle is written whole or not at all, and a bundle that is wrong refuses the whole call, as do footage the
+owner holds back and a part this key may not write to.
+
+Topics are put in their form as they come in, here and wherever a tool takes them: "Slow Motion" is `slow-motion`.
+
 ### Clips and version files by name in `propose`
 
 An agent often has a clip's file name, or a version file of its own, and no id. `propose` and

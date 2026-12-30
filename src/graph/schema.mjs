@@ -83,6 +83,8 @@ export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_se
 export const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// A topic as it is kept: "Slow Motion" is slow-motion. What is no text stays as it is, and is refused.
+export const topicOf = (t) => (typeof t === 'string' ? t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[\s_-]+/g, '-').replace(/^-|-$/g, '') : t);
 export const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 export const CHOICE = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+){0,5}$/;
 // What a record may cite as evidence: ids and cut0 addresses, never file paths.
@@ -138,7 +140,7 @@ export function check() {
       return v;
     },
     topics(v, field = 'topics') {
-      const out = api.list(v, field, { max: 12 });
+      const out = api.list(v, field, { max: 12 }).map(topicOf);
       const bad = out.filter((t) => typeof t !== 'string' || !SLUG.test(t) || t.length > 32);
       if (bad.length) api.fail(field, 'topics are short lowercase words or dashed words, e.g. ["song", "pace", "lettering"].');
       return [...new Set(out.filter((t) => typeof t === 'string' && SLUG.test(t)))];

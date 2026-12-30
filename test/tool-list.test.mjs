@@ -163,7 +163,7 @@ test('each write says which item it was and loses nothing', async () => {
   const asset = film.clips[2].id;
   const scene = film.scenes[0];
   for (const [name, args, field, to] of [
-    ['propose_many', { project: 'film', items: [{ asset, from_s: 0, to_s: 1, label: 'calm' }, { asset, from_s: 0, to_s: 1, lable: 'loud' }] }, 'items[1].lable', 'label'],
+    ['propose_many', { project: 'film', items: [{ asset, from_s: 0, to_s: 1, lable: 'loud' }] }, 'items[0].lable', 'label'], // beside a good one it is given back: left-out-items.test.mjs
     ['lane_checkpoint', { done: 'a', nxt: 'b' }, 'nxt', 'next'],
     ['board_post', { project: 'film', kind: 'document', title: 'A page', body: 'made up', made: { how: 'written', basis: 'judged' }, scen: scene }, 'scen', 'scene'],
   ]) {
