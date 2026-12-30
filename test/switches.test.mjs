@@ -239,14 +239,14 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
 
     // Click Undo: takes it right back via inherit: true (since it had no prior own override!).
     await p.ev("document.querySelector('[data-undo=\"share.speech\"]').click()");
-    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'false' && document.querySelector('.st-saved-text')?.textContent === 'Undone'");
+    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'false' && document.querySelector('.st-saved-text')?.textContent.startsWith('Undone')");
     assert.deepEqual(d.acts.at(-1), { op: 'setting', project: PROJECT, name: 'share.speech', inherit: true });
 
     // Keyboard: focus switch directly (as Tab lands on it) and press Space to toggle!
     await p.ev("document.querySelector('.st-switch[data-turn=\"share.speech\"]').focus()");
     await p.tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
     await p.tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
-    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'true'");
+    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'true' && !!document.querySelector('[data-inherit=\"share.speech\"]')");
     // One-click "Use All Films" clears the film override back to All Films (Off).
     await p.ev("document.querySelector('[data-inherit=\"share.speech\"]').click()");
     await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'false' && !document.querySelector('[data-inherit=\"share.speech\"]')");
@@ -254,11 +254,14 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
     // Switch to All Films scope and turn Spoken Words ON -> reports film count in one line!
     await p.ev("document.querySelector('.st-scope-btn[data-scope=\"all\"]').click()");
     await p.wait("return document.querySelector('.st-scope-btn[data-scope=\"all\"]')?.getAttribute('aria-pressed') === 'true'");
+    // What lets words leave for all of them is asked first, with how many films it opens.
+    const before = d.acts.length;
     await p.ev("document.querySelector('.st-switch[data-turn=\"share.speech\"]').click()");
-    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.speech\"]')?.getAttribute('aria-checked') === 'true'");
+    assert.match(await p.wait("return document.querySelector('.st-ask:not([hidden])')?.textContent"), /for All Films\?.*The words leave this Mac\. Opens 2 films\./);
+    assert.equal(d.acts.length, before);
+    await p.ev("document.querySelector('[data-ask=yes]').click()");
+    await p.wait("return document.querySelector('.st-saved-text')?.textContent === 'On for All Films'");
     assert.deepEqual(d.acts.at(-1), { op: 'setting', scope: 'all', name: 'share.speech', value: true });
-    const countLine = await p.ev("return document.querySelector('[data-scope-note=\"all\"]')?.textContent ?? ''");
-    assert.match(countLine, /^Opens 2 films\./);
 
     // Back to This Film: inherits true from All Films, then local override OFF wins over All Films!
     await p.ev("document.querySelector('.st-scope-btn[data-scope=\"film\"]').click()");
