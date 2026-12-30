@@ -47,6 +47,8 @@ A step that fails is looked at a second time before its clip is called damaged. 
 other programs have them is what they say of a broken file, so ffmpeg, which decodes in software, is asked for one picture or
 one second of sound. Where that reads, or another step read the clip before, the step is tried again later
 ([what failed](../how-to/ingest-footage.md#try-again-what-failed)). A frame the neural engine failed on is never kept as one with nobody in it.
+What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
+`cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
 
 Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
 picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with

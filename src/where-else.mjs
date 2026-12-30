@@ -13,6 +13,7 @@ import { peopleOf } from './people.mjs';
 import { lasting, whoIs } from './presence-words.mjs';
 import { playedInFilm } from './presence.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { NOBODY, WHO, notLooked, notLookedLine } from './not-looked.mjs';
 
 const MOST_CLIPS_ASKED = 8;
 const MOST_PEOPLE = 4;
@@ -105,12 +106,14 @@ export function whereElse(store, project, { clips = [], at = null, person = null
     };
   });
   const faces = many(who.length, 'person').replace('persons', 'people');
+  // Somebody may be in a clip that could not be looked at: of the clips asked about where nobody was found there, else of all.
+  const lost = notLookedLine(notLooked(store, project, WHO), { what: NOBODY, ids: out.length ? null : new Set(asked) });
   return {
     project, enabled: true, ...(asked.length ? { asked_by: { clips: asked, ...(at === null ? {} : { at_s: at }) } } : {}),
     people: out,
-    line: !out.length ? `No face was found ${at === null ? `in ${asked.length === 1 ? 'that clip' : 'those clips'}` : `at ${lasting(at)} of that clip`}: cut0 cannot say who is there.`
+    line: [!out.length ? `No face was found ${at === null ? `in ${asked.length === 1 ? 'that clip' : 'those clips'}` : `at ${lasting(at)} of that clip`}: cut0 cannot say who is there.`
       : out.length === 1 ? out[0].line
-        : `${faces} ${asked.length === 1 ? 'are in that clip' : 'are in those clips'}${at === null && asked.length === 1 ? ': add at_s=<second>, or a second clip of the one you mean' : ''}. ${out.map((p) => p.line).join(' ')}`,
+        : `${faces} ${asked.length === 1 ? 'are in that clip' : 'are in those clips'}${at === null && asked.length === 1 ? ': add at_s=<second>, or a second clip of the one you mean' : ''}. ${out.map((p) => p.line).join(' ')}`, lost].filter(Boolean).join(' '),
   };
 }
 

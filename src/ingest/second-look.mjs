@@ -2,14 +2,17 @@
 // what they say when they have no room is what they say of a damaged clip. So a second reader is asked: ffmpeg, which decodes in
 // software. A file that reads there, or that another step read before, is not broken, and the step is tried again by itself
 // (backfill.mjs takeUpStopped).
-import { explain } from './why.mjs';
+import { UNDECODED, explain } from './why.mjs';
 import { ffmpeg, inputOf, jobSignalNow } from '../media.mjs';
 
 const PICTURES = ['vision', 'faces', 'faces-reid', 'prints', 'shots', 'marks', 'follow', 'visual-embed'];
 const SOUNDS = ['sound', 'loudness', 'speech', 'music'];
 export const LOOKS = Object.freeze([...PICTURES, ...SOUNDS, 'motion', 'proxy']);
 // What the neural engine and Core ML say when they fail: never anything of a file.
-export const NEURAL = /espresso|\bANECF\b|\bANE model\b|unable to compute the prediction|error executing model|neural (?:network|engine)/i;
+const NEURAL = /espresso|\bANECF\b|\bANE model\b|unable to compute the prediction|error executing model|neural (?:network|engine)/i;
+// Whether a failure that was kept ({ why, error }) says nothing of its clip; one of an older cut0 has no cause of its own.
+const STOPPED = new Set(['mac-pictures', 'mac-busy']);
+export const stoppedByMac = ({ why, error }) => STOPPED.has(why) || ((why ?? 'other') === 'other' && (UNDECODED.test(error ?? '') || NEURAL.test(error ?? '')));
 // What is wrong with cut0 or with what it needs is neither the file nor a busy Mac.
 const FAULT = /No module named|unknown job kind|SQLITE|database|no such (?:column|table)/i;
 const DAMAGED = 'Invalid data found when processing input';

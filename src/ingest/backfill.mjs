@@ -10,8 +10,7 @@ import { META_READER, META_TYPES, NO_PICTURE_MODEL, NO_SPEECH_MODEL } from './co
 import { SHOTS } from '../clip-cuts.mjs';
 import { MARKS } from '../clip-marks-told.mjs';
 import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
-import { UNDECODED } from './why.mjs';
-import { LOOKS, NEURAL } from './second-look.mjs';
+import { LOOKS, stoppedByMac } from './second-look.mjs';
 
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all. alone: cut0 tries these again
 // by itself, once for each id.
@@ -29,7 +28,6 @@ const betterFor = (r) => HANDLED.find((h) => h.alone && h.id !== r.better && h.k
 
 // Steps the Mac could not do just then: after how long they are tried again, four times as long each time, how often at
 // most, and how many of a kind are queued at once.
-const STOPPED = new Set(['mac-pictures', 'mac-busy']);
 const AGAIN_MS = 10 * 60 * 1000;
 const AGAIN_MOST = 4;
 const AT_ONCE = 40;
@@ -239,7 +237,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       WHERE status = 'failed' AND kind IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = j.kind AND x.ref IS j.ref AND x.project IS j.project AND x.id > j.id) ORDER BY id`).all(JSON.stringify(LOOKS))
       .map((r) => ({ ...r, by: betterFor(r), over: Date.parse(r.ended) + AGAIN_MS * 4 ** Math.min(r.again, AGAIN_MOST) <= now }))
-      .filter((r) => r.by || STOPPED.has(r.why) || ((r.why ?? 'other') === 'other' && (UNDECODED.test(r.error ?? '') || NEURAL.test(r.error ?? ''))));
+      .filter((r) => r.by || stoppedByMac(r));
     const small = new Set(rows.filter((r) => r.kind === 'proxy' && r.again < AGAIN_MOST).map((r) => `${r.project} ${r.ref}`));
     // One that had all its tries has one more at a start, once the longest wait is over: the Mac, or cut0, may be another by then.
     const due = rows.filter((r) => (r.by || (r.again < AGAIN_MOST ? start || r.over : start && r.over)) && (r.kind === 'proxy' || !small.has(`${r.project} ${r.ref}`))).sort((a, b) => a.again - b.again || a.id - b.id);

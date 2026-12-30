@@ -13,6 +13,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
 import { onScreen, seenIn } from './on-screen.mjs';
 import { clipsToRead, howMany, peopleOf, toReadSaid } from './people.mjs';
+import { NOBODY, WHO, notLooked, notLookedLine } from './not-looked.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { keptTurn } from './newest.mjs';
@@ -121,7 +122,8 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   const prev = cache.byKey.get(cacheKey);
   const told = (out) => {
     const n = clipsToRead(store, project);
-    return n ? { ...out, clips_to_read: n, line: `${out.line} ${toReadSaid(n)}.` } : out;
+    const lost = notLooked(store, project, WHO);
+    return n || lost.size ? { ...out, ...(n ? { clips_to_read: n } : {}), ...(lost.size ? { clips_not_looked_at: lost.size } : {}), line: [out.line, n ? `${toReadSaid(n)}.` : null, notLookedLine(lost, { what: NOBODY })].filter(Boolean).join(' ') } : out;
   };
   if (prev && prev.wm === wm) return told(prev.value);
 

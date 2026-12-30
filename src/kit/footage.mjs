@@ -35,6 +35,7 @@ import { waysLine } from '../stories-next.mjs';
 import { word } from './command-words.mjs';
 import { sheetIn, sheetsOf } from './sheets.mjs';
 import { inWords, paceOf } from './pace.mjs';
+import { SEEN, WHO, notLooked, notLookedLine } from '../not-looked.mjs';
 import { songLines, songsIn } from './song-page.mjs';
 
 export const LIMIT = 60; // clips on one page
@@ -112,6 +113,7 @@ export function told(x, k) {
     ...clip, ...(a.width && a.height > a.width ? { upright: true } : {}), ...(Array.isArray(hold) ? { held_back: hold } : {}), ...(day ? { day } : {}), ...(clock ? { clock, taken: c.taken_time } : {}), ...(c.taken_source === 'container.created' ? { taken_by: 'the file' } : {}),
     ...(k.sameAs.has(a.id) ? { same_footage_as: k.sameAs.get(a.id) } : {}), ...(k.same.get(a.id)?.length ? { same_footage: k.same.get(a.id) } : {}), ...(k.moment.get(a.id)?.length ? { same_moment: k.moment.get(a.id) } : {}),
     ...(own.length || words.length ? { seen: (own.length ? own : words).slice(0, MOST.seen).map(plainLabel) } : {}), ...(described.length ? { described } : {}),
+    ...(k.unseen.has(a.id) ? { not_looked_at: k.unseen.get(a.id).why } : k.unknown.has(a.id) ? { who_not_looked_at: k.unknown.get(a.id).why } : {}),
     ...(people ? { people } : {}), ...(camera.length ? { camera } : {}),
     ...(silent ? { sound: { none: true } } : lufs !== null || peak !== null || heard.length ? { sound: { ...(lufs === null ? {} : { lufs }), ...(peak === null ? {} : { peak_db: peak }), ...(brokenBy(peak) ? { broken: brokenBy(peak) } : {}), ...(lufs !== null && lufs < VERY_QUIET ? { very_quiet: true } : {}), ...(heard.length ? { heard } : {}) } } : {}),
     ...(marks.length ? { on_the_picture: marks } : {}), ...(shots?.count > 1 ? { shots } : {}),
@@ -137,6 +139,7 @@ function clipLines(c, project) {
     ...line('same footage', (c.same_footage ?? []).join(', ')),
     ...line('same moment', (c.same_moment ?? []).map((m) => `${m.file} ${spans([[m.from_s, m.to_s]])}, here ${spans([[m.here_from_s, m.here_to_s]])}${m.told_by === 'own clocks' ? ' (by their own clocks, which may be off)' : ''}`).join('; ')),
     ...line('seen', (c.seen ?? []).join(', ')), ...rows(c.described ?? [], MOST.described, (d) => `${spans([[d.from_s, d.to_s]])}  ${d.text}`, `cut0://asset/${c.media}`),
+    ...line('not looked at', c.not_looked_at ? `what is seen in it is not known, as ${c.not_looked_at}` : ''), ...line('who is in it', c.who_not_looked_at ? `not known, as ${c.who_not_looked_at}` : ''),
     ...line('people', c.people ? peopleSaid(c.people, lasts) : ''),
     ...line('camera', (c.camera ?? []).map((m) => `${m.does}${when(m.ranges, lasts)}`).join('; ')),
     ...line('sound', s.none ? 'none' : [loud, most((s.heard ?? []).map((h) => `${h.what}${when(h.ranges, lasts)}`), MOST.heard).join(', ')].filter(Boolean).join('; ')),
@@ -210,7 +213,7 @@ export function gather(store, project, dir) {
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   const days = new Map(); for (const x of files) days.set(x.filmed.day, (days.get(x.filmed.day) ?? 0) + 1);
   const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
-  const k = { store, project, reader, profiles, talk, muted: mutedBy(store), ...besides(store, project, reader, files) };
+  const k = { store, project, reader, profiles, talk, muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
   return { reader, root, all, reading, songs, files, days, k, talk, asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
 }
 
@@ -262,6 +265,7 @@ function page(out, { root, asks, day, one, of, pace, happens, ways, k, dir, shor
   const look = toLook(happens.happenings, dir); if (look) lines.push(look); if (ways) lines.push(ways);
   if (clips.length < count.clips && !short) lines.push(`${clips.length} of ${plural(count.clips, 'clip')} ${clips.length === 1 ? 'is' : 'are'} here${clips.length < of ? `, the first by time${day || one ? ` of ${day ?? one.id}` : ''}` : `, those of ${day ?? one.id}`}. ${count.days.length > 1 ? `By day: ${daysSaid(count.days.map((d) => [d.day, d.clips]))}. One of them: --day <day>. ` : ''}${clips.length < of ? `More at once: --limit ${of}, into a file, since a shell cuts off what is long.` : ''}`.trim());
   if (out.reading) lines.push('cut0 is still reading the folder, so more may come. Ask again in a few seconds.');
+  const unseen = notLookedLine(k.unseen, { ids: new Set(k.files.map((x) => x.asset.id)) }); if (unseen) lines.push(unseen);
   lines.push(...againSaid(out.said_again ?? [], out.project));
   if (out.steps_to_go) lines.push(`cut0 is still looking at the footage (${plural(out.steps_to_go, 'step')} to go), so more will be known. ${pace.state === 'still' ? 'None was finished in the last minutes, as this Mac has much else to do: do not wait for it.' : pace.minutes > 5 ? `At this pace it takes about ${inWords(pace.minutes)}: do not wait for it.` : 'Ask again in a minute.'}`);
   // Too many for a page: the film as what happened in it, and the clips of one of them when they are asked for.
