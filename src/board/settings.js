@@ -45,6 +45,7 @@ import { forgetSince, signedSince } from './sign-in.js';
 import { fadeHead } from './fade.js';
 import { chatsPart, deafChat, followChats, READS as READS_CHAT, TYPED as TYPED_CHAT, VERSIONS as VERSIONS_CHAT } from './chats.js';
 import { chooseFolder, nameOfFolder, lookIn, leavingWords, saidOf, IN_FILM } from './choose-folder.js';
+import { calledBy, chatName } from './chat-words.js';
 import { identityGroup } from './identity-settings.js';
 import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 
@@ -54,13 +55,13 @@ export const ALLOWED = {
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
   'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.cloud_model': ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
-  'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
+  'vlm.stills_max': { min: 1, max: 20 }, 'vlm.start_chat': 'string', 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false,
-  'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
+  'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'vlm.start_chat': '', 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
@@ -129,6 +130,10 @@ const wordsOf = (key) => { const s = String(key ?? '').replace(/[._-]+/g, ' ').t
 // ---------- what each setting is called and how its values are said ----------
 
 const SWITCH = (v) => (v ? 'On' : 'Off');
+// The chats of this film that are connected, for the one that may start Describe Clips; and one by its lane.
+const NO_CHAT = 'None';
+const chatsHere = () => [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].filter((c) => /^chat-\d+$/.test(c.lane));
+const chatCalled = (lane) => { const c = chatsHere().find((x) => x.lane === lane); return c ? chatName(c) : calledBy(lane); };
 const SPEECH_LINE = 'Agents can search what is said in your footage. The words leave this Mac.';
 const SETTING = {
   'share.speech': { label: 'Spoken Words', value: SWITCH },
@@ -145,6 +150,7 @@ const SETTING = {
   'vlm.cloud_model': { label: 'Model', value: modelOf },
   'vlm.stills_max': { label: 'Stills per Clip', value: (v) => `${v} at Most` },
   'vlm.cap_usd': { label: 'Spending Limit', value: (v) => `$${v} per Film` },
+  'vlm.start_chat': { label: 'Chat That May Start', value: (v) => (v ? chatCalled(v) : NO_CHAT) },
   'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
   'run.cost_max_usd': { label: 'Most a run may cost', value: (v) => `$${v}` },
   'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
@@ -305,6 +311,7 @@ function follow() {
 // While the row that has Claude describe clips is looked at, it is read again as long as something on it moves:
 // who pays, until Claude Code has said it, and how far a start is.
 const STILLS = 'vlm.cloud';
+const STARTER = 'vlm.start_chat';
 const atStills = () => S.cur?.key === STILLS && S.scope === 'film' && S.page.front === S.room;
 function followStills() {
   clearTimeout(S.still);
@@ -556,7 +563,7 @@ function stillsFacts(scope) {
     ['Data Sent', dots(s ? `Stills up to ${s.max_px} Pixels` : 'Small Stills', 'Their Times', 'Clip Length')],
     ['Never Sent', 'Whole Clips · Sound · Speech · File Names · Anything Held Back'],
     ['Provider', dots('Anthropic', s && keptOf(s, scope))],
-    ['Started By', 'You · Agents That May Add Footage'],
+    ['Started By', dots('You', 'Agents That May Add Footage', scope === 'film' && settingOf(STARTER) && chatCalled(settingOf(STARTER)))],
   ];
   if (film && !s.pays.why) facts.push(['Paid By', paidByOf(s), s.pays.asking === true]);
   if (film && s.stills) facts.push(['Sent So Far', dots(plural(s.stills, 'Still'), plural(s.clips, 'Clip'), at(`${s.unknown_costs ? 'Up to ' : ''}${dollars(s.cost_usd)}`), s.unknown_costs && `${plural(s.unknown_costs, 'Cost')} Unknown`, dayOf(s.last))]);
@@ -566,6 +573,7 @@ function stillsFacts(scope) {
     [SETTING['vlm.stills_max'].label, limit('vlm.stills_max')],
     [SETTING['vlm.cap_usd'].label, dots(limit('vlm.cap_usd'), film && plan?.room === false && 'Reached')],
   );
+  if (film && startersOf().length > 1) facts.push([SETTING[STARTER].label, limit(STARTER)]);
   if (scope === 'film' && !s) facts.push(['Estimate', unread('stills'), true]);
   if (film && going) facts.push([STAGES[going.stage], dots(going.done ? `${going.done} of ${plural(going.of, 'Clip')}` : plural(going.of, 'Clip'), going.cost_usd > 0 && at(dollars(going.cost_usd)), going.eta_s && `${span(going.eta_s)} Left`)]);
   if (film && plan) {
@@ -578,6 +586,8 @@ function stillsFacts(scope) {
   }
   return facts;
 }
+// Who may be named as the chat that starts it: nobody, each connected chat of the film, and one that was named and is gone.
+const startersOf = () => { const now = settingOf(STARTER); const of = chatsHere().filter((c) => !deafChat(c)).map((c) => c.lane); return ['', ...of, ...(now && !of.includes(now) ? [now] : [])]; };
 // Why no still may go, as it holds now: it is said of the clip that would have been next.
 const still = (why) => bare(why).replace(/so no still was sent$/, 'so no still goes to it');
 // How the last start ended where it left clips, and what stands in the way of the next: whole sentences.
@@ -608,7 +618,7 @@ function stillsRow(scope = 'film') {
   const r = settingRow(STILLS, stillsFacts(scope), { scope, showAllOrigin: true });
   const again = ['state', 'stills'];
   const s = stillsRead();
-  r.most = 12;
+  r.most = 13;
   r.change.again = again;
   r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd'], scope, again);
   if (!s) return r;
@@ -617,6 +627,7 @@ function stillsRow(scope = 'film') {
   const ids = s.models.map((m) => m.id);
   r.change.switches = [{ name: SETTING[name].label, now: model, options: (ids.includes(model) ? ids : [...ids, model]).map((id) => [id, modelOf(id)]), op: settingOp(name, scope), undo: () => settingUndoOp(name, scope), again }];
   if (scope !== 'film') return r;
+  if (startersOf().length > 1) r.change.switches.push({ name: SETTING[STARTER].label, now: settingOf(STARTER), options: startersOf().map((v) => [v, SETTING[STARTER].value(v)]), op: settingOp(STARTER), undo: () => settingUndoOp(STARTER), again, sentence: 'Within your spending limit, when you tell it to.' });
   const { going, plan } = s;
   if (plan) r.change.switches.push({ name: 'Clips', now: S.which, options: [['only_new', `Only New · ${plan.only_new.clips}`], ['all', `All · ${plan.all.clips}`]], pick: (v) => { S.which = v; } });
   const on = settingOf(STILLS) === true;

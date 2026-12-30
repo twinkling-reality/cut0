@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LANE_SCOPES } from '../src/door.mjs';
-import { tool, mint, request, waitFor } from './helpers.mjs';
+import { tool, mint, ownerPost, request, waitFor } from './helpers.mjs';
 import { extractorActor } from '../src/store.mjs';
 import { analyseAssetVlm, stillsRoute, whoPays } from '../src/vlm.mjs';
 import { payerOf } from '../src/who-serves.mjs';
@@ -183,4 +183,36 @@ test('with a key in what cut0 was started with, its end alone is said, and Claud
   assert.deepEqual([stillsRoute(agent), whoPays(agent, { ask: true })], ['api', { by: 'api', key_ends: '4f2a' }]);
   const none = { key: null, command: null, why: 'a made-up reason' };
   assert.deepEqual([stillsRoute(none), whoPays(none, { ask: true }), stillsRoute(null)], [null, { by: null, why: 'a made-up reason' }, null], 'no way for them to go, and why');
+});
+
+test('the one chat the owner names may start it and stop it as he does, under his limits, and nothing else of it', { timeout: 300000 }, async () => {
+  account({}); // another program than the one that was refused above
+  await film(async ({ d, set, ended }) => {
+    const { store } = d;
+    const connected = async () => /Bearer (cut0_[A-Za-z0-9_-]+)"/.exec((await ownerPost(d, 'connect', { project: 'ferry' })).json.connect.line)[1];
+    const mine = await connected(); const other = await connected();
+    assert.deepEqual(store.tokens().map((t) => t.lane).filter((l) => l.startsWith('chat-')), ['chat-1', 'chat-2']);
+    const start = (key, more = {}) => tool(d, key, 'ingest', { project: 'ferry', layer: 'vlm', backend: 'cloud', ...more });
+    assert.equal((await start(mine)).status, 403, 'nobody is named');
+    for (const wrong of ['lead', 'run-1', 'chat-', 7]) assert.equal((await ownerPost(d, 'setting', { project: 'ferry', name: 'vlm.start_chat', value: wrong })).status, 422, String(wrong));
+    await set('vlm.start_chat', 'chat-1');
+    const off = await start(mine); assert.deepEqual([off.status, /vlm\.cloud/.test(off.text)], [403, true], off.text);
+    await set('vlm.cloud', true); await set('vlm.cap_usd', 2);
+    assert.deepEqual([(await start(other)).status, asked().length], [403, 0], 'another chat may not');
+    for (const [more, field] of [[{ cap_usd: 3 }, 'cap_usd'], [{ force: true }, 'force'], [{ assets: [OPEN[0]] }, 'assets'], [{ again: true }, 'again'], [{ stop: 'no' }, 'stop']]) {
+      const r = await start(mine, more); assert.deepEqual([r.status, r.text.includes(field)], [422, true], r.text);
+    }
+    for (const more of [{ layer: 'faces' }, { backend: 'local' }]) assert.equal((await start(mine, more)).status, 403, 'nothing else of ingest');
+    assert.equal((await tool(d, mine, 'ingest', { project: 'ferry', folder: '/tmp' })).status, 403);
+    assert.equal(asked().length, 0);
+    wait(true);
+    const r = await start(mine); assert.deepEqual([r.status, r.json.queued, r.json.cap_usd], [200, 10, 2], r.text);
+    await waitFor(() => asked().length > 0);
+    assert.equal((await start(mine)).status, 409, 'once at a time');
+    assert.equal((await start(mine, { stop: true })).json.stopped, 1);
+    wait(false);
+    const s = await ended(); assert.equal(s.last_start.stopped, 'owner');
+    await set('vlm.start_chat', '');
+    assert.equal((await start(mine)).status, 403, 'taken back');
+  });
 });

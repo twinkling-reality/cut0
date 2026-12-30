@@ -493,8 +493,10 @@ and where you start it:
   those, which are counted, and its answer is thrown away. After any no, cut0 sends it nothing for five
   minutes, unless the program, its environment or the managed settings change before that. One that does not
   say it within 30 seconds gets nothing and is asked again, as the Mac may be busy: the fourth time is a no.
-- **When:** only when you press Describe Clips there, when an agent whose key may add footage asks for it (a
-  connected chat's may not), or a program with your session does. Turning it on sends nothing by itself. Right
+- **When:** only when you press Describe Clips there, when an agent whose key may add footage asks for it, or
+  a program with your session does. A connected chat may not, but for the one you name there under Chat That May
+  Start (`vlm.start_chat`, none until you do): it may start it for the clips no cloud model has described, and
+  stop it. Your two limits hold for it, and an agent it connected may not. Turning it on sends nothing by itself. Right
   before the stills of a clip leave cut0 looks again at whether it is on, what is held and your two limits.
 - **Before you start it:** Settings says how many clips and stills would go, about what they cost at the prices
   below, and which clips are left out and why: held back, not on this Mac, not read yet, or declined by the

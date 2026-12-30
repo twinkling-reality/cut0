@@ -783,3 +783,28 @@ test('Settings on a phone: it opens on its groups, a switch is two presses from 
     await p.close();
   } finally { await d.close(); await chrome.close(); }
 });
+
+test('Settings: the one chat that may start Describe Clips: named there, said among who may, and taken back; with no chat there is no such choice', { skip, timeout: 300000 }, async () => {
+  const chrome = await launchChrome();
+  try {
+    for (const [w, h] of SIZES) {
+      const size = `${w} by ${h}`;
+      const d = await serveSettings(well({ chats: chatsOf(2), settings: { 'vlm.cloud': true }, stills: { open: 80, payer: { by: 'plan' } } }));
+      try {
+        const p = await open(chrome, d.url, { width: w, height: h });
+        await ready(p); await toPart(p, 'permissions'); await toRow(p, 'vlm.cloud'); await settled(p);
+        await p.wait("return !!document.querySelector('.st-seg[aria-label=\"Chat That May Start\"]')");
+        const NAME = 'Chat That May Start'; const [none, first, ...rest] = await segOf(p, NAME);
+        assert.deepEqual([none, rest.length, (await factOf(p, 'Started By')).split(' · ').length], ['None *', 1, 2], `${size}: nobody until he says so`);
+        await look(p, 'stills-chat-1-none');
+        await click(p, `[data-sub-opt=${JSON.stringify(`${NAME}:${first}`)}]`); await settled(p);
+        await p.wait(`return document.querySelector('.st-seg[aria-label="${NAME}"] .on')?.textContent === ${JSON.stringify(first)}`);
+        const [op] = d.acts; assert.deepEqual([d.acts.length, op.name, /^chat-\d+$/.test(op.value), d.reanalysed], [1, 'vlm.start_chat', true, []], size);
+        assert.ok((await factOf(p, 'Started By')).endsWith(` · ${first}`), size);
+        await look(p, 'stills-chat-2-named');
+        await click(p, `[data-sub-opt="${NAME}:None"]`); await settled(p, `document.querySelector('.st-seg[aria-label="${NAME}"] .on')?.textContent === 'None'`);
+        assert.equal(d.acts.at(-1).value, '', size);
+      } finally { await d.close?.(); }
+    }
+  } finally { await chrome.close?.(); }
+});

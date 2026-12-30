@@ -57,6 +57,8 @@ export const stillsLimits = (store, project) => ({
   cap_usd: store.settingOf(project, 'vlm.cap_usd') ?? STILLS_CAP_USD,
   stills_max: store.settingOf(project, 'vlm.stills_max') ?? STILLS_A_CLIP,
 });
+// Whether this chat is the one the owner lets start the pass for this film (vlm.start_chat): with its own key, and no agent it connected.
+export const mayStart = (store, project, ctx) => /^chat-\d+$/.test(ctx?.lane ?? '') && ctx.scopes?.includes('propose') === true && store.settingOf(project, 'vlm.start_chat') === ctx.lane;
 // What was asked for, never over the owner's own number; nothing asked, or nothing that makes sense, is
 // the owner's number.
 export function within(asked, mine, least = 0) {

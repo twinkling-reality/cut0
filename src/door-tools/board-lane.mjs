@@ -5,6 +5,7 @@ import { validatePost } from '../posts.mjs';
 import { contentId, inspect, withHold, inside } from '../media.mjs';
 import { mediaType, resolveAsset } from '../ingest.mjs';
 import { WHYS } from '../ingest/why.mjs';
+import { mayStart, stillsSent } from '../stills-sent.mjs';
 import { agentMayRead } from '../scan-rules.mjs';
 import { checkHold, checkRanges, mergeHolds, ASSET_ID } from '../records.mjs';
 import { heldSince, holdsNow } from '../held-copies.mjs';
@@ -34,6 +35,19 @@ export function createBoardLaneTools({
   loop, onlyFilm, filmOf, heardOf, views,
 }) {
   const { checkModel, resolveModel } = views;
+
+  // Describe Clips, for the one chat the owner lets start it (vlm.start_chat): as his own press does, only the clips no cloud
+  // model described, under his limits as they stand; with cap_usd it may stop sooner. And its stop.
+  function describeClips(a) {
+    const bad = unknownFields(a, ['project', 'layer', 'backend', 'cap_usd', 'stop'], { what: 'starting Describe Clips' });
+    if (bad.length) throw new Refusal(bad);
+    if (a.stop !== undefined && a.stop !== true) throw new Refusal({ field: 'stop', fix: 'stop is true, or left out.' });
+    store.needProject(a.project);
+    if (a.stop) { const n = ingest.stopCloud(a.project); return { project: a.project, layer: 'vlm', stopped: n, line: n ? 'Describe Clips stops: what is on its way is kept, and no other clip goes.' : 'Describe Clips was not going.' }; }
+    const r = ingest.reanalyseLayer(a.project, 'vlm', { backend: 'cloud', concurrency: 4, ...(a.cap_usd !== undefined ? { cap_usd: a.cap_usd } : {}) });
+    const { cap_usd, stills_max, cost_usd } = stillsSent(store, a.project);
+    return { ...r, cap_usd: a.cap_usd ?? cap_usd, spent_usd: cost_usd, line: r.queued ? `Started: Claude describes up to ${plural(r.queued, 'clip')} of ${a.project} from at most ${stills_max} stills each, and stops at $${a.cap_usd ?? cap_usd} for the film, of which $${cost_usd.toFixed(2)} is spent. How far it is: the owner's Settings, and cut0://project/${a.project}.` : r.note ?? 'No clip of this film is left to describe.' };
+  }
 
   return {
     async board_post(ctx, input = {}) {
@@ -247,6 +261,8 @@ export function createBoardLaneTools({
     },
 
     async ingest(ctx, a = {}) {
+      const described = a.layer === 'vlm' && a.backend === 'cloud' && !ctx.scopes.includes('ingest') && typeof a.project === 'string' && mayStart(store, a.project, ctx);
+      if (described) return describeClips(a);
       need(ctx, 'ingest');
       const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
