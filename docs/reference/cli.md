@@ -568,12 +568,12 @@ work when it names none. A `--part` is refused, as for `find`.
 Without a project, scene or topics, for an agent's program at the start of a session:
 
 ```sh
-cut0 brief --session <id> [--helper <id>] [--lane <chat>]
+cut0 brief --session <id> [--helper <id>] [--lane <chat>] [--wait]
 ```
 
 The short brief of [a chat that hears by itself](../how-to/agents-hear-by-themselves.md), at most 320
 words, or one page on [where the film stands](../how-to/agents-hear-by-themselves.md#where-the-film-stands) once a cut was
-sent. `--helper` alone prints the part a helper needs. `--lane` names a chat whose hooks are on, in the
+sent. `--wait` gives a busy cut0 up to a minute, where it else has 3 seconds. `--helper` alone prints the part a helper needs. `--lane` names a chat whose hooks are on, in the
 place of its token.
 
 ## check

@@ -46,6 +46,7 @@ export const useLine = (keyDir, ...more) => line('use', ...more, ...keys(keyDir)
 export const callLine = (keyDir, lane = null) => line('call', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
 // The same for what it runs as it begins and as it ends a turn: the chat is found by the folder too.
 export const newsLine = (keyDir, lane = null) => line('inbox', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
+export const briefLine = (keyDir, lane) => line('brief', '--wait', '--lane', lane, ...keys(keyDir));
 export const closeLine = (keyDir, lane = null) => line('check', '--at', 'end', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
 // What `cut0 kit` is, as docs/how-to/make-a-film.md writes it.
 export const kitLine = (keyDir) => [line('kit'), '<command>', ...keys(keyDir).map(quoted)].join(' ');

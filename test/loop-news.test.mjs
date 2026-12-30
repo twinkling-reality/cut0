@@ -358,12 +358,23 @@ test('cut0 slow: a chat waits once, then not for a minute; stopped, it does not 
   const then = await cut0(['hook', 'chat-9', '--keys', dir], { input });
   assert.deepEqual([then.code, then.out, then.err], [0, '', '']);
   assert.ok(then.ms < 1200, `${then.ms} ms`);
+  // As a chat starts it is said, within that minute too: else it would begin as if nothing had been decided.
+  const start = await cut0(['hook', 'chat-9', '--keys', dir], { input: JSON.stringify({ session_id: 's', cwd: f.work, hook_event_name: 'SessionStart', source: 'startup' }) });
+  assert.match(JSON.parse(start.out).hookSpecificOutput.additionalContext, /too slow just now.*run this.* brief --wait --lane chat-9 --keys /);
+  assert.ok(start.ms >= 2500 && start.ms < 4600, `${start.ms} ms`);
   slow.closeAllConnections();
   await new Promise((r) => slow.close(r));
   fs.rmSync(keyFile(dir, 'chat-9').replace(/json$/, 'slow'));
   const gone = await cut0(['inbox', '--lane', 'chat-9', '--keys', dir]);
   assert.deepEqual([gone.code, gone.out, gone.err], [0, '', '']);
   assert.ok(gone.ms < 1200, `${gone.ms} ms`);
+});
+
+test('a brief that takes long is waited for with --wait', async () => {
+  const c = await f.chat(); await f.hooksOn(c);
+  const r = await cut0(['brief', '--wait', '--lane', c.lane, '--keys', f.keyDir]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /cut0 keeps the record of this film/);
 });
 
 test('the words: quotes, lines, unseen marks, cuts, places and numbers', () => {

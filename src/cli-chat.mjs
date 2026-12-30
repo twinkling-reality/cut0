@@ -50,9 +50,9 @@ export async function check(a, rest, at) {
   if (!r.why) await tell(r);
   return 0;
 }
-// The short brief a chat starts with; --helper: the part a helper of it needs.
+// The short brief a chat starts with; --wait: for as long as a busy cut0 needs, up to a minute; --helper: the part a helper of it needs.
 export async function brief(a, at) {
-  const r = await askCut0({ ...(await whose(a, at)), tool: 'session_brief', args: { ...of(a), ...(a.helper === true ? { session: typeof a.session === 'string' ? a.session : 'by-hand', helper: 'helper' } : {}) }, most: LIMIT.start });
+  const r = await askCut0({ ...(await whose(a, at)), tool: 'session_brief', args: { ...of(a), ...(a.helper === true ? { session: typeof a.session === 'string' ? a.session : 'by-hand', helper: 'helper' } : {}) }, most: a.wait === true ? 0 : LIMIT.start });
   if (r.why === 'ended') throw new Said(ENDED);
   if (r.why === 'refused') throw new Said(r.line ?? ENDED);
   if (r.why) { console.error('cut0 did not answer, so there is no brief.'); return 1; }
@@ -87,7 +87,7 @@ export async function hook(a, rest, { keysOf }) {
     const keyDir = typeof a.keys === 'string' ? a.keys : await keysOf(a);
     const parent = process.ppid;
     for (;;) {
-      let r = await askCut0({ keyDir, lane, tool: q.tool, args: q.args, most: q.limit ? LIMIT[q.limit] : 0 });
+      let r = await askCut0({ keyDir, lane, tool: q.tool, args: q.args, most: q.limit ? LIMIT[q.limit] : 0, first: h.hook_event_name === 'SessionStart' });
       for (const more of then) if (!r.why && !r.text) r = await askCut0({ keyDir, lane, tool: more.tool, args: more.args, most: LIMIT[more.limit] });
       // The program that started it is gone, and nobody is left to wake.
       if (r.again === true && process.ppid === parent) continue;
@@ -100,6 +100,12 @@ export async function hook(a, rest, { keysOf }) {
       if (r.why === 'none' && h.hook_event_name === 'SessionStart') {
         const { startLine } = await import('./agent-loop/lines.mjs');
         await out(say('SessionStart', `cut0, which keeps the record of this film, is not running, so the person sees nothing of what you make here. Start it: ${startLine(keyDir)} . If you may not, give the person that line to paste into Terminal.`));
+        return 0;
+      }
+      // Too slow to brief it in time: without a word it would begin as if nothing had been decided.
+      if (r.why === 'slow' && h.hook_event_name === 'SessionStart') {
+        const { briefLine } = await import('./agent-loop/lines.mjs');
+        await out(say('SessionStart', `cut0 keeps the record of this film and was too slow just now to tell you what the person decided. Before you work on the film, run this and read what it says: ${briefLine(keyDir, lane)} . It can take a minute.`));
         return 0;
       }
       if (r.why || !r.text) return 0;

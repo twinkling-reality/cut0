@@ -68,7 +68,8 @@ What does not fit comes with the next answers, your rules, noes, picks and asks 
 you keep are one line: how many, in which parts, and the address that lists them.
 
 Nothing new is no words at all. cut0 stopped is the same, at once, but for one line as a chat starts: that
-it is not running, and what starts it. After a cut0 that was too slow to
+it is not running, and what starts it. A cut0 that was too slow to brief it as it
+starts says so in one line too, with the command that waits for the brief (`cut0 brief --wait`). After a cut0 that was too slow to
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
 address holds it. Once a cut was sent it is one page, under 1,200 tokens after 300 notes as after two.

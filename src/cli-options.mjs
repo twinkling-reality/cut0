@@ -51,7 +51,7 @@ export const COMMANDS = {
   status: asks({ values: 'project' }),
   // --part is from before scenes: it is sent on, and the daemon says what to give instead.
   find: asks({ values: 'project type scene topics part', lists: 'phrasing', count: Infinity }),
-  brief: asks({ values: 'project scene topics part lane session', maybe: 'helper' }),
+  brief: asks({ values: 'project scene topics part lane session', maybe: 'helper', flags: 'wait' }),
   read: asks({ count: 1 }),
   md: takes({ values: 'project out api port token data keys' }),
   propose: asks({ values: 'project file' }),

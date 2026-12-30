@@ -31,10 +31,11 @@ const since = () => performance.now();
 // One question: { text, off, ... } as cut0 answers it, or { why } when there is none. The key is the
 // chat's own, from its file in the key folder (lane), there while its hooks are on, and goes only to the cut0 that knows it; or one the
 // caller has (given: { api, token }). most: the limit above, or 0 for a wait nobody sits through.
-export async function askCut0({ keyDir = null, lane = null, given = null, tool, args, most }) {
+// first: a chat that starts asks also within the minute after cut0 was too slow, since it has heard nothing yet.
+export async function askCut0({ keyDir = null, lane = null, given = null, tool, args, most, first = false }) {
   const c = given ?? readKey(keyDir, lane);
   if (!c?.token) return { why: 'off' };
-  if (most && !given && paused(keyDir, lane)) return { why: 'slow' };
+  if (most && !given && !first && paused(keyDir, lane)) return { why: 'slow' };
   const port = given ? null : lastPort(keyDir);
   const api = port ? `http://127.0.0.1:${port}` : c.api;
   const left = () => Math.max(1, most - since());
