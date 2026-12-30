@@ -68,6 +68,9 @@ added, or where that is one, the folders in it. Settings says of each what it br
 here`. New are the clips that came into the film with it, already here the files of clips that another folder had brought or
 that lie in it twice.
 
+Of such a file only the steps are queued that are not done in this film. Another film analyses the clip for itself, since the
+records of a film are its own. The small copy, the poster and the hash are of the file, not of a film, and are made once.
+
 ## Scheduling
 
 Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and

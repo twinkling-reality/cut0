@@ -33,7 +33,21 @@ export function createMediaHandlers(ctx) {
     actor, progress, explain, sourceFile, localFile, canMeta,
   } = ctx;
 
-  function queueAsset(project, asset, after, { reference = false } = {}) {
+  // again: every step once more. Else only those that are not done in this film, as another file of a clip it has
+  // comes in. What a step skipped is asked again, since what stood in its way may be gone, and so is what the file says
+  // of itself where none said when it was taken.
+  const undated = (project, id) => !store.listObservations({ project, asset: id, name: 'meta.taken' }).length;
+  const onlyLeft = (id) => Object.assign(Object.create(store), {
+    enqueueJob(job) {
+      const was = job.ref === id ? store.jobFor(job.kind, id, job.project) : null;
+      return was?.status === 'done' && !(job.kind === 'meta' && undated(job.project, id)) ? was : store.enqueueJob(job);
+    },
+  });
+
+  function queueAsset(project, asset, after, { reference = false, again = false } = {}) {
+    queueSteps(again ? store : onlyLeft(asset.id), project, asset, after, reference);
+  }
+  function queueSteps(store, project, asset, after, reference) {
     const ref = asset.id;
     // A clip of the length and shape of one that is here may be another file of it: that is looked at
     // before anything is analysed (copy.mjs).
