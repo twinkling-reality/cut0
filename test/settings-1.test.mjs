@@ -1088,6 +1088,35 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
   }
 });
 
+// Files that were put into a folder since it was read in: how many, and one press takes them in.
+test('Settings: a folder with new files says how many, stands first of those that are in, and Return reads them in', { skip, timeout: 300000 }, async () => {
+  const chrome = await launchChrome();
+  const m = madeSettings();
+  const d = await serveSettings(m);
+  const f = { id: 'f5', path: FOOTAGE.day, name: 'Second day', count: 1175, made: scanned(1175, { done: 9400 }, { fresh: 94, growing: 3 }) };
+  m.folders.push(f);
+  const NEW = 'folder:f5';
+  try {
+    for (const [w, h] of SIZES) {
+      const p = await open(chrome, d.url, { width: w, height: h });
+      await ready(p);
+      await toPart(p, 'folders');
+      await toRow(p, NEW);
+      assert.equal(await p.ev("return document.querySelector('.st-row[data-row^=\"folder:\"]').dataset.row;"), NEW, 'it stands first');
+      const r = await right(p);
+      assert.deepEqual([r.value, !!r.fault, r.facts], ['1175 clips · 94 New', false, [['New', '94 files · 3 still copying'], ['Path', FOOTAGE.day]]]);
+      assert.deepEqual(await commands(p), [...FIXED, 'Return Read In', OUT]);
+      await look(p, 'new-files');
+      const n = d.acts.length;
+      await p.key('enter');
+      for (let i = 0; i < 50 && d.acts.length === n; i++) await pause(50);
+      assert.deepEqual(d.acts.slice(n), [{ op: 'ingest', project: 'film', folder: FOOTAGE.day }]);
+      await p.close?.();
+      f.made = scanned(1175, { done: 9400 }, { fresh: 94, growing: 3 });
+    }
+  } finally { await d.close?.(); await chrome.close?.(); }
+});
+
 // What is wrong in a folder of footage and how it is tried again: the words, the causes and what is
 // queued are the engine's own (settings-made.mjs), on a made-up Mac that lacks a tool.
 test('Settings: a folder of footage where something failed says why, what fixes it, and Return tries it again', { skip, timeout: 600000 }, async () => {

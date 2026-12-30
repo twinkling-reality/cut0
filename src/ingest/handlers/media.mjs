@@ -16,6 +16,7 @@ import { sidecarTaken } from '../sidecar.mjs';
 import { finerFacesHere } from './faces.mjs';
 import { LOOK_HERE } from '../../happenings/by-mac.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
+import { settled } from '../count-here.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
 // with no path in them. What a failed scan keeps.
@@ -82,7 +83,7 @@ export function createMediaHandlers(ctx) {
   }
 
   async function scan(job) {
-    const { folder, reference, skip: names = [], derived = false, from = null } = job.data;
+    const { folder, reference, skip: names = [], derived = false, from = null, still = false } = job.data;
     const skipped = [];
     const closed = [];
     const unread = [];
@@ -95,6 +96,7 @@ export function createMediaHandlers(ctx) {
       if (shutWhy(folder, { dir: true }) === 'link') throw Object.assign(new Error('a link'), { code: 'ELOOP' });
       top = await fsp.realpath(folder);
       files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed, unread });
+      if (still) files = await settled(store, job.project, files);
     } catch (e) { throw scanRefusal(e); }
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');

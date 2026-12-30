@@ -34,7 +34,7 @@ test('footage beside the folder a film was given is told with how much it is, by
   for (let d = 2; d <= 6; d++) put(path.join(trip, `day ${d}`, 'camera'), 65);
   put(path.join(trip, 'proxies'), 40);
   put(path.join(trip, 'notes'), 40, (k) => `note_${k}.txt`);
-  assert.equal(await countHere(store, 'film'), 1);
+  await countHere(store, 'film');
   const said = 'cut0 holds 12 of about 340 files of footage in its folders and beside them: 330 lie beside the folder this film was given. Ask the person whether the film is to have them.';
   assert.equal(footageHere(store, 'film').line, said);
   assert.match(footageHere(store, 'film', { owner: true }).line, /^cut0 holds 12 of about 340 files of footage in .*Secret Trip: /);
@@ -58,7 +58,7 @@ test('footage beside the folder a film was given is told with how much it is, by
 test('why a file in the folder is not in the film is told for each group, and what the person left out is no news alone', async () => {
   const { store, folder, scan } = film('here-why', 10, { skip: ['old'] });
   put(path.join(folder, 'old'), 60);
-  await countHere(store, 'film');
+  await countHere(store, 'film', { now: Date.now() + 5 * 60 * 1000 });
   assert.equal(footageHere(store, 'film'), null);
   put(path.join(folder, 'late'), 30, (k) => `late_${k}.mp4`);
   put(folder, 7, (k) => `.cloud_${k}.mov.icloud`);
@@ -68,8 +68,8 @@ test('why a file in the folder is not in the film is told for each group, and wh
   fs.closeSync(fs.openSync(dataless, 'w')); fs.truncateSync(dataless, 1 << 20);
   if (fs.statSync(dataless).blocks !== 0) fs.renameSync(dataless, path.join(folder, '.cloud_8.mov.icloud'));
   store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.failed', 2) WHERE id = ?").run(scan.id);
-  await countHere(store, 'film');
-  assert.equal(footageHere(store, 'film').line, 'cut0 holds 10 of about 110 files of footage in its folder: 60 were left out by the person, 28 came in after cut0 last went through the folder, 8 are in iCloud and not downloaded, 5 are of a kind cut0 cannot read, 2 could not be read. Ask the person whether the film is to have them.');
+  await countHere(store, 'film', { now: Date.now() + 5 * 60 * 1000 });
+  assert.equal(footageHere(store, 'film').line, 'cut0 holds 10 of about 110 files of footage in its folder: 60 were left out by the person, 28 are new in the folder, 8 are in iCloud and not downloaded, 5 are of a kind cut0 cannot read, 2 could not be read. The person takes the new ones in with one press in Settings, Folders, Read In; cut0 does not do it by itself. Ask the person whether the film is to have the rest.');
   // A clip that is held back is in neither number.
   store.hold(DAEMON, { asset: id(1), hold: true, project: 'film' });
   assert.equal(footageHere(store, 'film').holds, 9);

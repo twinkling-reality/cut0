@@ -49,7 +49,7 @@ export function createFolderIngest({ store, ingest, dataDir, keyDir = null }) {
     if (a.derived !== undefined && typeof a.derived !== 'boolean') throw new Refusal({ field: 'derived', fix: 'derived is true to ingest frames, thumbnails and editors\' caches too.' });
     const { created } = store.createProject(env, { id: a.project, title: a.title, owner_event: ownerEvent });
     const { added } = store.addFolder(env, a.project, { path: real, reference: !!a.reference, owner_event: ownerEvent });
-    const job = ingest.folder(a.project, real, { reference: !!a.reference, skip, derived: a.derived === true, ...(ownerEvent && a.from ? { from: a.from } : {}) });
+    const job = ingest.folder(a.project, real, { reference: !!a.reference, skip, derived: a.derived === true, ...(ownerEvent && a.from ? { from: a.from } : {}), ...(ownerEvent && a.still ? { still: true } : {}) });
     const wait = ingest.waitNote?.();
     const waitNote = wait ? ` ${wait[0].toUpperCase()}${wait.slice(1)}.` : '';
     return {

@@ -364,7 +364,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const ingest = createIngest({
     agent, heavy, copies,
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
-    remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
+    remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait, ...(opts.again ? { again: opts.again } : {}),
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
   });
   const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project), ingestWait: () => ingest.waitNote?.() ?? null, ingest: () => ingest });

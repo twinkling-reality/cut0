@@ -543,6 +543,8 @@ const bare = (s) => s.replace(/\.$/, '');
 function folderFacts(x, moving) {
   const { files, steps, state, problems = [] } = x.ingest ?? {};
   const facts = [];
+  const { fresh, growing } = x.ingest ?? {};
+  if (fresh || growing) facts.push(['New', [fresh ? plural(fresh, 'file') : null, growing ? `${growing} still copying` : null].filter(Boolean).join(' · ')]);
   if (files) facts.push(['Files', `${files.done} of ${files.total}`]);
   if (state === 'reading') facts.push(['Tasks', `${steps.finished} of ${steps.total}`]);
   // While it is read in only a step that failed is told with its fix; what was left out waits its turn.
@@ -576,6 +578,9 @@ const tryAgain = (x) => (shut(x.ingest?.problems)
     took: (a, r) => S.said.set(r.key, { line: a?.line ?? '' }),
     refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
   });
+
+// Return on a folder that files were put into since: they are read in, and nothing is before he says so.
+const readIn = (x) => ({ kind: 'do', label: 'Read In', run: (r) => send(r, { op: 'ingest', project: S.project, folder: x.path }, ['folders', 'state']) });
 
 // The row that adds one to a part: a folder chosen in the Mac's own window (choose-folder.js; `folder` is
 // what for), wherever folders are listed, its path typed where no window can open; `how` for what is
@@ -628,11 +633,11 @@ function groupsOf() {
   const isIn = (x) => [...holds(x), leftOut(x) ? `${leftOut(x)} not read` : null].filter(Boolean).join(', ');
   // What is wrong in it, in a word for the left list: steps that failed, or files that were not read.
   const wrongIn = (x) => { const p = x.ingest?.problems?.[0]; return notIn(x) && !moving(x) && p?.ready !== true ? { fault: true, word: p?.steps ? 'Failed' : 'Not read' } : {}; };
-  const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a))).map((x) => ({
+  const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a)) || Number(!!b.ingest?.fresh) - Number(!!a.ingest?.fresh)).map((x) => ({
     key: folderKey(x), name: x.name || x.path,
-    value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), absent: !!x.ingest && !notIn(x) && !x.count,
+    value: [x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), x.ingest?.fresh ? `${x.ingest.fresh} New` : null].filter(Boolean).join(' · '), absent: !!x.ingest && !notIn(x) && !x.count && !x.ingest.fresh,
     ...wrongIn(x),
-    sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
+    sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.fresh && !shut(x.ingest.problems) ? readIn(x) : x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
     // A folder that was added can be taken out again; one its clips only sit in goes with that.
     out: x.ingest ? x.path : null,
   }));

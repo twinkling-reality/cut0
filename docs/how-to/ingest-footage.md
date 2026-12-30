@@ -39,7 +39,7 @@ is enrolled):
   id. For a project that exists it is left out; `project_title` changes a title.
 - A folder the project has already is refused, and nothing is started twice. A folder whose last
   scan left something out (it failed, found nothing, or could not read a file or a folder inside) is
-  looked at again when it is added again, and a clip that is in already is not read a second time.
+  looked at again when it is added again, as is one that files were put into since, and a clip that is in already is not read a second time.
 
 The answer comes at once, with `ingest: {project, created, job, progress, line}`; the work goes on
 in the background. The log holds the owner's own event first, with the folder and the name of the
@@ -202,14 +202,23 @@ never in the status command or in anything an agent reads.
 ## How much of the footage is here
 
 An agent works with what cut0 holds, and hears it when that is little of what lies there: "cut0 holds 127 of about 3,400 files of
-footage in its folders and beside them", with why for each group: beside the folder the film was given, came in after cut0 last went through
-it, in iCloud and not downloaded, of a kind cut0 cannot read, not readable, or left out by you. It stands in the brief, in
+footage in its folders and beside them", with why for each group: beside the folder the film was given, new in it, still
+being copied, in iCloud and not downloaded, of a kind cut0 cannot read, not readable, or left out by you. It stands in the brief, in
 `cut0://project/<project>`, in `cut0://footage/<project>` and in what `cut0 kit begin` and `cut0 kit footage` say, from 20 missing files on
 that are a tenth of all.
 
-cut0 counts by name when it has gone through a folder, when it starts and every hour, and opens no file for it. What is beside a folder
+cut0 counts by name and size when it has gone through a folder, when it starts and every 15 minutes, opens no file for it, and waits
+while the Mac is loaded. What is beside a folder
 is the rest of the folder it lies in. It does not look there where that is your home folder, a whole disk, or one of the folders macOS
 makes for you, such as Movies, and another film's folder is not counted. An agent is told no folder's name.
+
+## New files in a folder
+
+Files you put into a folder that is in a film are not read in by themselves. In Settings, under Folders, the folder's row says how many
+there are ("1175 clips · 94 New"), and Return (Read In) reads them in. An agent is told the number, however small, and that this is
+yours to do. The clips that are in are not read again, one you hold back stays held, and what `--skip` left out stays out, as does what
+lies in a folder you took out of the film. A file written to in the last minute, or whose size changed since the last look, is still
+being copied: it is counted apart and waits. A folder that is not there, on a disk that is not connected, is not counted until it is back.
 
 ## Try again what failed
 

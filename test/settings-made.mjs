@@ -57,10 +57,10 @@ export const FOOTAGE = { day: '/Volumes/Made Up/Trip/Second day', shut: '/Volume
 // is what the scan left out ({ name, why, folder }), `kinds` the names of the files of a kind cut0
 // does not read, `steps` the jobs that failed (stepsOf), `why` the cause of a scan that failed, and
 // `shut` what stands in the way of a file now, by its name ('' for the folder itself).
-export const scanned = (files, jobs = {}, { status = 'done', failed = 0, closed = 0, error = null, why = null, looked = null, wait = null, left = [], kinds = [], steps = [], shut = {} } = {}) => ({
+export const scanned = (files, jobs = {}, { status = 'done', failed = 0, closed = 0, error = null, why = null, looked = null, wait = null, left = [], kinds = [], steps = [], shut = {}, fresh = 0, growing = 0 } = {}) => ({
   scan: {
     id: 'made-up-scan', status, error, live_progress: looked === null ? null : { done: looked, total: files },
-    data: status === 'done' ? { files, failed: failed + left.filter((x) => !x.folder).length, closed: closed + left.filter((x) => x.folder).length, left, kinds: kinds.length, kind_names: kinds } : why ? { why } : null,
+    data: status === 'done' ? { files, failed: failed + left.filter((x) => !x.folder).length, closed: closed + left.filter((x) => x.folder).length, left, kinds: kinds.length, kind_names: kinds, ...(fresh || growing ? { here: { fresh, growing } } : {}) } : why ? { why } : null,
   },
   jobs: { ...jobs, ...(steps.length ? { failed: steps.length } : {}) }, wait, steps, shut,
 });
@@ -325,7 +325,7 @@ export async function serveSettings(m) {
       });
       if (c.project !== PROJECT) throw new Refusal({ field: 'project', fix: `no project ${c.project}.` }, 404);
       const had = m.folders.find((x) => x.path === c.folder);
-      if (had && !scanSaid(had.made.scan).length) throw new Refusal({ field: 'folder', fix: ['queued', 'running'].includes(had.made.scan.status) ? FIX.reading : FIX.added }, 409);
+      if (had && !scanSaid(had.made.scan).length && !had.made.scan.data?.here?.fresh) throw new Refusal({ field: 'folder', fix: ['queued', 'running'].includes(had.made.scan.status) ? FIX.reading : FIX.added }, 409);
       return () => {
         if (had) had.made = scanned(0, {}, { status: 'queued' });
         else m.folders.push({ id: `f${m.folders.length + 1}`, path: c.folder, name: path.basename(c.folder), count: 0, made: scanned(0, {}, { status: 'queued' }) });
