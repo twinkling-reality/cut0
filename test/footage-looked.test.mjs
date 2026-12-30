@@ -55,9 +55,9 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
   assert.deepEqual(bar, [25, 25]);
   // The words, and who wrote them.
   const choose = async (id) => { await p.ev(`document.querySelector('.lib-cell[data-clip="${id}"]').click()`); await pause(200); return p.ev("return [document.querySelector('.lib-wrote-text')?.textContent ?? null, document.querySelector('.lib-wrote-by')?.textContent ?? null, document.querySelector('.lib-looking-now')?.textContent ?? null]"); };
-  assert.deepEqual(await choose(ids[1]), ['Two people row across a lake.', 'Written by agent', null]);
-  assert.deepEqual(await choose(ids[9]), ['A boat.', 'Written by this Mac', null]);
-  assert.deepEqual(await choose(ids[12]), ['A boat leaves the pier.', 'Written by Sonnet 4.6', null]);
+  assert.deepEqual(await choose(ids[1]), ['Two people row across a lake.', 'Agent', null]);
+  assert.deepEqual(await choose(ids[9]), ['A boat.', 'This Mac', null]);
+  assert.deepEqual(await choose(ids[12]), ['A boat leaves the pier.', 'Sonnet 4.6', null]);
   assert.deepEqual(await choose(ids[5]), [null, null, 'Being looked at now']);
   // Only what is left, and all again.
   const shown = () => p.ev("return [...document.querySelectorAll('.lib-cell')].map((e) => e.dataset.clip).sort()");

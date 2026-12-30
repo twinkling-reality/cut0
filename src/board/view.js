@@ -83,6 +83,8 @@ export const modelName = (m) => {
   const ver = x[4] ? `${x[4]}${x[5] ? `.${x[5]}` : ''}` : x[1] ? `${x[1]}.${x[2]}` : '';
   return ver ? `${name} ${ver}` : name;
 };
+// Who said what happens in a clip, by name alone.
+export const sawBy = ({ by, model }) => ({ person: 'You', local: 'This Mac', cloud: modelName(model) ?? 'Cloud Model' }[by] ?? 'Agent');
 
 // A line for Terminal as it is shown to be copied, each word whole: a browser would end a line between the
 // two dashes of an option.

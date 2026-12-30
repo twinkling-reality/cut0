@@ -12,7 +12,7 @@
 // /api/board/search (what a sentence finds), /api/board/ledger, /api/board/speech-meta, /api/board/stills
 // (pictures), and those of ask-moment.js. Acts: asset_label, hold and release. What is typed goes nowhere but this
 // daemon; an ask about what was found goes through the panel of the one button (one-place.js).
-import { h, fill, modelName } from './view.js';
+import { h, fill, sawBy } from './view.js';
 import { GAP, layoutOf } from './page.js';
 import { fadeHead } from './fade.js';
 import { playSign } from './icons.js';
@@ -118,7 +118,6 @@ async function read(me) {
 const sceneWord = (n) => (n === 1 ? 'scene' : 'scenes');
 const lookedBy = (by) => by === 'agent' || by === 'person';
 const isSceneLooked = (h) => lookedBy(h?.by?.what);
-const wroteLabel = ({ by, model }) => `Written by ${{ person: 'person', local: 'this Mac', cloud: modelName(model) ?? 'a cloud model' }[by] ?? 'agent'}`;
 const clipLookOf = (c) => (!L?.happenings || !c ? null : c.files.map((f) => L.happenings.byClip.get(f)).find(Boolean) ?? null);
 function writtenMarkEl(by) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -1003,7 +1002,7 @@ function drawChosen(lay, H) {
   if (!away(c) && clipLook?.what) {
     kids.push(h('div', { class: 'lib-wrote', 'data-by': clipLook.by ?? 'agent' },
       h('p', { class: 'lib-wrote-text', text: clipLook.what }),
-      h('p', { class: 'lib-wrote-by', text: wroteLabel(clipLook) })));
+      h('p', { class: 'lib-wrote-by', text: sawBy(clipLook) })));
   }
   const why = whyInHand(c);
   if (why) kids.push(h('p', { class: 'lib-why', text: why }));
