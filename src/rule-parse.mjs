@@ -19,6 +19,19 @@ const EXCEPT = /\b(?:unless|except|without|but|only if|other than|apart from|ins
 const OVER = '(?:longer|more|over|above)(?:\\s+than)?';
 const UNDER = '(?:shorter|less|under|below)(?:\\s+than)?';
 const VERB = '(?:(?:is|are|be|goes|runs?|lasts?|stays?|held|for)\\s+)*';
+// Something seen twice, said of a moment, a shot or footage. Of a clip it says more than the detector holds: a clip may
+// have two moments in the film. Said of neighbours, or of a part of the film alone, it is another rule.
+const SEEN = '(?:moments?|shots?|footage)';
+const ANY = '(?:(?:the|a|an|any|one|single|exact|very|same)\\s+)*';
+const NOT = "\\b(?:no|never|not|don't|do not|avoid|stop)\\s+";
+const SHOW = '(?:(?:ever|want|to|show|showing|use|using|play|playing|see|seeing|have|having|put|include)\\s+)*';
+const THERE = '(?:(?:of|is|are|be|being|shown|used|seen|played|appears?|comes?|in|across|the|a|any|same|clip|film|video|cut|whole)\\s+)*';
+const TWICE = [
+  `${NOT}${SHOW}${ANY}${SEEN}\\s+${THERE}(?:twice|more than once|two times)\\b(?!\\s+(?:as|the)\\b)`,
+  `${NOT}(?:any\\s+)?(?:repeat(?:ed|ing)?|duplicated?|reus(?:e|ed|ing))\\s+(?:of\\s+)?${ANY}${SEEN}\\b`,
+  `\\b(?:every|each)\\s+(?:moment|shot)\\s+${THERE}(?:only\\s+|just\\s+|at most\\s+)?once\\b`,
+].map((re) => new RegExp(re, 'i'));
+const LESS = /\b(?:in a row|back to back|next to|nearby|close together|within|outside|aside|(?:one|the same|each|a) (?:part|scene|song))\b/i;
 
 // What words say that a detector here can measure, as [{ measure, condition }]; none when they say
 // nothing of the kind, or only part of what their measure needs. `base`: the checks the words stand
@@ -67,5 +80,6 @@ export function readRule(text, base = []) {
   const met = at(`\\bevery\\s+(?:recurring\\s+)?(?:person|friend)\\b.*\\bonce\\b.*?${N}\\s+shots?`);
   if (met !== undefined) add('person.introduced', { min_shots: met });
   if (cutsAWord(t)) add('word.cut', {});
+  if (!LESS.test(t) && TWICE.some((re) => re.test(t))) add('footage.repeat', of('footage.repeat') ?? {});
   return out;
 }
