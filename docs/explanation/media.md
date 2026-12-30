@@ -721,10 +721,13 @@ talks, or not readable and why (`src/words-read.mjs`). Two more things are told 
   or the two recognisers agree on less than half of the words. `cut0://speech/<project>?partly=1` lists these clips. A laugh
   is a voice too, so a clip in which people laugh for long is among them. The limits are set by hand and were not measured on footage.
 
-A line whose words are not sure says why beside itself, in `unsure`, wherever an agent reads it (`cut0://speech`, `cut0://asset`,
-`cut0://range`, a line quoted by `find` and `cut0://footage`, `cut0 kit footage`) and on Footage: hardly any speech is heard under it,
-both recognisers agree on fewer than 80 of 100 words (`both recognisers agree on 40 of 100 words`), or nobody measured that
-(`not measured`). A sure line has no such field. The 80 is set by hand and was not measured on footage.
+A line is heard clearly when speech is heard under it, both recognisers agree on at least 80 of 100 words, and the voice stands 6 dB or
+more over all else. Any other line says why not beside itself, in `unsure`, wherever an agent reads it (`cut0://speech`, `cut0://asset`,
+`cut0://range`, a line quoted by `find` and `cut0://footage`, `cut0 kit footage`) and on Footage: `both recognisers agree on 40 of 100
+words`, `only 3 dB louder than the noise around it`, that hardly any speech is heard under it, or `not measured` where one of these was not.
+
+Heard clearly does not say that the words are right. Of 36 made-up lines under noise, 21 were heard clearly by this and 3 of them still
+had a wrong word, while 12 whose words were right were unsure. The agreement alone let 35 through, 5 of them wrong.
 
 ## How well footage is known
 
@@ -735,18 +738,18 @@ apart, and its words may be a guess. So cut0 counts four things and never makes 
 |---|---|---|
 | Seen in stills | an agent, a person or a model wrote what is in it, from stills | all clips and photos |
 | Seen in motion | every place of it where something happens, by what was measured, was looked at with four pictures a second or more. In part does not count, and neither does a clip in which nothing was measured to happen: both are told apart | all clips but photos |
-| Words sure | every line of it is sure, and probably no line is missing (`partly`) | the clips in which somebody talks. How many nobody listened to yet stands beside it |
+| Heard clearly | every line of it is heard clearly, and probably no line is missing (`partly`). It does not say that the words are right | the clips in which somebody talks. How many nobody listened to yet stands beside it |
 | Confirmed by a person | the person said what happens in it, or in the whole happening it was part of then. A title alone does not count, and an agent or a model never does | all clips and photos |
 
 An agent gets them in one line wherever it is told how much was searched or described:
 
 ```text
-Known of 951 clips: seen in stills 950, seen in motion 0, words sure in 397 of 853 that talk, confirmed by a person 12.
+Known of 951 clips: seen in stills 950, seen in motion 0, heard clearly in 397 of 853 that talk, confirmed by a person 12.
 ```
 
 A clip with several files counts once, with the best that is known of any of them. A clip that is held back whole is in no count, and
-of one held in part only the lines outside of that count. A file that is sound alone is not counted; read by itself it says how sure its
-words are. The person has the same counts on Footage, under the field, and the four of the clip in hand beside it.
+of one held in part only the lines outside of that count. A file that is sound alone is not counted; read by itself it says how clearly its
+words are heard. The person has the same counts on Footage, under the field, and the four of the clip in hand beside it.
 
 ## A quiet voice
 

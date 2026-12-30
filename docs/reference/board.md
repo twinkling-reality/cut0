@@ -39,9 +39,9 @@ one you chose at the right. On a phone they come one after the other, and the li
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with how many places; then those that only other versions have. With nothing cut yet, those found in the footage. The one in hand says what it is, or what cut0 measured there once you know it, plays with it and without it, and opens how it is done and where to try it |
 
 Under the field stands how well the clips are known, as four counts that say different things ([How well footage is
-known](../explanation/media.md#how-well-footage-is-known)): Seen in Stills, Seen in Motion, Words Sure and Confirmed by You, and
-Not Listened To while there are such clips. The clip in hand has its own four among its facts, and a line of it whose words are
-not sure says Unsure or Not Measured beside it.
+known](../explanation/media.md#how-well-footage-is-known)): Seen in Stills, Seen in Motion, Heard Clearly and Confirmed by You, and
+Not Listened To while there are such clips. The clip in hand has its own four among its facts, and a line of it that is not heard
+clearly says Unsure or Not Measured beside it.
 
 The field at the top takes one plain sentence, whichever heading is open, with all of it together: what is seen, said
 and heard, who, where, when, how it moves, and what is not used yet ([how it is

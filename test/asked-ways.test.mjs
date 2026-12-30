@@ -13,7 +13,7 @@ let d; let token;
 const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
 const share = async (value) => assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.speech', value })).status, 201);
 const names = (r) => r.items.map((x) => nameOf(x.asset));
-const READ = 'Searched 8 clips (2 minutes). Known of 9 clips: seen in stills 7, seen in motion 0, words sure in none of 2 that talk (not measured, 7 not listened to yet), confirmed by a person 0. 1 more clip (40 seconds) is not read yet.';
+const READ = 'Searched 8 clips (2 minutes). Known of 9 clips: seen in stills 7, seen in motion 0, heard clearly in none of 2 that talk (not measured, 7 not listened to yet), confirmed by a person 0. 1 more clip (40 seconds) is not read yet.';
 const FACES = 'Faces are not looked for: the owner has them off for this film (vision.faces).';
 
 before(async () => {
@@ -90,7 +90,7 @@ test('nothing found says how much was looked through, never that there is none, 
   assert.equal((await heard('kite')).next.includes('the owner to share'), true);
   await share(true);
   // Of seven the pictures were read and nobody listened to them.
-  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Searched what is said in 2 clips (37 seconds). Words sure in none of 2 that talk (not measured). What is said in 7 more (2 minutes) is not read yet, which does not say that nobody talks in them.', undefined]);
+  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Searched what is said in 2 clips (37 seconds). Heard clearly in none of 2 that talk (not measured). What is said in 7 more (2 minutes) is not read yet, which does not say that nobody talks in them.', undefined]);
   assert.match((await heard('periscope')).next, /^Nothing fits among .* Next: say it 3 to 5 ways/);
   await share(false);
   const facts = (await tool(d, token, 'read', { uri: 'cut0://facts/film?q=periscope' })).json;

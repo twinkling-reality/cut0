@@ -9,7 +9,11 @@
 //   unsureOf(clear, doubt)         -> why the words of a line are not sure, short enough to stand beside it, or null where they are
 //
 // The words of a line can be wrong where somebody does speak, too. Two programs hear them, and how many both hear alike says how far they
-// can be trusted (voice-clear.mjs): under four fifths the line often says something else. A line nobody measured is not sure either.
+// can be trusted (voice-clear.mjs), and so does how far the voice stands over the noise. A line is heard clearly where both are good: four
+// fifths of the words alike, and 6 dB over all else. Neither says that the words are right: of 36 made-up lines under noise 21 were
+// heard clearly by this, and 3 of those had a wrong word. One of which either was not measured is not heard clearly.
+//
+// So nothing calls such a line right, or sure: it is "heard clearly", and any other is unsure.
 import { overlaps } from '../holds.mjs';
 import { SOUND_EVENT_FLOOR, SPEECH_GATE, safeJson } from './common.mjs';
 
@@ -26,13 +30,15 @@ export function hardlyHeard(from, to, windows, { before = null } = {}) {
   return `${on.some((w) => w.speech >= SPEECH_GATE) ? 'speech is hardly heard' : 'no speech is heard'} where the line is${sure >= SOUND_EVENT_FLOOR ? `, ${String(label).replace(/_/g, ' ')} is` : ''}`;
 }
 
-export const SURE_ALIKE = 0.8;
+export const CLEAR_ALIKE = 0.8; export const CLEAR_DB = 6;
 export const NOT_MEASURED = 'not measured';
 // Rounded down, so that what is just under the bound never reads as if it had reached it.
 export function unsureOf(clear, doubt = null) {
   if (doubt) return doubt.startsWith('no ') ? 'no speech is heard under it' : 'speech is hardly heard under it';
-  if (!Number.isFinite(clear?.alike)) return NOT_MEASURED;
-  return clear.alike < SURE_ALIKE ? `both recognisers agree on ${Math.floor(clear.alike * 100 + 1e-6)} of 100 words` : null;
+  const { alike, over_db: over } = clear ?? {}; const db = Math.floor(over);
+  if (Number.isFinite(alike) && alike < CLEAR_ALIKE) return `both recognisers agree on ${Math.floor(alike * 100 + 1e-6)} of 100 words`;
+  if (Number.isFinite(over) && over < CLEAR_DB) return db > 0 ? `only ${db} dB louder than the noise around it` : 'no louder than the noise around it';
+  return Number.isFinite(alike) && Number.isFinite(over) ? null : NOT_MEASURED;
 }
 
 export function doubtsOf(store, project) {

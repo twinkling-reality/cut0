@@ -6,7 +6,7 @@ import { HP, lookedBy, saidBy } from '../happenings/store.mjs';
 import { minutesOf } from '../happenings/evening.mjs';
 import { inFilm } from '../happenings/in-film.mjs';
 import { happeningNow, leftToLook, lineOf, lookedAt, readHappenings, withPeople } from '../happenings.mjs';
-import { clipSaid, knownLine, knownOf, knownOfClip, knownOfHappenings, shortLine } from '../known.mjs';
+import { clipSaid, knownLine, knownOf, knownOfClip, knownOfHappenings, shortLine, TINY, tinyLine } from '../known.mjs';
 import { cutAt, sheetsOf } from '../happenings/write.mjs';
 import { personsIn, whoOnce } from '../happenings/who-once.mjs';
 import { fitList, tokensOf } from '../read-budget.mjs';
@@ -33,7 +33,7 @@ const LESS = [{ what: 260, place: 60 }, { what: 150, place: 30 }, { what: 80, pl
 function inOne(out, list, person, known) {
   const all = { ...out, happenings: list.map((h) => shortOf(h, known.get(h.id))) }; if (tokensOf(all) <= MOST) return all; const who = whoOnce(list, person); const as = who?.as ?? person; let short = all;
   for (const less of LESS) {
-    short = { ...out, ...(who ? { who_is_who: Object.fromEntries(who.list) } : {}), happenings: list.map((h) => { const { feels, good_for, comes_back, best, what, place, title, by, ...rest } = shortOf(h, known.get(h.id)); const w = withPeople(h.raw?.what, as) ?? what; return given({ ...rest, place: less.place && place ? cutAt(place, less.place) : null, title: withPeople(h.raw?.title, as) ?? title, what: w ? cutAt(w, less.what) : null, best, by: by === 'agent' ? null : by, who: h.who.map((p) => { const q = as(p.key) ?? p; return q.name ?? q.looks; }) }); }) };
+    short = { ...out, known_is: TINY, ...(who ? { who_is_who: Object.fromEntries(who.list) } : {}), happenings: list.map((h) => { const { feels, good_for, comes_back, best, what, place, title, by, ...rest } = shortOf(h); const k = known.get(h.id); const w = withPeople(h.raw?.what, as) ?? what; return given({ ...rest, place: less.place && place ? cutAt(place, less.place) : null, title: withPeople(h.raw?.title, as) ?? title, what: w ? cutAt(w, less.what) : null, best, by: by === 'agent' ? null : by, who: h.who.map((p) => { const q = as(p.key) ?? p; return q.name ?? q.looks; }), known: k && tinyLine(k) }); }) };
     if (tokensOf(short) <= MOST) break;
   }
   return short;

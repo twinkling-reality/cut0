@@ -2,7 +2,8 @@
 //
 //   seen in stills         somebody or a model wrote what is in the clip, from stills that stand seconds apart (seenByClip)
 //   seen in motion         every place of it where something happens was looked at in motion (seen-moving.mjs)
-//   words sure             of the clips in which somebody talks, those of which every line is sure (footage/doubt.mjs)
+//   heard clearly          of the clips in which somebody talks, those of which every line is heard clearly (footage/doubt.mjs),
+//                          which does not say that its words are right
 //   confirmed by a person  a person, and no agent or model, said what happens in it (happenings/theirs.mjs)
 //
 // "950 of 951 looked at" was once taken for "understood", and two films were made of it that fell through: the clips had been
@@ -12,7 +13,7 @@
 //   knownOfClip(store, project, asset, reader)   { stills, motion, words, lines?, unsure?, person } of one clip, or null
 //   knownOfHappenings(store, project, reader)    Map(a happening's name -> the counts of its clips, with person: whether they said what happens)
 //   knownOf(store, project, reader, among)       the counts of these clips (a Set of files), or of the film
-//   knownLine(counts), clipLine(known), shortLine(counts)   the same in words, for an agent; clipTold(known) in fields
+//   knownLine(counts), clipLine(known), shortLine(counts)   the same in words, for an agent; clipTold(known) in fields; tinyLine(counts) in signs
 //
 // A clip is one shot with all its other files, as the happenings count them: clips and photos, and no file that is sound alone. One that
 // is held back whole is in no count, for the person as well, and of one that is held in part only what is outside of that counts. An
@@ -29,18 +30,18 @@ const num = (n) => n.toLocaleString('en-US');
 
 // ---------- the lines of one clip ----------
 
-// How sure what is said in a clip is: { state: 'sure' | 'unsure' | 'not_measured', lines, unsure }. Kept as long as the newest line, the
+// How sure what is said in a clip is: { state: 'clear' | 'unsure' | 'not_measured', lines, unsure }. Kept as long as the newest line, the
 // newest reading of its sound and what is held back of it are the same. The sound is only read where the line itself does not say it.
 const heard = forgettable();
 function sureness(store, project, { talk, sound }) {
   let all = heard.get(store); if (!all) heard.set(store, all = new Map()); let doubt = null;
-  const lines = store.db.prepare(`SELECT in_s, out_s, json_extract(value, '$.clear.alike') AS alike FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text'
+  const lines = store.db.prepare(`SELECT in_s, out_s, json_extract(value, '$.clear.alike') AS alike, json_extract(value, '$.clear.over_db') AS over_db FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text'
     AND run = (SELECT run FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text' ORDER BY event DESC LIMIT 1)`);
   return (asset, partly) => {
     const hold = store.heldOf(asset); const mark = [talk.get(asset), sound.get(asset), partly ? 1 : 0, JSON.stringify(hold ?? null)].join(' '); const key = `${project} ${asset}`; const was = all.get(key); if (was?.mark === mark) return was.value;
     const rows = lines.all(project, asset).filter((l) => l.in_s === null || !Array.isArray(hold) || !overlaps(...heardRange('speech.text', l.in_s, l.out_s), hold)); doubt ??= doubtsOf(store, project);
-    const why = rows.map((l) => unsureOf({ alike: l.alike }, l.in_s === null ? null : doubt(asset, l.in_s, l.out_s))); const unsure = why.filter((w) => w && w !== NOT_MEASURED).length;
-    const value = { state: partly || unsure ? 'unsure' : why.length && why.every((w) => !w) ? 'sure' : 'not_measured', lines: rows.length, unsure: why.filter(Boolean).length }; all.set(key, { mark, value }); return value;
+    const why = rows.map((l) => unsureOf(l, l.in_s === null ? null : doubt(asset, l.in_s, l.out_s))); const unsure = why.filter((w) => w && w !== NOT_MEASURED).length;
+    const value = { state: partly || unsure ? 'unsure' : why.length && why.every((w) => !w) ? 'clear' : 'not_measured', lines: rows.length, unsure: why.filter(Boolean).length }; all.set(key, { mark, value }); return value;
   };
 }
 const newest = (store, project, name) => new Map(store.db.prepare('SELECT asset, max(event) AS event FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL GROUP BY asset').all(project, name).map((r) => [r.asset, r.event]));
@@ -84,7 +85,7 @@ function counted(clips) {
   const n = (test) => clips.filter(test).length; const photos = n((k) => k.motion === 'photo'); const by = (key, ...l) => n((k) => l.includes(k[key]));
   const more = { motion_partly: by('motion', 'partly'), motion_nothing_measured: by('motion', 'nothing_measured'), words_not_measured: by('words', 'not_measured'), not_listened: by('words', 'not_listened'), not_readable: by('words', 'not_readable'), voice_without_words: by('words', 'no_words') };
   return {
-    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'sure', 'unsure', 'not_measured'), words_sure: by('words', 'sure'), confirmed_by_person: n((k) => k.person),
+    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), heard_clearly: by('words', 'clear'), confirmed_by_person: n((k) => k.person),
     ...Object.fromEntries(Object.entries(more).filter(([, x]) => x)),
   };
 }
@@ -108,7 +109,7 @@ function wordsPart(k, apart = true) {
   const left = !apart ? [] : [count(k.not_listened, 'not listened to yet'), count(k.not_readable, 'could not be listened to')];
   if (!k.talk) return left.some(Boolean) ? k.not_listened === k.clips - (k.photos ?? 0) ? 'words not listened to yet' : `nobody known to talk${aside(left)}` : k.voice_without_words ? `no words written down${aside([`${num(k.voice_without_words)} with a voice nobody could make out`])}` : 'nobody talks';
   const none = k.words_not_measured === k.talk;
-  return `words sure in ${none ? 'none' : num(k.words_sure)} of ${num(k.talk)} that talk${k.talk === 1 ? 's' : ''}${aside([none ? 'not measured' : count(k.words_not_measured, 'not measured'), ...left])}`;
+  return `heard clearly in ${none ? 'none' : num(k.heard_clearly)} of ${num(k.talk)} that talk${k.talk === 1 ? 's' : ''}${aside([none ? 'not measured' : count(k.words_not_measured, 'not measured'), ...left])}`;
 }
 // Of what is said alone, for an answer that is of nothing else and says itself what was not listened to.
 export function sureLine(k) { const line = k.talk ? wordsPart(k, false) : null; return line && `${line[0].toUpperCase()}${line.slice(1)}.`; }
@@ -121,7 +122,7 @@ export function knownLine(k) {
 }
 const MOTION = { seen: 'seen in motion', partly: 'seen in motion only in part', nothing_measured: 'not seen in motion (nothing was measured to happen)', not_looked: 'not seen in motion' };
 const SAID = {
-  sure: () => 'words sure', unsure: (k) => (k.unsure ? `words unsure in ${num(k.unsure)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'}` : 'words probably not all written down'), not_measured: () => 'words not measured', nobody: () => 'nobody talks', no_words: () => 'a voice, and no words written down',
+  clear: () => 'words heard clearly', unsure: (k) => (k.unsure ? `words unsure in ${num(k.unsure)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'}` : 'words probably not all written down'), not_measured: () => 'words not measured', nobody: () => 'nobody talks', no_words: () => 'a voice, and no words written down',
   not_listened: () => 'not listened to yet', not_readable: () => 'words could not be read',
 };
 // The same of one clip. said: the four alone, for a place that has a name over them.
@@ -132,9 +133,16 @@ export function clipLine(k) {
 }
 // One clip in fields, with no name but its marks.
 export const clipTold = (k) => (k ? Object.fromEntries(Object.entries(k).filter(([key]) => key !== 'asset')) : null);
-// And of one happening, short: "stills 8 of 8, motion 0 of 8, words sure 1 of 3, person no".
+// And of one happening, short: "stills 8 of 8, motion 0 of 8, heard clearly 1 of 3, person no".
 export function shortLine(k) {
   const videos = k.clips - (k.photos ?? 0); const left = k.not_listened ? `, ${num(k.not_listened)} not listened to` : '';
-  const words = !videos ? null : k.talk ? `words ${k.words_not_measured === k.talk ? 'not measured' : `sure ${num(k.words_sure)} of ${num(k.talk)}`}${left}` : k.not_listened ? 'words not listened to' : k.not_readable ? 'words not readable' : k.voice_without_words ? 'a voice, no words' : 'nobody talks';
+  const words = !videos ? null : k.talk ? `${k.words_not_measured === k.talk ? 'words not measured' : `heard clearly ${num(k.heard_clearly)} of ${num(k.talk)}`}${left}` : k.not_listened ? 'words not listened to' : k.not_readable ? 'words not readable' : k.voice_without_words ? 'a voice, no words' : 'nobody talks';
   return [`stills ${num(k.seen_in_stills)} of ${num(k.clips)}`, videos ? `motion ${num(k.seen_in_motion)} of ${num(videos)}` : null, words, `person ${k.person ? 'yes' : k.confirmed_by_person ? `${num(k.confirmed_by_person)} of ${num(k.clips)} clips` : 'no'}`].filter(Boolean).join(', ');
+}
+// The same in signs, for a film with so many happenings that a line of each is too long. TINY says once how to read it; a ? is what nobody
+// measured or listened to, and a dash that there is nothing of it.
+export const TINY = 'its clips seen in stills, seen in motion, heard clearly of those that talk, and whether a person confirmed it; ? is not known, - is none';
+export function tinyLine(k) {
+  const videos = k.clips - (k.photos ?? 0); const talk = k.talk ? (k.words_not_measured === k.talk ? '?' : `${k.heard_clearly}/${k.talk}`) : k.not_listened || k.not_readable ? '?' : '-';
+  return `${k.seen_in_stills}/${k.clips} ${videos ? `${k.seen_in_motion}/${videos}` : '-'} ${videos ? talk : '-'} ${k.person ? 'yes' : 'no'}`;
 }

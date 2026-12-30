@@ -1,9 +1,9 @@
-// How well footage is known, as four marks (src/known.mjs): seen in stills, seen in motion, words sure, confirmed by a person. Each case
+// How well footage is known, as four marks (src/known.mjs): seen in stills, seen in motion, heard clearly, confirmed by a person. Each case
 // of each mark on a made-up day at a lake, then what an agent and the person are told of it: never one number, never that a clip which
 // was described from stills is understood, and nothing of what is held back.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { SURE_ALIKE, unsureOf } from '../src/footage/doubt.mjs';
+import { CLEAR_ALIKE, CLEAR_DB, unsureOf } from '../src/footage/doubt.mjs';
 import { sheetsOf, writeForm } from '../src/happenings/write.mjs';
 import { clipLine, knownLine, knownOf, knownOfClip, knownOfHappenings, shortLine } from '../src/known.mjs';
 import { DAEMON, agentActor, extractorActor } from '../src/store.mjs';
@@ -18,7 +18,7 @@ const read = async (uri) => { const r = await tool(d, token, 'read', { uri }); a
 const put = (name, asset, items) => { const run = store.startRun(extractorActor(name, 'made', 'test'), 'lake', { asset, params: {} }); if (items.length) store.observe(run, items); };
 const moved = (asset, spans, left, per_s = 4) => put('moments', asset, [{ name: 'clip.motion', about: { asset }, value: { per_s, spans, left, by: 'agent', model: 'made' } }]);
 const heard = (asset, spans) => put('sound', asset, [{ name: 'sound.speech', about: { asset }, value: { spans } }]);
-const said = (asset, lines) => { heard(asset, [[0, 4]]); put('speech', asset, lines.map(([a, b, text, alike]) => ({ name: 'speech.text', class: 'P', about: { asset, in: String(a), out: String(b) }, value: { text, words: [], speaker: 'speaker-1', ...(alike === undefined ? {} : { clear: { over_db: 20, alike } }) }, text }))); };
+const said = (asset, lines) => { heard(asset, [[0, 4]]); put('speech', asset, lines.map(([a, b, text, alike, over_db = 20]) => ({ name: 'speech.text', class: 'P', about: { asset, in: String(a), out: String(b) }, value: { text, words: [], speaker: 'speaker-1', ...(alike === undefined ? {} : { clear: { over_db, alike } }) }, text }))); };
 
 before(async () => {
   d = await startTestDaemon('known', { workFolders: false, claudeCode: false, fcpWatch: false }); store = d.store; await d.ingest.stop();
@@ -33,7 +33,7 @@ before(async () => {
   const s = sheetsOf(store, 'lake', mine).find((x) => x.h.clips.some((c) => c.asset === made.of('dock')[0]));
   writeForm(store, agentActor('looker', { tool: 'test' }), 'lake', `A ${s.h.id}.${s.code} | The lanterns | They light the lanterns one by one\nA1-${s.rows.length} | a lantern is lit | 2 | wide | lantern`, mine);
   moved(C.motion, [[0, 3]], 0); moved(C.partly, [[0, 3]], 2); moved(C.nothing, [], 0); moved(C.silent, [[0, 3]], 0, 1); // stills a second apart are no motion
-  said(C.sure, [[0, 2, 'the kettle is on', 0.95], [2, 4, 'two sugars', SURE_ALIKE]]);
+  said(C.sure, [[0, 2, 'the kettle is on', 0.95], [2, 4, 'two sugars', CLEAR_ALIKE, CLEAR_DB]]);
   said(C.unsure, [[0, 2, 'mind the rope', 1], [2, 4, 'purple ladder soup', 0.4]]); said(C.unmeasured, [[0, 2, 'who took my hat']]);
   heard(C.mumble, [[1, 3]]); put('speech', C.mumble, []); heard(C.silent, []);
   said(C.faint, [[0, 3, 'thank you for watching', 1]]); put('sound', C.faint, [{ name: 'sound.windows', about: { asset: C.faint }, value: { windows: Array.from({ length: 5 }, (_, t) => ({ t, d: 1, speech: 0, top: [['wind', 0.9]] })) } }]);
@@ -46,31 +46,32 @@ before(async () => {
 });
 after(() => d?.stop());
 
-test('a line is unsure for one reason, and one nobody measured is not called sure', () => {
-  assert.equal(unsureOf({ alike: 1 }, null), null); assert.equal(unsureOf({ alike: SURE_ALIKE }, null), null);
-  assert.equal(unsureOf({ alike: 0.4 }, null), 'both recognisers agree on 40 of 100 words'); assert.equal(unsureOf({ alike: 0.799 }, null), 'both recognisers agree on 79 of 100 words');
-  for (const c of [null, undefined, {}, { over_db: 20 }, { alike: null }]) assert.equal(unsureOf(c, null), 'not measured');
+test('a line is unsure for one reason, and one nobody measured is not called clear', () => {
+  assert.equal(unsureOf({ alike: 1, over_db: 20 }), null); assert.equal(unsureOf({ alike: CLEAR_ALIKE, over_db: CLEAR_DB }), null);
+  assert.equal(unsureOf({ alike: 1, over_db: 3.6 }), 'only 3 dB louder than the noise around it'); assert.equal(unsureOf({ alike: 1, over_db: -2.3 }), 'no louder than the noise around it');
+  assert.equal(unsureOf({ alike: 0.4, over_db: 20 }, null), 'both recognisers agree on 40 of 100 words'); assert.equal(unsureOf({ alike: 0.799 }, null), 'both recognisers agree on 79 of 100 words');
+  for (const c of [null, undefined, {}, { over_db: 20 }, { alike: 1 }, { alike: null }]) assert.equal(unsureOf(c, null), 'not measured');
 });
 
 test('each clip has its own four marks, a file of the same clip counts for it, and a held one has none', () => {
   const of = (k) => knownOfClip(store, 'lake', C[k] ?? k); const has = (k, o) => { const x = of(k); assert.deepEqual(Object.fromEntries(Object.keys(o).map((n) => [n, x[n]])), o, k); };
   has('stills', { stills: true, motion: 'not_looked', words: 'not_listened', person: false });
   has('motion', { stills: true, motion: 'seen', person: false }); has('partly', { stills: false, motion: 'partly' }); has('nothing', { motion: 'nothing_measured' });
-  has('sure', { words: 'sure', lines: 2, unsure: 0 }); has('unsure', { words: 'unsure', lines: 2, unsure: 1 }); has('unmeasured', { words: 'not_measured', lines: 1 });
+  has('sure', { words: 'clear', lines: 2, unsure: 0 }); has('unsure', { words: 'unsure', lines: 2, unsure: 1 }); has('unmeasured', { words: 'not_measured', lines: 1 });
   has('mumble', { words: 'no_words' }); has('silent', { words: 'nobody', motion: 'not_looked' }); has('faint', { words: 'unsure', unsure: 1 });
-  has('copied', { motion: 'seen', words: 'sure' }); assert.equal(of(COPY), of('copied'));
-  has('half', { words: 'sure', lines: 1 }); has(PHOTO, { motion: 'photo', words: 'photo' });
+  has('copied', { motion: 'seen', words: 'clear' }); assert.equal(of(COPY), of('copied'));
+  has('half', { words: 'clear', lines: 1 }); has(PHOTO, { motion: 'photo', words: 'photo' });
   assert.equal(of('held'), null); assert.equal(of('a00000000000000ff'), null);
   assert.equal(clipLine(of('unsure')), 'Known of this clip: not seen in stills, not seen in motion, words unsure in 1 of 2 lines, not confirmed by a person.');
 });
 
 test('the film has four counts, each out of its own, and what an agent wrote confirms nothing', () => {
   const k = knownOf(store, 'lake');
-  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, talk: 6, words_sure: 3, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
-  assert.equal(knownLine(k), 'Known of 16 clips: seen in stills 6, seen in motion 2 of 15 videos (1 more in part), words sure in 3 of 6 that talk (1 not measured, 7 not listened to yet), confirmed by a person 0.');
+  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, talk: 6, heard_clearly: 3, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
+  assert.equal(knownLine(k), 'Known of 16 clips: seen in stills 6, seen in motion 2 of 15 videos (1 more in part), heard clearly in 3 of 6 that talk (1 not measured, 7 not listened to yet), confirmed by a person 0.');
   assert.equal(knownOf(store, 'lake'), k, 'counted once as long as nothing changes');
   assert.equal(knownOf(store, 'lake', undefined, new Set([C.copied, COPY, C.held])).clips, 1);
-  const h = knownOfHappenings(store, 'lake').get(lake); assert.equal(h.clips, 12); assert.equal(h.person, false); assert.match(shortLine(h), /^stills 2 of 12, motion 2 of 12, words sure 3 of 6, \d not listened to, person no$/);
+  const h = knownOfHappenings(store, 'lake').get(lake); assert.equal(h.clips, 12); assert.equal(h.person, false); assert.match(shortLine(h), /^stills 2 of 12, motion 2 of 12, heard clearly 3 of 6, \d not listened to, person no$/);
 });
 
 test('only what a person said of what happens confirms it, no title, and it goes when they take it back', async () => {
