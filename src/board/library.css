@@ -117,8 +117,6 @@ button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset:
 .library .lib-looking-now { margin: 6px 0 0; font-size: var(--label-size); line-height: var(--label-line); font-weight: var(--name-weight); color: var(--here); }
 @keyframes lib-look-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .library .lib-look-pip { animation: none; } }
-/* Its number, on the picture's foot. */
-.library .lib-number { position: absolute; left: 5px; bottom: 5px; padding: 0 4px; border-radius: 4px; background: rgb(22 24 26 / 0.62); color: #fff; font-size: var(--label-size); line-height: 15px; font-variant-numeric: tabular-nums; pointer-events: none; }
 
 /* Quiet mark on clips written down, and the words with who wrote them when opened. */
 .library .lib-written-mark { position: absolute; right: 5px; bottom: 5px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: rgb(22 24 26 / 0.62); color: #fff; pointer-events: none; }

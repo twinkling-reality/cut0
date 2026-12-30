@@ -47,7 +47,7 @@ render files) are skipped, and so is any folder an ingest names in `skip`.
 
 ## The number of a clip
 
-Every clip of a film has one number, `#358`: on its picture in Footage, beside its name, and in every answer that hands a
+Every clip of a film has one number, `#358`: under its picture in Footage, beside its name, and in every answer that hands a
 clip to an agent. Typed in the search of Footage, `358` or `358, 650` finds those clips. An agent writes `#358` wherever it
 may name a clip. It needs the `#`, as a file may be called `358`.
 

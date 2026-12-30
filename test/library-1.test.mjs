@@ -229,7 +229,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       await p.shot(`${sz}-4-speech-clip`);
       await sameClip(p, size);
       assert.doesNotMatch(await p.ev("return document.querySelector('.lib-facts [data-row=sound]')?.textContent ?? '';"), /LUFS/);
-      assert.match(await p.ev("return document.querySelector('.lib-clip-sub').textContent;"), /^\d+:\d{2}, moment 2 of \d+$/, `${size}: length and moment only`);
+      assert.match(await p.ev("return document.querySelector('.lib-clip-sub').textContent;"), /^\d+:\d{2} \u00b7 Moment 2 of \d+$/, `${size}: length and moment only`);
       // Space plays it in its place.
       await p.key('space');
       await p.wait("return document.querySelector('.lib-large video')?.src.includes('/media/fixture/')");

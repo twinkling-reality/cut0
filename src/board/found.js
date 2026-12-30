@@ -117,6 +117,6 @@ const time = (t) => { const s = Math.max(0, Math.round(Number(t) || 0)); return 
 export function foundAt(at, whole = null) {
   if (!at) return null;
   const [a, b] = [time(at.in_s), time(at.out_s)];
-  if (whole > 0 && a === time(0) && b === time(whole)) return `The whole clip, ${b}`;
+  if (whole > 0 && a === time(0) && b === time(whole)) return `Whole clip \u00b7 ${b}`;
   return a === b ? `at ${a}` : `${a} to ${b}`;
 }

@@ -43,7 +43,7 @@ test('the line over what was found says how many only where they are not seen at
   assert.equal(headOf(clips(3, { left: [{ said: 'kiosk', because: 'nobody knows it', pictures: 2 }] })), 'Looked for "kiosk" in the pictures alone.');
   assert.deepEqual([foundAt(null), foundAt({ in_s: 5.2, out_s: 12.4 }), foundAt({ in_s: 65, out_s: 65.3 })], [null, '0:05 to 0:12', 'at 1:05']);
   // The whole of a clip is called that, however few of its hundredths are left out; a photo has no seconds.
-  assert.deepEqual([foundAt({ in_s: 0, out_s: 24.02 }, 24.3), foundAt({ in_s: 0, out_s: 12 }, 24.3), foundAt({ in_s: 8, out_s: 24.3 }, 24.3), foundAt(null, 24)], ['The whole clip, 0:24', '0:00 to 0:12', '0:08 to 0:24', null]);
+  assert.deepEqual([foundAt({ in_s: 0, out_s: 24.02 }, 24.3), foundAt({ in_s: 0, out_s: 12 }, 24.3), foundAt({ in_s: 8, out_s: 24.3 }, 24.3), foundAt(null, 24)], ['Whole clip \u00b7 0:24', '0:00 to 0:12', '0:08 to 0:24', null]);
   assert.deepEqual([pictureAt({ in_s: 5, out_s: 12 }), pictureAt({ in_s: 5, out_s: 5.4 })], [5.5, 5.2]);
   assert.deepEqual([{ status: 'open' }, { status: 'answered', answer_text: ' After it. ' }, { status: 'answered', answered_ref: 'b12' }, { status: 'answered', answered_ref: 'c3' }].map(answerWords), [null, 'After it.', 'Made a version for it.', 'Answered.']);
 });
@@ -90,7 +90,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     // under them in a group of their own, each with what it lacks in place of its name.
     const quiet = await ask('quiet moments by the water with two people, not used yet');
     assert.deepEqual([quiet.head, quiet.n, quiet.row, quiet.first, quiet.why], ['', 7, 2, clipId('lake_pair'), 'Two people, water, quieter than most, not in the film']);
-    assert.match(quiet.at, /^The whole clip, 0:\d\d$/, 'it was found at the whole of it');
+    assert.match(quiet.at, /^#\d+ \u00b7 Whole clip \u00b7 0:\d\d$/, 'it was found at the whole of it');
     assert.match(quiet.name, /^Water and rocks at /, 'said as somebody would say it');
     const groups = await rows();
     assert.deepEqual([groups.length, groups[0].length, groups[1]], [5, 2, ['These come close.']], JSON.stringify(groups));

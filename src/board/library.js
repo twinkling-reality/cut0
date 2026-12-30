@@ -54,6 +54,9 @@ const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '
 const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
 // Its number in this film (src/clip-numbers.mjs), as a chat names it too.
 const numberSaid = (c) => `#${c.number}`;
+// Before a clip's words, unless they begin with it: a file can carry its number in its name.
+const begins = (t, n) => new RegExp(`^${n}(?!\\d)`).test(t ?? '');
+const numbered = (c, t) => (!c.number || (begins(t, c.number) && begins(c.file_name, c.number)) ? t : `${numberSaid(c)} \u00b7 ${t}`);
 const usedOf = (c) => !!c?.used;
 const has = (c, name) => !!c.has?.includes(name);
 
@@ -636,9 +639,9 @@ function waitPlaces(W, H) {
 }
 
 // The room for words under each picture: two lines when a clip shown has a plain label or is held back in
-// part, a third when that one is held for looking like another, and none otherwise. One held whole has its
+// part, a third when that one is held for looking like another, one for its number, and none otherwise. One held whole has its
 // words in its picture's place (AWAY high).
-const underPictures = (clips) => (clips.some((c) => c.like && !away(c)) ? 48 : clips.some((c) => c.labeled || (heldBack(c) && !away(c))) ? 34 : 0);
+const underPictures = (clips) => (clips.some((c) => c.like && !away(c)) ? 48 : clips.some((c) => c.labeled || (heldBack(c) && !away(c))) ? 34 : clips.some((c) => c.number) ? 20 : 0);
 const AWAY = 48;
 // The place of a clip's picture in its cell, its foot on the row's line.
 function placeOf(c, cw) {
@@ -734,10 +737,6 @@ function drawGrid() {
       const oldMark = pic.querySelector(':scope > .lib-written-mark');
       extras.push(oldMark?.dataset.by === look.by ? oldMark : writtenMarkEl(look.by));
     }
-    if (c.number) {
-      const old = pic.querySelector(':scope > .lib-number'); const says = numberSaid(c);
-      extras.push(old?.textContent === says ? old : h('span', { class: 'lib-number', text: says }));
-    }
     setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under, extras);
     el.classList.toggle('lib-looking', isLooking);
     el.classList.toggle('lib-written', isWritten);
@@ -746,12 +745,12 @@ function drawGrid() {
     // At its own shape, its foot on the row's line, in the middle of its place.
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${tall - ph}px` });
     el.style.height = `${high - GAP}px`;
-    // Under it only a name that says something, cut down to what tells it apart where the whole of it has
+    // Under it its number and only a name that says something, cut down to what tells it apart where the whole of it has
     // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right). Under one that only
     // comes close, what it lacks.
     const name = el.lastChild;
     const lacks = L.results?.rows[i].lacks;
-    const lines = !c.told && !lacks ? [] : heldBack(c) ? heldLines(c, cw) : lacks ? twoLines(lacks, cw) : calledOf(c) ? twoLines(nameIn(c, (t) => !twoLines(t, cw).at(-1)?.endsWith('…')), cw) : [];
+    const lines = c.told && heldBack(c) ? heldLines(c, cw) : lacks ? twoLines(numbered(c, lacks), cw) : c.told && calledOf(c) ? twoLines(numbered(c, nameIn(c, (t) => !twoLines(numbered(c, t), cw).at(-1)?.endsWith('…'))), cw) : c.number ? [numberSaid(c)] : [];
     if (name.dataset.text !== `${lines.join('|')}|${cw}`) { fill(name, lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
     el.classList.toggle('held', heldBack(c));
     el.classList.toggle('away', away(c));
@@ -960,7 +959,7 @@ function factsOf(c, rec) {
     ...line(['used', uses.length ? usesOf(uses) : null]),
     ...line(['taken', when], ['camera', [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device]),
   ];
-  const from = line(['from', c.folders?.length && `In ${c.folders.map((f) => f.name).join(', ')}`]);
+  const from = line(['from', c.folders?.length && `In ${c.folders.map((f) => f.name).join(', ').replace(/, (?=[^,]*$)/, ' and ')}`]);
   return held.length ? [...held, ...known, ...from] : [...known, ...from, ...copies];
 }
 const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
@@ -1007,8 +1006,9 @@ function drawChosen(lay, H) {
   const kids = [L.renaming?.id === c.id ? renameBox(calledOf(c) ?? '') : h('p', { class: 'lib-clip-name', text: nameOf(c) })];
   const at = m ? null : foundAt(rowInHand()?.at, c.duration);
   const sub = [...(c.number ? [numberSaid(c)] : []), Number(c.duration) > 0 ? time(c.duration) : 'A photo'];
-  if (m) sub.push(`moment ${L.moment + 1} of ${moments.length}`);
-  if (!away(c)) kids.push(h('p', { class: 'lib-clip-sub', text: at ? [...(c.number ? [numberSaid(c)] : []), at].join(', ') : sub.join(', ') }));
+  if (m) sub.push(`Moment ${L.moment + 1} of ${moments.length}`);
+  if (!away(c)) kids.push(h('p', { class: 'lib-clip-sub', text: at ? [...(c.number ? [numberSaid(c)] : []), at].join(' \u00b7 ') : sub.join(' \u00b7 ') }));
+  else if (c.number) kids.push(h('p', { class: 'lib-clip-sub', text: numberSaid(c) }));
   const clipLook = !away(c) ? clipLookOf(c) : null;
   if (!away(c) && clipLook?.working && !clipLook.what) kids.push(h('p', { class: 'lib-looking-now', text: 'Being looked at now' }));
   if (!away(c) && clipLook?.what) {
@@ -1169,9 +1169,10 @@ function forget(me, c) {
 // The lines under a held clip: that it is, then its name, or the clip it looks like when that alone holds it.
 function heldLines(c, room) {
   const fits = (t) => { const l = twoLines(t, room); return l.length === 1 && !l[0].endsWith('…'); };
-  const first = c.held === 'partly' ? 'Part held back' : c.number && away(c) ? `${numberSaid(c)}, held back` : 'Held back';
+  const held = c.held === 'partly' ? 'Part held back' : 'Held back';
+  const first = c.like && fits(numbered(c, held)) ? numbered(c, held) : held;
   // With no picture beside it the camera's name for the file is all there is to go by.
-  if (!c.like) return calledOf(c) ? [first, nameIn(c, fits)] : away(c) ? [first, withoutEnding(nameOf(c))] : [first];
+  if (!c.like) return calledOf(c) ? [first, numbered(c, nameIn(c, (t) => fits(numbered(c, t))))] : away(c) ? [first, numbered(c, withoutEnding(nameOf(c)))] : c.number ? [first, numberSaid(c)] : [first];
   const long = 'Looks like a copy of';
   return [first, fits(long) ? long : 'Looks like', fits(c.like.name) ? c.like.name : withoutEnding(c.like.name)];
 }
