@@ -39,6 +39,9 @@ export const HP = /^hp[0-9a-f]{10}$/;
 
 const who = (row) => (row.actor_type === 'owner' ? 'person' : row.actor_type === 'daemon' ? 'local' : 'agent');
 export const RANK = Object.freeze({ person: 3, agent: 2, local: 1 });
+// Who wrote what is seen in a clip, by its `by`: a person or an agent looked at it, a model was shown stills of it.
+export const lookedBy = (by) => by === 'agent' || by === 'person';
+export const saidBy = ({ by, model = null }) => ({ person: 'the person', agent: 'an agent who looked', cloud: `${model ?? 'a cloud model'}, from stills` })[by] ?? 'the model on this Mac';
 
 const folded = new WeakMap();
 // All of it, act by act: { pins (id -> { id, clips, by, fixed }), at (clip -> id), now (an old id -> what it is now),

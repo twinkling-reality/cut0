@@ -53,13 +53,14 @@ export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
   'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vlm.cloud_model': ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false,
-  'look.here': false, 'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
+  'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
@@ -82,11 +83,14 @@ const LAYERS = [
 // A part of up to WHOLE rows is shown whole; a longer one shows WINDOW of them and the count of the rest.
 const WHOLE = 8;
 const WINDOW = 7;
+// The facts a row shows at most, unless it says its own (`most`).
 const FACTS = 9;
 const ACTIVE_MS = 10 * 60 * 1000;
 // How often the folders are read again while one is being read in, and the states it is that in
 // (ingest/owner.mjs folderProgress).
 const FOLLOW_MS = 2000;
+// How soon it is read again who pays for the stills, while Claude Code is asked.
+const ASKING_MS = 700;
 const MOVING = new Set(['waiting', 'finding', 'reading']);
 // The clients an agent may say it is, as their makers write them; any other as it says it.
 
@@ -138,8 +142,9 @@ const SETTING = {
   'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
   'look.here': { label: 'Describe clips by itself', value: SWITCH },
   'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
-  'vlm.stills_max': { label: 'Stills a clip', value: (v) => `${v} at most` },
-  'vlm.cap_usd': { label: 'Stops at', value: (v) => `$${v}` },
+  'vlm.cloud_model': { label: 'Model', value: modelOf },
+  'vlm.stills_max': { label: 'Stills per Clip', value: (v) => `${v} at Most` },
+  'vlm.cap_usd': { label: 'Spending Limit', value: (v) => `$${v} per Film` },
   'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
   'run.cost_max_usd': { label: 'Most a run may cost', value: (v) => `$${v}` },
   'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
@@ -198,7 +203,7 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     d: {}, failed: new Set(),
     open: 'film', start: open, at: {}, from: 0, scope: 'film', allFilmsNote: null,
     editing: null, field: null, said: new Map(), saved: new Map(), typed: new Map(), busy: null,
-    groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null,
+    groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null, still: 0, which: 'only_new',
   };
   const rows = h('div', { class: 'st-rows pg-mid scroll-fade' });
   const detail = h('div', { class: 'st-detail pg-one' });
@@ -213,7 +218,7 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     said: () => (page.small && page.phase !== 'one' && !S.editing && S.said.get(S.cur?.key)?.line) || '',
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field') : !!S.editing),
     leave() { S.start = null; stopEditing(); },
-    end() { clearTimeout(me.timer); me.unfollow?.(); S = null; },
+    end() { clearTimeout(me.timer); clearTimeout(me.still); me.unfollow?.(); S = null; },
   };
   return me.room;
 }
@@ -225,7 +230,7 @@ const READS = {
   folders: (p) => `/api/board/folders?${new URLSearchParams({ project: p })}`,
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p, without: 'multi_run_assets' })}`,
   coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
-  stills: (p) => `/api/board/stills-sent?${new URLSearchParams({ project: p })}`,
+  stills: (p) => `/api/board/stills-sent?${new URLSearchParams({ project: p, ...(atStills() ? { who: '1' } : {}) })}`,
   frames: (p) => `/api/board/frames-sent?${new URLSearchParams({ project: p })}`,
   cost: (p) => `/api/board/run-cost?${new URLSearchParams({ project: p })}`,
   cc: () => '/api/board/claude-code',
@@ -259,6 +264,7 @@ async function load(only = Object.keys(READS)) {
     }
     if (k === 'state' && me.d.state?.identity_ready === true && !me.d.levels && !me.failed.has('levels')) load(Object.keys(IDENTITY_READS));
     if (k === 'folders') follow();
+    if (k === 'stills') followStills();
     drawSoon();
   }));
 }
@@ -277,6 +283,19 @@ function follow() {
   if (!added.some((x) => MOVING.has(x.ingest.state))) return;
   const again = () => { if (S.editing || S.busy) S.timer = setTimeout(again, FOLLOW_MS); else load(['folders']); };
   S.timer = setTimeout(again, FOLLOW_MS);
+}
+
+// While the row that has Claude describe clips is looked at, it is read again as long as something on it moves:
+// who pays, until Claude Code has said it, and how far a start is.
+const STILLS = 'vlm.cloud';
+const atStills = () => S.cur?.key === STILLS && S.scope === 'film' && S.page.front === S.room;
+function followStills() {
+  clearTimeout(S.still);
+  const { going, pays } = S.d.stills ?? {};
+  const wait = going ? FOLLOW_MS : pays?.asking ? ASKING_MS : null;
+  if (!wait) return;
+  const again = () => { if (S.editing || S.busy || !atStills()) S.still = setTimeout(again, wait); else load(['stills']); };
+  S.still = setTimeout(again, wait);
 }
 
 const folderKey = (x) => `folder:${x.id ?? x.path}`;
@@ -340,13 +359,15 @@ function shareOf(c) {
 //   fault      the value says what is wrong: drawn in the fault colour
 //   word       the same in one word, for the part and the group it is in
 //   sentence   only what a read gives as this row's own description; a list is one line for each
-//   facts      [label, value, absent], each only when it has a value (no read says when a setting
-//              was changed or by whom; what agents may do says who they are)
+//   facts      [label, value, absent, apart], each only when it has a value (no read says when a setting
+//              was changed or by whom; what agents may do says who they are); at most FACTS, or `most`;
+//              one that is `apart` begins a part of its own under the others
 //   change     { kind: 'choice', options: [[value, word]], now, op, again, numbers } for fixed choices
 //              (`switches`, each { name, now, op, again, sentence }, and `numbers`, each { name, text, word,
 //              op, again }, are more of the owner's among the row's facts, by the fact's label: an On and
-//              Off, or the two `options` a switch has in their place, and a whole number, that are switched
-//              and typed where they stand),
+//              Off, or the `options` a switch has in their place, and a whole number, that are switched
+//              and typed where they stand; `undo` gives the op that takes a switch back, and one with
+//              `pick` in place of `op` is a choice of this screen alone, which nothing is sent for),
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
@@ -354,6 +375,9 @@ function shareOf(c) {
 //              nothing to choose; `op` makes the owner op (or `post` is the route that takes the act
 //              and its body), `again` names the reads it changes, `took` takes what the daemon
 //              answered, `refused` says a refusal in its own words
+//   notes      sentences under the facts: what stands in the way, and how the last start ended
+//   starts     { label, run, waits } the one act of a row that is a switch, under all else, for a press alone:
+//              no key starts it. It does nothing while it `waits`
 //   out        the path of a folder of footage he can take out of the film with Z, asked before it
 //   layer      an analysed layer, which R queues again; `fresh` when it has no earlier results
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
@@ -477,40 +501,124 @@ const lookHereRow = () => settingRow('look.here', [
   ['What it writes', 'What happens in a clip, so that search finds it'],
   ['Comes first', 'What an agent saw, and over that your own words'],
 ]);
-// What sending stills to Claude sends, to whom and what it never sends (vlm.mjs and stills-sent.mjs,
-// where each of these is held to), the owner's two limits, which are the most there is whoever asks,
-// then what went: while it is on, and after that for as long as any did. A cost that is not known
-// counts as the most it could have been, and the words say so.
 const dollars = (v) => (v > 0 && v < 0.01 ? 'Less than $0.01' : `$${Number(v).toFixed(2).replace(/\.00$/, '')}`);
-function stillsFacts(scope = 'film') {
-  const s = S.d.stills;
-  const sent = Number(s?.stills) || 0;
+const dots = (...parts) => parts.filter(Boolean).join('\u00a0· '); // where it breaks, the dot stays with what it follows
+// The settings that are a number, as the numbers of the row they belong to.
+const numbersOf = (names, scope = 'film', again = null) => names.map((name) => {
+  const { text, max, op, again: reads, undo } = settingRow(name, [], { scope }).change;
+  return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name, scope)), text, max, op, again: again ?? reads, undo };
+});
+
+// Clips described by Claude, from stills: what goes to it and what never does, how long Anthropic keeps it, who may start it, who
+// pays and what went (vlm.mjs and stills-sent.mjs, where each of these is held to); the model and the owner's two limits, which are
+// the most there is whoever asks; then what a start would do, or how far the one that is going is (ingest/handlers/vlm.mjs). What
+// is not known is said not to be: such a cost counts as the most it could have been.
+const STAGES = { queued: 'Queued', describing: 'Describing', stopping: 'Stopping' };
+// What the daemon says of it: nothing is made of an answer that does not say who pays, and nothing starts on one.
+const stillsRead = () => (S.d.stills?.pays ? S.d.stills : null);
+// Through Claude Code the terms of the person's own account hold, and it does not say which plan he has.
+function keptOf({ route, pays, models }, scope) {
+  if (route !== 'api' && pays?.by !== 'api') return 'Kept 30 Days · 5 Years If Training Is Allowed';
+  return models.find((m) => m.id === settingOf('vlm.cloud_model', scope))?.keeps ? 'Kept at Least 30 Days' : 'Kept up to 30 Days';
+}
+function paidByOf({ route, pays }) {
+  if (route === 'api') return dots('Anthropic API', `Key Ending ${pays.key_ends}`);
+  if (pays.asking) return 'Checking';
+  return dots({ plan: 'Claude Plan', api: 'Anthropic API' }[pays.by] ?? 'Your Claude Account', 'Through Claude Code', pays.by === 'plan' && 'Not Billed in Dollars');
+}
+function stillsFacts(scope) {
+  const s = stillsRead();
   const limit = (name) => SETTING[name].value(settingOf(name, scope));
+  const film = !!s && scope === 'film';
+  const { going, plan } = s ?? {};
+  // What Claude Code says a call cost is counted at what the API charges, on a plan too.
+  const at = (words) => `${words}${s.route === 'api' || s.pays?.by === 'api' ? '' : ' at API Prices'}`;
   const facts = [
-    ['What leaves', 'Small stills of clips, with their times and the clip\'s length'],
-    ['Goes to', 'Anthropic, who make Claude'],
-    ['Never sent', 'Whole clips, sound, speech, file names, anything you hold back'],
-    ['While off', 'Claude gets no stills to describe'],
-    ['When on', 'Only when an agent asks for descriptions of clips'],
-    [SETTING['vlm.stills_max'].label, `${limit('vlm.stills_max')}${s ? `, each ${s.max_px} pixels at most` : ''}`],
-    [SETTING['vlm.cap_usd'].label, `${limit('vlm.cap_usd')} for this film`],
+    ['Data Sent', dots(s ? `Stills up to ${s.max_px} Pixels` : 'Small Stills', 'Their Times', 'Clip Length')],
+    ['Never Sent', 'Whole Clips · Sound · Speech · File Names · Anything Held Back'],
+    ['Provider', dots('Anthropic', s && keptOf(s, scope))],
+    ['Started By', 'You · Agents That May Add Footage'],
   ];
-  if (!s) return facts;
-  const cost = dollars(s.cost_usd).replace(/^L/, 'l');
-  if (sent) facts.push(['Sent', `${plural(sent, 'still')} of ${plural(s.clips, 'clip')}, for ${s.unknown_costs ? `${cost} at most, ${plural(s.unknown_costs, 'cost')} not known` : `${cost}, last on ${dayOf(s.last)}`}`]);
-  else if (settingOf('vlm.cloud', scope)) facts.push(['Sent', 'None yet', true]);
+  if (film && !s.pays.why) facts.push(['Paid By', paidByOf(s), s.pays.asking === true]);
+  if (film && s.stills) facts.push(['Sent So Far', dots(plural(s.stills, 'Still'), plural(s.clips, 'Clip'), at(`${s.unknown_costs ? 'Up to ' : ''}${dollars(s.cost_usd)}`), s.unknown_costs && `${plural(s.unknown_costs, 'Cost')} Unknown`, dayOf(s.last))]);
+  else if (film && settingOf(STILLS)) facts.push(['Sent So Far', 'None Yet', true]);
+  facts.push(
+    [SETTING['vlm.cloud_model'].label, limit('vlm.cloud_model'), false, true],
+    [SETTING['vlm.stills_max'].label, limit('vlm.stills_max')],
+    [SETTING['vlm.cap_usd'].label, dots(limit('vlm.cap_usd'), film && plan?.room === false && 'Reached')],
+  );
+  if (scope === 'film' && !s) facts.push(['Estimate', unread('stills'), true]);
+  if (film && going) facts.push([STAGES[going.stage], dots(going.done ? `${going.done} of ${plural(going.of, 'Clip')}` : plural(going.of, 'Clip'), going.cost_usd > 0 && at(dollars(going.cost_usd)), going.eta_s && `${span(going.eta_s)} Left`)]);
+  if (film && plan) {
+    const x = plan[S.which];
+    const o = plan.left_out;
+    const cost = !x.stills ? 'No Cost' : !Number.isFinite(x.usd) ? 'Cost Unknown' : at(x.usd < 0.01 ? 'Under $0.01' : `About ${x.usd < 10 ? dollars(x.usd) : `$${Math.round(x.usd)}`}`);
+    if (plan.all.clips !== plan.only_new.clips) facts.push(['Clips', String(x.clips)]);
+    facts.push(['Estimate', x.clips ? dots(plural(x.clips, 'Clip'), x.stills ? plural(x.stills, 'Still') : 'No Stills', cost) : dots(plan.described ? 'No Clips Left' : 'No Clips', plan.described && `${plan.described} Described`)]);
+    facts.push(['Left Out', dots(o.held && `${o.held} Held Back`, o.not_here && `${o.not_here} Not on This Mac`, o.unread && `${o.unread} Not Read Yet`, o.declined && `${o.declined} Declined`, o.photos && plural(o.photos, 'Photo'))]);
+  }
   return facts;
 }
-// The settings that are a number, as the numbers of the row they belong to.
-const numbersOf = (names, scope = 'film') => names.map((name) => {
-  const { text, max, op, again, undo } = settingRow(name, [], { scope }).change;
-  return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name, scope)), text, max, op, again, undo };
-});
-// The row: on and off, and its two numbers.
+// Why no still may go, as it holds now: it is said of the clip that would have been next.
+const still = (why) => bare(why).replace(/so no still was sent$/, 'so no still goes to it');
+// How the last start ended where it left clips, and what stands in the way of the next: whole sentences.
+function stillsNotes(on) {
+  const { route, pays, plan, last_start: last, cap_usd, cost_usd } = S.d.stills;
+  if (!plan) return [];
+  const { clips, usd } = plan[S.which];
+  const said = [];
+  if (last && clips) {
+    const after = `after ${last.done} of ${plural(last.of, 'clip')}`;
+    const why = last.why ? ` ${still(last.why)}.` : '';
+    if (last.stopped === 'cap' && !plan.room) said.push(`The last start stopped at the spending limit, ${after}. Raise it to describe more.`);
+    else if (last.stopped && last.stopped !== 'cap') said.push(`The last start stopped ${after}, on ${dayOf(last.ended)}.${why}`);
+    else if (last.failed) said.push(`${last.failed} of ${plural(last.of, 'clip')} could not be described on ${dayOf(last.ended)}.${why}`);
+  }
+  if (on && clips && !plan.room && last?.stopped !== 'cap') said.push('The spending limit is reached. Raise it to describe more.');
+  if (on && pays.why) {
+    const why = still(pays.why);
+    let i = said.findIndex((x) => x.includes(why));
+    if (i < 0) i = said.push(`${why}.`) - 1;
+    if (route === 'claude') said[i] += ' cut0 asks it again after 5 minutes.';
+  }
+  if (plan.room && usd > cap_usd - cost_usd) said.push('The spending limit stops this before every clip is described.');
+  return said;
+}
+// The row: on and off; the model, the two numbers and, where another model described some, which clips; and its start and stop.
 function stillsRow(scope = 'film') {
-  const r = settingRow('vlm.cloud', stillsFacts(scope), { scope, showAllOrigin: true });
-  r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd'], scope);
+  const r = settingRow(STILLS, stillsFacts(scope), { scope, showAllOrigin: true });
+  const again = ['state', 'stills'];
+  const s = stillsRead();
+  r.most = 12;
+  r.change.again = again;
+  r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd'], scope, again);
+  if (!s) return r;
+  const name = 'vlm.cloud_model';
+  const model = settingOf(name, scope);
+  const ids = s.models.map((m) => m.id);
+  r.change.switches = [{ name: SETTING[name].label, now: model, options: (ids.includes(model) ? ids : [...ids, model]).map((id) => [id, modelOf(id)]), op: settingOp(name, scope), undo: () => settingUndoOp(name, scope), again }];
+  if (scope !== 'film') return r;
+  const { going, plan } = s;
+  if (plan) r.change.switches.push({ name: 'Clips', now: S.which, options: [['only_new', `Only New · ${plan.only_new.clips}`], ['all', `All · ${plan.all.clips}`]], pick: (v) => { S.which = v; } });
+  const on = settingOf(STILLS) === true;
+  r.notes = stillsNotes(on);
+  if (going) r.starts = going.stage === 'stopping' ? null : { label: 'Stop', run: () => askClaude(r, { stop: true }, 'Not stopped.') };
+  else if (on && !s.pays.why && plan.room && plan[S.which].clips) r.starts = { label: 'Describe Clips', waits: s.pays.asking === true, run: () => askClaude(r, { concurrency: 4, again: S.which === 'all' }, 'Not started.') };
   return r;
+}
+// His own press: what the row said goes, or no more of it does.
+async function askClaude(r, how, failed) {
+  if (S.busy) return;
+  const me = S;
+  me.busy = r.key;
+  me.said.delete(r.key);
+  S.page.draw();
+  try { await me.api.post('/api/owner/reanalyse', { project: me.project, layer: 'vlm', backend: 'cloud', ...how }); } catch (e) {
+    if (S === me) me.said.set(r.key, { line: `${failed} ${plain(e?.line ?? '', me.project)}`.trim(), refused: true });
+  }
+  if (S !== me) return;
+  me.busy = null;
+  await load(['stills']);
 }
 // The pictures an agent asks for to look at itself (frames.mjs): another thing than the row above, which
 // has cut0 send stills to one company to be described. Its two limits are there while it is on; what went
@@ -923,7 +1031,7 @@ const SHORT_PX = 240;
 const brief = (c) => ['text', 'number'].includes(c?.kind);
 const turns = (r) => r.change?.options === ON_OFF && typeof r.change.now === 'boolean';
 const inRow = (r) => !!r && S.editing?.key === r.key && ['text', 'number'].includes(S.editing.kind) && !S.editing.number && brief(r.change) && !(S.page.small && S.page.phase === 'one');
-const factsOf = (r) => (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
+const factsOf = (r) => (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, r.most ?? FACTS);
 // What there is to say of a row beside its value.
 const saysMore = (r) => factsOf(r).length > 0 || !![r.sentence ?? []].flat().length || !!r.copy || !!r.ownChoice || !!r.allImpact || (r.change?.switches?.length ?? 0) > 0;
 
@@ -931,7 +1039,7 @@ const saysMore = (r) => factsOf(r).length > 0 || !![r.sentence ?? []].flat().len
 function keepFocus(box, run) {
   const act = document.activeElement;
   const sel = act && box.contains(act)
-    ? ['data-turn', 'data-sub-turn', 'data-scope', 'data-inherit', 'data-undo', 'data-edit-num', 'data-sub-opt']
+    ? ['data-turn', 'data-sub-turn', 'data-scope', 'data-inherit', 'data-undo', 'data-edit-num', 'data-sub-opt', 'data-start']
       .map((a) => (act.hasAttribute(a) ? `[${a}=${JSON.stringify(act.getAttribute(a))}]` : null))
       .find(Boolean)
     : null;
@@ -1050,19 +1158,20 @@ function openNumberEditor(r, num) {
 }
 
 function flipSub(r, sw, nextVal = !sw.now) {
-  if (S.busy || !sw.op) return;
+  if (S.busy || !(sw.op || sw.pick)) return;
   choose(r.key);
   stopEditing();
   S.said.delete(r.key);
+  if (sw.pick) { sw.pick(nextVal); S.page.draw(); return; }
   const canUndo = typeof sw.now === 'boolean' || sw.now !== null;
-  const undo = canUndo ? { op: sw.op(sw.now), again: sw.again } : null;
+  const undo = canUndo ? { op: sw.undo ? sw.undo() : sw.op(sw.now), again: sw.again } : null;
   send(r, sw.op(nextVal), sw.again, null, { undo });
 }
 
 // Inline controls inside the detail <dl>: boolean switches are always live real <button role="switch">,
 // multi-option switches are visible pill toggles, and numeric limits have an inline Change button + Save bar.
 function subControlEl(r, sw) {
-  if (!sw.op) return null;
+  if (!sw.op && !sw.pick) return null;
   const opts = sw.options ?? ON_OFF;
   if (opts === ON_OFF && typeof sw.now === 'boolean') {
     return h('button', {
@@ -1151,11 +1260,15 @@ function drawDetail(lay, r) {
         sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
     ]);
     const facts = factsOf(r);
-    const hasLiveSwitches = switches.length > 0 || (r.change?.switches?.length ?? 0) > 0;
+    const hasLiveSwitches = switches.length > 0 || (!turns(r) && (r.change?.switches?.length ?? 0) > 0);
     if (switches.length || facts.length) {
       kids.push(h('dl', { class: `st-facts${hasLiveSwitches ? ' st-switches' : ''}` },
         ...switches,
-        ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k, v) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
+        ...facts.flatMap(([k, v, absent, apart]) => {
+          const pair = [h('dt', { text: k }), ownAt(r, e, k, v) ?? h('dd', { class: absent ? 'absent' : null, text: v })];
+          if (apart) for (const el of pair) el.classList.add('apart');
+          return pair;
+        })));
     }
     // Visible action button for acts, value editors, and multi-option choices (never hidden behind Enter).
     const showAction = !e && r.change && (
@@ -1166,6 +1279,10 @@ function drawDetail(lay, r) {
     // A folder of footage has its way out of the film beside it.
     const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: S.busy === r.key }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: !!S.busy }) : null].filter(Boolean);
     if (does.length) kids.push(does.length > 1 ? h('div', { class: 'st-acts' }, ...does) : does[0]);
+    for (const text of r.notes ?? []) kids.push(h('p', { class: 'st-d-sentence', 'data-note': r.key, text }));
+    // It keeps the keyboard while it waits, so it is not `disabled`.
+    const waits = !!r.starts?.waits || S.busy === r.key;
+    if (r.starts && !e) kids.push(h('button', { type: 'button', class: 'only-action st-do', 'data-start': r.key, 'aria-disabled': waits ? 'true' : null, text: r.starts.label, onclick: () => { if (!waits) r.starts.run(); } }));
     if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
   keepFocus(box, () => fill(box, kids, inHandOf(r)));
@@ -1312,6 +1429,7 @@ function choose(key) {
   stopEditing();
   S.page.draw();
   if (S.rows[i]?.key?.startsWith('cc:') && S.rows[i]?.change?.kind === 'switches') load(['cc']);
+  if (key === STILLS) load(['stills']);
 }
 function stepRow(d) {
   const to = S.rows[S.rows.indexOf(S.cur) + d];

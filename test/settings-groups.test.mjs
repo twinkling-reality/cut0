@@ -7,8 +7,8 @@
 // and Down walk the parts and come round; a held key stops at the ends and a held Return starts nothing.
 // Settings asked to open at a group opens there, on the row that adds its first thing. No part is ever
 // longer than ten lines, and by the keys no act takes more presses than it did when all parts stood in
-// one column. The stills of clips that may go to Claude have a row in Permissions that says what leaves,
-// to whom and what never does, and how many went. Set CUT0_SETTINGS_SHOTS to a folder for pictures.
+// one column. The stills of clips that may go to Claude have a row in Permissions that says what is sent,
+// to whom and what never is, who pays and how many went, with his start and stop of it. Set CUT0_SETTINGS_SHOTS to a folder for pictures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -357,17 +357,24 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
   } finally { await chrome.close(); }
 });
 
-test('Settings: the stills of clips that may go to Claude: what leaves, to whom, what never does, the owner\'s two limits, and how many went', { skip, timeout: 600000 }, async () => {
+// The row that has Claude describe clips from stills: what it says as facts, its choices among them, its sentences and its one act.
+const WHAT = [['Data Sent', 'Stills up to 768 Pixels · Their Times · Clip Length'], ['Never Sent', 'Whole Clips · Sound · Speech · File Names · Anything Held Back']];
+const BY_PLAN = [['Provider', 'Anthropic · Kept 30 Days · 5 Years If Training Is Allowed'], ['Started By', 'You · Agents That May Add Footage'], ['Paid By', 'Claude Plan · Through Claude Code · Not Billed in Dollars']];
+const factOf = async (p, name) => (await right(p)).facts.find(([k]) => k === name)?.[1] ?? null;
+const segOf = (p, name) => p.ev(`return [...(document.querySelector('.st-seg[aria-label=${JSON.stringify(name)}]')?.children ?? [])].map((e) => e.textContent + (e.getAttribute('aria-pressed') === 'true' ? ' *' : ''));`);
+const starts = (p) => p.ev("const e = document.querySelector('[data-start]'); return e ? e.textContent + (e.getAttribute('aria-disabled') === 'true' ? ' (waits)' : '') : null;");
+const notes = (p) => p.ev("return [...document.querySelectorAll('[data-note]')].map((e) => e.textContent);");
+const settled = (p, more) => p.wait(`return !document.querySelector('.st-row.busy, .st-field, [data-start][aria-disabled]') && (${more ?? 'true'})`);
+const toStills = async (p) => { await reopen(p); await toPart(p, 'permissions'); await toRow(p, 'vlm.cloud'); await settled(p); };
+
+test('Settings: the stills of clips that may go to Claude: what is sent and what never is, to whom and how long it is kept, who pays, the owner\'s model and two limits, and how many went', { skip, timeout: 600000 }, async () => {
   const chrome = await launchChrome();
-  const TRUE = [['What leaves', 'Small stills of clips, with their times and the clip\'s length'], ['Goes to', 'Anthropic, who make Claude'], ['Never sent', 'Whole clips, sound, speech, file names, anything you hold back'], ['While off', 'Claude gets no stills to describe'], ['When on', 'Only when an agent asks for descriptions of clips']];
-  const limits = (stills, dollars) => [['Stills a clip', `${stills} at most, each 768 pixels at most`], ['Stops at', `$${dollars} for this film`]];
-  const ASKED = [...TRUE, ...limits(6, 60)];
   const SENT = { stills: 250, clips: 30, cost_usd: 1.118, last: day(17) };
-  const value = (p, v) => p.wait(`return document.querySelector('.st-row[data-row="vlm.cloud"] .st-value')?.textContent === '${v}' && !document.querySelector('.st-row.busy')`);
+  const value = (p, v) => p.wait(`return document.querySelector('.st-row[data-row="vlm.cloud"] .st-value')?.textContent === '${v}' && !document.querySelector('.st-row.busy, [data-start][aria-disabled]')`);
   try {
     for (const [w, h] of SIZES) {
       const size = `${w} by ${h}`;
-      const m = well({ settings: {} });
+      const m = well({ settings: {}, stills: { payer: { by: 'plan' }, left_out: { held: 4, photos: 312 } } });
       const d = await serveSettings(m);
       try {
         const p = await open(chrome, d.url, { width: w, height: h });
@@ -375,73 +382,178 @@ test('Settings: the stills of clips that may go to Claude: what leaves, to whom,
         await toPart(p, 'permissions');
         assert.deepEqual((await lines(p)).find((l) => l.row === 'vlm.cloud'), { row: 'vlm.cloud', name: 'Let Claude describe clips from stills', value: 'Off', absent: false, chosen: false }, `${size}: off when never set`);
         await toRow(p, 'vlm.cloud');
-        // Each fact on one line, eight at most, and no sentence.
+        await p.wait("return document.querySelectorAll('.st-facts dt').length > 8");
+        // Each fact on one line, twelve at most.
         const told = async () => {
           const r = await right(p);
-          assert.deepEqual([r.sentence, r.facts.length <= 8], [null, true], `${size}: no sentence, eight facts at most`);
+          assert.ok(r.facts.length + 2 <= 12, `${size}: twelve facts at most`);
           assert.ok((await p.ev("return [...document.querySelectorAll('.st-facts dd')].map((e) => Math.round(e.getBoundingClientRect().height));")).every((y) => y <= 24), `${size}: each on one line`);
           return r;
         };
-        assert.deepEqual([(await told()).value, (await right(p)).facts], ['Off', ASKED], `${size}: what it would send, before it is turned on`);
+        const UNASKED = [...WHAT, ...BY_PLAN.slice(0, 2), ['Paid By', 'Your Claude Account · Through Claude Code']];
+        const would = (limits, estimate) => [...limits, ['Estimate', estimate], ['Left Out', '4 Held Back · 312 Photos']];
+        const limits = (stills, dollars) => [['Stills per Clip', `${stills} at Most`], ['Spending Limit', `$${dollars} per Film`]];
+        assert.deepEqual([(await told()).facts, await segOf(p, 'Model'), await starts(p)], [[...UNASKED, ...would(limits(6, 60), '900 Clips · 5400 Stills · About $16 at API Prices')], ['Haiku 5.5', 'Sonnet 5.6 *', 'Opus 5.6', 'Fable 5.2'], null], `${size}: what it would do is said before it is turned on, and nothing starts it`);
         await look(p, 'stills-1-off');
-        // On: one press (Space), one op, nothing else. It has sent nothing yet, and says so.
-        await p.key('space');
+        // On: one press (Space), one op, nothing else. Then Claude Code is asked who pays, and nothing starts before that is said.
+        await p.key('space', { settle: 0 });
+        await p.wait("return document.querySelector('[data-start][aria-disabled]')?.textContent === 'Describe Clips' && [...document.querySelectorAll('.st-facts dd.absent')].some((e) => e.textContent === 'Checking')");
         await value(p, 'On');
         assert.deepEqual([d.acts, d.reanalysed], [[{ op: 'setting', project: 'film', name: 'vlm.cloud', value: true }], []], `${size}: one op, and nothing is asked for by it`);
-        assert.deepEqual([(await told()).value, (await right(p)).facts], ['On', [...ASKED, ['Sent', 'None yet']]]);
+        const ON = [...WHAT, ...BY_PLAN];
+        assert.deepEqual([(await told()).facts, await starts(p), await notes(p)], [[...ON, ['Sent So Far', 'None Yet'], ...would(limits(6, 60), '900 Clips · 5400 Stills · About $16 at API Prices')], 'Describe Clips', []]);
         await look(p, 'stills-3-on-none-sent');
+        // Another model: one op, and what it would cost is said anew. Undo goes back to what holds for all films.
+        await click(p, '[data-sub-opt="Model:Fable 5.2"]');
+        await settled(p, "document.querySelector('.st-seg-btn.on').textContent === 'Fable 5.2'");
+        await p.wait("return document.querySelector('.st-detail').innerText.includes('About $65')");
+        await click(p, '[data-undo]');
+        await settled(p, "document.querySelector('.st-seg-btn.on').textContent === 'Sonnet 5.6'");
+        assert.deepEqual(d.acts.slice(1), [{ op: 'setting', project: 'film', name: 'vlm.cloud_model', value: 'claude-fable-5-2' }, { op: 'setting', project: 'film', name: 'vlm.cloud_model', inherit: true }]);
+        d.acts.length = 1;
         // His own limits, each typed where it stands with its Change button and visible Save button.
         const type = async (label, text) => { await click(p, `[data-edit-num=${JSON.stringify(label)}]`); await p.ev("document.querySelector('.st-field').select();"); await p.type(text); };
-        const rest = () => p.wait("return !document.querySelector('.st-field, .st-choices, .st-row.busy')");
-        await type('Stops at', '25');
-        assert.deepEqual([(await right(p)).value, (await right(p)).field, (await right(p)).choices, await commands(p)], ['On', '25', [], ['Return Save', 'Esc Back']], `${size}: the field stands where the number stood`);
-        assert.equal(await p.ev("return document.activeElement.getAttribute('aria-label')"), 'Stops at');
+        const rest = () => settled(p, "!document.querySelector('.st-choices')");
+        await type('Spending Limit', '25');
+        assert.deepEqual([(await right(p)).value, (await right(p)).field, (await right(p)).choices, await commands(p), await starts(p)], ['On', '25', [], ['Return Save', 'Esc Back'], null], `${size}: the field stands where the number stood, and nothing starts meanwhile`);
+        assert.equal(await p.ev("return document.activeElement.getAttribute('aria-label')"), 'Spending Limit');
         await look(p, 'stills-5-a-limit-typed');
         await click(p, '.st-save');
         await rest();
-        await type('Stills a clip', '4');
+        await type('Stills per Clip', '4');
         await click(p, '.st-save');
         await rest();
-        assert.deepEqual([d.acts.slice(1), (await told()).facts], [[{ op: 'setting', project: 'film', name: 'vlm.cap_usd', value: 25 }, { op: 'setting', project: 'film', name: 'vlm.stills_max', value: 4 }], [...TRUE, ...limits(4, 25), ['Sent', 'None yet']]], `${size}: each is one op`);
+        await p.wait("return document.querySelector('.st-detail').innerText.includes('3600 Stills')");
+        const LIMITED = would(limits(4, 25), '900 Clips · 3600 Stills · About $16 at API Prices');
+        assert.deepEqual([d.acts.slice(1), (await told()).facts], [[{ op: 'setting', project: 'film', name: 'vlm.cap_usd', value: 25 }, { op: 'setting', project: 'film', name: 'vlm.stills_max', value: 4 }], [...ON, ['Sent So Far', 'None Yet'], ...LIMITED]], `${size}: each is one op`);
         // Esc and the same number send nothing; a number that cannot be is refused in plain words.
-        await type('Stops at', '90');
+        await type('Spending Limit', '90');
         await p.key('esc');
-        await type('Stops at', '25');
+        await type('Spending Limit', '25');
         await click(p, '.st-save');
         await rest();
         assert.equal(d.acts.length, 3);
-        for (const [label, text, words] of [['Stops at', '0', 'Not changed. "Stops at" is a whole number from 1 to 1000.'], ['Stills a clip', 'many', 'Not changed. "Stills a clip" is a whole number from 1 to 20.']]) {
+        for (const [label, text, words] of [['Spending Limit', '0', 'Not changed. "Spending Limit" is a whole number from 1 to 1000.'], ['Stills per Clip', 'many', 'Not changed. "Stills per Clip" is a whole number from 1 to 20.']]) {
           await type(label, text);
           await click(p, '.st-save');
           await p.wait("return !!document.querySelector('.st-d-said.refused')");
-          assert.deepEqual([(await right(p)).said, (await right(p)).facts.slice(5, 7)], [words, limits(4, 25)]);
+          assert.deepEqual([(await right(p)).said, (await right(p)).facts.filter(([k]) => k === 'Stills per Clip' || k === 'Spending Limit')], [words, limits(4, 25)]);
         }
         await look(p, 'stills-6-a-limit-refused');
         assert.equal(d.refused.splice(0).length, 2);
-        const LIMITED = [...TRUE, ...limits(4, 25)];
         // Some went: how many, what they cost, when the last did.
-        m.stills = SENT;
-        await reopen(p);
-        await toPart(p, 'permissions');
-        await toRow(p, 'vlm.cloud');
-        const went = [['Sent', `250 stills of 30 clips, for $1.12, last on ${dayOf(day(17))}`]];
-        assert.deepEqual((await told()).facts, [...LIMITED, ...went]);
+        Object.assign(m.stills, SENT);
+        await toStills(p);
+        const went = ['Sent So Far', `250 Stills · 30 Clips · $1.12 at API Prices · ${dayOf(day(17))}`];
+        assert.deepEqual((await told()).facts, [...ON, went, ...LIMITED]);
         await look(p, 'stills-4-on');
-        // Off again: what went is still said.
+        // Off again: what went is still said, and nothing starts.
         await p.key('space');
         await value(p, 'Off');
-        assert.deepEqual([d.acts.at(-1), (await told()).facts], [{ op: 'setting', project: 'film', name: 'vlm.cloud', value: false }, [...LIMITED, ...went]], `${size}: off again`);
-        // A cost that is not known is said, with the most it could have been in the sum.
-        const on = `last on ${dayOf(day(17))}`;
-        for (const [cost, unknown, said] of [[0.004, 0, `less than $0.01, ${on}`], [12, 0, `$12, ${on}`], [1.5, 1, '$1.50 at most, 1 cost not known'], [1234.56, 1234, '$1234.56 at most, 1234 costs not known']]) {
-          m.stills = { ...SENT, stills: unknown > 1 ? 7404 : 1, clips: unknown > 1 ? 1234 : 1, cost_usd: cost, unknown_costs: unknown };
-          await reopen(p);
-          await toPart(p, 'permissions');
-          await toRow(p, 'vlm.cloud');
-          assert.deepEqual((await told()).facts[7], ['Sent', `${unknown > 1 ? '7404 stills of 1234 clips' : '1 still of 1 clip'}, for ${said}`]);
+        assert.deepEqual([d.acts.at(-1), (await told()).facts, await starts(p)], [{ op: 'setting', project: 'film', name: 'vlm.cloud', value: false }, [...ON, went, ...LIMITED], null], `${size}: off again`);
+        await p.key('space');
+        await value(p, 'On');
+        // A cost that is not known is said, with the most it could have been in the sum. An account of the API is billed, and keeps by the model.
+        const on = dayOf(day(17));
+        m.stills.payer = { by: 'api' };
+        for (const [cost, unknown, said] of [[0.004, 0, `Less than $0.01 · ${on}`], [12, 0, `$12 · ${on}`], [1.5, 1, `Up to $1.50 · 1 Cost Unknown · ${on}`], [1234.56, 1234, `Up to $1234.56 · 1234 Costs Unknown · ${on}`]]) {
+          Object.assign(m.stills, { stills: unknown > 1 ? 7404 : 1, clips: unknown > 1 ? 1234 : 1, cost_usd: cost, unknown_costs: unknown });
+          await toStills(p);
+          assert.equal(await factOf(p, 'Sent So Far'), `${unknown > 1 ? '7404 Stills · 1234 Clips' : '1 Still · 1 Clip'} · ${said}`);
           if (unknown === 1) await look(p, 'stills-7-a-cost-not-known');
         }
-        assert.deepEqual([d.refused, p.errors], [[], []]);
+        assert.deepEqual([await factOf(p, 'Paid By'), await factOf(p, 'Provider'), await factOf(p, 'Spending Limit'), await starts(p), await notes(p)], ['Anthropic API · Through Claude Code', 'Anthropic · Kept up to 30 Days', '$25 per Film · Reached', null, ['The spending limit is reached. Raise it to describe more.']]);
+        await click(p, '[data-sub-opt="Model:Opus 5.6"]');
+        await p.wait("return document.querySelector('.st-detail').innerText.includes('Kept at Least 30 Days')");
+        assert.deepEqual([d.refused, d.reanalysed, p.errors], [[], [], []]);
+        await p.close();
+      } finally { await d.close(); }
+    }
+    assert.deepEqual(chrome.outside, [], 'nothing sent outside this Mac');
+  } finally { await chrome.close(); }
+});
+
+test('Settings: Claude describes clips from his own press on, by the keys too: which clips and about what they cost first, how far it is, his stop, and why one ended early', { skip, timeout: 600000 }, async () => {
+  const chrome = await launchChrome();
+  const ASKED = { project: 'film', layer: 'vlm', backend: 'cloud' };
+  try {
+    for (const [w, h] of SIZES) {
+      const size = `${w} by ${h}`;
+      const m = well({ settings: { 'vlm.cloud': true }, stills: { open: 367, other: 533, payer: { by: 'plan' }, left_out: { held: 4, not_here: 2, unread: 1, declined: 1 } } });
+      const d = await serveSettings(m);
+      try {
+        const p = await open(chrome, d.url, { width: w, height: h });
+        await ready(p);
+        await toPart(p, 'permissions');
+        await toRow(p, 'vlm.cloud');
+        await settled(p);
+        // The clips that no model described go, unless he says all: each has its count, and the estimate is of the one he chose.
+        assert.deepEqual([await segOf(p, 'Clips'), await factOf(p, 'Estimate'), await factOf(p, 'Left Out')], [['Only New · 367 *', 'All · 900'], '367 Clips · 2202 Stills · About $6.61 at API Prices', '4 Held Back · 2 Not on This Mac · 1 Not Read Yet · 1 Declined']);
+        await look(p, 'stills-start-1-new');
+        await click(p, '[data-sub-opt="Clips:All · 900"]');
+        assert.deepEqual([await segOf(p, 'Clips'), await factOf(p, 'Estimate'), d.acts], [['Only New · 367', 'All · 900 *'], '900 Clips · 5400 Stills · About $16 at API Prices', []], `${size}: a choice of this screen, for which nothing is sent`);
+        await click(p, '[data-sub-opt="Clips:Only New · 367"]');
+        // By the keys: Tab from the limits to the one act, Space presses it, once.
+        const at = () => p.ev("const e = document.activeElement; return e?.hasAttribute('data-start') ? e.textContent : null;");
+        await p.ev("document.querySelector('[data-edit-num=\"Spending Limit\"]').focus();");
+        for (let i = 0; i < 4 && !await at(); i++) await p.key('tab');
+        assert.equal(await at(), 'Describe Clips', `${size}: it is reached with Tab`);
+        await look(p, 'stills-start-2-by-the-keys');
+        assert.deepEqual(d.reanalysed, [], 'nothing went before his press');
+        await p.key('space');
+        await p.wait("return [...document.querySelectorAll('.st-facts dt')].some((e) => e.textContent === 'Queued')");
+        assert.deepEqual([d.reanalysed, await factOf(p, 'Queued'), await factOf(p, 'Estimate'), await starts(p), await at()], [[{ ...ASKED, concurrency: 4, again: false }], '367 Clips', null, 'Stop', 'Stop'], `${size}: one ask, and the keyboard stays on the act`);
+        // It is read again while it goes.
+        m.stills.going = { stage: 'describing', done: 120, of: 367, cost_usd: 2.1, eta_s: 840 };
+        await p.wait("return document.querySelector('.st-detail').innerText.includes('120 of 367')");
+        assert.deepEqual([await factOf(p, 'Describing'), await starts(p)], ['120 of 367 Clips · $2.10 at API Prices · 14 min Left', 'Stop']);
+        await look(p, 'stills-start-3-going');
+        await p.key('space');
+        await p.wait("return [...document.querySelectorAll('.st-facts dt')].some((e) => e.textContent === 'Stopping')");
+        assert.deepEqual([d.reanalysed.slice(1), await starts(p)], [[{ ...ASKED, stop: true }], null]);
+        await look(p, 'stills-start-4-stopping');
+        // How it ended is said as long as it left clips.
+        const ended = day(17);
+        for (const [last, sentence] of [
+          [{ done: 124, of: 367, failed: 0, stopped: 'owner', why: null }, `The last start stopped after 124 of 367 clips, on ${dayOf(ended)}.`],
+          [{ done: 40, of: 367, failed: 1, stopped: 'limit', why: "Claude Code could not answer: You've hit your session limit · resets 8pm" }, `The last start stopped after 40 of 367 clips, on ${dayOf(ended)}. Claude Code could not answer: You've hit your session limit · resets 8pm.`],
+          [{ done: 360, of: 367, failed: 7, stopped: null, why: 'Claude Code took too long to answer' }, `7 of 367 clips could not be described on ${dayOf(ended)}. Claude Code took too long to answer.`],
+          [{ done: 367, of: 367, failed: 0, stopped: null, why: null }, null],
+          [{ done: 200, of: 367, failed: 0, stopped: 'cap', why: null }, null],
+        ]) {
+          Object.assign(m.stills, { going: null, last_start: { ended, ...last } });
+          await toStills(p);
+          assert.deepEqual([await notes(p), await starts(p)], [sentence ? [sentence] : [], 'Describe Clips']);
+          if (last.stopped === 'limit') await look(p, 'stills-start-5-ended-early');
+        }
+        // Refused: in the daemon's words, and it can be pressed again.
+        m.refuse = 'Claude is describing clips of this film already. Stop it first, or wait until it is done.';
+        await click(p, '[data-start]');
+        await p.wait("return !!document.querySelector('.st-d-said.refused')");
+        assert.deepEqual([(await right(p)).said, await starts(p), d.refused.splice(0).length], [`Not started. ${m.refuse}`, 'Describe Clips', 1]);
+        m.refuse = null;
+        // The limit would end it, has ended it, and nothing is left.
+        m.settings['vlm.cap_usd'] = 5;
+        await toStills(p);
+        assert.deepEqual([await notes(p), await starts(p)], [['The spending limit stops this before every clip is described.'], 'Describe Clips']);
+        Object.assign(m.stills, { stills: 1200, clips: 200, cost_usd: 5, last: ended });
+        await toStills(p);
+        assert.deepEqual([await notes(p), await starts(p)], [['The last start stopped at the spending limit, after 200 of 367 clips. Raise it to describe more.'], null]);
+        Object.assign(m.stills, { open: 0, other: 0, described: 900, cost_usd: 4 });
+        await toStills(p);
+        assert.deepEqual([await factOf(p, 'Estimate'), await segOf(p, 'Clips'), await notes(p), await starts(p)], ['No Clips Left · 900 Described', [], [], null]);
+        // Where the stills may not go, that is said in place of who pays, and nothing starts.
+        Object.assign(m.stills, { open: 3, payer: { by: null, why: 'Claude Code says that its calls go to bedrock, not to Anthropic, so no still was sent' } });
+        await toStills(p);
+        assert.deepEqual([await factOf(p, 'Paid By'), await notes(p), await starts(p)], [null, ['Claude Code says that its calls go to bedrock, not to Anthropic, so no still goes to it. cut0 asks it again after 5 minutes.'], null]);
+        Object.assign(m.stills, { last_start: { ended, done: 57, of: 367, failed: 1, stopped: 'refused', why: 'Claude Code did not say in time who serves it, so no still was sent' }, payer: { by: null, why: 'Claude Code did not say in time who serves it, so no still was sent' } });
+        await toStills(p);
+        assert.deepEqual([await notes(p), await starts(p)], [[`The last start stopped after 57 of 367 clips, on ${dayOf(ended)}. Claude Code did not say in time who serves it, so no still goes to it. cut0 asks it again after 5 minutes.`], null]);
+        await look(p, 'stills-start-6-refused');
+        // For all films it is the switch, the model and the limits alone.
+        await click(p, '[data-scope="all"]');
+        assert.deepEqual([(await right(p)).facts.map(([k]) => k), (await segOf(p, 'Model')).length, await notes(p), await starts(p)], [['Data Sent', 'Never Sent', 'Provider', 'Started By', 'Stills per Clip', 'Spending Limit'], 4, [], null]);
+        assert.deepEqual([d.reanalysed.length, d.acts, d.refused, p.errors], [3, [], [], []]);
         await p.close();
       } finally { await d.close(); }
     }

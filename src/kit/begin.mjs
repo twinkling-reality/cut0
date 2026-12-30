@@ -138,7 +138,7 @@ function eventsOf(clip) {
 function clipsOf(g, { of, names }) {
   const asks = new Map(g.asks.found.map((x) => [x.clip, x]));
   return of.map((x) => {
-    const c = told(x, g.k); const m = c.type === 'video' && !c.same_footage_as ? readClip(g.k.store, g.k.project, x.asset.id, g.reader) : null; const out = asks.get(c.media);
+    const c = told(x, g.k); const m = c.type === 'video' && !c.same_footage_as ? readClip(g.k.store, g.k.project, x.asset.id, { reader: g.reader }) : null; const out = asks.get(c.media);
     const best = m ? candidates(m, Math.min(LONG, (c.seconds ?? 0) * 0.8), { most: 2 }).filter((b) => b.for !== 'none') : [];
     return { ...c, name: names.get(c.media), at_ms: x.filmed.at_ms, place: g.k.profiles.clips.get(x.asset.id)?.place_name ?? null, ...(c.same_footage_as ? { same_footage_as: nameOf(c.same_footage_as) } : {}), ...(c.same_moment ? { same_moment: c.same_moment.map((s) => ({ ...s, name: names.get(s.media) })) } : {}),
       ...(m ? { happens: eventsOf(m) } : {}), ...(best.length ? { best: best.map((b) => ({ from_s: b.from_s, to_s: b.to_s, why: b.why })) } : {}), ...(out ? { asks_out: true } : {}) };

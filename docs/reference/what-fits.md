@@ -25,7 +25,7 @@ measured of a clip counts neither for nor against it. The kinds, by the names `w
 | `who`, `sound` | the same people, or as many; words, laughter, how loud |
 | `song` | as lively as the song is at that second, both held against their own footage and their own song |
 | `strong` | what happens in it (the ranked moments), how good the picture is, how still, how sharp |
-| `story` | the words said of the part (its line, its role, the plan), and what is asked for there |
+| `story` | the words said of the part (its line, its role, the plan), and what is asked for there, against what was written of the clip by who looked or by a model, and what its pictures show |
 | `room` | how much longer the clip is than the place, and whether it is a photo |
 | `edges` | which seconds of the clip: how soon after the seconds seen last, whether a word is cut, how near its start or its middle, whether its strongest moment is in it |
 

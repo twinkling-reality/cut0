@@ -7,6 +7,7 @@ import path from 'node:path';
 import { cameraWay } from './camera-way.mjs';
 import { SHOTS, shotLimits } from './clip-cuts.mjs';
 import { readClip } from './clip-seconds.mjs';
+import { seenByClip } from './happenings.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { overlaps } from './holds.mjs';
 import { labelKey, safeJson } from './footage/common.mjs';
@@ -156,19 +157,23 @@ export async function readFootage(store, project, reader) {
   const profiles = projectClipProfiles(store, project, reader);
   if (made.has(profiles)) return footageOf(store, project, reader);
   await turn();
-  for (const read of [() => measured(store, project), () => picturesByClip(store, project), () => rankMoments(store, project, { sort: 'time', limit: Infinity }, reader), () => timesOf(store, project, profiles, reader, true), () => retakesOf(store, project, profiles, reader)]) { read(); await turn(); }
+  for (const read of [() => measured(store, project), () => picturesByClip(store, project), () => rankMoments(store, project, { sort: 'time', limit: Infinity }, reader), () => timesOf(store, project, profiles, reader, true), () => retakesOf(store, project, profiles, reader), () => seenByClip(store, project, reader)]) { read(); await turn(); }
   return footageOf(store, project, reader);
 }
 
+// All that was written of what is seen in the clips, as one text: by this it is known whether a word of it is new.
+const texts = new WeakMap();
+const written = (seen) => { if (!texts.has(seen)) texts.set(seen, JSON.stringify([...seen].map(([id, x]) => [id, x.what, x.at_s, x.by, x.parts.map((p) => [p.from_s, p.to_s, p.what, p.by])]))); return texts.get(seen); };
 const made = new WeakMap();
 // { clips: Map of a clip to all of the above, best: which file stands for a clip, dim, usual, idf }. Made once for what
-// was measured and who asks; what is new of the film's story does not change it.
+// was measured, what was written of what is seen, and who asks; what is new of the film's story does not change it.
 export function footageOf(store, project, reader) {
   const profiles = projectClipProfiles(store, project, reader);
   const seconds = measured(store, project);
   const pictures = picturesByClip(store, project);
+  const seen = seenByClip(store, project, reader);
   const was = made.get(profiles);
-  if (was && was.seconds === seconds && was.pictures === pictures) return was.out;
+  if (was && was.seconds === seconds && was.pictures === pictures && written(was.seen) === written(seen)) return was.out;
 
   const { canonicalOf, siblingsOf } = copyIndexOf(store, project);
   const best = (id) => canonicalOf.get(id) ?? id;
@@ -204,7 +209,8 @@ export function footageOf(store, project, reader) {
     pics += list.length;
     const when = times.of.get(id) ?? null;
     const long = Number(c.asset.duration) || c.duration_s || 0;
-    const said = c.vlm ? [c.vlm.shot_description, c.vlm.action, c.vlm.place_setting, c.vlm.lighting].join(' ') : '';
+    // What is seen in it: as who looked wrote it, or a model, and what a model said of the place and the light.
+    const line = seen.get(id); const said = [line?.what, ...(line?.does ?? []), ...(line?.parts ?? []).map((p) => p.what), ...(c.vlm ? [c.vlm.shot_description, c.vlm.action, c.vlm.place_setting, c.vlm.lighting] : [])].filter(Boolean).join(' ');
     clips.set(id, {
       id, files, still: c.asset.type === 'image', long, at: when?.start ?? takenAt(c), takes: null, named: namedOf(files.map((f) => paths.get(f)).find(Boolean)), day: when?.day ?? c.day ?? null, cam: c.device ?? c.inferred_device ?? null,
       s: own?.s ?? null, moves: own?.moves ?? null, loud: own?.loud ?? null, limits: own?.limits ?? [],
@@ -271,14 +277,14 @@ export function footageOf(store, project, reader) {
   // What happens in a clip and when, as clip-seconds.mjs reads it, made when it is first asked for; null where nothing of it was measured.
   const insides = new Map();
   const insideOf = (c) => {
-    if (!insides.has(c.id)) { let read = null; if (!c.still) for (const f of c.files) if ((read = readClip(store, project, f, { reader }))) break; insides.set(c.id, read); }
+    if (!insides.has(c.id)) { let read = null; if (!c.still) for (const f of c.files) if ((read = readClip(store, project, f, { reader, written: seen.get(f) ?? null }))) break; insides.set(c.id, read); }
     return insides.get(c.id);
   };
   // The clip of a shot of a film, or null where cut0 has none, or where the shot lies in seconds that are held back from whoever asks.
   const shut = (s) => overlaps(s.in, s.out, clips.get(s.clip)?.shut ?? []);
   const clipOf = (s) => (shut(s) ? null : clips.get(s.clip) ?? null);
   const out = { insideOf, clips, clipOf, shut, list, best, loudnessOf, dim, idf, picture, nearest, alike, likeOf, rowOf, usual, levels: levelsOf(clips) };
-  made.set(profiles, { seconds, pictures, out });
+  made.set(profiles, { seconds, pictures, seen, out });
   return out;
 }
 

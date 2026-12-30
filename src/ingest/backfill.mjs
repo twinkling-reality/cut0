@@ -201,6 +201,22 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return toQueue.length;
   }
 
+  // Clips that a cloud model described for another film before cut0 wrote that down for each film a file is in (copy.mjs
+  // saidBefore): written for all of them now, clip by clip, so that nothing else waits for it. How many got something.
+  async function backfillSaid({ stop = () => false } = {}) {
+    const films = new Map(); // clip -> the films it was described for
+    for (const r of store.db.prepare("SELECT DISTINCT project, asset FROM main.runs WHERE project IN (SELECT id FROM projects) AND extractor = 'cut0.vlm' AND asset IS NOT NULL AND json_extract(params, '$.backend') = 'cloud'").all()) films.set(r.asset, (films.get(r.asset) ?? new Set()).add(r.project));
+    let n = 0;
+    for (const { project, asset } of store.db.prepare('SELECT DISTINCT project, asset FROM asset_paths').all()) {
+      const by = films.get(asset);
+      if (!by || (by.size === 1 && by.has(project))) continue;
+      await new Promise(setImmediate);
+      if (stop()) return n;
+      if (ctx.saidBefore(project, asset)) n++;
+    }
+    return n;
+  }
+
   // A look at the pictures that an older cut0 left as failed because a busy Mac took longer than it waited
   // (the program was closed on it): taken up again, once, in the place it had.
   function takeUpLate() {
@@ -403,7 +419,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   function reanalyseLayer(project, layer, {
     assets = null, downstream = false, backend = 'local', pass = 'clip',
     cap_usd = null, local_server_url = null, max_frames = null,
-    force = false, concurrency = 1, items = null, auto_server = undefined,
+    force = false, again = false, concurrency = 1, items = null, auto_server = undefined,
   } = {}) {
     const allowedTypes = LAYER_TYPES[layer];
     if (!allowedTypes) {
@@ -436,6 +452,16 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     const seen = new Map();
     const all = store.listAssets(project).filter((a) => allowedTypes.includes(a.type) && (!filterSet || filterSet.has(a.id)));
 
+    // The whole film described by Claude, as the owner starts it: once at a time, so that no clip is paid for twice,
+    // and those his Settings said (handlers/vlm.mjs), so that the number he saw is the number that goes: only the clips
+    // that no cloud model has described, or with `again` also those that another one did.
+    let only_new = false;
+    if (layer === 'vlm' && backend === 'cloud' && pass === 'clip' && !filterSet && !(Array.isArray(items) && items.length) && Number(concurrency) > 1) {
+      if (ctx.cloudGoing(project).length) throw new Refusal({ field: 'layer', fix: 'Claude is describing clips of this film already. Stop it first, or wait until it is done.' }, 409);
+      if (force !== true) { only_new = again !== true; items = ctx.cloudPlan(project).items[only_new ? 'only_new' : 'all']; }
+      if (items && !items.length) return { project, layer, backend, pass, queued: 0, skipped: 0, jobs: [], note: 'No clip of this film is left for this model to describe.' };
+    }
+
     // Moments with no range named are several questions a clip (vlm.mjs): one program answers them all, so the model is loaded once.
     if (layer === 'vlm' && ((Number(concurrency) || 1) > 1 || (Array.isArray(items) && items.length) || (backend === 'local' && pass === 'moment'))) {
       const assetMap = new Map(all.map((a) => [a.id, a]));
@@ -465,6 +491,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
             ...(auto_server !== undefined ? { auto_server: auto_server !== false } : {}),
             ...(max_frames != null ? { max_frames } : {}),
             force: force === true,
+            ...(only_new ? { only_new } : {}),
             concurrency: Number(concurrency) || 1,
             items: validItems,
           },
@@ -530,6 +557,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillMarks,
     backfillMusic,
     backfillWords,
+    backfillSaid,
     remeasureHeard,
     backfillCopies,
     takeUpUnknown,

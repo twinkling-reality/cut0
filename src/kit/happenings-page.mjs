@@ -3,6 +3,7 @@
 // clips is about one page, and the clips of one happening are asked for by its name.
 import { spokenDay } from '../footage/sentence.mjs';
 import { groupsOf, lookedAt, readHappenings, withPeople } from '../happenings.mjs';
+import { lookedBy, saidBy } from '../happenings/store.mjs';
 import { personsIn, whoOnce } from '../happenings/who-once.mjs';
 import { word } from './command-words.mjs';
 
@@ -16,12 +17,12 @@ const LESS = [[Infinity, 5, true, 6, true, 80, true], [260, 4, true, 4, true, 80
 
 // name(asset): what a clip is called here; seen(asset): what was measured to be in it, in words, for those nobody looked at.
 export function happeningLine(h, how, { name, seen = () => [], marked = true, as = null }) {
-  const looked = lookedAt(h); const head = `${h.id} ${clock(h)}, ${n(h.clips.length, 'clip')}${h.place && (how.place ?? 80) ? `, ${cut(h.place, how.place ?? 80)}` : ''}`; const local = h.by.what === 'local' || (!looked && h.clips.some((c) => c.by === 'local' && c.what));
+  const looked = lookedAt(h); const head = `${h.id} ${clock(h)}, ${n(h.clips.length, 'clip')}${h.place && (how.place ?? 80) ? `, ${cut(h.place, how.place ?? 80)}` : ''}`; const wrote = looked ? null : h.clips.find((c) => c.what && !lookedBy(c.by)) ?? (h.by.what === 'local' ? { by: 'local' } : null);
   const range = h.clips.length > 1 ? `${name(h.clips[0].asset)} to ${name(h.clips.at(-1).asset)}` : name(h.clips[0].asset);
-  const title = as ? withPeople(h.raw?.title, as) ?? h.title : h.title; let what = as ? withPeople(h.raw?.what, as) ?? h.what : h.what; if (!looked) { const words = new Map(); for (const c of h.clips) for (const w of seen(c.asset)) words.set(w, (words.get(w) ?? 0) + 1); what = [...words].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w).join(', ') || null; if (local) { const c = h.clips.find((x) => x.what); if (c) what = c.what; } }
+  const title = as ? withPeople(h.raw?.title, as) ?? h.title : h.title; let what = as ? withPeople(h.raw?.what, as) ?? h.what : h.what; if (!looked) { const words = new Map(); for (const c of h.clips) for (const w of seen(c.asset)) words.set(w, (words.get(w) ?? 0) + 1); what = [...words].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w).join(', ') || null; if (wrote?.what) what = wrote.what; }
   const best = how.best && h.best ? `best ${name(h.best.asset)} ${s1(h.best.in_s)}-${s1(h.best.out_s)}` : null;
   return [head, title && title !== h.id ? `"${how.range === false ? cut(title, 60) : title}"` : null, how.what ? cut(what, how.what) : null, how.who && h.who.length ? `who: ${h.who.slice(0, how.who).map((p) => { const q = as?.(p.key) ?? p; return q.name ?? q.looks; }).join(as ? ', ' : '; ')}${h.who.length > how.who ? ` +${h.who.length - how.who}` : ''}` : null,
-    how.more && h.feels ? h.feels : null, how.more && h.good_for ? `for ${h.good_for}` : null, how.things && h.comes_back?.length ? `in it: ${h.comes_back.slice(0, how.things).join(', ')}` : null, looked ? null : local ? `${marked ? 'NOT LOOKED AT, ' : ''}words of the model on this Mac` : marked ? 'NOT LOOKED AT' : null, how.range === false ? null : range, best].filter(Boolean).join(' | ');
+    how.more && h.feels ? h.feels : null, how.more && h.good_for ? `for ${h.good_for}` : null, how.things && h.comes_back?.length ? `in it: ${h.comes_back.slice(0, how.things).join(', ')}` : null, looked ? null : wrote ? `${marked ? 'NOT LOOKED AT, ' : ''}words of ${saidBy(wrote)}` : marked ? 'NOT LOOKED AT' : null, how.range === false ? null : range, best].filter(Boolean).join(' | ');
 }
 // Where all of it does not fit, who is who is said once, at the top.
 export function happeningLines(happenings, { name, seen, most, person = null }) {

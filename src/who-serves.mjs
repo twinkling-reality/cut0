@@ -32,6 +32,14 @@ export function notAnthropic([initialized, settings], { env, managedSettings }) 
   const to = providerOf({ ...env, ...(merged.env && typeof merged.env === 'object' ? merged.env : {}) }, managedSettings);
   return to.anthropic ? null : `Claude Code's settings send its calls to ${to.host ?? to.via}, not to Anthropic`;
 }
+// Who pays for what that program is asked, by its answer to `initialize` (code.claude.com, Agent SDK, AccountInfo): 'api', the
+// credits of an account of Anthropic's API, where it goes by a key; 'plan' where it is signed in to a Claude plan with none; null
+// where it says neither.
+export function payerOf(initialized) {
+  const { apiKeySource: key, subscriptionType: plan } = initialized?.account ?? {};
+  if (typeof key === 'string' && key && key !== 'none') return 'api';
+  return typeof plan === 'string' && plan ? 'plan' : null;
+}
 const word = (s) => (/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(s) ? s : 'another provider');
 
 // The program as it stands, as one hash: its file (a new version is another file, or another time on it),

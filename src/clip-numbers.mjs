@@ -12,6 +12,8 @@
 //     no digit follows (so no date, and no time as 21.29),
 //   - from the lowest to the highest it is at most OWN_FAR times as many as there are files (so no times of day),
 //   - and no other clip of the film has one of these numbers already.
+// Folders that lie side by side in one folder are looked at as one first, since a folder of days has its numbers going on from
+// day to day and some days have few files. Where that is no one running number, each folder is looked at alone.
 // It is all of a folder or nothing. The folder is looked at as it lies on the disk, before its first new file is
 // written down (ownNumbers). Where one was taken, the numbers cut0 gives go on after the next full thousand, so
 // that a folder that grows keeps room for its own.
@@ -57,11 +59,18 @@ function runningIn(files) {
   const all = [...out.values()]; const far = Math.max(...all) - Math.min(...all);
   return out.size >= files.length * OWN_SHARE && far <= files.length * OWN_FAR ? out : null;
 }
-const byFolder = (files) => {
-  const dirs = new Map();
-  for (const x of files) { const d = path.dirname(x[1]); if (dirs.has(d)) dirs.get(d).push(x); else dirs.set(d, [x]); }
-  return dirs;
-};
+// The groups of files that may carry one running number, as [{ has(file), files }]: each folder, and the folders that lie
+// side by side in one folder, together with what lies in that one itself.
+function groupsOf(files) {
+  const dirs = new Map(); const beside = new Map(); const add = (by, d, x) => { if (by.has(d)) by.get(d).push(x); else by.set(d, [x]); };
+  for (const x of files) add(dirs, path.dirname(x[1]), x);
+  for (const [d, list] of dirs) for (const p of new Set([path.dirname(d), d])) for (const x of list) add(beside, p, x);
+  return [
+    ...[...beside].filter(([p, list]) => list.length > (dirs.get(p)?.length ?? 0) && new Set(list.map((x) => path.dirname(x[1]))).size > 1)
+      .map(([p, list]) => ({ has: (f) => path.dirname(f) === p || path.dirname(path.dirname(f)) === p, files: list })),
+    ...[...dirs].map(([p, list]) => ({ has: (f) => path.dirname(f) === p, files: list })),
+  ];
+}
 
 // ---------- what was given, from the log ----------
 
@@ -83,7 +92,7 @@ function giveAll(s, rows) {
   const at = new Map(rows.map((e) => [e.path, e.asset])); // which clip a file is, as it was read last
   const last = new Map(); // a clip's name in a folder: the last it had there
   for (const e of rows) if (at.get(e.path) === e.asset) last.set(`${e.asset}\0${path.dirname(e.path)}`, [e.asset, e.path]);
-  const dirs = [...byFolder([...last.values()]).values()].map(runningIn).filter(Boolean).sort((a, b) => b.size - a.size);
+  const dirs = groupsOf([...last.values()]).map((g) => runningIn(g.files)).filter(Boolean).sort((a, b) => b.size - a.size);
   for (const own of dirs) {
     if ([...own].some(([asset, n]) => s.at.has(n) && s.at.get(n) !== asset)) continue;
     for (const [asset, n] of own) if (!s.of.has(asset) && !s.at.has(n)) give(s, asset, n, true);
@@ -144,10 +153,10 @@ export function numberFor(store, project, { asset, file, own = null }) {
 // The numbers the files of a folder carry themselves, for a read of it: { of(file), done() }. files: all it holds.
 export function ownNumbers(store, project, files) {
   const s = given(store, project); const held = heldIn(store, project); const out = new Map();
-  for (const [dir, list] of [...byFolder(files.map((f) => [f, f]))].sort((a, b) => b[1].length - a[1].length)) {
-    const own = runningIn(list);
+  for (const g of groupsOf(files.map((f) => [f, f])).sort((a, b) => b.files.length - a.files.length)) {
+    const own = runningIn(g.files);
     if (!own) continue;
-    const here = (asset, n) => store.assetPaths(asset, project, { ever: true }).some((p) => p.project === project && path.dirname(p.path) === dir && ownNumber(p.path) === n);
+    const here = (asset, n) => store.assetPaths(asset, project, { ever: true }).some((p) => p.project === project && g.has(p.path) && ownNumber(p.path) === n);
     const taken = new Set(own.values());
     if ([...taken].some((n) => held.has(n) || (s.at.has(n) && !here(s.at.get(n), n)))) continue;
     for (const [f, n] of own) out.set(f, n);

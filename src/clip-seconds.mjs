@@ -3,8 +3,9 @@
 // over in it, a sentence is whole, the camera has settled, somebody looks at the camera or comes in. Their edges lie where
 // something begins or ends, never in the middle of a word or of a turn of the camera where that can be helped.
 //
-// Made from what was measured of the clip (clip-tracks.mjs) and what happens in it (clip-events.mjs). No clip is read and
-// no model is asked for it, so it is told in a few thousandths of a second.
+// Made from what was measured of the clip (clip-tracks.mjs) and what happens in it (clip-events.mjs), and from what was written
+// of single seconds of it: where somebody looked and said when it happens, that is where a piece is looked for first. No clip is read
+// and no model is asked for it, so it is told in a few thousandths of a second.
 //
 //   candidates(clip, seconds, place?) -> [{ from_s, to_s, for, why, at_s, sure, by, signs, worth }], the best first
 //
@@ -23,6 +24,7 @@ import { STEP, FOLLOW, bin, calm, share, tracksOf } from './clip-tracks.mjs';
 import { burstsOf, eventsOf } from './clip-events.mjs';
 import { COUNTS, EVEN, bare, ranksOf } from './clip-ranks.mjs';
 import { SHOTS } from './clip-cuts.mjs';
+import { lookedBy, saidBy } from './happenings/store.mjs';
 import { heardHeld, mutedBy, overlaps, underHold } from './holds.mjs';
 import { newestRuns } from './newest.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
@@ -152,7 +154,7 @@ const crosses = (list, a, b) => list.some(([q, z]) => q < b - 0.02 && z > a + 0.
 // to those they speak for, the more the better they stand (COUNTS). NEARLY: of the starts around which nearly as much of what is likely
 // lies as around the best, the one that cuts best is taken, and it is moved by up to MOVES of its length where that makes something whole that
 // it would cut (WHOLE, in what the signs count). Chosen on made trips (scripts/seconds-eval), never on somebody's film.
-const NEARLY = 0.95; const MOVES = 0.3; const WHOLE = 0.5; const GOES_ON = 3;
+const NEARLY = 0.95; const MOVES = 0.3; const WHOLE = 0.5; const GOES_ON = 3; const SAW = 3;
 // The pieces are chosen together, for somebody who will look at each of them: every start in the clip is more or less likely to be the one that
 // is wanted, and a piece is right where it lies over the wanted one by half. The first is the one around which most of what is likely
 // lies, the next the one around which most of what is left lies. Three starts side by side on one good second are worth one.
@@ -161,7 +163,7 @@ export function candidates(clip, seconds, place = {}) {
   const L = Math.min(seconds, c.dur); const most = place.most ?? 5; const weights = place.weights ?? DEFAULTS;
   let free = startsOf(c, L).filter((t) => !crosses(c.closed, t, t + L) && !crosses(c.tracks.limits, t, t + L) && (!place.may || place.may(t, t + L)));
   if (place.shows) { const n = free.map((t) => place.shows(t, t + L)); const top = Math.max(...n); free = free.filter((_, i) => n[i] === top); }
-  const all = free.map((t) => { const x = signsOf(c, t, t + L, place); return { from: t, to: t + L, ...x, worth: worthOf(x.signs, weights) }; });
+  const all = free.map((t) => { const x = signsOf(c, t, t + L, place); return { from: t, to: t + L, ...x, saw: sawIn(c, t, t + L), worth: worthOf(x.signs, weights) }; });
   if (!all.length) return [];
   const likely = likelyOf(all, place, weights); const out = []; const half = L / 2 + 1e-6;
   const around = (x) => { let v = 0; for (let j = x.a; j < x.b; j++) v += likely[j]; return v; };
@@ -171,19 +173,19 @@ export function candidates(clip, seconds, place = {}) {
   while (out.length < most) {
     let high = 0; for (const [i, x] of all.entries()) { x.holds = likely[i] > 0 ? around(x) : 0; high = Math.max(high, x.holds); }
     if (high < (out.length ? few : 1e-12)) break;
-    const better = (p, q) => (q.worth > p.worth + 1e-9 ? q : p); const best = all.filter((x) => x.holds >= high * NEARLY).reduce(better);
-    const next = all.filter((x, i) => likely[i] > 0 && x.worth > best.worth + WHOLE && Math.abs(x.from - best.from) <= L * MOVES).reduce(better, best); // likely is 0 around a piece that was taken: no other begins there
+    const better = (p, q) => ((q.saw - p.saw || q.worth - p.worth) > 1e-9 ? q : p); const best = all.filter((x) => x.holds >= high * NEARLY).reduce(better);
+    const next = all.filter((x, i) => likely[i] > 0 && x.saw >= best.saw && x.worth > best.worth + WHOLE && Math.abs(x.from - best.from) <= L * MOVES).reduce(better, best); // likely is 0 around a piece that was taken: no other begins there
     out.push(next); for (let j = next.a; j < next.b; j++) likely[j] = 0;
   }
   return out.map((x) => told(c, x, { L, weights }));
 }
 // How likely each start is the wanted one, all of them together 1. Each counts for the time it stands for, since where something happens
-// there are more of them. What the film has already and where it goes on is no matter of rank: it counts as it is.
+// there are more of them. What the film has already, where it goes on and what somebody saw who looked is no matter of rank: it counts as it is.
 function likelyOf(all, { learnt }, weights) {
   const own = all.map((x) => bare(x.signs)); const alike = learnt?.even ?? EVEN; const stands = all.map((x, i) => Math.max(0.01, ((all[i + 1]?.from ?? x.from) - (all[i - 1]?.from ?? x.from)) / 2));
   const shares = (e) => { const top = Math.max(...e); const p = e.map((v, i) => Math.exp(v - top) * stands[i]); const sum = p.reduce((a, b) => a + b, 0); return p.map((v) => v / sum); };
   const spoken = shares(own.map((s) => COUNTS * worthOf(s, weights))); const even = shares(own.map(() => 0)); const r = learnt ? ranksOf(own) : null; const w = r?.signs.map((k) => learnt.weights[k] ?? 0);
-  const p = all.map((x, i) => ((1 - alike) * spoken[i] + alike * even[i]) * Math.exp((r ? r.of(own[i]).reduce((v, q, k) => v + q * w[k], 0) : 0) + (weights.used ?? 0) * x.signs.used + GOES_ON * (weights.goes_on ?? 0) * x.signs.goes_on));
+  const p = all.map((x, i) => ((1 - alike) * spoken[i] + alike * even[i]) * Math.exp((r ? r.of(own[i]).reduce((v, q, k) => v + q * w[k], 0) : 0) + (weights.used ?? 0) * x.signs.used + GOES_ON * (weights.goes_on ?? 0) * x.signs.goes_on + SAW * x.saw));
   const sum = p.reduce((a, b) => a + b, 0); return p.map((v) => v / sum);
 }
 
@@ -229,14 +231,23 @@ const SAY = {
   looks: () => 'somebody looks at the camera', near: () => 'a face is near',
   settled: () => 'the camera has just settled', turn: () => 'the camera is led from start to end in it',
   steady: () => 'the camera stands', goes_on: (c, x) => (x.leads ? 'it ends where the film goes on with this clip' : 'it goes on where the film left this clip'),
-  pretty: () => 'the picture is at its best there',
+  pretty: () => 'the picture is at its best there', seen: () => 'somebody who looked saw it happen here',
 };
-// What a model of this Mac said happens in these seconds: of the stretches it was asked about the one that lies in them most.
-export function namedIn(c, from, to) {
+// What was written of these seconds, { text, by, model }: by who looked before a cloud model and that before the one on this Mac, and of
+// several stretches the one that lies in them most. ok: which of what was written counts.
+const FIRST = { person: 3, agent: 3, cloud: 2 };
+const lies = (n, from, to) => (num(n.at_s) ? Number(n.at_s >= from && n.at_s <= to) : inside(from, to, n.from_s, n.to_s) / Math.min(to - from, n.to_s - n.from_s));
+export function namedIn(c, from, to, ok = () => true) {
   let best = null; let most = 0;
-  for (const n of c.named) { const v = inside(from, to, n.from_s, n.to_s) / Math.min(to - from, n.to_s - n.from_s); if (v >= 0.6 && v > most) { most = v; best = n; } }
-  return best?.text ?? null;
+  for (const n of c.named) { const v = lies(n, from, to); if (v < 0.6 || !ok(n)) continue; const first = v + (FIRST[n.by] ?? 0); if (first > most) { most = first; best = n; } }
+  return best;
 }
+// Whether what somebody saw happen who looked lies in these seconds: 1 where it does, with a little before and after its second or with most of
+// the stretch it was written of, one half where it only just does.
+const sawIn = (c, from, to) => Math.max(0, ...c.named.map((n) => {
+  if (!lookedBy(n.by)) return 0; const v = lies(n, from, to); const well = num(n.at_s) ? n.at_s - from >= Math.min(0.25, (to - from) * 0.12) && to - n.at_s >= Math.min(0.35, (to - from) * 0.15) : v >= 0.8;
+  return v < 0.5 ? 0 : well ? 1 : 0.5;
+}));
 const AGAINST = { cut_word: 'it cuts into what is said', cut_turn: 'it begins or ends while the camera is led', shakes: 'the camera shakes', soft: 'the picture is soft', dark: 'the light is off', idle: 'nothing that was measured begins in it', used: 'the film has some of these seconds already' };
 const BY = { act: 'picture', said: 'words', laugh: 'sound', sound: 'sound', comes: 'people', goes: 'people', looks: 'faces', near: 'faces', settled: 'camera', turn: 'camera', steady: 'camera', goes_on: 'film', pretty: 'picture' };
 // How sure it is that what speaks most for a piece is there: that of the thing itself. Which piece somebody would take is not known by it.
@@ -245,19 +256,20 @@ function sureOf(c, x, k) {
   if (k === 'said') return x.line.whole ? 0.8 : 0.6;
   if (k === 'comes' || k === 'goes' || k === 'sound' || k === 'laugh') return x.signs[k];
   if (k === 'settled' || k === 'turn') return c.tracks.fine ? 0.7 : 0.5;
-  return { looks: 0.8, near: 0.8, steady: 0.7, goes_on: 0.9, pretty: 0.4 }[k] ?? 0.2;
+  return { looks: 0.8, near: 0.8, steady: 0.7, goes_on: 0.9, pretty: 0.4, seen: 0.9 }[k] ?? 0.2;
 }
 function told(c, x, { L, weights }) {
   const parts = Object.keys(SAY).map((k) => [k, (weights[k] ?? 0) * (x.signs[k] || 0)]).filter(([k, v]) => v > 0.12 && (k !== 'pretty' || x.signs.pretty > 0.6)).sort((p, q) => q[1] - p[1]);
+  if (x.saw >= 0.5) parts.unshift(['seen', 1]);
   const why = parts.map(([k]) => SAY[k](c, x)).filter(Boolean).slice(0, 4);
-  const but = Object.keys(AGAINST).filter((k) => (x.signs[k] || 0) > 0.4).map((k) => AGAINST[k]);
+  const but = Object.keys(AGAINST).filter((k) => (x.signs[k] || 0) > 0.4 && !(k === 'idle' && x.saw)).map((k) => AGAINST[k]);
   if (!why.length) why.push('nothing that was measured speaks for it more than for the rest');
-  const shows = namedIn(c, x.from, x.from + L);
+  const named = namedIn(c, x.from, x.from + L);
   return {
-    from_s: r2(x.from), to_s: r2(x.from + L), for: parts[0]?.[0] ?? 'none', why, ...(shows ? { shows } : {}), ...(but.length ? { but } : {}),
+    from_s: r2(x.from), to_s: r2(x.from + L), for: parts[0]?.[0] ?? 'none', why, ...(named ? { shows: named.text, said_by: saidBy(named) } : {}), ...(but.length ? { but } : {}),
     // The instant one would put on a beat.
     ...(x.act ? { at_s: r2((x.act.peak + 0.5) * STEP) } : {}),
-    sure: r2(Math.max(0.05, Math.min(0.95, sureOf(c, x, parts[0]?.[0])))), by: [...new Set(parts.slice(0, 4).map(([k]) => BY[k]))],
+    sure: r2(Math.max(0.05, Math.min(0.95, sureOf(c, x, parts[0]?.[0])))), by: [...new Set(parts.slice(0, 4).map(([k]) => BY[k]).filter(Boolean))],
     worth: r2(x.worth), signs: Object.fromEntries(Object.entries(x.signs).filter(([, v]) => v > 0.005).map(([k, v]) => [k, r2(v)])),
   };
 }
@@ -265,14 +277,15 @@ function told(c, x, { L, weights }) {
 // ---------- a clip of a film, as somebody may have it ----------
 
 const maySee = (reader, project, cls) => !!reader.owner || cls === 'D' || !!reader.seen?.(project, cls);
-const NO_ACT = /^(the )?(camera|lights?|blur)\b/i;
+const NO_ACT = /^(the )?(camera|lights?|blur)\b/i; const WHOLE_CLIP = 0.8;
 const NAMES = { frames: 'vision.frames', change: 'motion.ydif', loud: 'loudness.momentary', sound: 'sound.windows', shots: SHOTS, follow: FOLLOW };
 
 // What is measured of a clip, for who asks: nothing of a part that is held back, and for anybody but the owner none of what was
 // heard with a held part in it and no sentence that is for the owner only. What is said is here for its times: no answer tells its
 // words (hear: false leaves the times out too). Null where the clip is held or not known.
 // hold: what is held back of it, where who asks has it at hand; else it is looked up, with what is held of the same file under another id.
-export function measuredOf(store, project, id, { reader = OWNER, hear = true, hold = createProjectContext(store, project, reader).mergedHoldOf(id) } = {}) {
+// written: what is seen in it by who looked, as seenByClip (happenings.mjs) has it for this reader, where who asks has that at hand.
+export function measuredOf(store, project, id, { reader = OWNER, hear = true, hold = createProjectContext(store, project, reader).mergedHoldOf(id), written = null } = {}) {
   const asset = store.getAsset(id);
   if (!asset || asset.type !== 'video' || !(Number(asset.duration) > 0)) return null;
   if (hold === true) return null;
@@ -295,18 +308,28 @@ export function measuredOf(store, project, id, { reader = OWNER, hear = true, ho
       said.push({ in_s: r.in_s, out_s: r.out_s, text: v.text ?? '', words: v.words ?? null, speaker: v.speaker ?? null });
     }
   }
-  // What a model said of a stretch it was shown for itself (vlm.mjs, the pass 'moment'), the newest of each stretch.
-  const named = [];
-  for (const r of store.db.prepare("SELECT in_s, out_s, class, value FROM observations WHERE project = ? AND asset = ? AND name = 'vlm.shot' AND in_s IS NOT NULL AND out_s IS NOT NULL ORDER BY event DESC").all(project, id)) {
+  // What a model said of a stretch it was shown for itself (vlm.mjs, the pass 'moment'), the newest of each stretch, and what a cloud model said that
+  // was shown stills of the whole clip and told its stretches, the last time it was asked. One stretch that is the whole clip says nothing of when.
+  const named = []; let last = null; const shut = (a, b) => Array.isArray(hold) && overlaps(a, b, hold); const dur = Number(asset.duration);
+  for (const r of store.db.prepare("SELECT run, in_s, out_s, class, value FROM observations WHERE project = ? AND asset = ? AND name = 'vlm.shot' AND in_s IS NOT NULL AND out_s IS NOT NULL ORDER BY event DESC").all(project, id)) {
     if (!maySee(reader, project, r.class)) continue;
     let v; try { v = JSON.parse(r.value); } catch { continue; }
+    const by = v?.backend === 'cloud' ? { by: 'cloud', ...(v.model ? { model: v.model } : {}) } : { by: 'local' };
+    if (by.by === 'cloud' && v.pass !== 'moment') {
+      const text = v.shot_description || v.action; last ??= r.run;
+      if (text && r.run === last && !v.seconds_shared && r.out_s - r.in_s < dur * WHOLE_CLIP && !shut(r.in_s, r.out_s)) named.push({ from_s: r.in_s, to_s: r.out_s, text, ...by });
+      continue;
+    }
     // Asked about a measured stretch it leaves the act empty where nobody does anything: what is seen there is no act. What it says of
     // the camera or the light is not taken for one either: both are measured, and better.
-    const text = v?.pass === 'moment' ? num(v.at_s) ? (NO_ACT.test(v.action ?? '') ? '' : v.action) : v.action || v.shot_description : ''; if (!text || (Array.isArray(hold) && overlaps(r.in_s, r.out_s, hold))) continue;
-    if (named.some((n) => Math.abs(n.from_s - r.in_s) < 0.25 && Math.abs(n.to_s - r.out_s) < 0.25)) continue;
-    named.push({ from_s: r.in_s, to_s: r.out_s, text });
+    const text = v?.pass === 'moment' ? num(v.at_s) ? (NO_ACT.test(v.action ?? '') ? '' : v.action) : v.action || v.shot_description : ''; if (!text || shut(r.in_s, r.out_s)) continue;
+    if (named.some((n) => n.moment && Math.abs(n.from_s - r.in_s) < 0.25 && Math.abs(n.to_s - r.out_s) < 0.25)) continue;
+    named.push({ from_s: r.in_s, to_s: r.out_s, text, moment: true, ...by });
   }
+  // What was written by who looked: of one second, or of a stretch.
+  if (lookedBy(written?.by) && num(written.at_s) && !shut(written.at_s, written.at_s + STEP)) named.push({ at_s: written.at_s, text: written.what, by: written.by });
+  for (const p of written?.parts ?? []) if (lookedBy(p.by) && p.to_s > p.from_s && !shut(p.from_s, p.to_s)) named.push({ from_s: p.from_s, to_s: p.to_s, text: p.what, by: p.by });
   const [w, h] = [Number(asset.width) || 16, Number(asset.height) || 9];
-  return { id, dur: Number(asset.duration), wide: w / h, measured, said, named, closed: Array.isArray(hold) ? hold.map(([a, b]) => [a, b]) : [] };
+  return { id, dur, wide: w / h, measured, said, named, closed: Array.isArray(hold) ? hold.map(([a, b]) => [a, b]) : [] };
 }
 export function readClip(store, project, id, opts) { const m = measuredOf(store, project, id, opts); return m && Object.keys(m.measured).length ? clipFrom(m) : null; }

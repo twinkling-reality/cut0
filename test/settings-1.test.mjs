@@ -65,6 +65,9 @@ const plainLines = (ls) => ls.map((l) => (l.row ? { row: l.row, name: l.name, va
 // A folder of footage can be taken out of the film again.
 const OUT = 'Z Take out';
 
+// What a folder that was read brought, in one line (clip-numbers.mjs filesSaid).
+const BROUGHT = /^\d+ files? · \d+ new/;
+
 test('Settings: the film, its footage, permissions, runs and chats on the three boxes', { skip, timeout: 900000 }, async () => {
   const m = madeSettings();
   const d = await serveSettings(m);
@@ -1021,7 +1024,7 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
         Object.assign(added(), { count: 95, made: scanned(96, { done: 947 }, { left: [{ name: 'clip 12.mov', why: 'damaged' }] }) });
         await says(p, '1 file damaged');
         assert.deepEqual(await under(p), [[NEW, '1 file damaged'], ...FOUR, ['folder-add', '']]);
-        assert.deepEqual([(await right(p)).sentence, !!(await right(p)).fault, (await right(p)).facts], [null, true, [['Fix', 'Put a good copy in its place'], ['Files', 'clip 12.mov'], ['Path', FOOTAGE.day]]]);
+        assert.match((await right(p)).sentence, BROUGHT); assert.deepEqual([!!(await right(p)).fault, (await right(p)).facts], [true, [['Fix', 'Put a good copy in its place'], ['Files', 'clip 12.mov'], ['Path', FOOTAGE.day]]]);
         await seen(p, '11-in-with-something-left-out');
         const done = asked();
         await pause(2600);
@@ -1110,7 +1113,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
           const cmds = await commands(p);
           assert.ok(cmds.length <= 4, `${size}, ${name}: at most four commands`);
           const r = await right(p);
-          assert.ok(r.facts.length <= 8 && r.sentence === null, `${size}, ${name}: at most eight facts, and no sentence`);
+          assert.ok(r.facts.length <= 8 && (r.sentence === null || BROUGHT.test(r.sentence)), `${size}, ${name}: at most eight facts, and no sentence but what it brought: ${r.sentence}`);
           await look(p, `wrong-${name}`);
           return r;
         };

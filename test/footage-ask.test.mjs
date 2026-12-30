@@ -38,6 +38,9 @@ test('the line over what was found says how many only where they are not seen at
   assert.deepEqual([withoutOf(clips(5, { near: true, fit: 0, emptied: [{ said: 'at night', without_it: 2 }, { said: 'kite', no_clip_has_it: true }] })), withoutOf(clips(3, { fit: 3, emptied: [] })), withoutOf({ done: false })], [null, null, null]);
   assert.equal(headOf(clips(8, { fit: 8, order: ['behind'] })), '8 clips. "behind" chooses only the order.');
   assert.equal(headOf(clips(0, { unread: '2 clips are not read yet.' })), 'Nothing found. 2 clips are not read yet.');
+  // What is over in a moment: said where little of it was found.
+  const short = 'Short events may be missed: 9 clips are known from stills about 5 s apart.';
+  assert.deepEqual([clips(0, { short }), clips(1, { fit: 1, short }), clips(8, { fit: 8, short })].map(headOf), [`Nothing found. ${short}`, short, '8 clips.']);
   assert.equal(headOf(clips(3, { typed: ['water'], left: [{ said: 'a', because: 'nobody knows it' }, { said: 'b', because: 'nobody knows it' }, { said: 'c', because: 'faces are not looked for' }] })),
     'Read as "water". Left out "a" and "b": nobody knows it. Left out "c": faces are not looked for.');
   assert.equal(headOf(clips(3, { left: [{ said: 'kiosk', because: 'nobody knows it', pictures: 2 }] })), 'Looked for "kiosk" in the pictures alone.');

@@ -17,7 +17,7 @@
 // as the agent had it, and a technique with what sets it up and without. What happens and who is in it is put right where
 // it stands. The phone has the same, one under another. What happened is kept by /api/board/story/happenings, the stories
 // by /api/board/story/stories, what they have met of a technique by /api/board/craft/before.
-import { h, fill, toLines } from './view.js';
+import { h, fill, sawBy, toLines } from './view.js';
 import { frameOf, frameBar, frameLine, filmTitle, viewsRow } from './frame.js';
 import { sheet, lost } from './live.js';
 import { stillsKeeper, clipAsk } from './grid.js';
@@ -1058,7 +1058,7 @@ function drawSide() {
   // What such a place does for a story, in one of theirs: its word names it with one press.
   const place = m && !clip && !me.plays ? doesHere(keyNow()) : null;
   const stands = place ? h('p', { class: 'sp-what sp-place' }, m.job ? h('b', { text: place.word }) : h('button', { class: 'sp-had', type: 'button', 'data-act': 'word', title: 'Call this place so', onmousedown: quiet, onclick: () => changeAt(keyNow(), { do: 'set', job: place.word }) }, h('b', { text: place.word })), ` ${place.line}`) : null;
-  const text = clip ? [clip.what ? line('what', { id: x.id, clip, what: upper(clip.what) }, 'What happens in this clip', 'sp-why') : words('sp-why', 'Nobody has looked at this clip yet.'), words('sp-what', upper([clip.how, `${Math.round(clip.s)} s`].filter(Boolean).join(', '))), words('sp-wrong', clip.wrong),
+  const text = clip ? [clip.what ? line('what', { id: x.id, clip, what: upper(clip.what) }, 'What happens in this clip', 'sp-why') : words('sp-why', 'Nobody has looked at this clip yet.'), words('sp-what', upper([clip.how, `${Math.round(clip.s)} s`, ['local', 'cloud'].includes(clip.by) ? sawBy(clip) : null].filter(Boolean).join(' · '))), words('sp-wrong', clip.wrong),
     m && now ? words('sp-what', 'This one is in the story.') : null]
     : there ? [words('sp-why', there.why)]
     : [

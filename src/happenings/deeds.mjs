@@ -1,6 +1,7 @@
 // Everyday words for what people and things do, by what they come to: somebody who looks for a crash finds what fell. Ordinary
 // English, a line each, the nearer words first; it stands beside meanings.mjs, whose words are mostly things.
 import { rootOf } from '../footage/meanings.mjs';
+import { DONE_WORDS } from '../footage/mishaps.mjs';
 
 // Words that say about the same, a line each.
 const SAME = `
@@ -149,7 +150,6 @@ scared afraid frightened
 angry cross furious annoyed
 nervous anxious
 calm quiet peaceful still
-funny silly
 beautiful pretty
 dark night dim
 early dawn morning
@@ -164,16 +164,19 @@ backwards
 `;
 const near = new Map(); const put = (a, b, weight) => { if (a === b) return; let m = near.get(a); if (!m) near.set(a, m = new Map()); if (!((m.get(b) ?? 0) >= weight)) m.set(b, weight); };
 for (const line of SAME.trim().split('\n')) { const [head, ...more] = [...new Set(line.trim().split(/\s+/).map(rootOf))]; more.forEach((w, i) => { put(head, w, i < 3 ? 0.75 : 0.62); put(w, head, i < 3 ? 0.72 : 0.58); }); for (const a of more) for (const b of more) put(a, b, 0.42); }
-// Two words or more that say one thing done, with the plain word for it: a kite that comes down falls.
+// Two words or more that say one thing done, with the plain word for it: a kite that comes down falls. The third is the name it is found under where
+// the word names a thing as well (footage/mishaps.mjs): what tips over falls, and what comes down may be somebody on the stairs.
+export const COMES_DOWN = '~fall';
 const TOGETHER = [
-  [/\b(?:com(?:es?|ing)|came|go(?:es|ing)?|went) (?:right |all the way |back )?down\b/g, 'fall'], [/\b(?:fall(?:s|ing)?|fell|tip(?:s|ped|ping)?|topples?|toppl(?:ed|ing)|knock(?:s|ed)?) over\b/g, 'fall'], [/\b(?:tip(?:s|ped|ping)?|turn(?:s|ed|ing)?|flip(?:s|ped|ping)?|roll(?:s|ed|ing)?) (?:over|upside down)\b|\binside out\b|\bupside down\b/g, 'overturn'],
+  [/\b(?:com(?:es?|ing)|came|go(?:es|ing)?|went) (?:right |all the way |back )?down\b/g, 'fall', COMES_DOWN], [/\btip(?:s|ped|ping)? over\b/g, 'fall', '*fall'], [/\b(?:fall(?:s|ing)?|fell|topples?|toppl(?:ed|ing)|knock(?:s|ed)?) over\b/g, 'fall'], [/\b(?:tip(?:s|ped|ping)?|turn(?:s|ed|ing)?|flip(?:s|ped|ping)?|roll(?:s|ed|ing)?) (?:over|upside down)\b|\binside out\b|\bupside down\b/g, 'overturn'],
   [/\b(?:go(?:es|ing)?|went|climb(?:s|ed|ing)?|shoots?|shot) (?:high |right )?up\b/g, 'rise'], [/\b(?:take|took|lift)(?:s|ing|ed)? off\b|\bin the air\b|\bstays? up\b|\bup high\b/g, 'fly'], [/\b(?:g[eo]t(?:s|ting)?|climb(?:s|ed|ing)?|step(?:s|ped|ping)?|jump(?:s|ed|ing)?) (?:out|off)\b/g, 'exit'],
   [/\b(?:driv(?:es?|ing)|drove|rid(?:es?|ing)|rode|go(?:es|ing)?|went|set(?:s|ting)?|head(?:s|ed|ing)?|run(?:s|ning)?|walk(?:s|ed|ing)?) (?:off|away)\b/g, 'leave'], [/\b(?:pull(?:s|ed|ing)?|roll(?:s|ed|ing)?|driv(?:es?|ing)|drove) (?:up|in)\b/g, 'arrive'],
   [/\b(?:giv(?:es?|ing)|gave) way\b|\bcav(?:es?|ing) in\b|\bfall(?:s|ing)? (?:apart|in)\b|\bfell (?:apart|in)\b/g, 'collapse'], [/\b(?:put(?:s|ting)?|set(?:s|ting)?) (?:up|together)\b/g, 'build'], [/\b(?:hold(?:s|ing)?|held) out\b|\bhand(?:s|ed|ing)? over\b|\bpass(?:es|ed|ing)? on\b/g, 'give'],
   [/\bput(?:s|ting)? on\b/g, 'wear'], [/\blook(?:s|ed|ing)? for\b/g, 'search'], [/\b(?:arms?|hands?|fists?) (?:in the air|up|raised)\b|\b(?:throw(?:s|ing)?|threw|rais(?:es?|ed|ing)|lift(?:s|ed|ing)?) (?:up )?(?:both |his |her |their |the )?(?:arms|hands|fists)\b/g, 'cheer'],
   [/\bin(?:to)? (?:each other's|each others|his|her|their) arms\b|\barms? (?:a)?round\b/g, 'hug'], [/\bside by side\b/g, 'together'], [/\b(?:giv(?:es?|ing)|gave) up\b/g, 'fail'], [/\bdoes(?: not|n't) work\b|\bwill not\b|\bwon't\b/g, 'fail'], [/\bblow(?:s|ing)? (?:up|away)\b|\bblew (?:up|away)\b/g, 'fly'],
 ];
-// The plain words of a text, by the place they stand at: [{ at, to, root, said }].
-export const deedsIn = (text) => TOGETHER.flatMap(([re, word]) => [...text.matchAll(re)].map((m) => ({ at: m.index, to: m.index + m[0].length, root: rootOf(word), said: m[0] })));
-// [{ root, weight }] for the root of a word.
-export const deedsNear = (root) => [...(near.get(root) ?? [])].map(([r, weight]) => ({ root: r, weight }));
+// The plain words of a text, by the place they stand at: [{ at, to, root, name, said }].
+export const deedsIn = (text) => TOGETHER.flatMap(([re, word, name = null]) => [...text.matchAll(re)].map((m) => ({ at: m.index, to: m.index + m[0].length, root: rootOf(word), name, said: m[0] })));
+// [{ root, weight }] for the root of a word. Each is something done, so a word that names a thing too stands there by the name of the deed: who asks for a crash is not given the falls.
+const DONE_ROOTS = new Map(DONE_WORDS.map((w) => [rootOf(w), `*${w}`]));
+export const deedsNear = (root) => [...(near.get(root) ?? [])].map(([r, weight]) => ({ root: DONE_ROOTS.get(r) ?? r, weight }));

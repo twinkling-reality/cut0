@@ -1,0 +1,166 @@
+// The start of the pass that has Claude describe clips from stills, as the owner's Settings have it (ingest/handlers/vlm.mjs
+// cloudPlan, stills-sent.mjs): what it would do is said before it, nothing goes until it is pressed, no chat may press it,
+// it stops when told, and goes on where it was when cut0 is quit. The film and who answers are made up (stills-made.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LANE_SCOPES } from '../src/door.mjs';
+import { tool, mint, request, waitFor } from './helpers.mjs';
+import { stillsRoute, whoPays } from '../src/vlm.mjs';
+import { payerOf } from '../src/who-serves.mjs';
+import { COST, OPEN, account, asked, film, limit, started, wait } from './stills-made.mjs';
+
+const soon = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+test('what a start would do is said before it, nothing goes until it is pressed, and then what was said goes', { timeout: 300000 }, async () => {
+  await film(async (x) => {
+    const { set, said, start, ended } = x; const { store } = x.d;
+    let s = await said();
+    assert.deepEqual([s.on, s.model, s.route, s.going, s.last_start], [false, 'claude-sonnet-5-6', 'claude', null, null]);
+    assert.deepEqual(s.models, [{ id: 'claude-haiku-5-5', keeps: false }, { id: 'claude-sonnet-5-6', keeps: false }, { id: 'claude-opus-5-6', keeps: true }, { id: 'claude-fable-5-2', keeps: true }]);
+    const { only_new: { usd, ...first }, all, ...plan } = s.plan;
+    assert.deepEqual([first, all], [{ clips: 10, stills: 36 }, { clips: 10, stills: 36, usd }], 'ten clips, one of them for nothing as another file of the first');
+    assert.deepEqual(plan, { described: 0, room: true, left_out: { held: 1, not_here: 1, unread: 0, declined: 0, photos: 1 } });
+    // Four stills of 640 by 360 pixels are 4 x 299 tokens; with the question and an answer of about 1,200 tokens nine clips are some 15 cents.
+    assert.ok(usd > 0.12 && usd < 0.2, String(usd));
+    assert.equal((await start()).status, 403, 'off: it cannot be started');
+    await set('vlm.cloud', true);
+    assert.deepEqual([(await said()).plan, asked().length, store.listJobs({ project: 'ferry' }).filter((j) => j.kind.startsWith('vlm')).length], [s.plan, 0, 0], 'turning it on starts nothing');
+    // A dearer model costs more.
+    await set('vlm.cloud_model', 'claude-fable-5-2');
+    assert.ok((await said()).plan.only_new.usd > usd * 3.5);
+    await set('vlm.cloud_model', 'claude-sonnet-5-6');
+
+    const r = await start();
+    assert.deepEqual([r.status, r.json.queued], [201, 10], r.text);
+    s = await ended();
+    const sent = store.db.prepare("SELECT DISTINCT asset FROM runs WHERE extractor = 'cut0.vlm-sent'").all().map((a) => a.asset).sort();
+    assert.deepEqual([asked().length, new Set(asked().map((a) => `${a.model} ${a.stills}`)).size, sent], [9, 1, [...OPEN].sort()], 'each open clip once, and nothing of the others');
+    assert.deepEqual([s.plan.only_new, s.plan.described, s.cost_usd], [{ clips: 0, stills: 0, usd: 0 }, 10, 0.18]);
+    assert.deepEqual({ ...s.last_start, ended: null }, { ended: null, done: 10, of: 10, failed: 0, stopped: null, why: null });
+    assert.equal((await start()).json.queued, 0, 'nothing is left to start');
+    // One more clip: from five answers on it costs what those cost.
+    x.add('a00000000000000c1');
+    assert.deepEqual((await said()).plan.only_new, { clips: 1, stills: 4, usd: COST });
+  });
+});
+
+test('it is started once at a time, stops when told, and goes on with the rest', { timeout: 300000 }, async () => {
+  await film(async (x) => {
+    const { set, said, start, ended } = x;
+    await set('vlm.cloud', true);
+    wait(true);
+    assert.equal((await start()).status, 201);
+    await waitFor(() => asked().length === 4);
+    let s = await said();
+    assert.deepEqual([s.plan, s.going.stage, s.going.done, s.going.of], [null, 'describing', 0, 10], 'while it goes it says how far it is');
+    const twice = await start();
+    assert.deepEqual([twice.status, /already/.test(twice.text)], [409, true], twice.text);
+    // Stopped: the four that are on their way are kept, as they are paid for, and no other goes.
+    assert.equal((await start({ stop: true })).status, 201);
+    assert.equal((await said()).going.stage, 'stopping');
+    wait(false);
+    s = await ended();
+    assert.deepEqual([asked().length, s.on, s.plan.only_new.clips, s.last_start.stopped], [4, true, 10 - s.plan.described, 'owner']);
+    assert.ok(s.plan.described >= 4 && s.plan.described <= 5, String(s.plan.described));
+
+    // Turned off while it goes: the same. Turning it on again starts nothing.
+    wait(true);
+    assert.equal((await start()).status, 201);
+    await waitFor(() => asked().length === 8);
+    await set('vlm.cloud', false);
+    await set('vlm.cloud', true);
+    wait(false);
+    s = await ended();
+    await soon(300);
+    assert.deepEqual([asked().length, (await said()).going], [8, null]);
+    assert.equal((await start()).status, 201);
+    s = await ended();
+    assert.deepEqual([asked().length, s.plan.only_new.clips, s.cost_usd], [9, 0, 0.18], 'in three starts each clip was paid for once');
+    assert.equal(x.d.store.verifyChain().ok, true);
+  });
+});
+
+test('quit in the middle, it goes on with the rest when cut0 is started again, and one he stopped does not', { timeout: 300000 }, async () => {
+  await film(async (x) => {
+    const { set, start, ended } = x;
+    // cut0 is quit with four answers on their way, which it waits for, as they are paid for.
+    const quitMidway = async (n) => { await waitFor(() => asked().length === n); const up = x.again(); await soon(500); wait(false); await up; };
+    await set('vlm.cloud', true);
+    wait(true);
+    await start();
+    await quitMidway(4);
+    let s = await ended();
+    assert.deepEqual([asked().length, s.plan.only_new.clips, s.plan.described, s.cost_usd, s.last_start.stopped], [9, 0, 10, 0.18, null], 'every clip once, over both');
+    await set('vlm.cloud_model', 'claude-haiku-5-5');
+    wait(true);
+    await start({ again: true });
+    await waitFor(() => asked().length === 13);
+    assert.equal((await start({ stop: true })).status, 201);
+    await quitMidway(13);
+    s = await ended();
+    await soon(300);
+    assert.deepEqual([asked().length, s.last_start.stopped], [13, 'owner']);
+  });
+});
+
+test('a pass that cannot go on ends at once and says why, and no chat may start one', { timeout: 300000 }, async () => {
+  await film(async ({ d, set, start, ended }) => {
+    await set('vlm.cloud', true);
+    const chat = await mint(d, 'a-chat', LANE_SCOPES);
+    for (const args of [{}, { concurrency: 4 }, { assets: [OPEN[0]] }]) {
+      const r = await tool(d, chat, 'ingest', { project: 'ferry', layer: 'vlm', backend: 'cloud', ...args });
+      assert.equal(r.status, 403, r.text);
+    }
+    assert.ok([401, 403].includes((await request(`http://127.0.0.1:${d.port}/api/owner/reanalyse`, { method: 'POST', body: { project: 'ferry', layer: 'vlm', backend: 'cloud', concurrency: 4 }, headers: { authorization: `Bearer ${chat}` } })).status));
+    assert.deepEqual([asked(), d.store.listJobs({ project: 'ferry' }).filter((j) => j.kind.startsWith('vlm'))], [[], []]);
+    // What Claude Code says when a limit of the plan or the account is reached (code.claude.com, errors).
+    let was = 0;
+    for (const words of ["You've hit your session limit · resets 8pm", 'Credit balance is too low']) {
+      limit(words);
+      assert.equal((await start()).status, 201);
+      const s = await ended();
+      assert.ok(asked().length > was && asked().length <= was + 4, `${asked().length - was} were asked`); was = asked().length;
+      assert.deepEqual([s.last_start.stopped, s.last_start.done, s.last_start.of, s.last_start.why.includes(words), /a0000/.test(s.last_start.why)], ['limit', 0, 10, true, false], s.last_start.why);
+      assert.equal(s.plan.only_new.clips, 10, 'all are still to be described');
+    }
+  });
+});
+
+test('who pays is asked of Claude Code only where he looks at it with the switch on, and no question to a model is asked for that', { timeout: 300000 }, async () => {
+  const YOURS = { email: 'somebody@example.com', organization: 'A made-up company' };
+  await film(async (x) => {
+    const pays = async () => (await waitFor(async () => { const s = await x.said('ferry', '&who=1'); return s.pays.asking ? null : s; })).pays;
+    account({ ...YOURS, subscriptionType: 'a made-up plan', apiKeySource: 'none' });
+    assert.deepEqual([await pays(), started()], [{ by: null }, 0], 'off: nothing is started');
+    await x.set('vlm.cloud', true);
+    assert.deepEqual([(await x.said()).pays, started()], [{ by: null }, 0], 'on, and he does not look at it');
+    assert.deepEqual([await pays(), await pays(), (await x.said()).pays, started(), asked()], [{ by: 'plan' }, { by: 'plan' }, { by: 'plan' }, 1, []], 'once, and nothing of the account is passed on');
+    account({ ...YOURS, subscriptionType: null, apiKeySource: '/login managed key' });
+    assert.deepEqual([await pays(), started()], [{ by: 'api' }, 1]);
+    account(YOURS);
+    assert.deepEqual([await pays(), started()], [{ by: null }, 1], 'it does not say: that is not known');
+    account({ ...YOURS, apiProvider: 'bedrock' });
+    const no = await pays();
+    assert.deepEqual([no.by, /calls go to bedrock, not to Anthropic/.test(no.why), started(), asked()], [null, true, 1, []], no.why);
+    // What it was told stands for a start too: nothing is sent, and it says why.
+    assert.equal((await x.start()).status, 201);
+    const { last_start: last, stills } = await x.ended();
+    assert.deepEqual([last.stopped, last.done, stills, started(), asked()], ['refused', 0, 0, 1, []], last.why);
+  });
+  for (const [says, by] of [[{ apiKeySource: 'ANTHROPIC_API_KEY', subscriptionType: 'max' }, 'api'], [{ apiKeySource: 'apiKeyHelper' }, 'api'], [{ subscriptionType: 'max' }, 'plan'], [{ apiKeySource: 'none' }, null], [{ subscriptionType: '' }, null]]) assert.equal(payerOf({ account: says }), by, JSON.stringify(says));
+  assert.deepEqual([payerOf(null), payerOf({})], [null, null]);
+});
+
+test('one that does not say in time who pays is not refused for it: that is not known, and he can start', { timeout: 60000 }, async () => {
+  const agent = { command: ['/bin/sh', '-c', 'exec sleep 30'] };
+  assert.deepEqual(whoPays(agent, { ask: true, answerMs: 300 }), { by: null, asking: true });
+  await waitFor(() => !whoPays(agent).asking);
+  assert.deepEqual([whoPays(agent), whoPays(agent, { ask: true, answerMs: 300 })], [{ by: null }, { by: null }], 'and it is not asked at each look');
+});
+
+test('with a key in what cut0 was started with, its end alone is said, and Claude Code is not asked', () => {
+  const agent = { key: ' a-made-up-key-for-this-test-4f2a\n', command: ['a program that is not there'] };
+  assert.deepEqual([stillsRoute(agent), whoPays(agent, { ask: true })], ['api', { by: 'api', key_ends: '4f2a' }]);
+  const none = { key: null, command: null, why: 'a made-up reason' };
+  assert.deepEqual([stillsRoute(none), whoPays(none, { ask: true }), stillsRoute(null)], [null, { by: null, why: 'a made-up reason' }, null], 'no way for them to go, and why');
+});

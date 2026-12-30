@@ -476,7 +476,8 @@ does. See [Runs](../reference/runs.md#what-leaves-the-mac).
 ### Stills of clips
 
 A pass that describes clips can send stills of them to Claude. It is off until you turn on "Let Claude
-describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said:
+describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said
+and where you start it:
 
 - **What leaves:** small stills of a clip, 768 pixels at most on the longer side, with their times and the
   clip's length in a fixed text. Never a whole clip, sound, speech, a file name, a path or the film's
@@ -490,16 +491,50 @@ describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissi
 - **What that proves:** what Claude Code says of itself right before the stills go to it. cut0 cannot see
   the calls it makes. It says once more who serves it as it reads the stills: a no there is too late for
   those, which are counted, and its answer is thrown away. After any no, cut0 sends it nothing for five
-  minutes, unless the program, its environment or the managed settings change before that.
-- **When:** only when an agent asks for descriptions of clips, with a key that may add footage (a connected
-  chat's may not), or a program with your session does. Turning it on sends nothing by itself. Right before
-  the stills of a clip leave cut0 looks again at whether it is on, what is held and your two limits.
+  minutes, unless the program, its environment or the managed settings change before that. One that does not
+  say it within 30 seconds gets nothing and is asked again, as the Mac may be busy: the fourth time is a no.
+- **When:** only when you press Describe Clips there, when an agent whose key may add footage asks for it (a
+  connected chat's may not), or a program with your session does. Turning it on sends nothing by itself. Right
+  before the stills of a clip leave cut0 looks again at whether it is on, what is held and your two limits.
+- **Before you start it:** Settings says how many clips and stills would go, about what they cost at the prices
+  below, and which clips are left out and why: held back, not on this Mac, not read yet, or declined by the
+  model. Only New takes the clips that no cloud model has described, All also those that another model did.
+- **While it goes:** four clips at a time, and Settings says how far it is. Stop ends it, and so does turning the
+  setting off: what is on its way is kept, as it is paid for, and no other clip goes. When cut0 is quit it goes on
+  at the next start. It ends by itself at your limit, when a limit of your account is reached and when the stills
+  may not go, and Settings says which.
+- **Who pays:** Settings says it before a start. With `ANTHROPIC_API_KEY` in what `cut0 serve` was started with it
+  is the account of that key, of which only the last four characters are shown. Else it is the account Claude Code
+  is signed in to. cut0 asks it for that when you look at the row with the setting on, which starts the program,
+  sends nothing of a film and asks no model. A Claude plan is not billed in dollars: the amounts are then what the
+  API would charge for the same, as Claude Code counts them, and your limit goes by those.
 - **How much:** the limits are yours alone. It stops at $60 for a film and sends 6 stills of a clip at
   most, until you set other numbers (`vlm.cap_usd`, `vlm.stills_max`). An agent, the lead's key included,
   may ask for less, never more.
 - **What went:** every call is written down before its stills leave, so one that fails, or that cut0 does
-  not live to see the end of, is counted too. A cost that is not known counts toward the stop as the most
-  it could have been, and Settings says that it is not known.
+  not live to see the end of, is counted too, and so is one of a clip that has left the film since. A cost
+  that is not known counts toward the stop as the most it could have been, and Settings says that it is not known.
+- **Which model:** one of those below, Sonnet 5.6 until you choose another (`vlm.cloud_model`). cut0 asks no
+  model whose price it does not know. A clip is asked about once with each model, so a pass that is started
+  again pays for nothing it has. A description that was cut off is thrown away, and its clip is asked about
+  again the next time. A clip that a model declined to describe is not sent to that model again.
+- **Not for each film:** what Claude said of a clip for another film on this Mac is written for every film that has
+  the very same file, when the file is taken in and when cut0 starts, with the setting off too, as nothing leaves
+  for it. Nothing is written of a clip that is held back in any part, and the other film is not named.
+
+| Model | Dollars for a million tokens in | and out | How long Anthropic keeps it |
+| --- | --- | --- | --- |
+| Haiku 5.5 (`claude-haiku-5-5`) | 0.10 | 0.50 | up to 30 days |
+| Sonnet 5.6 (`claude-sonnet-5-6`) | 2 | 10 | up to 30 days |
+| Opus 5.6 (`claude-opus-5-6`) | 4 | 20 | at least 30 days |
+| Fable 5.2 (`claude-fable-5-2`) | 8 | 40 | at least 30 days |
+
+The prices are those Anthropic published on 29 December 2026 for its API. A still of 768 by 432 pixels is 448
+tokens. Sonnet 4.6 and Haiku 4.5, which older films may be set to, are still asked where they were chosen.
+How long it is kept is said there of the API with a key: what its safety systems flag is kept for up to two
+years, whichever the model. Through Claude Code the terms of your own account apply: 30 days with Team,
+Enterprise and an API account, and with Free, Pro, Max and Ultra 30 days, or five years while you allow your
+chats to be used to improve Claude, which you set in your account at Anthropic.
 
 The same pass can run on this Mac instead, with a model in the data folder, and then nothing leaves. An
 agent whose key may add footage may name a program on this Mac that runs the model (`local_server_url`),

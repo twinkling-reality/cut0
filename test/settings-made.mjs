@@ -32,7 +32,7 @@ import { validateOwnerIngest, folderProgress, FIX } from '../src/ingest/owner.mj
 import { createTryAgain, failedKinds } from '../src/ingest/again.mjs';
 import { NEEDS, needSaid } from '../src/needs.mjs';
 import { scanSaid } from '../src/ingest/folder.mjs';
-import { STILLS_A_CLIP, STILLS_CAP_USD, STILLS_MAX_PX } from '../src/stills-sent.mjs';
+import { CLOUD_MODEL, CLOUD_MODELS, STILLS_A_CLIP, STILLS_CAP_USD, STILLS_MAX_PX, cloudCostOf } from '../src/stills-sent.mjs';
 import { Refusal, singleLine } from '../src/refusal.mjs';
 import { paidBy } from '../src/run-cost.mjs';
 import { raisedBy } from '../src/ingest/needs.mjs';
@@ -99,8 +99,9 @@ export function madeCoverage() {
 // work folders read (404, not kept in `refused` either). `chats`: the chats connected to the film, as
 // the chats read gives them (src/chats.mjs), each time in seconds ago (`connected_s`, `heard_s`,
 // `refused: { times, last_s }`). `strangers`: how many of their faces he looked at, as the measured precision of
-// face-precision.mjs ({ reviewed: 0 } for none yet); without it there are none to look at. `stills`: what the stills read says was sent ({ stills, clips,
-// cost_usd, last }); nothing when it is not given.
+// face-precision.mjs ({ reviewed: 0 } for none yet); without it there are none to look at. `stills`: what the stills read says (stillsRead): what
+// was sent ({ stills, clips, cost_usd, last }), of the film's clips how many no cloud model described (`open`, all of them when it is
+// not given) and how many another one did (`other`), and what else its fields are; nothing was sent when it is not given.
 export function madeSettings({ empty = false, settings = { 'vision.faces': true }, extra = {}, extraSet = {}, title = TITLE, coverage = null, workFolders = true, chats = [], stills = null, frames = null, told = {}, strangers = null } = {}) {
   const assets = empty ? { video: COUNTS.clips } : { video: COUNTS.clips, audio: COUNTS.songs, sequence: COUNTS.fcp };
   const apple = 'cut0-extract 6; macOS 26.1';
@@ -209,6 +210,23 @@ window.__open();
 </html>`;
 
 const refusal = (e) => ({ status: e.status || 422, body: { error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`, problems: e.problems } });
+
+// What went to Claude, and how a start stands, as stills-sent.mjs and ingest/handlers/vlm.mjs cloudStarts give it with their own limits,
+// models and prices. Claude Code says who pays (`payer`) from the second time it is asked on.
+function stillsRead(m, who) {
+  const { open = m.assets.video ?? 0, other = 0, described = other, payer = null, left_out = {}, ...said } = m.stills ?? {};
+  const of = (name, usual) => m.settings[name] ?? usual;
+  const on = of('vlm.cloud', false);
+  const model = of('vlm.cloud_model', CLOUD_MODEL);
+  const stills_max = of('vlm.stills_max', STILLS_A_CLIP);
+  if (on && who && !m.asked) m.asked = 'now'; else if (m.asked) m.asked = 'before';
+  const read = {
+    project: PROJECT, on, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, route: 'claude', pays: m.asked === 'now' ? { by: null, asking: true } : m.asked ? payer ?? { by: null } : { by: null }, going: null, last_start: null,
+    ...said, max_px: STILLS_MAX_PX, cap_usd: of('vlm.cap_usd', STILLS_CAP_USD), stills_max, model, models: Object.entries(CLOUD_MODELS).filter(([, x]) => !x.older).map(([id, x]) => ({ id, keeps: x.keeps === true })),
+  };
+  const would = (clips) => ({ clips, stills: clips * stills_max, usd: clips * cloudCostOf(model, { input: 3000, output: 1200 }) });
+  return { ...read, plan: read.going ? null : { only_new: would(open), all: would(open + other), described, room: read.cost_usd < read.cap_usd, left_out: { held: 0, not_here: 0, unread: 0, declined: 0, photos: 0, ...left_out } } };
+}
 
 // A stand-in daemon: the page's files from src/board, the test page at /settings-test.html, the
 // made-up film's reads, and each owner op checked at begin as the daemon checks it (an op it would
@@ -338,7 +356,12 @@ export async function serveSettings(m) {
   const storeOf = ({ path: folder, made }) => ({
     needProject: () => {}, folders: () => [{ path: folder }], jobFor: () => made.scan,
     assetPaths: (ref) => made.steps.filter((s) => s.ref === ref).slice(0, 1).map((s) => ({ path: path.join(folder, s.name) })),
-    db: { prepare: (sql) => ({ all: () => (/GROUP BY status/.test(sql) ? Object.entries(made.jobs).map(([status, n]) => ({ status, n })) : made.steps) }) },
+    db: { prepare: (sql) => ({ // which clips it brought is read from the log (clip-numbers.mjs): each file here was the first of its clip
+      get: () => ({ id: 1, last: 1, hash: 'made up' }),
+      all: () => (/GROUP BY status/.test(sql) ? Object.entries(made.jobs).map(([status, n]) => ({ status, n }))
+        : /FROM events/.test(sql) ? [...new Map(made.steps.map((x) => [x.ref, x])).values()].map((x, i) => ({ id: i + 1, asset: x.ref, path: path.join(folder, x.name), number: i + 1, own: null }))
+          : /^SELECT asset FROM asset_paths/.test(sql) ? [...new Set(made.steps.map((x) => x.ref))].map((asset) => ({ asset })) : made.steps),
+    }) },
   });
   const tools = (id) => (Object.hasOwn(NEEDS, id) ? (m.tools[id] ? { ready: false, ...needSaid(id, m.tools[id]) } : { ready: true, say: null, fix: null }) : null);
   const needs = { look: async () => {}, state: tools, mayWork: (id) => !!tools(id)?.ready, raised: raisedBy(() => limitsFor(MAC, m.mac ?? {})), doubt() {} };
@@ -400,8 +423,7 @@ export async function serveSettings(m) {
       if (!m.coverage || m.coverage === 'fail') { res.writeHead(m.coverage ? 500 : 404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: m.coverage ? 'made up' : 'not here' })); }
       return json(m.coverage);
     }
-    // As vlm.mjs cloudStillsSent, with its own limits.
-    if (p === '/api/board/stills-sent') return json({ project: PROJECT, on: m.settings['vlm.cloud'] === true, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, ...m.stills, max_px: STILLS_MAX_PX, cap_usd: m.settings['vlm.cap_usd'] ?? STILLS_CAP_USD, stills_max: m.settings['vlm.stills_max'] ?? STILLS_A_CLIP });
+    if (p === '/api/board/stills-sent') return json(stillsRead(m, q.get('who') === '1'));
     // As frames.mjs: how many still pictures agents got of this film.
     if (p === '/api/board/frames-sent') return json({ project: PROJECT, on: m.settings['share.frames'] === true, a_call: m.settings['share.frames_call'] ?? 12, a_day: m.settings['share.frames_day'] ?? 120, today: 0, total: 0, sends: [], ...m.frames });
     // As runner.mjs costView: whose account a run goes on, up to how much, and what runs cost so far.
@@ -474,6 +496,14 @@ export async function serveSettings(m) {
     if (p === '/api/owner/reanalyse') {
       const b = JSON.parse(body || '{}');
       reanalysed.push(b);
+      // As daemon/owner.mjs: Claude is asked by his press alone, while his switch is on, and stopped by it.
+      if (b.layer === 'vlm') {
+        if (b.stop) { m.stills.going.stage = 'stopping'; return json({ project: PROJECT, layer: b.layer, stopped: 1 }, 201); }
+        if (m.refuse) return json({ error: 'refused', line: `Refused: ${m.refuse}` }, 409);
+        const { plan } = stillsRead(m, false);
+        m.stills = { ...m.stills, going: { stage: 'queued', done: 0, of: plan[b.again ? 'all' : 'only_new'].clips, cost_usd: 0, eta_s: null } };
+        return json({ project: PROJECT, layer: b.layer, queued: m.stills.going.of, skipped: 0, jobs: ['made up'] }, 201);
+      }
       const types = LAYER_TYPES[b.layer];
       if (b.project !== PROJECT || !types) return json({ error: 'server error', line: `unknown analysis layer ${JSON.stringify(b.layer)}` }, 500);
       if (b.layer === 'faces' && m.settings['vision.faces'] !== true) return json({ project: PROJECT, layer: b.layer, queued: 0, skipped: 0, jobs: [], note: 'vision.faces is off for this project' }, 201);

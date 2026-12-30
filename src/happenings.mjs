@@ -1,7 +1,8 @@
 // The happenings of a film: what was filmed in one go, as a person remembers it ("the kite crashed"). Which clips belong
 // to one is worked out from when they were filmed, where, and how alike their pictures are (happenings/group.mjs); what
 // happens in one is what somebody wrote who looked (happenings/store.mjs, and a line for each clip among the range
-// facts), or what the model on this Mac wrote, and it says which.
+// facts), or what a model wrote, on this Mac or in the cloud, and it says which. seenByClip has the same for every other
+// answer that hands out clips or seconds of them.
 //
 //   GET /api/board/story/happenings?project=<id>   (happenings/page.mjs)
 //   read("cut0://happenings/<project>[/<happening>][?day=&seen=&q=&limit=]")
@@ -14,7 +15,7 @@ import { OWNER_READER, mergeSpans, n, round2, subtractSpanList } from './footage
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { timesOf } from './footage/together.mjs';
 import { FAR_S, partInto, placeUntimed, scaleOf } from './happenings/group.mjs';
-import { RANK, idFrom, named, personOf, saidOf } from './happenings/store.mjs';
+import { RANK, idFrom, lookedBy, named, personOf, saidBy, saidOf } from './happenings/store.mjs';
 import { overlaps } from './holds.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { readerKey } from './reader-key.mjs';
@@ -159,19 +160,27 @@ export function happeningNow(store, project, id, { groups, state } = groupsOf(st
 // ---------- what was written ----------
 
 const KINDS = ['shot_description', 'description', 'action'];
+// What a model wrote of a clip: { what, by, model, own: every stretch it told of }. A cloud model is asked about the whole clip and tells its
+// stretches one after the other; the model on this Mac about single moments, of which the first stands for the clip.
+function modelled(vlm) {
+  const first = vlm?.shot_description || vlm?.action; if (!first) return null; const by = vlm.primary_backend === 'cloud' ? 'cloud' : 'local';
+  const own = vlm.segments.filter((x) => x.backend === vlm.primary_backend && x.model === vlm.primary_model).sort((a, b) => a.from_s - b.from_s);
+  const all = by === 'cloud' ? own.filter((x) => x.pass === 'clip').map((x) => (x.shot_description || x.action).replace(/[.\s]+$/, '')).filter(Boolean) : [];
+  return { what: all.length > 1 ? [...new Set(all)].join('; ') : first, by, own, ...(by === 'cloud' ? { model: vlm.primary_model } : {}) };
+}
 // The line of each clip: { file of a clip -> { what, raw, at_s, how, words, wrong, who, of, by, author, tool, time, fact, from_s, to_s } }, the person's before
-// an agent's before this Mac's, then the newest. Only what this reader may be told.
+// an agent's before this Mac's, then the newest. Only what this reader may be told. stretches: what was written of one part of a clip alone.
 function linesOf(store, project, reader, seconds) {
-  const out = new Map(); const asked = !!reader.owner;
+  const out = new Map(); const stretches = new Map(); const asked = !!reader.owner;
   for (const r of store.db.prepare(`SELECT id, event, time, asset, author, actor_type, analyzer, kind, label, value, raw, source, checked, from_s, to_s, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND lower(kind) IN (${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS)) {
     if (!r.label) continue; const long = seconds(r.asset); const v = parse(r.value) ?? {}; const looked = typeof v.happening === 'string';
-    if (!looked && long && r.to_s - r.from_s < long * 0.6) continue;
     if (!asked && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: r.from_s, out_s: r.to_s }))) continue;
     const by = r.actor_type === 'owner' ? 'person' : r.actor_type === 'agent' ? 'agent' : 'local'; const was = out.get(r.asset);
+    if (!looked && long && r.to_s - r.from_s < long * 0.6) { stretches.set(r.asset, [...(stretches.get(r.asset) ?? []), { from_s: r.from_s, to_s: r.to_s, what: r.label, by }]); continue; }
     if (was && RANK[was.by] > RANK[by]) continue;
     out.set(r.asset, { what: r.label, raw: typeof v.raw === 'string' ? v.raw : null, at_s: Number.isFinite(v.at_s) ? v.at_s : null, how: v.how ?? null, words: Array.isArray(v.words) ? v.words : [], wrong: v.wrong ?? null, who: Array.isArray(v.who) ? v.who : [], as: v.as ?? null, of: looked ? v.happening : null, by, author: r.author, tool: r.analyzer, time: r.time, fact: r.id, from_s: r.from_s, to_s: r.to_s });
   }
-  return out;
+  return { lines: out, stretches };
 }
 
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
@@ -198,7 +207,7 @@ export function readHappenings(store, project, reader = OWNER_READER) {
   const worked_out = groupsOf(store, project); const key = `${store.head?.()?.hash ?? ''}|${readerKey(reader, project)}|${reader.lane ?? ''}`;
   let kept = told.get(worked_out); if (!kept) told.set(worked_out, kept = new Map()); if (kept.has(key)) return kept.get(key);
   const { groups, state, items } = worked_out; const owner = !!reader.owner;
-  const longs = new Map(items.flatMap((x) => x.files.map((f) => [f, x.dur]))); const lines = linesOf(store, project, reader, (a) => longs.get(a) ?? 0);
+  const longs = new Map(items.flatMap((x) => x.files.map((f) => [f, x.dur]))); const { lines, stretches } = linesOf(store, project, reader, (a) => longs.get(a) ?? 0);
   const profiles = projectClipProfiles(store, project, reader);
   const person = (k) => { const p = personOf(state, k); if (!p) return null; const may = p.name && (owner || p.name_by !== 'person' || reader.seen(project, p.name_class ?? 'P')); return { key: p.key, looks: p.looks, name: may ? p.name : null }; };
   let places = null; const placeOf = (id) => { places ??= new Map(projectPlaces(store, project, { limit: Infinity }, reader).places.filter((x) => x.place && !/^geo:/.test(x.place) && x.source !== 'vlm_setting' && !x.inferred).map((x) => [x.asset, x.place])); return places.get(id) ?? null; };
@@ -208,32 +217,33 @@ export function readHappenings(store, project, reader = OWNER_READER) {
     const all = g.clips.map((x) => ({ x, held: holds(x) })); const open = owner ? all : all.filter(({ x, held }) => held !== true && (!reader.shown || reader.shown({ asset: x.id }) !== false || Array.isArray(held)));
     if (!open.length) continue;
     const clips = open.map(({ x, held }) => {
-      const l = x.files.map((f) => lines.get(f)).filter(Boolean).sort((a, b) => RANK[b.by] - RANK[a.by] || (a.time < b.time ? 1 : -1))[0] ?? null; const c = profiles.clips.get(x.id); const mac = l ? null : c?.vlm ?? null;
-      const what = l ? (l.raw ? withPeople(l.raw, person) : l.what) : mac?.shot_description || mac?.action || null;
+      // What a cloud model wrote goes before a line of the model on this Mac, and after that of anybody who looked.
+      const line = x.files.map((f) => lines.get(f)).filter(Boolean).sort((a, b) => RANK[b.by] - RANK[a.by] || (a.time < b.time ? 1 : -1))[0] ?? null; const wrote = lookedBy(line?.by) ? null : modelled(profiles.clips.get(x.id)?.vlm); const l = line?.by === 'local' && wrote?.by === 'cloud' ? null : line; const model = l ? null : wrote;
+      const what = l ? (l.raw ? withPeople(l.raw, person) : l.what) : model?.what ?? null;
       return withRaw({
         asset: x.id, ...(owner ? { file: x.name } : {}), s: x.type === 'image' ? null : round2(x.dur), what, at_s: l?.at_s ?? null, words: l?.words ?? [], how: l?.how ?? null, wrong: l?.wrong ?? null,
-        ...(what ? { by: l ? l.by : 'local' } : {}), ...(l?.who.length || l?.raw ? { who: [...new Set([...(l.who ?? []), ...keysIn(l.raw)].map((k) => personOf(state, k)?.key).filter(Boolean))] } : {}), ...(l?.as ? { as: l.as } : {}), ...(l?.fact ? { fact: l.fact } : {}), ...(held && owner ? { held: held === true ? 'held' : 'in part' } : {}), ...(x.type === 'image' ? { photo: true } : {}), ...(x.start !== null ? { filmed: iso(x.start, x.zone) } : {}),
+        ...(what ? { by: l ? l.by : model.by, ...(model?.model ? { model: model.model } : {}) } : {}), ...(l?.who.length || l?.raw ? { who: [...new Set([...(l.who ?? []), ...keysIn(l.raw)].map((k) => personOf(state, k)?.key).filter(Boolean))] } : {}), ...(l?.as ? { as: l.as } : {}), ...(l?.fact ? { fact: l.fact } : {}), ...(held && owner ? { held: held === true ? 'held' : 'in part' } : {}), ...(x.type === 'image' ? { photo: true } : {}), ...(x.start !== null ? { filmed: iso(x.start, x.zone) } : {}),
       }, { what: l?.raw ?? null });
     });
     const said = (state.said.get(g.id) ?? []).filter((s) => (owner || (reader.seen(project, s.class) && stillOpen(store, s))));
     // The person's words lie over an agent's, and an agent's over this Mac's; taken away again, those under them stand as before.
     const by = { local: {}, agent: {}, person: {} }; for (const s of said) { for (const k of WORDS) if (s[k] !== undefined && s[k] !== null) by[s.by][k] = s[k]; for (const k of s.gone ?? []) delete by[s.by][k]; }
     const words = { ...by.local, ...by.agent, ...by.person }; const theirs = WORDS.filter((k) => by.person[k] !== undefined);
-    const last = said.findLast((s) => !s.part) ?? said.at(-1) ?? null; const wrote = clips.filter((c) => c.what && c.by !== 'local').length; const mac = clips.filter((c) => c.by === 'local').length;
+    const last = said.findLast((s) => !s.part) ?? said.at(-1) ?? null; const wrote = clips.filter((c) => c.what && lookedBy(c.by)).length; const byModel = clips.filter((c) => c.what && !lookedBy(c.by)); const cloud = byModel.find((c) => c.by === 'cloud') ?? null;
     const keys = [...new Set([...(words.who ?? []), ...keysIn(words.what), ...keysIn(words.title), ...clips.flatMap((c) => c.who ?? [])].map((k) => personOf(state, k)?.key).filter(Boolean))];
     const times = open.filter(({ x }) => x.start !== null).map(({ x }) => x); const first = times[0] ?? null; const end = times.reduce((m, x) => (!m || x.end > m.end ? x : m), null);
     const most = (l) => [...Map.groupBy(l.filter(Boolean), (x) => x)].sort((a, b) => b[1].length - a[1].length)[0]?.[0] ?? null;
-    const heldNow = all.filter(({ held }) => held); const looked = last ? last.by : wrote ? 'agent' : mac ? 'local' : null;
+    const heldNow = all.filter(({ held }) => held); const looked = last ? last.by : wrote ? 'agent' : cloud ? 'cloud' : byModel.length ? 'local' : null;
     out.push(withRaw({
       id: g.id, day: first ? iso(first.start, first.zone).slice(0, 10) : null, from: first ? iso(first.start, first.zone) : null, to: end ? iso(end.end, end.zone) : null, ...(first ? {} : { time: 'not known' }),
       place: words.place ?? most(open.map(({ x }) => placeOf(x.id))), clips,
-      seen: last && wrote + mac === clips.length ? 'watched' : last || wrote || mac ? 'part' : 'not yet',
+      seen: last && wrote + byModel.length === clips.length ? 'watched' : last || wrote || byModel.length ? 'part' : 'not yet',
       title: withPeople(words.title, person) ?? null, what: withPeople(words.what, person) ?? null, feels: words.feels ?? null, good_for: words.good_for ?? null, who: keys.map(person).filter(Boolean), comes_back: words.comes_back ?? [],
-      best: bestOf(clips, open, words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
+      best: bestOf(clips, open, words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null, ...(looked === 'cloud' ? { model: cloud.model } : {}) }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
       ...(g.fixed ? { put_together_by: g.by } : {}), ...(theirs.length ? { theirs } : {}),
     }, { title: words.title ?? null, what: words.what ?? null }));
   }
-  if (kept.size > 12) kept.clear(); const value = { happenings: out, rest_s: worked_out.rest === null ? null : Math.round(worked_out.rest) }; kept.set(key, value); return value;
+  if (kept.size > 12) kept.clear(); const value = { happenings: out, stretches, rest_s: worked_out.rest === null ? null : Math.round(worked_out.rest) }; kept.set(key, value); return value;
 }
 
 // The seconds that stand for a happening: what somebody named, else the clip whose line says most of what the happening
@@ -256,10 +266,54 @@ function bestOf(clips, open, words, profiles) {
   const span = best && spanIn(best.c.asset, best.c.at_s, MOST_S); return span ? { asset: best.c.asset, in_s: span[0], out_s: span[1], why: best.c.what } : null;
 }
 
-export const lookedAt = (h) => h.by.what === 'agent' || h.by.what === 'person';
+export const lookedAt = (h) => lookedBy(h.by.what);
+// What is seen in each clip, by every file of it, for whoever hands out clips or seconds of them: { what, at_s, by, model, wrong, does, parts }.
+// does: what is done in it, as a model put it apart. parts: what was written of one stretch of it alone, each { from_s, to_s, what, by, model, does }.
+// A clip nobody wrote anything of is not there.
+const WHOLE = 0.8; const seenOf = new WeakMap();
+export function seenByClip(store, project, reader = OWNER_READER) {
+  const { happenings, stretches } = readHappenings(store, project, reader); const was = seenOf.get(happenings); if (was) return was;
+  const files = new Map(groupsOf(store, project).items.map((x) => [x.id, x.files])); const { clips } = projectClipProfiles(store, project, reader); const out = new Map();
+  for (const h of happenings) for (const c of h.clips) {
+    const all = files.get(c.asset) ?? [c.asset]; const long = Number(clips.get(c.asset)?.asset.duration) || 0; const wrote = lookedBy(c.by) ? null : modelled(clips.get(c.asset)?.vlm); const name = wrote?.model ? { model: wrote.model } : {};
+    // One stretch that is the whole clip says nothing of when, nor does one that cut0 gave its seconds because the model did not.
+    const parts = [...all.flatMap((f) => stretches.get(f) ?? []), ...(wrote?.own ?? []).filter((x) => x.to_s - x.from_s < long * WHOLE && !x.shared).map((x) => ({ from_s: x.from_s, to_s: x.to_s, what: x.shot_description || x.action, does: x.action, by: wrote.by, ...name }))].filter((x) => x.what).sort((a, b) => a.from_s - b.from_s);
+    if (!c.what && !parts.length) continue;
+    const x = { what: c.what, at_s: c.at_s, by: c.by ?? null, ...(c.model ? { model: c.model } : {}), ...(c.wrong ? { wrong: c.wrong } : {}), does: [...new Set((wrote?.own ?? []).map((y) => y.action).filter(Boolean))], parts }; for (const f of all) out.set(f, x);
+  }
+  seenOf.set(happenings, out); return out;
+}
+// What somebody wrote of a clip or of some seconds of it under another name: a label of a kind of their own, or a claim that is a sentence, for the search.
+// By every file of the clip: [{ from_s, to_s, what, by }]. Nothing of what was turned down, taken back or is not for this reader.
+const wroteOf = new WeakMap();
+export function wroteOfSeconds(store, project, reader = OWNER_READER) {
+  const { happenings } = readHappenings(store, project, reader); const was = wroteOf.get(happenings); if (was) return was;
+  const clipOf = new Map(groupsOf(store, project).items.flatMap((x) => x.files.map((f) => [f, x]))); const out = new Map();
+  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN (${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS);
+  const claims = store.db.prepare("SELECT asset, in_s AS from_s, out_s AS to_s, COALESCE(owner_value, value) AS what, actor_type, class FROM claims WHERE project = ? AND asset IS NOT NULL AND superseded_by IS NULL AND status != 'rejected' AND actor_type IN ('owner', 'agent') ORDER BY event").all(project).map((r) => ({ ...r, what: parse(r.what) }));
+  for (const r of [...labels, ...claims]) {
+    const x = clipOf.get(r.asset); if (!x || typeof r.what !== 'string' || !/\S\s+\S/.test(r.what)) continue; const [from_s, to_s] = [r.from_s ?? 0, r.to_s ?? x.dur];
+    if (!reader.owner && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: from_s, out_s: to_s }))) continue;
+    const all = [...(out.get(x.id) ?? []), { from_s, to_s, what: r.what, by: r.actor_type === 'owner' ? 'person' : 'agent' }]; for (const f of x.files) out.set(f, all);
+  }
+  wroteOf.set(happenings, out); return out;
+}
+// The same as an answer says it of a clip, or of these seconds of it: { seen: { what, at_s, by }, looked_at: false }. by is said where it was
+// no agent, and looked_at where neither an agent nor the person looked, whatever a model wrote.
+export function seenTold(store, project, reader = OWNER_READER) {
+  const all = seenByClip(store, project, reader);
+  return (asset, from = null, to = null) => {
+    const x = all.get(asset); if (!x) return { looked_at: false };
+    const here = from === null ? [] : x.parts.map((p) => ({ p, s: Math.min(p.to_s, to) - Math.max(p.from_s, from) })).filter(({ s }) => s > 0).sort((a, b) => lookedBy(b.p.by) - lookedBy(a.p.by) || b.s - a.s); const part = here[0]?.p ?? null; const own = part ?? (x.what ? x : null);
+    return {
+      ...(own ? { seen: { what: own.what, ...(part ? { from_s: round2(part.from_s), to_s: round2(part.to_s) } : x.at_s !== null ? { at_s: x.at_s } : {}), ...(own.by === 'agent' ? {} : { by: saidBy(own) }), ...(x.wrong ? { wrong: x.wrong } : {}) } } : {}),
+      ...(lookedBy(x.by) || (from === null ? x.parts.some((p) => lookedBy(p.by)) : lookedBy(part?.by)) ? {} : { looked_at: false }),
+    };
+  };
+}
 // What nobody looked at yet: the happenings without words, and in the others the clips that came since.
 export function leftToLook(happenings) {
-  return happenings.map((h) => ({ h, clips: lookedAt(h) ? h.clips.filter((c) => !c.what || c.by === 'local') : h.clips })).filter((x) => x.clips.length);
+  return happenings.map((h) => ({ h, clips: lookedAt(h) ? h.clips.filter((c) => !c.what || !lookedBy(c.by)) : h.clips })).filter((x) => x.clips.length);
 }
 
 // Counts how many picture shots in a list of asset IDs come from clips nobody looked at (neither agent nor person).
@@ -298,9 +352,9 @@ export function unlookedChecker(store, project, reader = OWNER_READER) {
   }
   if (!knownVisual.size) return () => null;
   const looked = new Set();
-  const lines = linesOf(store, project, reader, (a) => durByAsset.get(a) ?? 0);
+  const { lines } = linesOf(store, project, reader, (a) => durByAsset.get(a) ?? 0);
   for (const [asset, l] of lines) {
-    if (l.by !== 'local') {
+    if (lookedBy(l.by)) {
       const id = canon.get(asset) ?? asset;
       if (knownVisual.has(id)) looked.add(id);
     }

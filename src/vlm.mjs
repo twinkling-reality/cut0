@@ -1,5 +1,5 @@
 // Progressive VLM footage understanding layer (cut0.vlm) supporting BOTH:
-//   - Pass 1 (Cloud, opt-in): Anthropic Claude Sonnet Vision, strictly gated on project setting
+//   - Pass 1 (Cloud, opt-in): a model of Anthropic's (stills-sent.mjs), strictly gated on project setting
 //     `vlm.cloud: true` (default false), strictly first-party Anthropic (never third-party routes,
 //     checked before a picture is sent), downscaled max-768px UNHELD video keyframes only (never held
 //     assets/ranges, audio, or transcripts), at most as many a clip and up to the spend the owner set
@@ -19,29 +19,15 @@ import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
 import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
-import { overlaps } from './holds.mjs';
+import { overlaps, spansOutside } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { readClip, stretchesOf } from './clip-seconds.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
 import { agentCommand, trialOf } from './agent-program.mjs';
 import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
-import { ANSWER_MS, WHO_SERVES, keepRefusal, notAnthropic, refusalOf, standingOf } from './who-serves.mjs';
-import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered, sendFailed, stillsLimits, stillsSpentUsd, within } from './stills-sent.mjs';
+import { ANSWER_MS, REFUSED_MS, WHO_SERVES, keepRefusal, notAnthropic, payerOf, refusalOf, standingOf } from './who-serves.mjs';
+import { CLOUD_MODEL, STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, cloudCostOf, cloudModel, cloudModelOf, declinedBefore, roomUnder, sameQuestion, sendAnswered, sendFailed, stillTokens, stillsLimits, stillsSpentUsd, undated, within } from './stills-sent.mjs';
 
-export const VLM_CLOUD_MODEL = 'claude-sonnet-4-6';
-export const VLM_CLOUD_MODELS = Object.freeze(['claude-sonnet-4-6', 'claude-haiku-4-5']);
-export const VLM_CLOUD_PRICES = Object.freeze({
-  'claude-sonnet-4-6': Object.freeze({ input: 3, output: 15, cache_write: 3.75, cache_read: 0.30 }),
-  'claude-haiku-4-5': Object.freeze({ input: 1, output: 5, cache_write: 1.25, cache_read: 0.10 }),
-  'claude-opus-4-6': Object.freeze({ input: 5, output: 25, cache_write: 6.25, cache_read: 0.50 }),
-});
-export function vlmPriceOf(model = VLM_CLOUD_MODEL) {
-  if (Object.hasOwn(VLM_CLOUD_PRICES, model)) return VLM_CLOUD_PRICES[model];
-  const m = String(model ?? '').toLowerCase();
-  if (m.includes('haiku')) return VLM_CLOUD_PRICES['claude-haiku-4-5'];
-  if (m.includes('opus')) return VLM_CLOUD_PRICES['claude-opus-4-6'];
-  return VLM_CLOUD_PRICES[VLM_CLOUD_MODEL];
-}
 export const VLM_CLOUD_TOOL = 'Anthropic Claude Vision';
 export const VLM_LOCAL_MODEL = 'Qwen3-VL-8B-Instruct-Q4_K_M';
 export const VLM_LOCAL_TOOL = 'Qwen3-VL-8B-Instruct (llama-mtmd-cli)';
@@ -203,13 +189,7 @@ export function hasCompletedVlmRun(store, project, assetId, { backend, pass = 'c
   for (const r of rows) {
     let p = {};
     try { p = JSON.parse(r.params ?? '{}'); } catch {}
-    if (p.backend !== backend) continue;
-    if ((p.pass ?? 'clip') !== pass) continue;
-    if (model && p.model && p.model !== model) continue;
-    if (pass === 'moment' && Array.isArray(momentRange)) {
-      if (!Array.isArray(p.moment_range)) continue;
-      if (Math.abs(p.moment_range[0] - momentRange[0]) > 0.25 || Math.abs(p.moment_range[1] - momentRange[1]) > 0.25) continue;
-    }
+    if (p.backend !== backend || !sameQuestion(p, { model, pass, momentRange })) continue;
     const obsCount = store.db.prepare("SELECT COUNT(*) AS c FROM observations WHERE run = ? AND name = 'vlm.shot'").get(r.id)?.c ?? 0;
     if (obsCount > 0) return r.id;
   }
@@ -331,20 +311,30 @@ function sleepMs(ms) {
 // Claude Code. `before()` is called with nothing in between before the stills go, and throws when they
 // may not go any more. A call that fails throws with what is known of it: `why` in a word or two,
 // `left`, whether the stills had gone, `cost_usd` when it is known, `most_usd` the most it could have
-// been, `again` when it is worth another try.
+// been, `again` when it is worth another try, `declined` when the model would not say.
 const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
-const STILL_TOKENS = 1600; // the most a still can be to this model
+const API_VERSION = '2026-10-21';
+const STILL_TOKENS = stillTokens(STILLS_MAX_PX, STILLS_MAX_PX); // the most a still can be
+const ANSWER_TOKENS = 8000; // the most it may write: an answer is about a tenth of it, and what it thinks before that counts too
 // What an error says when the connection never stood, so nothing went over it.
 const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID']);
 export const OTHER_PROVIDER = 'another provider';
-const failed = (message, { why, left, cost_usd = null, most_usd = null, again = false }) => Object.assign(new Error(message), { why, left, cost_usd, most_usd, again });
+const failed = (message, { why, left, cost_usd = null, most_usd = null, again = false, declined = false }) => Object.assign(new Error(message), { why, left, cost_usd, most_usd, again, declined });
+// Why the model stopped (`stop_reason`, which Claude Code hands on). Only what came to its end is an answer: of one
+// that was cut off the last stretch is missing, or half of it, and asked the same it would be cut off again.
+const ENDED = new Set(['end_turn', 'stop_sequence']);
+function ofItsEnd(reason, cost) {
+  if (reason === null || reason === undefined || ENDED.has(reason)) return null;
+  if (reason === 'refusal') return failed('Claude declined to describe these stills', { why: 'it declined', left: true, ...cost, declined: true });
+  return failed('The answer was cut off before its end, so nothing of it is kept', { why: 'its answer was cut off', left: true, ...cost });
+}
 
 // The program that is asked where there is no key for the API, and the key, are those cut0 was started with,
 // as for its runs (agent-program.mjs): none in a trial that names none, so no test spends the money of
 // whoever runs it. A test that gives a key names its own address for the API too.
 const programOf = (agent) => { try { return agentCommand(agent); } catch (e) { throw failed(e.message, { why: 'no agent program', left: false }); } };
 
-export async function callAnthropicVision({ frames, prompt, system = null, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, answerMs, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
+export async function callAnthropicVision({ frames, prompt, system = null, model = CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = ANSWER_TOKENS, timeoutMs = 180000, before = () => {}, answerMs, last = true, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
   if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
   const images = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
   if (hasKey(apiKey)) {
@@ -352,28 +342,27 @@ export async function callAnthropicVision({ frames, prompt, system = null, model
     return askAnthropic({ content, system, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl });
   }
   const combined = system ? `${prompt}\n${system}` : prompt;
-  return askClaudeCode({ content: [...images, { type: 'text', text: combined }], model, timeoutMs, answerMs, before, managedSettings, program: programOf(agent) });
+  return askClaudeCode({ content: [...images, { type: 'text', text: combined }], model, timeoutMs, answerMs, last, before, managedSettings, program: programOf(agent) });
 }
 
 async function askAnthropic({ content, system = null, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
   if (!apiUrl && trialOf()) throw failed('A test named no address for the API, and cut0 never takes the real one in a test', { why: 'none named in a test', left: false });
-  const price = vlmPriceOf(model);
+  const effort = cloudModel(model)?.effort;
   const payload = {
     model,
     max_tokens: maxTokens,
-    temperature: 0.1,
+    ...(effort ? { output_config: { effort } } : {}),
     ...(system ? { system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] } : {}),
     messages: [{ role: 'user', content }],
   };
   const body = JSON.stringify(payload);
   // A still is at most STILL_TOKENS, and a token of text is a byte or more.
-  const words = Buffer.byteLength(content.at(-1).text) + (system ? Buffer.byteLength(system) : 0) + 100;
-  const most_usd = (((content.length - 1) * STILL_TOKENS + words) * price.input + maxTokens * price.output) / 1e6;
+  const most_usd = round6(cloudCostOf(model, { input: (content.length - 1) * STILL_TOKENS + Buffer.byteLength(content.at(-1).text) + 100, cache_write: system ? Buffer.byteLength(system) : 0, output: maxTokens }) ?? STILLS_CALL_MAX_USD);
   let res;
   let data;
   before();
   try {
-    res = await fetch(apiUrl ?? ANTHROPIC_API, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, body, signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetch(apiUrl ?? ANTHROPIC_API, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': API_VERSION }, body, signal: AbortSignal.timeout(timeoutMs) });
     data = await res.json().catch((e) => { if (res.ok) throw e; return null; });
   } catch (e) {
     const code = e.cause?.code ?? e.code;
@@ -382,12 +371,16 @@ async function askAnthropic({ content, system = null, model, apiKey, maxTokens, 
   if (!res.ok) throw failed(data?.error?.message ?? `Anthropic HTTP ${res.status}`, { why: `HTTP ${res.status}`, left: true, most_usd, again: res.status === 429 || res.status >= 500 });
   const u = data?.usage ?? null;
   const [input, output, write, read] = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((k) => Number(u?.[k] ?? 0));
-  const usedPrice = vlmPriceOf(data?.model ?? model);
+  // A refusal says how much it read whether that is paid for or not: it is counted as if it were.
+  const known = u ? cloudCostOf(data?.model ?? model, { input, output, cache_write: write, cache_read: read }) : null;
+  // One that is not known here answered in its place: neither is the most it could have cost.
+  const cost = { cost_usd: known === null ? null : round6(known), most_usd: cloudModel(data?.model ?? model) ? most_usd : STILLS_CALL_MAX_USD };
+  const unfinished = ofItsEnd(data?.stop_reason, cost);
+  if (unfinished) throw unfinished;
   return {
     text: (data?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'),
     model: data?.model ?? model,
-    cost_usd: u ? round6((input * usedPrice.input + output * usedPrice.output + write * usedPrice.cache_write + read * usedPrice.cache_read) / 1e6) : null,
-    most_usd,
+    ...cost,
     input_tokens: input + write + read,
     output_tokens: output,
     cache_creation_input_tokens: write,
@@ -401,7 +394,28 @@ function envForStills() {
   for (const k of ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) if (process.env[k] !== undefined) env[k] = process.env[k];
   return env;
 }
+const LATE = 'Claude Code did not say in time who serves it';
 const hasKey = (apiKey) => typeof apiKey === 'string' && apiKey.trim().length > 10;
+// By which way a clip's stills go: straight to Anthropic's API with the person's key, through Claude Code, or none.
+export const stillsRoute = (agent) => (hasKey(agent?.key) ? 'api' : agent?.command?.length ? 'claude' : null);
+
+// Who pays for the stills that go: { by: 'api' } with the end of the key that is used, or what Claude Code says of the account it
+// is signed in to: { by: 'plan' | 'api' | null }, null where it does not say, or not in time, with `why` where it may be sent none
+// at all. With `ask` it is asked, at most once in REFUSED_MS for the program as it stands, and `asking` is true until it has
+// answered: no still goes with that, and no question to a model.
+const payers = new Map(); // standing -> { said, until }
+export function whoPays(agent, { ask = false, answerMs = ANSWER_MS, managedSettings = MANAGED_SETTINGS } = {}) {
+  const route = stillsRoute(agent);
+  if (route === 'api') return { by: 'api', key_ends: agent.key.trim().slice(-4) };
+  if (!route) return { by: null, why: agent?.why ?? 'cut0 starts no agent here: whatever started it named none' };
+  const standing = standingOf({ program: agent.command, env: envForStills(), managedSettings });
+  const known = payers.get(standing);
+  if (!ask || known?.until > Date.now()) return known?.said ?? { by: null };
+  const keep = (said, ms) => { payers.set(standing, { said, until: Date.now() + ms }); return said; };
+  askClaudeCode({ content: null, model: CLOUD_MODEL, timeoutMs: answerMs * 2, answerMs, last: false, before: () => {}, managedSettings, program: agent.command })
+    .then((said) => keep(said, REFUSED_MS), (e) => keep({ by: null, ...(e.again ? {} : { why: e.message }) }, REFUSED_MS));
+  return keep({ by: null, asking: true }, answerMs * 3);
+}
 
 // Whether the program the stills would go to was refused a moment ago, as it stands now. Starts nothing.
 function refusedNow(agent) {
@@ -411,8 +425,10 @@ function refusedNow(agent) {
 
 // Claude Code says who serves it before a still goes to it (who-serves.mjs), and the stills go to that
 // same program. Where this Mac's managed settings send its calls elsewhere it is not even started
-// (--restricted leaves out the user's own settings, not those).
-async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, before, managedSettings, program }) {
+// (--restricted leaves out the user's own settings, not those). With no content it is asked no more than that.
+// One that does not say it in time gets none either, but a busy Mac may only have started it late: that is a refusal,
+// which stands for the next clip, `last` alone, when the same clip will not be asked about again.
+async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, last = true, before, managedSettings, program }) {
   const env = envForStills();
   const standing = standingOf({ program, env, managedSettings });
   const refusal = (why, left = false) => failed(`${why}${left ? '' : ', so no still was sent'}`, { why: OTHER_PROVIDER, left });
@@ -460,7 +476,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
     const fail = (message, why, { again = /\b(?:429|529)\b|overloaded|rate.?limit|timeout/i.test(message), known = false } = {}) => end(failed(message, { why, left, cost_usd: known || !left ? cost : null, again }));
     const timer = setTimeout(() => fail('Claude Code took too long to answer', 'no answer in time', { again: false }), timeoutMs);
     const no = (why) => end(refuse(why, left));
-    const slow = setTimeout(() => no('Claude Code did not say in time who serves it'), answerMs);
+    const slow = setTimeout(() => (last ? no(LATE) : end(failed(`${LATE}, so no still was sent`, { why: 'no answer in time', left: false, again: true }))), answerMs);
     const read = (j) => {
       if (j.type === 'control_response' && !left && j.response?.request_id === `cut0-${answers.length}`) {
         if (j.response.subtype !== 'success') return no('Claude Code is too old to say who serves it: update it');
@@ -469,6 +485,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
         const against = notAnthropic(answers, { env, managedSettings });
         if (against) return no(against);
         clearTimeout(slow);
+        if (!content) { child.kill(); return end(null, { by: payerOf(answers[0]) }); }
         try { before(); } catch (e) { return end(Object.assign(e, { left: false })); }
         left = true;
         say({ type: 'user', message: { role: 'user', content } });
@@ -483,6 +500,8 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
         if (text) said = text;
       } else if (j.type === 'result') {
         if (Number.isFinite(j.total_cost_usd)) cost = Number(j.total_cost_usd);
+        const unfinished = left ? ofItsEnd(j.stop_reason, { cost_usd: Number.isFinite(j.total_cost_usd) ? round6(cost) : null }) : null;
+        if (unfinished) return end(unfinished);
         const text = typeof j.result === 'string' && j.result.trim() ? j.result : said;
         if (j.is_error === true || !text) return fail(`Claude Code could not answer: ${String(text ?? err).slice(0, 300)}`, 'it could not answer', { known: Number.isFinite(j.total_cost_usd) });
         if (!left) return no('Claude Code answered before it was asked anything');
@@ -504,7 +523,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
       }
     });
     child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
-    child.on('error', (e) => fail(`Claude Code could not be started: ${e.code ?? e.message}`, 'not started', { again: false }));
+    child.on('error', (e) => fail(e.code === 'ENOENT' ? 'Claude Code was not found on this Mac' : `Claude Code could not be started: ${e.code ?? e.message}`, 'not started', { again: false }));
     child.on('close', (code) => {
       if (answer && code === 0) end(null, answer);
       else fail(`Claude Code ended (${code}) ${answer ? 'after its answer' : 'before it had answered'}: ${err.trim().slice(-300)}`, 'it ended early', { known: !!answer });
@@ -722,6 +741,7 @@ export async function analyseAssetVlm({
   callLocal = callLocalQwenVlm,
   waitMs = 1500,
   edges = null,
+  stopped = () => false,
 }) {
   if (backend !== 'cloud' && backend !== 'local') {
     throw new Refusal({ field: 'backend', fix: 'backend is "cloud" or "local".' }, 422);
@@ -760,13 +780,11 @@ export async function analyseAssetVlm({
     return all;
   }
 
-  const cloudModel = typeof model === 'string' && model.trim()
-    ? model.trim()
-    : (store.settingOf(project, 'vlm.cloud_model') || VLM_CLOUD_MODEL);
-  const targetModel = backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL;
+  const askedModel = backend === 'cloud' ? cloudModelOf(store, project, model) : null;
   if (!force) {
-    const existing = hasCompletedVlmRun(store, project, asset.id, { backend, pass, model: targetModel, momentRange });
+    const existing = hasCompletedVlmRun(store, project, asset.id, { backend, pass, model: askedModel ?? VLM_LOCAL_MODEL, momentRange });
     if (existing) return { status: 'skipped', reason: 'already_done', run: existing, asset: assetId };
+    if (askedModel && declinedBefore(store, project, asset.id, { model: askedModel, pass, momentRange })) return { status: 'skipped', reason: 'declined', asset: assetId, model: askedModel };
   }
 
   // What holds is the owner's number, as it stands when a call is made; less when less was asked for.
@@ -845,15 +863,19 @@ export async function analyseAssetVlm({
           toS: defTo,
           keyframesS: frames.map((f) => f.t),
           backend,
-          model: res.model ?? (backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL),
+          model: res.model ?? (backend === 'cloud' ? askedModel : VLM_LOCAL_MODEL),
           pass,
           costUsd: i === 0 ? (res.cost_usd ?? 0) : 0,
         });
-        // Clamp strictly within [0, dur] and drop any segment overlapping a partial hold.
+        // Clamp strictly within [0, dur], and say nothing of seconds that are held. Of a whole clip that is held in part, what is
+        // said of a stretch over the hold stands for its open seconds with a still in them: only those stills were shown.
         seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
         seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
-        if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
-        normSegs.push(edges ? { ...seg, at_s: edges.at_s } : seg);
+        const shut = Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold);
+        if (shut && momentRange) continue;
+        const open = shut ? spansOutside([[seg.from_s, seg.to_s]], mergedHold).filter(([a, b]) => frames.some((f) => f.t >= a && f.t <= b)) : [[seg.from_s, seg.to_s]];
+        const timed = [rawSegs[i]?.from_s, rawSegs[i]?.to_s].every((v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)));
+        for (const [k, [from_s, to_s]] of open.entries()) normSegs.push({ ...seg, from_s: round6(from_s), to_s: round6(to_s), ...(k ? { cost_usd: 0 } : {}), ...(edges ? { at_s: edges.at_s } : rawSegs.length > 1 && !timed ? { seconds_shared: true } : {}) });
         if (edges) break;
       }
       return normSegs;
@@ -861,7 +883,7 @@ export async function analyseAssetVlm({
 
     // The run and its observations; `sent` is the record of the stills that left for it.
     const written = (res, normSegs, wallMs, sent = null) => {
-      const usedModel = res.model ?? (backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL);
+      const usedModel = res.model ?? (backend === 'cloud' ? askedModel : VLM_LOCAL_MODEL);
       const env = backend === 'cloud'
         ? extractorActor('vlm', VLM_CLOUD_TOOL, `${usedModel}; cloud-vlm-1`)
         : extractorActor('vlm', VLM_LOCAL_TOOL, VLM_LOCAL_VERSION);
@@ -870,7 +892,7 @@ export async function analyseAssetVlm({
         params: {
           backend,
           provider: backend === 'cloud' ? 'anthropic' : 'local',
-          model: usedModel,
+          model: usedModel, ...(backend === 'cloud' && undated(usedModel) !== undated(askedModel) ? { asked: askedModel } : {}),
           pass,
           ...(momentRange ? { moment_range: momentRange } : {}), ...(edges ? { edges: 'measured', at_s: edges.at_s } : {}),
           max_px: VLM_MAX_PX,
@@ -920,6 +942,7 @@ export async function analyseAssetVlm({
     // turned it off, held the clip or lowered a number in the meantime.
     const may = () => {
       if (store.settingOf(project, 'vlm.cloud') !== true) return 'off';
+      if (stopped()) return 'stopped';
       const held = (h) => h === true || (Array.isArray(h) && frames.some((f) => overlaps(Math.max(0, f.t - 0.5), f.t + 0.5, h)));
       if (held(store.heldOf(asset.id)) || (file && held(store.holdOf(asset.id, file)))) return 'held';
       return frames.length > mostStills() ? 'too_many_stills' : null;
@@ -929,18 +952,19 @@ export async function analyseAssetVlm({
       if (no) throw Object.assign(new Error(`not sent: ${no}`), { skip: no, why: 'not sent', left: false });
     };
     for (let n = 0; ; n++) {
-      const sent = await beginSend({ store, project, asset: asset.id, stills: frames.length, params: { model: cloudModel, pass }, capOf, may });
+      const sent = await beginSend({ store, project, asset: asset.id, stills: frames.length, params: { model: askedModel, pass }, capOf, may });
       if (sent.stopped) return atStop();
       if (sent.no) return { status: 'skipped', reason: sent.no, asset: assetId };
       const t0 = performance.now();
       let res = null;
       let segs;
       try {
-        res = await callCloud({ frames, prompt: userPrompt, system: systemPrompt, model: cloudModel, before, agent });
+        res = await callCloud({ frames, prompt: userPrompt, system: systemPrompt, model: askedModel, before, agent, last: n >= 3 });
         segs = segmentsOf(res);
       } catch (e) {
         const known = res ?? e;
-        sendFailed({ store, project, asset: asset.id, id: sent.id, stills: frames.length, why: res ? 'its answer could not be read' : e.why ?? 'it failed', left: e.left !== false, cost_usd: known.cost_usd, most_usd: known.most_usd });
+        sendFailed({ store, project, asset: asset.id, id: sent.id, stills: frames.length, why: res ? 'its answer could not be read' : e.why ?? 'it failed', left: e.left !== false, cost_usd: known.cost_usd, most_usd: known.most_usd, declined: e.declined ? { model: askedModel, pass, ...(momentRange ? { moment_range: momentRange } : {}) } : null });
+        if (e.declined) return { status: 'skipped', reason: 'declined', asset: assetId, model: askedModel };
         if (e.skip) return e.skip === 'stop' ? atStop() : { status: 'skipped', reason: e.skip, asset: assetId };
         if (e.said) return refusedBefore;
         if (!e.again || n >= 3) throw e;

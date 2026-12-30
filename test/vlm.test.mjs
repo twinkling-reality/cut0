@@ -14,11 +14,10 @@ import {
   callAnthropicVision,
   selectUnheldTimestamps,
   parseVlmJson,
-  vlmPriceOf,
   VLM_MAX_PX,
   VLM_SYSTEM_CLIP,
 } from '../src/vlm.mjs';
-import { STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, createStillsSentViews, stillsSpentUsd } from '../src/stills-sent.mjs';
+import { CLOUD_MODEL, STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, createStillsSentViews, stillsSpentUsd } from '../src/stills-sent.mjs';
 import { startTestDaemon, request, forged, boardGet } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
 
@@ -110,7 +109,8 @@ test('vlm.cloud gate, hold filtering, downscaling, budget cap, resumability, sea
     );
     assert.equal(cloudCalls, 0);
     const sent = createStillsSentViews({ store });
-    const said = (project) => sent.route('/api/board/stills-sent', new URLSearchParams(project ? { project } : {}));
+    // (Which model, who pays and what a start would do are in stills-start.test.mjs.)
+    const said = (project) => { const { model, models, ...went } = sent.route('/api/board/stills-sent', new URLSearchParams(project ? { project } : {})); return went; };
     const NONE = { stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: VLM_MAX_PX, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP };
     assert.deepEqual(said('film'), { project: 'film', on: false, ...NONE }, 'off, and nothing went');
     assert.equal(sent.route('/api/board/story', new URLSearchParams()), undefined);
@@ -333,7 +333,10 @@ test('the stills that went are read by the owner alone', async () => {
   try {
     d.store.createProject(DAEMON, { id: 'ferry', title: 'A made-up ferry film' });
     const r = await boardGet(d, '/api/board/stills-sent?project=ferry');
-    assert.deepEqual([r.status, r.json], [200, { project: 'ferry', on: false, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: VLM_MAX_PX, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP }]);
+    const { model, models, route, pays, going, plan, last_start: lastStart, ...went } = r.json;
+    assert.deepEqual([r.status, went], [200, { project: 'ferry', on: false, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: VLM_MAX_PX, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP }]);
+    assert.deepEqual([model, models.some((m) => m.id === model), going, plan.only_new.clips, plan.all.clips, lastStart], [CLOUD_MODEL, true, null, 0, 0, null]);
+    assert.ok('by' in pays && (route === null || route === 'claude'), 'a test has no key of its own');
     assert.equal((await request(`${d.api}/api/board/stills-sent?project=ferry`, { headers: forged(d) })).status, 401, 'no session');
     assert.deepEqual([(await boardGet(d, '/api/board/stills-sent')).status, (await boardGet(d, '/api/board/stills-sent?project=no-such')).status].map((x) => x >= 400 && x < 500), [true, true]);
   } finally {
@@ -399,9 +402,7 @@ test('cloud VLM uses ephemeral prompt caching, respects vlm.cloud_model pricing,
     assert.equal(received.length, 1);
     assert.equal(received[0].model, 'claude-haiku-4-5');
     assert.deepEqual(received[0].system, [{ type: 'text', text: VLM_SYSTEM_CLIP, cache_control: { type: 'ephemeral' } }]);
-    const haiku = vlmPriceOf('claude-haiku-4-5');
-    const expectedCost = Math.round(((1000 * haiku.input + 100 * haiku.output + 800 * haiku.cache_read) / 1e6) * 1e6) / 1e6;
-    assert.equal(out.cost_usd, expectedCost);
+    assert.equal(out.cost_usd, 0.00158, '1,000 in at $1, 100 out at $5 and 800 from the cache at $0.10 for a million');
   } finally {
     server.close();
     store.close();

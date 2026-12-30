@@ -1,6 +1,6 @@
 // How far an agent has looked through the scenes, on Footage (src/board/library.js), in headless Chrome on a
 // made-up library (library-made.mjs): the clips stand there before the scenes are read; then the count and its bar;
-// a clip in work is marked, one an agent or a person wrote has a quiet mark, one only this Mac described has none;
+// a clip in work is marked, one an agent or a person wrote has a quiet mark, one only a model described has none and is still left;
 // the words stand beside the chosen clip with who wrote them; a press on the count leaves only what is left, and a
 // second one brings all back; once all is looked through it is said in words, with no button and no mark. The same on a phone.
 // Skipped with a reason when Chrome is not installed, or with CUT0_TEST_CHROME=0.
@@ -28,7 +28,7 @@ async function footage(url, width, height) {
 test('Footage says how far the scenes are looked through, and leaves what is left', { skip, timeout: 120000 }, async () => {
   chrome = await launchChrome();
   const lib = madeLibrary(); const d = await serveLibrary(lib); closing.push(() => d.close());
-  // The clips as the page has them, eight to a scene: one written, one in work, one this Mac described, the rest new.
+  // The clips as the page has them, eight to a scene: one written, one in work, one this Mac described, one a cloud model did in part.
   const probe = await footage(d.url, 1380, 900);
   const ids = await probe.wait("const c = [...document.querySelectorAll('.lib-cell')].map((e) => e.dataset.clip); return c.length >= 16 ? c : null");
   assert.equal(await probe.ev("return document.querySelector('.lib-looked')"), null, 'no scenes, no count');
@@ -37,10 +37,10 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
     { id: 'h1', by: { what: 'agent' }, clips: ids.slice(0, 4).map((a) => clip(a, 'Two people row across a lake.', 'agent')) },
     { id: 'h2', by: null, clips: ids.slice(4, 8).map((a) => clip(a, null, null)) },
     { id: 'h3', by: null, clips: ids.slice(8, 12).map((a) => clip(a, 'A boat.', 'local')) },
-    { id: 'h4', by: null, clips: ids.slice(12, 16).map((a) => clip(a, null, null)) },
+    { id: 'h4', by: { what: 'cloud' }, clips: ids.slice(12, 16).map((a, i) => (i ? clip(a, null, null) : { ...clip(a, 'A boat leaves the pier.', 'cloud'), model: 'claude-sonnet-4-6' })) },
   ];
   let working = true; let let_go = null; let held = new Promise((r) => { let_go = r; });
-  lib.happenings = async () => { await held; const list = scenes.map((s) => (s.id === 'h2' && working ? { ...s, working: { name: 'looker', until: new Date(Date.now() + 600000).toISOString() } } : s)); return { happenings: list, looked: list.filter((s) => s.by).length, total: list.length, looking: working ? 1 : 0 }; };
+  lib.happenings = async () => { await held; const list = scenes.map((s) => (s.id === 'h2' && working ? { ...s, working: { name: 'looker', until: new Date(Date.now() + 600000).toISOString() } } : s)); return { happenings: list, looked: list.filter((s) => s.by?.what === 'agent').length, total: list.length, looking: working ? 1 : 0 }; };
 
   const p = await footage(d.url, 1380, 900);
   await p.wait("return document.querySelectorAll('.lib-cell').length >= 16");
@@ -55,8 +55,9 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
   assert.deepEqual(bar, [25, 25]);
   // The words, and who wrote them.
   const choose = async (id) => { await p.ev(`document.querySelector('.lib-cell[data-clip="${id}"]').click()`); await pause(200); return p.ev("return [document.querySelector('.lib-wrote-text')?.textContent ?? null, document.querySelector('.lib-wrote-by')?.textContent ?? null, document.querySelector('.lib-looking-now')?.textContent ?? null]"); };
-  assert.deepEqual(await choose(ids[1]), ['Two people row across a lake.', 'Written by agent', null]);
-  assert.deepEqual(await choose(ids[9]), ['A boat.', 'Written by this Mac', null]);
+  assert.deepEqual(await choose(ids[1]), ['Two people row across a lake.', 'Agent', null]);
+  assert.deepEqual(await choose(ids[9]), ['A boat.', 'This Mac', null]);
+  assert.deepEqual(await choose(ids[12]), ['A boat leaves the pier.', 'Sonnet 4.6', null]);
   assert.deepEqual(await choose(ids[5]), [null, null, 'Being looked at now']);
   // Only what is left, and all again.
   const shown = () => p.ev("return [...document.querySelectorAll('.lib-cell')].map((e) => e.dataset.clip).sort()");

@@ -78,6 +78,17 @@ test('files that carry a running number of their own keep it, and what comes aft
   await again(s);
 });
 
+test('days side by side in one folder carry one running number, the day of one clip too', async () => {
+  const days = [[1, '/made/days/1 Aug/001 08.10 Phone.mov'], [2, '/made/days/1 Aug/002 08.20 Phone.mov'], [3, '/made/days/2 Aug/003 09.00 Phone.mov'], [4, '/made/days/3 Aug/004 09.30 Drive.mov'], [5, '/made/days/3 Aug/005 10.00 Drive.mov'], [6, '/made/days/3 Aug/006 11.00 Drive.mov']];
+  const mine = Object.fromEntries(days.map(([n]) => [n, n]));
+  const read = open('days'); put(read, 9, '/made/first/sea.mov'); const own = ownNumbers(read, 'film', days.slice(1).map(([, f]) => f)); for (const [n, f] of days.slice(1)) put(read, n, f, { own: own.of(f) }); own.done();
+  assert.deepEqual(numbers(read), { 9: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6 }); await again(read);
+  const log = open('days-old'); old(log, [...days].reverse()); assert.deepEqual(numbers(log), mine, 'a log from before numbers says the same'); await again(log);
+  // Each of two folders counts from 1: together that is no one number, and the bigger one keeps its own.
+  const two = open('days-each'); const each = [1, 2, 3, 4, 5, 6].map((i) => [i, `/made/each/a/${i} sea.mov`]).concat([1, 2, 3, 4, 5].map((i) => [10 + i, `/made/each/b/${i} hill.mov`]));
+  old(two, each); const got = numbers(two); assert.deepEqual([1, 2, 3, 4, 5, 6].map((i) => got[i]), [1, 2, 3, 4, 5, 6]); assert.ok([11, 12, 13, 14, 15].every((i) => got[i] > 1000));
+});
+
 test('a folder whose numbers other clips have already gets none of its own', () => {
   const s = open('taken');
   for (let i = 1; i <= 3; i++) put(s, i, `/made/album/a${i}.mov`);

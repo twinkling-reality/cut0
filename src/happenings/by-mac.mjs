@@ -45,13 +45,14 @@ export function titleFrom(text) {
 
 // ---------- which clips, and writing them down ----------
 
-const lineOf = (c) => (c.what && c.by === 'local' && c.fact ? c : null);
+// What this Mac wrote of a clip by looking at it, or a cloud model, whose words go before its own: neither is looked at again.
+const lineOf = (c) => (c.what && ((c.by === 'local' && c.fact) || c.by === 'cloud') ? c : null);
 // The next of a film that this Mac has not looked at: { h, clips }, or null. open: whether a clip can be shown; skip: what could not be.
 export function nextHere(store, project, reader, { open = () => true, skip = new Set() } = {}) {
   const profiles = projectClipProfiles(store, project, reader); const { happenings } = readHappenings(store, project, reader); const next = [];
   const worth = (c) => (profiles.clips.get(c.asset)?.quality?.aesthetics_mean ?? 0) * 0.8 + (c.photo ? -0.4 : 0) + (c.s !== null && c.s < 1.5 ? -0.5 : 0);
   for (const h of happenings) {
-    if (lookedAt(h)) continue; const done = h.clips.filter(lineOf).length; const left = h.clips.filter((c) => !(c.what && c.fact) && !skip.has(c.asset) && open(c.asset)); if (!left.length) continue;
+    if (lookedAt(h)) continue; const done = h.clips.filter(lineOf).length; const left = h.clips.filter((c) => !(c.what && (c.fact || c.by === 'cloud')) && !skip.has(c.asset) && open(c.asset)); if (!left.length) continue;
     const strong = [...left].sort((a, b) => worth(b) - worth(a)); const round = FIRST.findIndex((n) => done < n); const at = round < 0 ? FIRST.length : round; next[at] ??= { h, clips: strong.slice(0, round < 0 ? AT_ONCE : FIRST[round] - done) }; if (!at) break;
   }
   return next.find(Boolean) ?? null;

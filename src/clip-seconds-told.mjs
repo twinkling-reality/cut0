@@ -1,5 +1,6 @@
 // The seconds of one clip for somebody who asks: which few pieces one would take for a place of so many seconds, each with why
-// (clip-seconds.mjs), and what happens in it when (clip-events.mjs). The answer first and short; more of it by asking for more.
+// (clip-seconds.mjs), what happens in it when (clip-events.mjs), and what somebody saw in it and at which second. The answer first and
+// short; more of it by asking for more.
 //
 //   read("cut0://seconds/<project>/<clip>?long=3")      an agent, with its own rights
 import { ASSET_ID } from './records.mjs';
@@ -9,13 +10,16 @@ import { OWNER_READER } from './footage/common.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
+import { seenByClip, seenTold } from './happenings.mjs';
+import { saidBy } from './happenings/store.mjs';
 import { candidates, namedIn, readClip } from './clip-seconds.mjs';
 import { learnedIn, toldLearned } from './film-lessons.mjs';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 // How far what the model on this Mac says of a stretch can be relied on: of 24 stretches of drawn clips held against their pictures it was
-// wrong in 6. The seconds are measured and are not of it.
+// wrong in 6. The seconds are measured and are not of it. A cloud model gives its own, read off the times of the stills it was shown.
 const WORDS = 'who does what was said by a model on this Mac from three pictures: about one in four is wrong, so look before you rely on it; the seconds are measured';
+const STILLS = (model) => `${model} was shown a few stills of the clip: what it says and its seconds are no closer than those, so look before you rely on them`;
 export const LONG = 3; const PIECES = 3; const HAPPENS = 24; const MANY = 1000; const ONLY = 3;
 const number = (q, name, { least, most, whole = false, fix }) => {
   const raw = q.get(name); if (raw === null || raw === '') return null;
@@ -39,11 +43,13 @@ export function happens(clip) {
   for (const e of clip.events) {
     if (e.kind === 'movement begins' || e.kind === 'movement ends') continue;
     const range = e.kind === 'movement peaks' ? [e.from_s, e.to_s] : e.kind === 'before a laugh' ? [e.at_s, e.to_s] : null;
-    const shows = e.kind === 'movement peaks' ? namedIn(clip, e.from_s, e.to_s) : null;
-    out.push({ at_s: e.at_s, ...(range ? { from_s: range[0], to_s: range[1] } : {}), what: shows ?? (e.kind === 'movement peaks' ? e.what.replace('the movement is at its strongest', 'something moves, strongest here') : e.what), sure: e.sure, by: [...e.by, ...(shows ? ['what it is: a model on this Mac'] : [])].join(', ') });
+    const is = e.kind === 'movement peaks' ? namedIn(clip, e.from_s, e.to_s, (n) => n.moment) : null; const shows = is?.text ?? null;
+    out.push({ at_s: e.at_s, ...(range ? { from_s: range[0], to_s: range[1] } : {}), what: shows ?? (e.kind === 'movement peaks' ? e.what.replace('the movement is at its strongest', 'something moves, strongest here') : e.what), sure: e.sure, by: [...e.by, ...(shows ? [`what it is: ${is.by === 'local' ? 'a model on this Mac' : saidBy(is)}`] : [])].join(', ') });
   }
   return out;
 }
+// What was seen in it, at the second or in the stretch it was written of, and by whom. How sure that is no number says.
+const seenAt = (clip) => clip.named.filter((n) => !n.moment).map((n) => ({ at_s: r2(n.at_s ?? n.from_s), ...(n.at_s === undefined ? { from_s: r2(n.from_s), to_s: r2(n.to_s) } : {}), what: n.text, by: saidBy(n) }));
 
 // What each of several pieces has that none of the others has, so that somebody can choose: what happens in it, and who and what is seen all through it.
 const plain = (what) => what.replace(/[\d.]+/g, '').replace(/ from the (left|right)| to the (left|right)/g, '').trim();
@@ -71,25 +77,28 @@ export function tellSeconds(store, project, id, { long = LONG, most = PIECES, li
   const hold = createProjectContext(store, project, reader).mergedHoldOf(id);
   if (hold === true) throw new Refusal({ field: 'clip', fix: `${id} is held back by the owner: nothing of it is told.` }, 403);
   if (asset.type !== 'video') throw new Refusal({ field: 'clip', fix: `${id} is ${asset.type === 'image' ? 'a photo' : 'sound alone'}: only a video has seconds to choose from.` });
-  const clip = readClip(store, project, id, { reader, hold });
+  const written = seenByClip(store, project, reader).get(id) ?? null; const clip = readClip(store, project, id, { reader, hold, written });
+  // What is seen in it goes first where it is not told at a second further on. A word of the model on this Mac stands with the movement it was asked about.
+  const at = clip ? seenAt(clip) : []; const bare = (t) => t.replace(/[.\s]+$/, ''); const { seen, looked_at } = seenTold(store, project, reader)(id);
+  const who = { ...(seen && written.by !== 'local' && !seen.what.split('; ').every((t) => at.some((x) => bare(x.what) === bare(t))) ? { seen } : {}), ...(looked_at === false ? { looked_at } : {}) };
   const ask = `ingest {"project": "${project}", "layer": "follow", "assets": ["${id}"]}`;
-  if (!clip) return { project, clip: id, lasts_s: r2(Number(asset.duration) || 0), take: [], happens: [], line: 'Nothing was measured of this clip yet: what happens in it is not known, which is not that nothing does.', next: `cut0://coverage/${project}` };
+  if (!clip) return { project, clip: id, lasts_s: r2(Number(asset.duration) || 0), ...who, take: [], happens: [], line: `Nothing was measured of this clip yet: ${who.seen ? 'which seconds of it to take' : 'what happens in it'} is not known${who.seen ? '' : ', which is not that nothing does'}.`, next: `cut0://coverage/${project}` };
   const used = filmUsesByAsset(store, project, reader).get(id)?.ranges ?? [];
   const learnt = learnedIn(store, project, reader, { without: id }); const learned = toldLearned(learnt);
   const pieces = candidates(clip, long, { used, most, learnt, ...(after === null ? {} : { goes_on: after }), ...(before === null ? {} : { leads_to: before }) });
-  const all = happens(clip); const give = limit ?? HAPPENS; const shown = all.length > give ? [...all].sort((a, b) => b.sure - a.sure).slice(0, give).sort((a, b) => a.at_s - b.at_s) : all;
-  const only = pieces.length > 1 ? onlyIn(clip, pieces, all) : [];
+  const measured = happens(clip); const all = [...measured, ...at].sort((a, b) => a.at_s - b.at_s); const give = limit ?? HAPPENS; const shown = all.length > give ? [...all].sort((a, b) => (b.sure ?? 1) - (a.sure ?? 1)).slice(0, give).sort((a, b) => a.at_s - b.at_s) : all;
+  const only = pieces.length > 1 ? onlyIn(clip, pieces, measured) : []; const stills = clip.named.find((n) => n.by === 'cloud');
   const fine = clip.tracks.fine; const first = pieces[0]; const nameless = !clip.named.length && clip.events.some((e) => e.kind === 'movement peaks');
   return {
-    project, clip: id, lasts_s: r2(clip.dur), long_s: long,
+    project, clip: id, lasts_s: r2(clip.dur), long_s: long, ...who,
     line: first ? `${first.from_s} to ${first.to_s} s: ${[first.shows, ...first.why].filter(Boolean).join('; ')}.${pieces.length > 1 ? ` Which of these ${pieces.length} somebody would take is not told by what is measured: look at each before you choose.` : ''}` : 'No piece of that length is free of a cut inside the clip or of seconds that are held back.',
-    take: pieces.map((p, i) => ({ from_s: p.from_s, to_s: p.to_s, ...(p.shows ? { shows: p.shows } : {}), why: p.why.join('; '), ...(only[i]?.length ? { only_here: only[i].join('; ') } : {}), ...(p.but ? { but: p.but.join('; ') } : {}), ...(p.at_s === undefined ? {} : { strongest_s: p.at_s }), sure: p.sure, by: p.by.join(', ') })),
+    take: pieces.map((p, i) => ({ from_s: p.from_s, to_s: p.to_s, ...(p.shows ? { shows: p.shows } : {}), why: p.why.join('; '), ...(only[i]?.length ? { only_here: only[i].join('; ') } : {}), ...(p.but ? { but: p.but.join('; ') } : {}), ...(p.at_s === undefined ? {} : { strongest_s: p.at_s }), sure: p.sure, by: [...p.by, ...(p.said_by ? [`what it shows: ${p.said_by}`] : [])].join(', ') })),
     ...(learned ? { learned } : {}),
     ...(used.length ? { in_the_film: used.map(([a, b]) => [r2(a), r2(b)]) } : {}),
     ...(clip.closed.length ? { held_back: clip.closed.map(([a, b]) => [r2(a), r2(b)]) } : {}),
     happens: shown, ...(shown.length < all.length ? { happens_left_out: all.length - shown.length, ...(shown.length < MANY ? { [all.length > MANY ? 'more' : 'all']: `cut0://seconds/${project}/${id}?limit=${Math.min(MANY, all.length)}` } : {}) } : {}),
     right_to: fine ? 'about 0.2 s' : 'about half a second, movement less: once a second was looked at', ...(fine ? {} : { closer: ask }),
-    ...(clip.named.length ? { words: WORDS } : {}),
+    ...(clip.named.some((n) => n.by === 'local') || stills ? { words: [clip.named.some((n) => n.by === 'local') ? WORDS : null, stills ? STILLS(stills.model ?? 'a cloud model') : null].filter(Boolean).join('. ') } : {}),
     ...(nameless ? { what_moves: `not named yet: ingest {"project": "${project}", "layer": "vlm", "pass": "moment", "assets": ["${id}"]} has a model on this Mac say it` } : {}),
   };
 }

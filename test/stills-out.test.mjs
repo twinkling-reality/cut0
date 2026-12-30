@@ -17,7 +17,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openStore } from '../src/store.mjs';
 import { analyseAssetVlm, callAnthropicVision, callLocalQwenVlm } from '../src/vlm.mjs';
-import { STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, stillsSent, stillsSpentUsd } from '../src/stills-sent.mjs';
+import { CLOUD_MODEL, STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, stillsSent, stillsSpentUsd } from '../src/stills-sent.mjs';
 import { addressHere, isThisMac, postHere } from '../src/this-mac.mjs';
 import { REFUSED_MS, keepRefusal, refusalOf, standingOf } from '../src/who-serves.mjs';
 import { analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
@@ -64,7 +64,7 @@ async function answerAs(req, res, where) {
   if (how === 'cut') return res.destroy();
   if (how === 'sends on') return json(307, {}, { location: `${W.second.url}/v1/messages` });
   if (typeof how === 'number') return json(how, { error: { message: `made-up error ${how}` } });
-  return json(200, { model: 'claude-sonnet-4-6', content: [{ type: 'text', text: how === 'not json' ? 'I cannot say.' : ANSWER }], ...(how === 'no usage' ? {} : { usage: { input_tokens: 4000, output_tokens: 400 } }) });
+  return json(200, { model: body.model, stop_reason: 'end_turn', content: [{ type: 'text', text: how === 'not json' ? 'I cannot say.' : ANSWER }], ...(how === 'no usage' ? {} : { usage: { input_tokens: 4000, output_tokens: 400 } }) });
 }
 
 // A stand-in for Claude Code: it passes each thing it is told to the first server, then says what its
@@ -85,16 +85,20 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const asked = JSON.parse(line);
   if (asked.type === 'control_request') {
     if (mode === 'says nothing') continue;
+    const late = new URL('./late', import.meta.url);
+    if (mode === 'late once' && !fs.existsSync(late)) { fs.writeFileSync(late, ''); continue; }
     if (mode === 'waits') while (!fs.existsSync(new URL('./go', import.meta.url))) await new Promise((r) => setTimeout(r, 20));
     const of = { initialize: { commands: [], models: [], account: mode === 'does not say who' ? {} : { apiProvider: mode === 'other' ? 'bedrock' : 'firstParty' } }, get_settings: settings }[asked.request.subtype];
     say({ type: 'control_response', response: mode === 'too old' || !of ? { subtype: 'error', request_id: asked.request_id, error: 'Unsupported control request subtype' } : { subtype: 'success', request_id: asked.request_id, response: of } });
     continue;
   }
-  say({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-6', served_by_anthropic: mode !== 'other later' });
+  say({ type: 'system', subtype: 'init', model: process.argv[process.argv.indexOf('--model') + 1], served_by_anthropic: mode !== 'other later' });
   if (mode === 'at its limit') { say({ type: 'result', is_error: true, result: 'weekly limit reached', total_cost_usd: 0 }); process.exit(1); }
   if (mode === 'dies') { process.stderr.write('made-up crash on port 42901'); process.exit(3); }
   if (mode === 'fails and says its cost') { say({ type: 'result', is_error: true, result: 'a made-up refusal', total_cost_usd: 0.031 }); process.exit(1); }
-  say({ type: 'result', is_error: false, result: ${JSON.stringify(ANSWER)}, total_cost_usd: 0.022, usage: { input_tokens: 3000, output_tokens: 300 } });
+  if (mode === 'cut off') say({ type: 'result', is_error: false, stop_reason: 'max_tokens', result: ${JSON.stringify(ANSWER.slice(0, -12))}, total_cost_usd: 0.09 });
+  if (mode === 'declines') say({ type: 'result', is_error: true, stop_reason: 'refusal', result: 'a made-up refusal', total_cost_usd: 0.004 });
+  say({ type: 'result', is_error: false, stop_reason: 'end_turn', result: ${JSON.stringify(ANSWER)}, total_cost_usd: 0.022, usage: { input_tokens: 3000, output_tokens: 300 } });
 }
 `;
 const claude = (mode) => fs.writeFileSync(path.join(W.bin, 'claude.mjs'), CLAUDE(W.first.port, mode));
@@ -182,7 +186,9 @@ test('the owner\'s two numbers are the most there is, whoever asks and by whiche
 
     // On: more than the owner's numbers is refused at both doors with the number that holds.
     await set('vlm.cloud', true);
-    assert.deepEqual(await said(), { project: 'ferry', on: true, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: 768, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP });
+    const { model, models: _models, route, pays, going, plan, last_start: _last, ...went } = await said();
+    assert.deepEqual(went, { project: 'ferry', on: true, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: 768, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP });
+    assert.deepEqual([model, route, pays, going, plan.only_new.clips, started()], [CLOUD_MODEL, 'claude', { by: null }, null, 4, []], 'what is on and what it would do is said without Claude Code');
     for (const door of [lead, owner]) {
       for (const [args, words] of [[{ cap_usd: STILLS_CAP_USD + 1 }, /cap_usd is a number of dollars up to 60/], [{ cap_usd: 1e9 }, /up to 60/], [{ cap_usd: -1 }, /up to 60/], [{ cap_usd: '5' }, /up to 60/], [{ max_frames: STILLS_A_CLIP + 1 }, /max_frames is a whole number from 1 to 6/], [{ max_frames: 0 }, /from 1 to 6/], [{ max_frames: 2.5 }, /from 1 to 6/]]) {
         const r = await door({ assets: [MARKED], ...args });
@@ -240,19 +246,16 @@ test('who answers is asked before any still is sent', { timeout: 120000 }, async
   await film(async ({ store, act, set, ask, sent, dir }) => {
     const none = { stills: 0, clips: 0, unknown_costs: 0, last: null };
     const only = ({ stills, clips, unknown_costs, last }) => ({ stills, clips, unknown_costs, last });
-    // Long enough for the stand-in to have started on a busy Mac: it is counted once it has.
-    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 4000 }) };
-    for (const [mode, words, opts] of [
+    for (const [mode, words] of [
       ['other', /calls go to bedrock, not to Anthropic, so no still was sent/], ['does not say who', /does not say who serves it, so no still/], ['too old', /too old to say who serves it: update it, so no still/],
       ['sent on by its settings', /settings send its calls to 127\.0\.0\.1:\d+, not to Anthropic, so no still/], ['moved', /calls go to vertex, not to Anthropic, so no still/], ['withheld', /does not show the settings it goes by, so no still/],
-      ['says nothing', /did not say in time who serves it, so no still/, quick],
     ]) {
       claude(mode);
       const n = started().length;
-      await assert.rejects(() => ask(MARKED, opts), words, mode);
+      await assert.rejects(() => ask(MARKED), words, mode);
       assert.deepEqual([arrived(), only(sent()), sent().cost_usd], [[], none, 0], `${mode}: no still left, none is counted, and nothing was paid`);
       // The same program is not asked again for the next clip, and it is not said again.
-      assert.deepEqual([await ask(GREEN, opts), started().length], [{ status: 'skipped', reason: 'not_served_by_anthropic', asset: GREEN }, n + 1], `${mode}: refused once`);
+      assert.deepEqual([await ask(GREEN), started().length], [{ status: 'skipped', reason: 'not_served_by_anthropic', asset: GREEN }, n + 1], `${mode}: refused once`);
     }
     // It was asked two things, with no picture and no word of the clip in them, and neither is a turn.
     assert.deepEqual([...new Set(W.got.map((g) => g.text))].sort(), ['{"type":"control_request","request_id":"cut0-0","request":{"subtype":"initialize"}}', '{"type":"control_request","request_id":"cut0-1","request":{"subtype":"get_settings"}}']);
@@ -301,6 +304,20 @@ test('who answers is asked before any still is sent', { timeout: 120000 }, async
     assert.ok(!arrived().some(isMarked));
     // None of these records is an analysis of the clip.
     assert.equal(analyzersOfProject(store, 'ferry', parseAnalyzersQuery(new URLSearchParams()), OWNER).analyzers.map((a) => a.extractor).join(), 'cut0.vlm');
+  });
+});
+
+test('one that does not say in time who serves it is asked again, as this Mac may be busy, and is refused only where it never says', { timeout: 120000 }, async () => {
+  await film(async ({ ask, sent }) => {
+    // Long enough for the stand-in to have started on a busy Mac: it is counted once it has.
+    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 4000 }), waitMs: 1 };
+    const was = () => [started().length, arrived().length, sent().stills, sent().cost_usd, sent().unknown_costs];
+    claude('late once');
+    assert.deepEqual([(await ask(GREEN, quick)).status, ...was()], ['done', 2, 4, 4, 0.022, 0], 'nothing had left, so the same clip is asked about again');
+    claude('says nothing');
+    await assert.rejects(() => ask(MARKED, quick), /did not say in time who serves it, so no still was sent/);
+    assert.deepEqual(was(), [2 + 4, 4, 4, 0.022, 0], 'four times, and no still left');
+    assert.deepEqual([(await ask(LONG, quick)).reason, ...was()], ['not_served_by_anthropic', 2 + 4, 4, 4, 0.022, 0], 'then it stands for the next clip');
   });
 });
 
@@ -394,12 +411,12 @@ test('a test that names no agent program and no address for the API starts nothi
 });
 
 test('what the owner holds back never leaves, and nothing but the stills, their times and the length does', { timeout: 120000 }, async () => {
-  await film(async ({ act, ask }) => {
+  await film(async ({ act, ask, store }) => {
     act({ op: 'hold', asset: MARKED, hold: true }, { op: 'hold', asset: HALF, hold: [[0, 4]] });
     for (const callCloud of [callAnthropicVision, overApi]) {
       assert.equal((await ask(MARKED, { callCloud })).reason, 'held');
       const r = await ask(HALF, { callCloud });
-      assert.equal(r.status, 'done');
+      assert.deepEqual([r.status, store.listObservations({ project: 'ferry', run: r.run, latest: false }).map((o) => [o.about.in_s, o.about.out_s])], ['done', [[4, 6]]], 'what is said is kept for the open seconds alone');
     }
     assert.ok(arrived().length >= 2 && !arrived().some(isMarked), 'of the clip held in part only the rest went');
     for (const g of W.got) assert.doesNotMatch(g.text, /half|mp4|ferry|a0000|\/private|stills-out/i);
@@ -409,7 +426,7 @@ test('what the owner holds back never leaves, and nothing but the stills, their 
 test('a call that fails after its stills left is counted, with its cost or the most it could have been', { timeout: 120000 }, async () => {
   await film(async ({ store, ask, sent }) => {
     // Over the API, each counted once: [what it does, how many times the stills go, its cost if known].
-    const most = (n) => Math.round(((n * 1600 + 2000) * 3 + 900 * 15) / 1e6 * 1e6) / 1e6;
+    const most = (n) => ((n * 784 + 2000) * 2 + 8000 * 10) / 1e6;
     let at = sent();
     const step = async (how, { sends = 1, unknown = 0, cost = null }, fails) => {
       W.api.push(...how);
@@ -419,11 +436,11 @@ test('a call that fails after its stills left is counted, with its cost or the m
       assert.deepEqual([now.stills - at.stills, now.unknown_costs - at.unknown_costs, arrived().length], [4 * sends, unknown, 4 * sends], how.join());
       const spent = Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6;
       if (cost !== null) assert.equal(spent, cost, how.join());
-      else assert.ok(spent > 0.018 * sends && spent < (most(4) + 0.02) * sends, `${how.join()}: ${spent} is the most ${sends} could have cost`);
+      else assert.ok(spent > 0.012 * sends && spent < (most(4) + 0.02) * sends, `${how.join()}: ${spent} is the most ${sends} could have cost`);
       at = now;
     };
-    await step(['answers'], { cost: 0.018 });
-    await step(['not json'], { cost: 0.018 }, /./);
+    await step(['answers'], { cost: 0.012 });
+    await step(['not json'], { cost: 0.012 }, /./);
     await step([400], { unknown: 1 }, /made-up error 400/);
     await step(['cut'], { unknown: 1 }, /could not be asked/);
     await step(['sends on'], { unknown: 1 }, /could not be asked/);
@@ -448,6 +465,17 @@ test('a call that fails after its stills left is counted, with its cost or the m
     await assert.rejects(() => ask(GREEN), /weekly limit reached/);
     now = sent();
     assert.deepEqual([now.stills - at.stills, now.unknown_costs - at.unknown_costs, now.cost_usd - at.cost_usd], [4, 0, 0]);
+    at = now;
+    // It says why the model stopped, as the API does: what was cut off is no answer, and one that declines is not asked again.
+    claude('cut off');
+    await assert.rejects(() => ask(GREEN), /cut off/);
+    now = sent();
+    assert.deepEqual([now.stills - at.stills, Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6], [4, 0.09]);
+    at = now;
+    claude('declines');
+    const no = await ask(GREEN);
+    now = sent();
+    assert.deepEqual([no.status, no.reason, now.stills - at.stills, now.unknown_costs - at.unknown_costs, Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6], ['skipped', 'declined', 4, 0, 0.004]);
     at = now;
     claude('dies');
     await assert.rejects(() => ask(GREEN), /ended \(3\) before it had answered/);

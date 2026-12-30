@@ -141,7 +141,27 @@ Where somebody looked at the footage and wrote down what happens in each clip ([
 "who falls into the water", "the kite finally flies", in the words one would type. The words count by how few clips have them,
 everyday words for the same doing stand for each other (`src/happenings/deeds.mjs`), the second it happens at comes with the clip, and
 of several takes of one happening the best stands first. The pieces above still hold beside it: "Teo falls into the water,
-not used yet". What was only labelled comes after.
+not used yet". What a chat or the person wrote of some seconds, as a line, a label or a claim, comes before what a model wrote,
+with those seconds. What was only labelled comes after.
+
+**A word for what somebody does** is told from the thing of that name. "Somebody falls" finds "one falls onto the carpet", and
+not the falls, the light that falls on a table, a day trip or slip-on shoes. "The falls" finds those and not who fell. `read_as` says which of the
+two was understood. Where nobody is said to do it, nothing fits, however much of the rest a clip has: that comes near, with what it lacks
+(`src/footage/mishaps.mjs`).
+
+**Short events may be missed.** A model describes a clip from a few stills, and a fall that lasts a second lies between two of them. Asked
+for something so short (a fall, a jump, bloopers), the answer says how many clips are known from stills more than 1.5 seconds apart that nobody
+looked at, how far apart those are, and that they have to be looked at.
+
+**What is funny or went wrong** nothing measures, and no answer rates it. "Funny moments" and "bloopers" find what was seen to
+happen: that somebody falls, spills, drops, misses or fools about, by the words of who looked before those of a model
+(`src/footage/mishaps.mjs`). `why` has the word as it was written ("what happens in it: falls"). For "funny" a laugh that is heard comes
+last, and `looked_at: false` says that nobody saw what it was about. Where nobody wrote of such a thing the answer says so, and that the clips have
+to be looked at first.
+
+**Who saw it** stands beside what is seen in every answer that hands out clips or seconds of them: `by` names a model
+(`claude-sonnet-5-6, from stills`; `the model on this Mac`) or the person, no `by` is an agent who looked, and `looked_at: false` says that neither
+an agent nor the person did.
 
 A clip fits when every piece is there, and its seconds are those at which they are there together. `why` says
 each in plain words: "two people, water, quieter than most, not in the film". The description of a shot that says
@@ -456,7 +476,11 @@ date or a mark that the camera itself burns into the picture.
 ## What happens when in a clip
 
 `cut0://seconds/<project>/<clip>?long=3` says which few seconds of a clip one would take for a place so long, each with why, and what
-happens in the clip at which second. Nothing of it is a taste: each reason was measured, and says of what.
+happens in the clip at which second. Nothing of it is a taste: each reason was measured or seen, and says by what or by whom.
+
+**What somebody saw.** Where an agent or the person looked and wrote what happens at which second ([Happenings](happenings.md)), that stands
+among what was measured, and a piece that holds that second goes before the others, unless the film has it already. What a cloud model wrote of the
+clip stands there with its name and the seconds it gave, which it read off the times of the stills it was shown.
 
 **From what every clip has.** The look of once a second (where people and faces are, how the camera moves), how much each picture
 differs from the one before, the loudness every 50 ms, what is heard in each half second, and where somebody speaks, laid side by
