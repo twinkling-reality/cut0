@@ -13,6 +13,7 @@ import { createFilmCut } from '../src/film-cut.mjs';
 import { placeNote, shotOfNote } from '../src/film-notes.mjs';
 import { keepsOf } from '../src/keeps.mjs';
 import { keptInFilm, keptShots } from '../src/kept-in-film.mjs';
+import { INSIDE } from '../src/made-pieces.mjs';
 import { Refusal } from '../src/refusal.mjs';
 import { createResolve } from '../src/resolve.mjs';
 import { readSentFilmTimeline } from '../src/sent-films.mjs';
@@ -209,6 +210,17 @@ test('a shot liked in a version is said to be of it until a cut has had it, and 
   assert.deepEqual([f.read('').cut.lost.map((x) => [x.id, x.state, x.was.cut]), of(true).not_yet], [[[id, 'gone', 'cut-3']], []]);
   f.owner({ op: 'keep', let_go: id });
   assert.deepEqual([lake().kept, f.read('').cut.lost], [[], []]);
+});
+
+test('a kept shot that a made piece of the cut has in it is not missing', (t) => {
+  const f = filmOf(t); f.send('cut-1', { Lake: [['b', 0, 3], ['c', 1, 3]] });
+  f.owner({ op: 'keep', asset: clipId('c'), in: 1, out: 3, origin: 'watch:cut-1:4.00' });
+  const of = () => keptInFilm(f.store, 'made', readSentFilmTimeline(f.store, 'made'), { agent: true });
+  f.send('cut-2', { Lake: [['b', 0, 3], ['z', 0, 2]] }); // clip-z.mov is no clip of theirs
+  assert.deepEqual([of().kept.length, of().lost.map((x) => x.state)], [0, ['gone']]);
+  const know = (parts) => f.store.observe(f.store.startRun(extractorActor('made-pieces', 'cut0-made-pieces', '1'), 'made', { params: {} }), [{ name: INSIDE, class: 'N', value: { folder: f.root, media: '/made/clip-z.mov', kind: 'picture', by: 'found', parts } }]);
+  know([{ asset: clipId('c'), in: 1, out: 3, from_s: 0, to_s: 2, sure: false }]); assert.equal(of().lost.length, 1, 'what is not sure does not say so');
+  know([{ asset: clipId('c'), in: 1, out: 3, from_s: 0, to_s: 2, sure: true }]); assert.deepEqual([of().kept.map((x) => x.shot), of().lost], [[2], []]);
 });
 
 test('the name of a version kept from agents is not in what one that sends a cut reads', (t) => {

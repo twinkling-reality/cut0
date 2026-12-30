@@ -30,6 +30,7 @@ import { saysVersion } from './work-folders/edit-names.mjs';
 import { createFilms, filmNow } from './work-folders/films.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
 import { goesOver } from './work-folders/extras.mjs';
+import { INSIDE, LAID, createMadeKnown, partsIn, piecesOf } from './made-pieces.mjs';
 
 // The observation that holds a state of a version file.
 export const FILE_STATE = 'work_folder.version';
@@ -151,8 +152,10 @@ function createVersionShots(store) {
   let heads = [];
   // Moves when a clip or a path was written (assets), when that or anything read from a clip was
   // (clips: which clip is a copy of which hangs on it), when a library was read, and when a version
-  // was made, and when an edit list was read (lists: a shot with half a name may be named in one).
-  const marks = { assets: 0, clips: 0, library: 0, branches: 0, lists: 0 };
+  // was made, when an edit list was read (lists: a shot with half a name may be named in one), and when what is
+  // inside a made piece was (made).
+  const marks = { assets: 0, clips: 0, library: 0, branches: 0, lists: 0, made: 0 };
+  const known = createMadeKnown(store); // what is inside the made pieces (made-pieces.mjs)
 
   const moveAll = () => { for (const k of Object.keys(marks)) marks[k]++; };
 
@@ -190,17 +193,19 @@ function createVersionShots(store) {
     while (heads.length && q.hash.get(heads.at(-1).id)?.hash !== heads.at(-1).hash) { heads.pop(); moveAll(); }
     const from = heads.at(-1)?.id ?? 0;
     if (taken > from) { versions.clear(); pasts.clear(); byBranch.clear(); revision++; taken = 0; }
-    if (!from) { moveAll(); taken = takeSince(taken); } else {
-      let states = taken === 0;
+    if (!from) { moveAll(); taken = takeSince(taken); known.forget(); known.read(); } else {
+      let states = taken === 0; let made = false;
       for (const e of q.since.all(from)) {
         if (e.kind === 'observation') {
           if (e.name === FILE_STATE) states = true;
+          else if (e.name === INSIDE || e.name === LAID) made = true;
           else if (String(e.name).startsWith('fcp.')) marks.library++;
           else marks.clips++;
         } else if (ASSET_KINDS.has(e.kind)) { marks.assets++; marks.clips++; }
         else if (e.kind === 'branch') marks.branches++;
       }
       if (states) taken = takeSince(taken);
+      if (made) { known.read(); marks.made++; }
     }
     heads = [...heads.slice(1 - HEADS), head];
   }
@@ -623,7 +628,7 @@ function createVersionShots(store) {
   // it plays, this is there too where cut0 lacks some of its clips. shots: [{ shot, asset, in, out, at,
   // end, sure }], shot its number in the file, in and out what is seen of the clip, sure when that and
   // its place are known. pieces: [{ at, end, shots }], shots the same inside a rendered piece, or null
-  // where the file does not say.
+  // where the file does not say. made and heard: what is in the made pieces of a list (madeIn).
   const shownNow = new Map();
   function shownBy(branch, when = null) {
     const f = filed(branch);
@@ -631,7 +636,7 @@ function createVersionShots(store) {
     const row = when ? rowAt(f.past, when) : null;
     const state = !row || row.cut === f.past.rows.at(-1).cut ? f.now : stateAt(row);
     const hit = shownNow.get(state.event);
-    if (hit && hit.clips === marks.clips && hit.library === marks.library && hit.lists === listsFor(state)) return hit.shown;
+    if (hit && hit.clips === marks.clips && hit.made === marks.made && hit.library === marks.library && hit.lists === listsFor(state)) return hit.shown;
     const shots = matched(state);
     const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
     const fps = place.placed ? place.fps : rateFor(state.project, state.fps ?? null, state.fcp?.sequence ?? null)?.fps ?? null;
@@ -644,10 +649,32 @@ function createVersionShots(store) {
         return { at: p.from_s + from, end: p.to_s + from, shots: inside && laid(inside, inside.every((s) => s.rec) ? fps : null, p.from_s + from) };
       }),
       meant: (state.meant ?? []).map((m) => ({ at: m.from_s + from, end: m.to_s + from })),
+      ...madeIn(state, fps, (t) => t + from),
     };
-    keepIn(shownNow, state.event, { clips: marks.clips, library: marks.library, lists: listsFor(state), shown });
+    keepIn(shownNow, state.event, { clips: marks.clips, made: marks.made, library: marks.library, lists: listsFor(state), shown });
     return shown;
   }
+
+  // The made pieces a state of a list plays, with what of cut0's clips is seen or heard in each as far as that is known, and what
+  // its rows of sound play straight from a clip: { made, heard }. made: [{ media, kind, at, end, over, shots, maybe, song }],
+  // shots as laid gives them, null where nothing is known of the inside; maybe the same of what was found and is not sure.
+  function madeIn(state, fps, time) {
+    const { project, folder } = state; const clip = (media, times) => clipMatch(project, media, times); const isClip = (media) => { const c = clip(media, null); return !!(c.asset || c.more); };
+    const shot = (p, i) => { const asset = p.asset ?? clip(p.media, { in: p.in, out: p.out }).asset; return asset ? [{ shot: i + 1, asset: copyIndexOf(store, project).canonicalOf.get(asset) ?? asset, in: p.in, out: p.out, at: time(p.from_s), end: time(p.to_s), sure: true, sound: {} }] : []; };
+    const made = piecesOf(state, isClip, known.laidOver(project, folder, state.file), fps).map((p) => {
+      const is = known.of(project, folder, p.media); const parts = partsIn(p, is?.parts ?? []); const sure = parts.filter((x) => x.sure !== false).flatMap(shot);
+      return { media: p.media, kind: p.kind, at: time(p.from_s), end: time(p.to_s), ...(p.over ? { over: true } : {}), shots: sure.length ? sure : null, maybe: parts.filter((x) => x.sure === false).flatMap(shot), ...(is?.song ? { song: true } : {}), ...(is ? { by: is.by } : {}) };
+    });
+    const heard = (state.sounds ?? []).flatMap(([media, from, a, b], i) => {
+      if (!media || typeof from !== 'number' || typeof a !== 'number' || !(b > a)) return []; const { asset } = clip(media, { in: from, out: from + b - a });
+      return asset && q.type.get(asset)?.type === 'video' ? [{ shot: i + 1, asset, in: from, out: from + b - a, at: time(a), end: time(b), sure: true, sound: {} }] : [];
+    });
+    return { made, heard };
+  }
+  // What is known inside a made piece, by its file name: { of(media), size }, size moving when more is.
+  const madeNamed = (project) => { sync(); return { of: (media) => known.named(project, media), size: known.size }; };
+  // For the one who looks inside them (made-work.mjs): the pieces of every version that plays now, by the file each is.
+  const madeOf = (branch) => { sync(); const f = filed(branch); return f ? { state: f.now, pieces: piecesOf(f.now, (media) => { const c = clipMatch(f.now.project, media, null); return !!(c.asset || c.more); }, known.laidOver(f.now.project, f.now.folder, f.now.file), f.now.fps ?? rateFor(f.now.project, null, null)?.fps ?? null) } : null; };
 
   // What the file of a followed version gave at an event and each time it came to play something else
   // since, newest first and no more than most of them; nothing for any other version.
@@ -825,6 +852,6 @@ function createVersionShots(store) {
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.
     stateOf: (event) => stateAt({ event }),
-    playing, played, pinOf, spansOf, filedAt, shownBy, pastShots, changedSince, branchOfOption,
+    playing, played, pinOf, spansOf, filedAt, shownBy, madeOf, madeNamed, made: known, pastShots, changedSince, branchOfOption,
   };
 }

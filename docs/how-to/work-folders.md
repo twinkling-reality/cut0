@@ -190,6 +190,24 @@ in the place of whatever else the version lists for those seconds. A list that c
 in `left_out` (`pieces.shots`), and the piece stays. A piece that does not say what is inside counts as
 not known (`pieces_not_known`).
 
+An edit list has no such field. There a table beside it, `INSIDE.tsv`, says it: `file`, `media`, `in` and `out` in
+seconds of the clip, `from` and `to` in frames of the piece, one line for each clip in it.
+
+### What cut0 finds inside by itself
+
+A rendered picture or sound that a list plays, that cut0 has no clip of and that nobody has explained is held against
+your footage on this Mac, in the background, one at a time: once for each state of its file, and again when clips have come and
+nothing was found. It finds clips that were cropped, graded, slowed down, joined, cleaned or laid under a
+song ([how well](../reference/testing.md)). What it finds counts as used wherever cut0 says whether some seconds are in the film, with
+how it is known: `heard in the film inside s4-voice-v1.wav`. Agents that ask through cut0's own door read
+`inside a made sound`, as they are given no file names.
+
+What is not sure is said to be so and does not count as used. A picture in which next to nothing moves is
+never sure, as another take from the same spot looks the same, nor is a sound of which another microphone may
+be the one. What stays unknown is said once in the answers of `find` and on the page of `cut0 kit begin`:
+`14 made pieces of the film are not known inside`, with their times in the film. A song, a sound effect (by the role in the list,
+or a folder called `music` or `sfx`) and a piece longer than 3 minutes are not looked into. `INSIDE.tsv` goes before what is found.
+
 A shot that lasts shorter than its source range is used for what is seen of it: at its `speed`, from its
 `in`. With no `speed` given, only what plays whichever part of the range does is counted.
 

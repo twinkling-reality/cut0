@@ -7,7 +7,7 @@ import { ASSET_ID } from './records.mjs';
 import { Refusal } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { OWNER_READER } from './footage/common.mjs';
-import { filmUsesByAsset } from './moments.mjs';
+import { playedIn } from './moments.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 import { seenByClip, seenTold } from './happenings.mjs';
@@ -83,7 +83,8 @@ export function tellSeconds(store, project, id, { long = LONG, most = PIECES, li
   const who = { ...(seen && written.by !== 'local' && !seen.what.split('; ').every((t) => at.some((x) => bare(x.what) === bare(t))) ? { seen } : {}), ...(looked_at === false ? { looked_at } : {}) };
   const ask = `ingest {"project": "${project}", "layer": "follow", "assets": ["${id}"]}`;
   if (!clip) return { project, clip: id, lasts_s: r2(Number(asset.duration) || 0), ...who, take: [], happens: [], line: `Nothing was measured of this clip yet: ${who.seen ? 'which seconds of it to take' : 'what happens in it'} is not known${who.seen ? '' : ', which is not that nothing does'}.`, next: `cut0://coverage/${project}` };
-  const used = filmUsesByAsset(store, project, reader).get(id)?.ranges ?? [];
+  const film = playedIn(store, project, null, reader); const use = film.uses.get(id); const used = use?.ranges ?? [];
+  const how = [...new Map((use?.uses ?? []).filter((u) => u.how).map((u) => [`${u.in_s} ${u.out_s} ${u.how}`, `${r2(u.in_s)} to ${r2(u.out_s)} s ${u.how}`])).values()]; const maybe = film.open.flatMap((p) => p.maybe.filter((m) => m.asset === id).map((m) => `${r2(m.in_s)} to ${r2(m.out_s)} s may be in the film inside a made ${p.kind}: it looks or sounds alike, and is not sure`));
   const learnt = learnedIn(store, project, reader, { without: id }); const learned = toldLearned(learnt);
   const pieces = candidates(clip, long, { used, most, learnt, ...(after === null ? {} : { goes_on: after }), ...(before === null ? {} : { leads_to: before }) });
   const measured = happens(clip); const all = [...measured, ...at].sort((a, b) => a.at_s - b.at_s); const give = limit ?? HAPPENS; const shown = all.length > give ? [...all].sort((a, b) => (b.sure ?? 1) - (a.sure ?? 1)).slice(0, give).sort((a, b) => a.at_s - b.at_s) : all;
@@ -94,7 +95,7 @@ export function tellSeconds(store, project, id, { long = LONG, most = PIECES, li
     line: first ? `${first.from_s} to ${first.to_s} s: ${[first.shows, ...first.why].filter(Boolean).join('; ')}.${pieces.length > 1 ? ` Which of these ${pieces.length} somebody would take is not told by what is measured: look at each before you choose.` : ''}` : 'No piece of that length is free of a cut inside the clip or of seconds that are held back.',
     take: pieces.map((p, i) => ({ from_s: p.from_s, to_s: p.to_s, ...(p.shows ? { shows: p.shows } : {}), why: p.why.join('; '), ...(only[i]?.length ? { only_here: only[i].join('; ') } : {}), ...(p.but ? { but: p.but.join('; ') } : {}), ...(p.at_s === undefined ? {} : { strongest_s: p.at_s }), sure: p.sure, by: [...p.by, ...(p.said_by ? [`what it shows: ${p.said_by}`] : [])].join(', ') })),
     ...(learned ? { learned } : {}),
-    ...(used.length ? { in_the_film: used.map(([a, b]) => [r2(a), r2(b)]) } : {}),
+    ...(used.length ? { in_the_film: used.map(([a, b]) => [r2(a), r2(b)]) } : {}), ...(how.length ? { in_the_film_by: how } : {}), ...(maybe.length ? { may_be_in_the_film: maybe } : {}),
     ...(clip.closed.length ? { held_back: clip.closed.map(([a, b]) => [r2(a), r2(b)]) } : {}),
     happens: shown, ...(shown.length < all.length ? { happens_left_out: all.length - shown.length, ...(shown.length < MANY ? { [all.length > MANY ? 'more' : 'all']: `cut0://seconds/${project}/${id}?limit=${Math.min(MANY, all.length)}` } : {}) } : {}),
     right_to: fine ? 'about 0.2 s' : 'about half a second, movement less: once a second was looked at', ...(fine ? {} : { closer: ask }),

@@ -471,6 +471,21 @@ every change is known to the frame. A dissolve of 48 frames is found, but its en
 as a rule and up to nine at the most, since its first and last frames hardly show the other picture. What is
 missed now and then is a cut inside one view that stays as it is, where only somebody small has moved.
 
+### Where a cut takes away a laugh
+
+The words of a shot may be whole and the laughing about them cut off. The check `laughs_cut` holds each end of a shot's sound
+against what is heard in the next 1.5 s of its own clip: a laugh that goes on, or the answer to what was just said (after a question
+within 1.5 s, after anything else within 0.7 s and by somebody else). And each start against what comes before it: a shot
+that begins inside a laugh and leaves out the line they laugh at. It says at which second of the clip the laugh dies down. That is told
+from the voice where the clip was listened to for it (some hundredths of a second), else from the sounds macOS
+names, a window every half second (`fine_s`).
+
+It says nothing where the film goes on with that sound (the same clip in the next shot, its sound laid on under another picture,
+or a made sound over the cut), where the sound fades out over half a second or more, of a laugh weaker than the music in its window, or of one with no
+voice near by. It is something to look at and never a fault: `cut0 kit voices` and `cut0 kit preview` say it of the lists, an agent hears it once
+as it saves a version, and in the list of problems it is `laugh_cut`, after what has to be put right. On made-up clips
+(`test/laughs-cut.test.mjs`) it found 583 of 600 planted ones and said nothing of 1,300 clean cuts. Of real footage it is not measured.
+
 ### Clips straight from a camera
 
 A clip that its camera wrote is one shot with nothing put on it, and is not searched for either: only what the file says of

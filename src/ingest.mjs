@@ -219,7 +219,7 @@ export function createIngest({
     statusLine: scheduler.statusLine,
     waitNote: scheduler.waitNote,
     pictures: scheduler.pictures,
-    frames,
+    frames, sourceOf: ctx.sourceOf,
     // Work of another kind in the same queue, such as a film file (deliver.mjs): named before start().
     handle(kind, handler) { handlers[kind] = handler; },
     wake: wakeAll,

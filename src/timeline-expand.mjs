@@ -789,6 +789,9 @@ export function itemOfShot(ctx, s, startAt, scene, more = {}) {
 //                       meant), read here once for every read that asks what is used: the same
 //                       shots, and those inside its rendered pieces in the place of what lies under them.
 //   not_known           how many of its rendered pieces do not say what is inside.
+//   heard               what is heard of a clip where no picture of it plays: laid as sound alone, or inside a
+//                       made sound (piece: its file)
+//   made                its made pieces (version-shots.mjs madeIn), at and end in the film: { media, kind, at, end, known, maybe }
 // By its own file it is laid out once from its start for a read, and what it gives is only read.
 const laidOut = new WeakMap();
 export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.scene ?? null, when = null } = {}) {
@@ -796,7 +799,7 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
   if (!file) {
     // The shots of a version that is a list of ranges are known by their number.
     const list = branch?.ranges?.length && plays.items.every((it) => !it.sequence) ? plays.items.map((it, i) => ({ ...it, shot: i + 1 })) : plays.items;
-    return { items: list, audioTracks: plays.audioTracks, uses: list, not_known: 0 };
+    return { items: list, audioTracks: plays.audioTracks, uses: list, not_known: 0, heard: [], made: [] };
   }
   const kept = branch.sequence || startAt !== ZERO || scene !== (branch.scene ?? null) ? null : laidOut.get(ctx) ?? laidOut.set(ctx, new WeakMap()).get(ctx);
   if (kept?.has(file)) return kept.get(file);
@@ -812,10 +815,23 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
     uses = uses.flatMap((it) => (it.end.cmp(from) <= 0 || it.at.cmp(to) >= 0 ? [it] : [itemWithin(it, it.at, from), itemWithin(it, to, it.end)].filter(Boolean)));
     uses.push(...p.shots.map((s) => itemOfShot(ctx, s, startAt, scene, { inside: true })).filter(Boolean).map((it) => itemWithin(it, from, to)).filter(Boolean));
   }
+  // A made picture shows what is in it. Laid over the list, it takes the place of what is under it, as far as it is known.
+  const there = (p, more) => (p.shots ?? []).map((s) => itemOfShot(ctx, s, startAt, scene, { piece: p.media, ...more })).filter(Boolean);
+  const pieces = file.made ?? [];
+  for (const p of pieces) {
+    if (p.kind !== 'picture' || !p.shots) continue;
+    const its = there(p, { inside: true });
+    if (p.over) for (const { at: from, end: to } of its) uses = uses.flatMap((it) => (it.end.cmp(from) <= 0 || it.at.cmp(to) >= 0 ? [it] : [itemWithin(it, it.at, from), itemWithin(it, to, it.end)].filter(Boolean)));
+    uses.push(...its);
+  }
+  // The sound of a clip under its own picture says nothing new.
+  const own = (h) => uses.some((it) => it.asset === h.asset && it.sourceIn !== null && it.at.cmp(h.at) <= 0 && it.end.cmp(h.end) >= 0 && Math.abs(it.sourceIn.sub(it.at).sub(h.sourceIn).add(h.at).toNumber()) < 0.1);
+  const heard = [...(file.heard ?? []).map((s) => itemOfShot(ctx, s, startAt, scene, { heard: true })).filter(Boolean), ...pieces.filter((p) => p.kind === 'sound').flatMap((p) => there(p, { heard: true }))].filter((h) => !own(h));
+  const made = pieces.filter((p) => !p.song).map((p) => ({ media: p.media, kind: p.kind, at: startAt.add(seconds(p.at)), end: startAt.add(seconds(p.end)), known: !!p.shots, maybe: p.maybe }));
   // Its middle: a file rounds its stretches, and a shot beside one is not in it.
   const meant = (it) => { const t = it.at.sub(startAt).toNumber() + it.duration.toNumber() / 2; return file.meant.some((m) => t > m.at && t < m.end); };
   uses = uses.map((it) => (meant(it) ? { ...it, meant: true } : it));
-  const out = { items, audioTracks, uses: uses.sort((a, b) => a.at.cmp(b.at)), not_known: file.pieces.filter((p) => !p.shots).length };
+  const out = { items, audioTracks, uses: uses.sort((a, b) => a.at.cmp(b.at)), not_known: file.pieces.filter((p) => !p.shots).length, heard, made };
   kept?.set(file, out);
   return out;
 }
@@ -824,7 +840,7 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
 // not_known, played, made, under }]. branch: the version that stands for it, or null (pinned the state of its
 // file the owner picked, when it changed since); plays: what plays in the film there, as expandSegments gives
 // it, or null when nothing does yet; startAt: where in the film, null with it; uses and not_known as seenIn
-// gives them, of the version that stands for it, with its sound_tracks. Each use has part_at, its time in its
+// gives them, of the version that stands for it, with its sound_tracks, heard and made_pieces (seenIn's made). Each use has part_at, its time in its
 // part; off says that the film does not play it, so that its other times count from the start of its part too.
 // made: the version that stands was made after what plays there; played are then the uses of what plays, and
 // where nothing else was made the same as uses. under: a version of the part it lies in stands for it, so that
@@ -841,11 +857,11 @@ export function filmParts(ctx, film, { top = film.root, scenes = null, opsCounte
     if (plays) cursor = startAt.add(plays.duration);
     const part = (it) => ({ ...it, part_at: it.at.sub(from), version: made || under ? null : branch?.id ?? null });
     if (made) return { node, branch, startAt, plays, ...versionUses(ctx, film, branch), played: (plays?.items ?? []).map(part), made };
-    if (under) return { node, branch: null, startAt, plays, uses: [], not_known: 0, sound_tracks: [], played: seenIn(ctx, branch, plays, { startAt: from, scene: node.id }).uses.map(part), under };
+    if (under) return { node, branch: null, startAt, plays, uses: [], not_known: 0, heard: [], made_pieces: [], sound_tracks: [], played: seenIn(ctx, branch, plays, { startAt: from, scene: node.id }).uses.map(part), under };
     const shown = plays ?? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch?.ranges), { scene: node.id, opsCounter });
-    const { uses: seen, not_known } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
+    const { uses: seen, not_known, heard, made: made_pieces } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
     const uses = seen.map((it) => (on ? part(it) : { ...part(it), off: true }));
-    return { node, branch, pinned, startAt, plays, uses, not_known, sound_tracks: plays?.audioTracks ?? [], played: on ? uses : [] };
+    return { node, branch, pinned, startAt, plays, uses, not_known, heard, made_pieces, sound_tracks: plays?.audioTracks ?? [], played: on ? uses : [] };
   });
 }
 // The uses of a version by itself, in no place of the film: { uses, not_known, sound_tracks }, read once for a
@@ -857,8 +873,8 @@ function versionUses(ctx, film, branch) {
   if (!kept.has(branch.id)) {
     // What its file says is all that is asked for; a Final Cut project's shots are in the project.
     const plays = branch.sequence || !versionShotsOf(ctx.store).shownBy(branch.id) ? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch.ranges), { scene: branch.scene ?? FILM }) : null;
-    const { uses, not_known } = seenIn(ctx, branch, plays);
-    kept.set(branch.id, { uses: uses.map((it) => ({ ...it, part_at: it.at, version: branch.id, off: true })), not_known, sound_tracks: [] });
+    const { uses, not_known, heard, made } = seenIn(ctx, branch, plays);
+    kept.set(branch.id, { uses: uses.map((it) => ({ ...it, part_at: it.at, version: branch.id, off: true })), not_known, heard, made_pieces: made, sound_tracks: [] });
   }
   return kept.get(branch.id);
 }
@@ -892,7 +908,7 @@ export function partsBeside(ctx, film, branch, { scenes = null, parts = null } =
       const kids = n.children.flatMap(of);
       if (kids.length || !is) return kids;
       if (!n.last) return [is];
-      return at.whole || !is.played.length ? [] : [{ ...is, branch: null, uses: is.played, not_known: 0 }];
+      return at.whole || !is.played.length ? [] : [{ ...is, branch: null, uses: is.played, not_known: 0, heard: [], made_pieces: [] }];
     };
     kept.set(at, of(film.root));
   }

@@ -21,6 +21,7 @@ import { timesSaid, askSameWords, checkDuplicateFootage, checkAdjacentSameMoment
 import { leaveFine } from './fine.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
 import { checkShotEnds } from './shot-ends.mjs';
+import { checkLaughsCut } from './laughs-cut.mjs';
 import { checkLinesCut } from './lines-cut.mjs';
 import { putOnItsClips } from './put-on.mjs';
 import { askedOutUses } from '../asks-out.mjs';
@@ -104,6 +105,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   // Every use of a clip: { it, target }, target for those of what is checked, not of the rest of the film.
   const uses = [];
   let notKnown = 0;
+  const beside = { laid: [], made: [] }; // what is heard with no picture of it, and the made pieces
   const allAudio = [];
   const allSongs = [];
   const exportTransitionAts = [];
@@ -146,7 +148,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       }
     }
     for (const it of seen.uses) uses.push({ it: { ...it, scene: it.scene ?? vScene, part_at: it.at, version: versionBranch?.id ?? null }, target: true });
-    notKnown = seen.not_known;
+    notKnown = seen.not_known; beside.laid.push(...seen.heard); beside.made.push(...seen.made);
     for (const tr of seen.audioTracks) allAudio.push(tr);
     if (resolved.kind === 'export') {
       for (const sg of resolved.songs ?? []) allSongs.push(sg);
@@ -185,9 +187,9 @@ export function continuityOf(store, project, { scene = null, version = null, lou
         currentByScene.set(b.scene, b);
       }
     }
-    for (const { node: n, startAt, plays: expanded, uses: shown, played, not_known } of filmParts(ctx, film, { top, scenes: sceneFilter })) {
+    for (const { node: n, startAt, plays: expanded, uses: shown, played, not_known, heard = [], made_pieces = [] } of filmParts(ctx, film, { top, scenes: sceneFilter })) {
       for (const it of shown) uses.push({ it, target: true });
-      notKnown += not_known;
+      notKnown += not_known; beside.laid.push(...heard); beside.made.push(...made_pieces);
       if (!expanded) continue;
       if (rangeStart === null || startAt.cmp(rangeStart) < 0) rangeStart = startAt;
       if (!timelineRate && expanded.rate) timelineRate = expanded.rate;
@@ -598,7 +600,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     loudness_jumps,
     join_level_jump,
     adjacent_same_moment,
-    ...(asks ? { lines_cut: checkLinesCut({ mediaActive, isOwner, canSeeSpeech, helpers, sceneNameOf }), asked_out: askedOutUses({ uses, project, store, reader, placeOf: (it) => rangeEntry(it, sceneNameOf) }), put_on: putOnItsClips({ uses, isOwner, helpers, ctx, sceneNameOf }), same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
+    ...(asks ? { lines_cut: checkLinesCut({ mediaActive, isOwner, canSeeSpeech, helpers, sceneNameOf }), laughs_cut: checkLaughsCut({ mediaActive, allAudio, ...beside, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf }), asked_out: askedOutUses({ uses, project, store, reader, placeOf: (it) => rangeEntry(it, sceneNameOf) }), put_on: putOnItsClips({ uses, isOwner, helpers, ctx, sceneNameOf }), same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
     weak_drop_pick,
     song_fade_cut,
     song_mid_phrase_cut,

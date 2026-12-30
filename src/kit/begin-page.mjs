@@ -89,7 +89,7 @@ export function songLine(s) {
     s.stops ? `stops ${at(s.stops)}` : null, s.drops ? `drops ${at(s.drops)}` : null, s.lifts ? `lifts ${at(s.lifts)}` : null, s.ends_s === undefined ? null : `${s.fades_from_s === undefined ? '' : `fades from ${s1(s.fades_from_s)}, `}over at ${s1(s.ends_s)}`].filter(Boolean).join(' | ');
 }
 
-// A page as it is said. o: { title, project, cut0, clips, songs, days, asks: [text], wishes: [text], pictures: [text], reading: [text],
+// A page as it is said. o: { title, project, cut0, clips, songs, days, asks: [text], wishes: [text], pictures: [text], reading: [text], film: [text],
 // next: [text], working: [text], words: [text] of how much of what is said was read, more } where each list is lines that stand as they are; more(day): the command for one day.
 // happens(most): the film as what was filmed in one go, in lines of so many letters together (happenings-page.mjs); look: what of it
 // nobody looked at yet. Gives { text, by: 'clip' | 'happening' | 'group', shown }.
@@ -100,7 +100,7 @@ export function pageOf(o) {
     `${o.title}: ${listed(kinds)}${filmed ? `, filmed on ${plural(filmed, 'day')}` : ''}. The film is ${o.project} in cut0. This page is what a first cut needs; what is not on it is not known.`, ...(o.cut0 ? [`cut0 below is short for: ${o.cut0}`] : []),
     ...part('ASK THEM', o.asks), ...part('WHAT THEY ASKED FOR', o.wishes), ...part('PICTURES', o.pictures), ...part('WHAT HAPPENS IN IT', o.look), ...part('WHAT IS SAID', o.words),
     ...part(`CLIPS, as filmed. ${note}`, lines),
-    ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
+    ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('IN THE FILM', o.film), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
   ].join('\n');
   const note = 'Name, #number, clock, length | what is seen | what happens, at its second | what is said | best seconds. In seconds of a clip.';
   for (const how of LESS) { const text = whole(byLine(o.clips, how), note); if (text.length <= MOST) return { text, by: 'clip', shown: o.clips.length }; }

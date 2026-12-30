@@ -9,7 +9,7 @@ import { VOICE, hardlyHeard, surest } from './doubt.mjs';
 import { NOT_NOBODY, wordsByClip } from '../words-read.mjs';
 import { OWNER_READER, SOUND_EVENT_FLOOR, SOUND_MERGE_GAP_S, SPEECH_GATE, canSeeSpeech, mergeSpans, n, round2, safeJson } from './common.mjs';
 
-const LAUGH = /laugh|giggl|chuckl|snicker|cackle/i;
+export const LAUGH = /laugh|giggl|chuckl|snicker|cackle/i;
 // Sounds are heard in windows of a second, one every half second, so a laugh is known to about half a
 // second: one that starts in the window a line ends in comes on that line.
 const IN_WINDOW_S = 0.9;

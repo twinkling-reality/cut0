@@ -93,7 +93,7 @@ for each clip in a version and its later ones ([what was put on a clip](../expla
 
 What the checks of a cut find is told in this order: a moment shown twice, in the version or in it and
 another part; a cut inside a spoken word; one clip again within a few shots; the sound that falls or
-rises at a cut. Each is one line with the two worst places and the address of the rest, and only what the
+rises at a cut; a laugh or an answer that is cut off, to look at. Each is one line with the two worst places and the address of the rest, and only what the
 version before did not have already. A moment shown twice is quiet when the file lists its stretch as
 [`meant`](work-folders.md), when you kept both as shots of their parts, or when you gave the version, or
 both, the verdict keep. It says what and where, never that it is wrong. Last comes a question, which is

@@ -72,7 +72,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   time in the film and the seconds of the clip. Look at it before you say that a cut is ready.
 - `cut0 kit voices .` says every line that somebody says in the cut, with its time, how far the voice stands over the song
   and all else that is heard with it, and whether its beginning or its end is cut off. It reads the lists as they stand, in
-  a second or so, with nothing made first. Set the loudness of a song under a voice by it, and need no program of your own.
+  a second or so, with nothing made first. Under them it says, as the preview does, where a piece ends while they still laugh or before
+  the answer, or begins inside a laugh, with the second to end or begin at. Where that is meant it is no fault. Set the loudness of a song under a voice by it, and need no program of your own.
 - What is made is kept, shot by shot (in `renders/.made`, which can be thrown away at any time). After another loudness
   only the sound is made, after another shot only that shot, and a cut that you looked at is sent as it is. cut0 sees by
   itself what changed, also in a clip or in a ready-made piece, so leave `--force` out: it makes everything anew.

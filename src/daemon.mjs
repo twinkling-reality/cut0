@@ -68,6 +68,7 @@ import { createFits } from './fits.mjs';
 import { createVersionMovies } from './version-movie.mjs';
 import { createFilmStory } from './film-story.mjs';
 import { createCraft } from './craft.mjs';
+import { createMadeWork } from './made-work.mjs';
 import { createFilmShape } from './film-shape-read.mjs';
 import { sampleOutsideGroupFaces, registerFacePrecisionOp } from './face-precision.mjs';
 import { createStoryPlan } from './story-plan.mjs';
@@ -407,7 +408,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // saves there becomes a version of its part, with no call from the agent. The Claude Code
   // connector tells it where a folder named by its Claude Code name is.
   const workFolders = createWorkFolders({
-    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => { stream?.wake(['work_folders']); filmShape?.ahead(); }, places: claudeCode.places,
+    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => { stream?.wake(['work_folders']); filmShape?.ahead(); madeWork?.ahead(opts.madeMs); }, places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
   // The film as one file, made of the movies exported of its parts (deliver.mjs).
@@ -571,6 +572,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const versionMovies = createVersionMovies({ store, dataDir: realData, at: filmCut.versionAt, previews, followed: workFolders.story, heavy, log });
   const craft = createCraft({ store, filmCut, filmStory, previews, dataDir: realData, heavy });
   const filmShape = createFilmShape({ store, filmCut, dataDir: realData, heavy, log });
+  const madeWork = opts.madePieces === false ? null : createMadeWork({ store, extractor, dataDir: realData, sourceOf: ingest.sourceOf, heavy, log });
   const sentViews = {
     route(p, q) {
       if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
@@ -772,6 +774,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     chats.stop();
     loop.stop();
     await workFolders.stop();
+    await madeWork?.close();
     await ingest.stop();
     extractor.closeWorkers?.();
     closeVisualWorkers();
@@ -812,6 +815,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
     filmShape.ahead(opts.aheadMs ?? 15000);
+    if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
@@ -829,7 +833,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, madeWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
     get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, passkeys,
     get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),
