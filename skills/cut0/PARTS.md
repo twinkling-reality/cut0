@@ -54,10 +54,12 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 
 - Before you change a shot, read what they want of it: `cut0://so-far/<project>/shots` (`?part=<name>` for one part).
   "Longer" and later "too long" leave a length between the two. A shot they kept stays whole.
-- Before you ask them something, look whether they answered it: `cut0://so-far/<project>/decided?about=<your question>`.
-  When you ask in the chat, pass the answer on with `relay` and your question as `context`: the next chat has both.
+- Before you ask them something or build something new, such as a 3D scene or a title, look whether they answered it or said no to
+  it: `cut0://so-far/<project>/decided?about=<your question or idea>`. When you ask in the chat, pass the answer on with `relay` and
+  your question as `context`: the next chat has both.
 - Before you make a version of a part, see `cut0://so-far/<project>/tried`: what was tried and why it was dropped. Try with
-  `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it.
+  `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it. Where they said no to something
+  like it, it says so before you change the list, by the words alone. Then try another way, unless they ask for it again.
 - What you leave in the lists, the tries you began and the questions you put on the board are told to the next chat by
   themselves. You write no report.
 

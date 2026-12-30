@@ -145,6 +145,10 @@ What does not fit is counted, with one address for all of it:
 | `cut0://so-far/<film>/left` | what was begun since the newest cut and is in none |
 
 A chat that puts a question to you on the board like one you answered before gets that answer back with it, and says for itself whether it settles this one.
+It is the same with an idea you said no to, as a question and as a version of a part that a chat begins with `cut0 kit try`: your no
+is told with it, in your words. cut0 goes by the words alone, those of your no, of the question it answered and of what the version
+you turned down was to do. So it does not find the same idea in other words, and it decides nothing: you may want it by now. A no
+to one shot or one clip is not told this way.
 
 Nothing on the page is written by hand. It comes from your words as they were passed on, the lists of each cut, the
 versions that were tried and the board, so a note that was never passed on is not in it. That is why every chat is told, as

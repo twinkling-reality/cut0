@@ -20,6 +20,7 @@ import { safeWords } from '../agent-loop/words.mjs';
 import { relayBatchVerdicts } from './relay-verdicts.mjs';
 import { relayedStory } from './stories.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
+import { SAID_NO, turnedDown } from '../turned-down.mjs';
 import { plural, rulesIn, stillOpen } from './views.mjs';
 
 // Why a post does not take a file, the same for every one it does not take: where it would be taken,
@@ -113,7 +114,9 @@ export function createBoardLaneTools({
       if (p.supersedes) postNotes.push(`folds ${p.supersedes} under it`);
       const left = input.answers_asks === undefined ? null : stillOpen(store, input.answers_asks);
       const before = p.kind === 'decision' ? loop.saidBefore(p.project, p.detail?.question ?? p.title) : [];
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}` };
+      const nos = p.kind !== 'decision' ? [] : turnedDown(store, p.project, [p.title, p.detail?.question, ...(p.detail?.options ?? []).map((o) => o.label)].join('. '), { seen: (cls) => graph.reader().seen(p.project, cls), quote: safeWords(carries).quoted })
+        .filter((x) => !before.some((b) => b.startsWith(`${x.id}: `))).map((x) => x.line);
+      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), ...(nos.length ? { turned_down: nos } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}${nos.length ? ` ${SAID_NO}: ${nos[0]}. Leave it out, or say in the question what is different now.` : ''}` };
     },
 
     board_inbox(ctx, a = {}) {
