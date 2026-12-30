@@ -391,7 +391,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     const at = typed.get(keyOf(w));
     if (!at || w.helper || at.told || at.n < MANY_TYPED) return null;
     return {
-      text: `${at.n} messages came in here and nothing of them was passed on. Where they said what they want, like or do not want, pass it on with relay, letter for letter: the next chat knows only that. Else there is nothing to do.`,
+      text: `${at.n} messages came in and nothing was passed on. If they said what they want, like or do not want, pass it on with relay, letter for letter: the next chat knows only that.`,
       heard() { at.told = true; },
     };
   }

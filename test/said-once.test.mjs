@@ -172,7 +172,7 @@ test('several messages with nothing passed on: one line says so, and again only 
   const { d, token, own, relay, brief } = await running(t, 'once-typed');
   const hear = async (more = { typed: true }, what = 'turn_news') => { const r = ok(await tool(d, token, what, { session: 's', ...more })); if (r.heard) ok(await tool(d, token, 'turn_news', { heard: r.heard })); return r.text; };
   await hear({}, 'session_brief');
-  const NOTHING = /^(\d) messages came in here and nothing of them was passed on\. Where they said what they want/;
+  const NOTHING = /^(\d) messages came in and nothing was passed on\. If they said what they want/;
   // A program that asks at each step it takes, and a session that goes on, are no message of theirs.
   for (let i = 0; i < 7; i++) assert.equal(await hear({}), '');
   assert.equal(await hear({ again: true }, 'session_brief'), '');

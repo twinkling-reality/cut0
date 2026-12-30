@@ -56,6 +56,8 @@ test('the whole loop: a version saved, its faults heard, put right, a pick heard
   assert.match(await cc.message('next: the market'), new RegExp(`- ${pick}, \\d\\d:\\d\\d: the owner picked version ${f.branch('opening-v2')}`));
   const rule = (await f.owned('rule', { text: 'Shots 6 s or shorter', level: 'work' })).ref;
   assert.match(await cc.message(), new RegExp(`- ${rule}, .*"Shots 6 s or shorter"`));
+  // Five messages by now, and the chat passed nothing on of what they said: it hears that once.
+  assert.match(await cc.message(), /^5 messages came in and nothing was passed on\./);
   assert.equal(await cc.message(), '');
   const all = cc.heard.map((x) => x.text).join('\n');
   for (const id of [pick, rule]) assert.equal(all.match(new RegExp(`- ${id}, `, 'g')).length, 1, 'told once');
