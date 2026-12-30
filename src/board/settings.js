@@ -632,7 +632,7 @@ function groupsOf() {
     key: folderKey(x), name: x.name || x.path,
     value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), absent: !!x.ingest && !notIn(x) && !x.count,
     ...wrongIn(x),
-    sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
+    sentence: x.ingest?.waiting ?? x.ingest?.brought ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
     // A folder that was added can be taken out again; one its clips only sit in goes with that.
     out: x.ingest ? x.path : null,
   }));

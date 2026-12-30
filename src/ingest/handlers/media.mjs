@@ -15,7 +15,7 @@ import {
 import { sidecarTaken } from '../sidecar.mjs';
 import { finerFacesHere } from './faces.mjs';
 import { LOOK_HERE } from '../../happenings/by-mac.mjs';
-import { ownNumbers } from '../../clip-numbers.mjs';
+import { filesSaid, ownNumbers } from '../../clip-numbers.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
@@ -96,7 +96,7 @@ export function createMediaHandlers(ctx) {
     } catch (e) { throw scanRefusal(e); }
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
-    let added = 0;
+    let added = 0; // clips the film did not have
     let failed = 0;
     // What was left out, with why, named for the owner (why.mjs): the first NAMES_MAX of them.
     const left = closed.slice(0, NAMES_MAX).map((c) => ({ ...c, folder: true }));
@@ -118,11 +118,13 @@ export function createMediaHandlers(ctx) {
         if (store.assetPaths(sampled, job.project).some((p) => p.path === real)) continue;
         const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
         if (split && store.assetPaths(id, job.project).some((p) => p.path === real)) continue;
+        const here = store.inProject(job.project, id);
         const info = await inspect(real, 'path', { id });
         const { asset, added: isNew } = await ctx.takeIn(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info), own: numbers.of(file) });
         if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
-        if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
+        if (!here) added++;
+        if (isNew) queueAsset(job.project, asset, job.id, { reference: !!reference });
       } catch (e) {
         // With ffprobe missing no file can be looked at: the scan stops and says that, not that the
         // files are at fault.
@@ -135,7 +137,7 @@ export function createMediaHandlers(ctx) {
     } } finally { numbers.done(); }
     if (files.length) report(1, undefined, { done: files.length, total: files.length });
     return {
-      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}${unread.length ? `; ${unread.length} of a kind cut0 does not read` : ''}`,
+      note: `${filesSaid({ files: files.length, fresh: added, failed })}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}${unread.length ? `; ${unread.length} of a kind cut0 does not read` : ''}`,
       data: kept(),
     };
   }

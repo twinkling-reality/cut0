@@ -61,6 +61,13 @@ the numbers lie no wider apart than 20 times as many as there are files, and no 
 yet. It is the whole folder or none of it. The numbers cut0 gives go on after the next full thousand then, so that the
 folder has room to grow. In a film from before this, the folder with its own numbers has them even where another came first.
 
+## Where a clip came from
+
+A clip is in every folder one of its files lies in, and counts in each. Under Folders in Footage are the folders that were
+added, or where that is one, the folders in it. Settings says of each what it brought: `460 files · 266 new · 194 already
+here`. New are the clips that came into the film with it, already here the files of clips that another folder had brought or
+that lie in it twice.
+
 ## Scheduling
 
 Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and

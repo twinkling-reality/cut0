@@ -8,7 +8,7 @@ import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
 import { createOwnerIngest } from '../src/ingest/owner.mjs';
 import { compareKept, forgetAll } from '../src/newest.mjs';
 import { readStory } from '../src/kit/lay-read.mjs';
-import { clipNumbers, numbersOf, ownNumber, ownNumbers, readNumber } from '../src/clip-numbers.mjs';
+import { broughtBy, clipNumbers, filesSaid, numbersOf, ownNumber, ownNumbers, readNumber } from '../src/clip-numbers.mjs';
 
 const E = extractorActor('probe', 'made', '1');
 const idOf = (n) => `a${n.toString(16).padStart(16, '0')}`;
@@ -123,4 +123,16 @@ test('a line of a story names a clip by its number, and a heading stays one', ()
   const { lines, parts, problems } = readStory('# Morning\n#4 3-9 | the boat\nhear #2, 1-3\n#77, 2 s', names);
   assert.deepEqual(parts, ['Morning']); assert.deepEqual(lines.map((l) => [l.kind, l.clip]), [['shot', '#4'], ['hear', '#2']]);
   assert.deepEqual(problems, [{ line: 4, text: 'There is no clip "#77".' }]);
+});
+
+test('what a folder brought: its files, the clips that came with it, and those that were here', () => {
+  const s = open('brought');
+  for (const f of ['/made/one', '/made/two']) s.addFolder(DAEMON, 'film', { path: f });
+  for (let i = 1; i <= 3; i++) put(s, i, `/made/one/a${i}.mov`);
+  put(s, 2, '/made/two/a2.mov'); put(s, 3, '/made/two/in/a3.mov'); put(s, 4, '/made/two/b4.mov'); put(s, 4, '/made/two/b4 again.mov');
+  const line = (dir, failed) => filesSaid(broughtBy(s, 'film', dir, failed));
+  assert.equal(line('/made/one'), '3 files \u00b7 3 new');
+  assert.equal(line('/made/two'), '4 files \u00b7 1 new \u00b7 3 already here');
+  assert.equal(line('/made/two', 2), '6 files \u00b7 1 new \u00b7 3 already here \u00b7 2 unreadable');
+  assert.equal(line('/made/tw'), '0 files \u00b7 0 new', 'a folder whose name begins the same is another');
 });

@@ -228,7 +228,7 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     }
     // In hand: large at the moment found, though the clip has moments of its own.
     const wide = [...clips].find(([, c]) => c.name === 'wide')[0];
-    assert.deepEqual(await p.inHand(wide), ['0:05 to 0:07', 'Cloudy']);
+    assert.deepEqual(await p.inHand(wide), ['#1, 0:05 to 0:07', 'Cloudy']);
     await p.wait("const im = document.querySelectorAll('.lib-large img'); return document.querySelectorAll('.lib-moment').length === 3 && im.length === 1 && im[0].complete && im[0].src.includes('/media/still/')", 30000);
     const large = await grey('.lib-large img');
     assert.ok(close(large, 5), `large at second 5 (${shade(5)}): ${large}`);

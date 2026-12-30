@@ -1,7 +1,7 @@
 // The clips of Footage (footage.js): every clip cut0 holds and what its analysis found in each.
 //
 //   left     CLIPS (all of them, in the film, not used, the best unused, and those of one he came from), SAID,
-//            SOUND and TAKEN: ways to narrow, one of each at a time and together
+//            SOUND, TAKEN and FOLDERS: ways to narrow, one of each at a time and together
 //   middle   the clips as pictures, drawn only where they are in view; or those a sentence found (found.js), each
 //            its frame at the second it was found at, under one line on how many there are
 //   right    the one in hand large at its own shape, why it was found in one line, its moments as one row of small
@@ -287,9 +287,9 @@ function clipsIn(r, files) {
   const names = Array.isArray(r?.bits) ? r.bits : [];
   const sets = new Map();
   const setOf = (bits) => { if (!sets.has(bits)) sets.set(bits, names.filter((_, i) => (bits >> i) & 1)); return sets.get(bits); };
-  return (Array.isArray(r?.clips) ? r.clips : []).map(([id, shape, day, bits, number]) => {
+  return (Array.isArray(r?.clips) ? r.clips : []).map(([id, shape, day, bits, number, folders]) => {
     const found = setOf(bits);
-    return { id, number: number || null, files: [id, ...files.get(id) ?? []], width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), held: found.includes('held') ? 'held' : 'open', like: found.includes('like') ? {} : null, told: false };
+    return { id, number: number || null, folders: (r.folder_sets?.[folders] ?? []).map((i) => r.folders[i]), files: [id, ...files.get(id) ?? []], width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), held: found.includes('held') ? 'held' : 'open', like: found.includes('like') ? {} : null, told: false };
   });
 }
 // What is shown of a clip beyond its place in the list (its name, its length, its pictures) is asked when
@@ -384,7 +384,12 @@ function sections() {
   const taken = heading('taken', 'Taken', [...[...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => row('taken', d, dayName(d) ?? d, { test: (c) => c.day === d && has(c, 'meta.taken') }, k)),
     ...(undated || n.taken?.key === 'none' ? [row('taken', 'none', 'No date', { test: (c) => !dated(c) }, undated)] : [])],
     { fold: DAYS, empty: L.clips.length && !days.size && !n.taken ? NOT_YET : null });
-  return [clips, said, ...sound, taken];
+  // FOLDERS: where a clip came from. One that lies in several counts in each.
+  const from = new Map();
+  for (const c of L.clips) for (const f of c.folders) from.set(f.id, f.name);
+  const inOne = (id) => (c) => c.folders.some((f) => f.id === id);
+  const folders = from.size ? [heading('folders', 'Folders', [...from].sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true })).map(([id, name]) => row('folders', id, name, { test: inOne(id) })), { fold: DAYS })] : [];
+  return [clips, said, ...sound, taken, ...folders];
 }
 // Whether one of a clip's files is among these.
 const inAny = (c, ids) => c.files.some((id) => ids.has(id));
@@ -955,7 +960,8 @@ function factsOf(c, rec) {
     ...line(['used', uses.length ? usesOf(uses) : null]),
     ...line(['taken', when], ['camera', [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device]),
   ];
-  return held.length ? [...held, ...known] : [...known, ...copies];
+  const from = line(['from', c.folders?.length && `In ${c.folders.map((f) => f.name).join(', ')}`]);
+  return held.length ? [...held, ...known, ...from] : [...known, ...from, ...copies];
 }
 const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 // What tells a clip held whole apart, since its picture is not shown: its file and the folder that is in; how long it is,
@@ -1097,7 +1103,7 @@ function drawChosen(lay, H) {
 
 // One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
 // used in, each a way there.
-const PALE = new Set(['taken', 'camera', 'length', 'copies']);
+const PALE = new Set(['taken', 'camera', 'from', 'length', 'copies']);
 const BESIDE = new Set([...PALE, 'held', 'like', 'used']);
 function factOf(id, words, open) {
   if (id === 'said') {

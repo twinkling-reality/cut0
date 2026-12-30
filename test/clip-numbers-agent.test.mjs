@@ -69,3 +69,19 @@ test('the page: every clip has its number, and is found by it', async () => {
   assert.deepEqual(by.no_clip, [99]);
   assert.equal((await boardGet(d, `/api/board/asset/${id(2)}/record?project=film`)).json.number, 2);
 });
+
+test('the page: a clip counts in every folder it lies in, and each says which', async () => {
+  d.store.createProject(DAEMON, { id: 'trip', title: 'trip' });
+  const at = (i, ...names) => { for (const n of names) add('trip', i, n); };
+  for (const f of ['First Album', 'Second Album']) { fs.mkdirSync(path.join(dir, 'trip', f), { recursive: true }); d.store.addFolder(DAEMON, 'trip', { path: path.join(dir, 'trip', f) }); }
+  at(21, 'First Album/a.mov'); at(22, 'First Album/b.mov', 'Second Album/b.mov'); at(23, 'Second Album/c.mov', 'Second Album/c again.mov');
+  const list = (await boardGet(d, '/api/board/folders?project=trip')).json.folders.filter((f) => / Album$/.test(f.name));
+  assert.deepEqual(list.map((f) => [f.name, f.count, f.kinds.video]).sort(), [['First Album', 2, 2], ['Second Album', 2, 2]]);
+  const r = (await boardGet(d, '/api/board/media?project=trip&sources=files&index=1')).json;
+  const inside = Object.fromEntries(r.clips.map((c) => [c[0], r.folder_sets[c[5]].map((i) => r.folders[i].name).sort()]));
+  assert.deepEqual(inside, { [id(21)]: ['First Album'], [id(22)]: ['First Album', 'Second Album'], [id(23)]: ['Second Album'] });
+  const one = (await boardGet(d, `/api/board/media?project=trip&sources=files&folder=${encodeURIComponent(list.find((f) => f.name === 'Second Album').id)}`)).json;
+  assert.deepEqual(one.assets.map((a) => a.id).sort(), [id(22), id(23)]);
+  const film = (await boardGet(d, '/api/board/media?project=film&sources=files&index=1')).json;
+  assert.equal(film.folders, undefined, 'one folder is nothing to narrow by');
+});

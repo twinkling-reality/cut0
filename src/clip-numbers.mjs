@@ -68,7 +68,7 @@ const byFolder = (files) => {
 const EVENTS = "SELECT id, ref AS asset, json_extract(payload, '$.path') AS path, json_extract(payload, '$.number') AS number, json_extract(payload, '$.own_number') AS own FROM events WHERE id > ? AND project = ? AND kind = 'asset-path' ORDER BY id";
 const events = (store, project, since) => store.db.prepare(EVENTS).all(since, project).filter((e) => local(e.path));
 
-const blank = () => ({ of: new Map(), at: new Map(), top: 0, ownTop: 0, written: false, rev: 0 });
+const blank = () => ({ of: new Map(), at: new Map(), from: new Map(), top: 0, ownTop: 0, written: false, rev: 0 });
 function give(s, asset, number, own) {
   s.of.set(asset, number); s.at.set(number, asset); s.rev++;
   if (own) s.ownTop = Math.max(s.ownTop, number); else s.top = Math.max(s.top, number);
@@ -89,9 +89,11 @@ function giveAll(s, rows) {
     for (const [asset, n] of own) if (!s.of.has(asset) && !s.at.has(n)) give(s, asset, n, true);
   }
   for (const e of rows) if (!s.of.has(e.asset)) give(s, e.asset, nextFree(s), false);
+  for (const e of rows) if (!s.from.has(e.asset)) s.from.set(e.asset, e.path);
 }
 function goOn(s, rows) {
   for (const e of rows) {
+    if (!s.from.has(e.asset)) s.from.set(e.asset, e.path);
     if (e.number) s.written = true;
     if (s.of.has(e.asset)) continue;
     const said = Number.isInteger(e.number) && e.number > 0 && !s.at.has(e.number);
@@ -110,7 +112,18 @@ const given = kept('the numbers of the clips',
     // An older cut0 wrote on in a log with no number yet: all of it is one again.
     return !was.written && rows.length && !rows[0].number ? null : goOn(was, rows);
   },
-  { say: (s) => ({ of: s.of, at: s.at }) });
+  { say: (s) => ({ of: s.of, at: s.at, from: s.from }) });
+
+// ---------- what a folder brought ----------
+
+// The files of a folder in one line: "460 files · 266 new · 194 already here". new: clips that came into the film with
+// this folder; already here: files of clips another folder had brought, or that lie in this one twice.
+export const filesSaid = ({ files, fresh, failed = 0 }) => [`${files} file${files === 1 ? '' : 's'}`, `${fresh} new`, ...(files > fresh + failed ? [`${files - fresh - failed} already here`] : []), ...(failed ? [`${failed} unreadable`] : [])].join(' \u00b7 ');
+export function broughtBy(store, project, folder, failed = 0) {
+  const { from } = given(store, project); const base = folder.endsWith(path.sep) ? folder : folder + path.sep;
+  const rows = store.db.prepare('SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?').all(project, base, `${base.slice(0, -1)}0`);
+  return { files: rows.length + failed, fresh: new Set(rows.map((r) => r.asset).filter((id) => from.get(id)?.startsWith(base))).size, failed };
+}
 
 // ---------- numbers for new files ----------
 
@@ -254,7 +267,7 @@ export function numbersIn(store, project, text) {
 
 // The reads and tools that hand out clips to choose from. What is told of a record is left as it was written,
 // since an agent may send it back as it stands.
-const TELLS = new Set(['asset', 'range', 'footage', 'moments', 'seconds', 'speech', 'happenings', 'fusion', 'people-moments', 'faces', 'copies', 'find', 'show_footage']);
+const TELLS = new Set(['asset', 'range', 'footage', 'moments', 'seconds', 'speech', 'happenings', 'fusion', 'faces', 'copies', 'find', 'show_footage']);
 const NAMES = new Set(['propose', 'propose_many']);
 // An answer with the number beside each clip in it. what: the kind of address, or the tool.
 export function numbersBeside(store, project, what, out) {
