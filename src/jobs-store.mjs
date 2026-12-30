@@ -169,6 +169,7 @@ export function jobStore(db, { tx, now }) {
     };
   }
 
+  let summed = { at: -1, span: 0, by: new Map() };
   const jobs = {
     // ---------- jobs (worker bookkeeping, not events) ----------
 
@@ -418,7 +419,14 @@ export function jobStore(db, { tx, now }) {
         updated_at: updatedAt,
       };
     },
+    // Asked for by several at once (the page, its progress, the menu bar): counted once until a row changes.
     jobSummary(project) {
+      const at = db.prepare('SELECT total_changes() AS n').get().n; const key = JSON.stringify(project ?? null); const span = Math.floor(now() / 5000);
+      if (summed.at !== at || summed.span !== span) summed = { at, span, by: new Map() };
+      if (!summed.by.has(key)) summed.by.set(key, jobs.countJobs(project));
+      return summed.by.get(key);
+    },
+    countJobs(project) {
       const single = typeof project === 'string';
       const of = !project ? [] : single ? [project] : [JSON.stringify([project].flat())];
       const match = single ? '= ?' : 'IN (SELECT value FROM json_each(?))';

@@ -1,11 +1,11 @@
-// What cut0 is busy with, for whoever works on it: `kill -USR2 <pid>` writes ten seconds of it down in the data folder, as
+// What cut0 is busy with, for whoever works on it: `kill -INFO <pid>` writes ten seconds of it down in the data folder, as
 // work/busy-<time>.cpuprofile. It holds the names and places of functions in the code and how long each took, nothing of the
 // footage or of what was said. No door is opened for it, as a debugger would, and one runs at a time.
 import fs from 'node:fs';
 import { Session } from 'node:inspector/promises';
 import path from 'node:path';
 
-export function busyOnSignal({ dataDir, log = () => {}, ms = 10000, signal = 'SIGUSR2' }) {
+export function busyOnSignal({ dataDir, log = () => {}, ms = 10000, signal = 'SIGINFO' }) {
   let on = false;
   const write = async () => {
     if (on) return; on = true;

@@ -24,6 +24,8 @@ const MOST_BEHIND_MS = 1000;
 const BLINK_MS = 250;
 const FILMS_MS = 2000;
 const CLIPS_MS = 3000;
+const CLIPS_SHARE = 15; // and so many times as long as the last reading took: a large film is not read without end while its clips are measured
+const CLIPS_MOST_MS = 60000;
 const SEEN = 'cut0.seen';
 const LOOKED = 'cut0.film';
 
@@ -35,6 +37,9 @@ const partIn = (hash) => { try { return decodeURIComponent(/^#\/part\/(.+)$/.exe
 const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
 const clean = () => history.replaceState(null, '', location.pathname + location.search);
 
+// How long the clips that came are waited for before the film is read again: `took` is how long that took the last time.
+export const clipsWait = (took) => Math.min(CLIPS_MOST_MS, Math.max(CLIPS_MS, took * CLIPS_SHARE));
+
 export function createLiveSync({
   st, root, api, on, VIEWS, MOVED, linked, films, signIn,
   nothingYet, gone, page, reasonOf, rowOut, keepPost, readPost, setRead, say, draw,
@@ -43,6 +48,7 @@ export function createLiveSync({
   let noRules = false;
   let soon = null;
   let lastRead = 0;
+  let took = 0;
   let openAt = partIn(location.hash);
   let going = 0;
   let stopLive = null;
@@ -120,6 +126,7 @@ export function createLiveSync({
       ]);
       if (Array.isArray(state?.projects)) st.projects = state.projects;
       if (state?.all_settings) st.allSettings = state.all_settings;
+      took = Date.now() - lastRead;
       await take(reads);
       draw();
       footageReread();
@@ -273,7 +280,7 @@ export function createLiveSync({
   function clipsCome(ended) {
     const more = jobsEnded !== null && ended !== jobsEnded;
     jobsEnded = ended;
-    if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, CLIPS_MS);
+    if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, clipsWait(took));
   }
 
   function showFilm(id) {
