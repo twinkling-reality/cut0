@@ -240,7 +240,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
   // clip with nothing silenced. A description is one for each way it was asked for, and for each cloud model,
   // but where only clips that none has described are asked about (only_new).
   function runsOf(project, source, kind, data) {
-    const rows = store.db.prepare('SELECT id, params, tool, version FROM runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY event DESC').all(project, source.id, `cut0.${kind}`)
+    const rows = store.db.prepare('SELECT id, params, tool, version FROM runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY +event DESC').all(project, source.id, `cut0.${kind}`)
       .map((r) => ({ ...r, params: JSON.parse(r.params || '{}') }));
     const cloud = data.backend === 'cloud';
     const asked = kind === 'vlm' ? { pass: data.pass === 'moment' ? 'moment' : 'clip', model: cloud && !data.only_new ? cloudModelOf(store, project) : null } : null;

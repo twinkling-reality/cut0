@@ -231,7 +231,8 @@ export function jobStore(db, { tx, now }) {
       return best && resources.includes(best.resource) ? jobOut(best) : null;
     },
     // The steps of one clip that could start now, in every film that has it.
-    readyOn: (ref, kinds) => db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND ref = ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY tier, id").all(ref, JSON.stringify(kinds)).map((r) => jobOut(r)),
+    // By the clip (jobs_key), and not through all that is queued.
+    readyOn: (ref, kinds) => db.prepare("SELECT * FROM jobs WHERE +status = 'queued' AND +waiting = 0 AND ref = ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY tier, id").all(ref, JSON.stringify(kinds)).map((r) => jobOut(r)),
     // The clips with such a step waiting that are in another film too.
     sharedWaiting: (kinds) => db.prepare(`SELECT DISTINCT ref FROM jobs WHERE status = 'queued' AND waiting = 0 AND kind IN (SELECT value FROM json_each(?))
       AND EXISTS (SELECT 1 FROM main.asset_paths p WHERE p.asset = jobs.ref AND p.project <> jobs.project)`).all(JSON.stringify(kinds)).map((r) => r.ref),

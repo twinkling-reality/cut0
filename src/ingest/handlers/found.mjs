@@ -16,8 +16,9 @@ export const unpaid = (params) => Object.fromEntries(Object.entries(params).filt
 export const once = (value) => (value?.cost_usd ? { ...value, cost_usd: 0 } : value);
 
 export function createFound({ db }) {
+  // +event: found by the clip (runs_proj_ext_asset), of which there are a few, and not by going through every run of the film.
   const q = {
-    of: db.prepare('SELECT id, event, time, tool, version, extractor, params FROM main.runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY event DESC'),
+    of: db.prepare('SELECT id, event, time, tool, version, extractor, params FROM main.runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY +event DESC'),
     named: db.prepare('SELECT r.id, r.event, r.time, r.tool, r.version, r.extractor, r.params FROM main.observations o JOIN main.runs r ON r.id = o.run WHERE o.project = ? AND o.asset = ? AND o.name = ? ORDER BY o.event DESC LIMIT 1'),
     text: db.prepare("SELECT json_extract(payload, '$.text') AS text FROM events WHERE id = ?"),
     rows: db.prepare('SELECT * FROM main.observations WHERE run = ? AND asset = ? ORDER BY in_s, event'),
