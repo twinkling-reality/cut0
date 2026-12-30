@@ -1,17 +1,18 @@
-// What the person keeps for all their films: a shot they loved in one of them, with what they said of it, how it was made and the
-// file it was made in. It is a reference of theirs (levels.mjs, of the level person), and one press of theirs writes it. Without
-// that press nothing of it is told in another film; an agent can neither press nor add to what was kept.
+// What the person keeps for all their films: a shot they loved in one of them, with what makes it work, what they said of it and of the
+// tries before it, how it was made and the file it was made in. It is a reference of theirs (levels.mjs, of the level person), and one
+// press of theirs writes it. Without that press nothing of it is told in another film; an agent can neither press nor add to what was kept.
 //
 //   POST /api/owner/begin  {"op": "keep_for_all", "project", "kept": "<id of the shot they like>"}
 //   POST /api/owner/begin  {"op": "reference", "retire": "z12"}    takes it back
 //   GET  /api/board/loved                                          what is kept, the newest first, for their own page
 //
 // How it was made is the newest guide of the film that says it made the clip (graph/records.mjs, `made`), as it was at the press: one
-// written later goes along with another press. Where no guide says it, it is said to be not known.
+// written later goes along with another press. Where no guide says it, it is said to be not known. What makes it work is in that guide
+// too, in the words of the agent that wrote it, and is told as such: they said nothing to it.
 //
-// A chat of another film is told their words, how it was made and the place of the file in its film's folder, and never which film
-// that is, which clip or which seconds of it: it is to offer the same kind of thing, made of what its own film has. Where file and
-// clip lie on this Mac is said by a command there alone (cut0 kit loved).
+// A chat of another film is told what makes it work first, then their words, and after that how it was made and the place of the file in
+// its film's folder, and never which film that is, which clip or which seconds of it: it is to offer the same kind of thing, made of what
+// its own film has. Where file and clip lie on this Mac is said by a command there alone (cut0 kit loved).
 import fs from 'node:fs';
 import path from 'node:path';
 import { shotOfNote } from './film-notes.mjs';
@@ -23,12 +24,14 @@ import { Refusal, checkProjectId, requestMeta, unknownFields } from './refusal.m
 import { inferProjectRoot, readSentFilmTimeline } from './sent-films.mjs';
 
 const MOST_SAID = 3;
+const MOST_TRIES = 6;
 const MOST_LETTERS = 600;
 // How near its beginning or its end a shot stands at the start of the film, or at its end.
 const ENDS_S = 10;
 const NO_WORDS = 'They liked it, and said nothing of it.';
 const AT = { start: 'at the start of the film', end: 'at the end of the film' };
-const USE = (id) => `They loved this in another film. Where the same kind of thing fits this one, offer it as one way among others, and say that they loved it before. Do not copy it: make it of what this film has. Name ${id} in the question you ask (decisions or board_post, in its context or in the note of the option), and the next chat of this film does not offer it again. Where its file and its clip lie on this Mac: cut0 kit loved ${id}`;
+const NOT_THEIRS = 'an agent, not confirmed by them';
+const USE = (id, works) => `They loved this in another film. ${works ? 'Offer what makes it work first, by the means of this film, where that fits it: one way among others, and say that they loved it before. How it was made and its file come second, as a help.' : 'Where the same kind of thing fits this one, offer it as one way among others, and say that they loved it before.'} Do not copy it: make it of what this film has. Name ${id} in the question you ask (decisions or board_post, in its context or in the note of the option), and the next chat of this film does not offer it again. Where its file and its clip lie on this Mac: cut0 kit loved ${id}`;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const cut = (t, most = MOST_LETTERS) => (t.length > most ? `${t.slice(0, most - 3).trimEnd()}...` : t);
 // What an agent wrote for its own film, without what names a record or a clip there.
@@ -75,7 +78,14 @@ function saidOf(store, project, kept, { read, notes }) {
   });
   return [...with_it, ...on.reverse().map((p) => ({ id: p.id, text: p.words.text }))].slice(0, MOST_SAID);
 }
-const notesIn = (store, project) => store.listPrecedents({ project, status: 'standing', kind: ['note', 'pick'], classes: ['D'] })
+// What they said of the tries before it: of the other clips that came out of the same work, in any cut they were sent, the oldest first.
+function triesOf(store, project, kept, guide, read) {
+  const canon = keepsOf(store).canonOf(project);
+  const others = new Set((guide?.made.clips ?? []).map((c) => canon(c)));
+  others.delete(canon(kept.asset));
+  return others.size ? notesIn(store, project, ['note', 'pick', 'rejection', 'correction']).filter((p) => others.has(canon(shotOfNote(store, project, p.origin, { read })?.range?.asset))).slice(-MOST_TRIES).map((p) => ({ id: p.id, text: cut(p.words.text) })) : [];
+}
+const notesIn = (store, project, kind = ['note', 'pick']) => store.listPrecedents({ project, status: 'standing', kind, classes: ['D'] })
   .filter((p) => ['owner', 'relayed'].includes(p.voice) && p.words?.text && !p.superseded_by && String(p.origin ?? '').startsWith('watch:'));
 // A film's cuts, each read once.
 function reading(store, project) {
@@ -130,8 +140,9 @@ export function watchLoved({ store }) {
     const said = saidOf(store, project, k, { read, notes: notesIn(store, project) });
     const guide = guideFor(store, project, k.asset);
     const had = standing(store).find((r) => sameShot(store, project)(r, k)) ?? null;
-    const now = { kept: k.id, said: said.map((x) => ({ id: x.id, text: cut(x.text) })), at: placeOf(store, project, k, read), guide: guide?.id ?? null, file: guide?.made.file ?? null };
-    if (had && had.loved.guide === now.guide && now.said.every((x) => had.loved.said.some((y) => y.id === x.id))) throw new Refusal({ field: 'kept', fix: `${had.id} keeps this for all their films already, with all there is.` }, 409);
+    const now = { kept: k.id, said: said.map((x) => ({ id: x.id, text: cut(x.text) })), tries: triesOf(store, project, k, guide, read), at: placeOf(store, project, k, read), guide: guide?.id ?? null, principle: bare(guide?.made.principle), file: guide?.made.file ?? null };
+    const words = had && new Set([...had.loved.said, ...(had.loved.tries ?? [])].map((x) => x.id));
+    if (had && had.loved.guide === now.guide && [...now.said, ...now.tries].every((x) => words.has(x.id))) throw new Refusal({ field: 'kept', fix: `${had.id} keeps this for all their films already, with all there is.` }, 409);
     return {
       kind: 'reference', project, ref_prefix: 'z', about: null, class: 'D',
       payload: { level: 'person', asset: k.asset, range: { in: k.in_s, out: k.out_s }, reason: now.said[0]?.text ?? NO_WORDS, ai_made: guide?.made.ai_made ?? filmed(store, project, k.asset), loved: now, ...(had ? { supersedes: had.id } : {}), request: requestMeta(request) },
@@ -142,7 +153,7 @@ export function watchLoved({ store }) {
 // ---------- told ----------
 
 // A reference as whoever asks may have it (levels.mjs: of another film's, what is that film's own is gone from it already), with
-// what they said, how it was made and its file. short: in a list, by its title. null: it was taken back, and is told in no other film.
+// what makes it work, what they said, how it was made and its file. short: in a list, by its title. null: it was taken back, and is told in no other film.
 export function lovedTold(store, r, { short = false } = {}) {
   const loved = r && lovedById(store, r.id)?.loved;
   if (!loved) return r;
@@ -150,8 +161,11 @@ export function lovedTold(store, r, { short = false } = {}) {
   const { loved: _l, supersedes: _s, request: _q, owner: _o, reason, ...rest } = r;
   const here = !!r.project && hears(r.project);
   if (!here && r.status !== 'standing') return null;
-  const how = howTo(store, loved.guide);
-  return { ...rest, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), at: AT[loved.at] ?? null, how: short ? how?.title ?? null : how, file: loved.file, ...(here && loved.guide ? { guide: loved.guide } : {}), ...(short || (here && heard()) ? {} : { use: USE(r.id) }) };
+  const [how, works] = [howTo(store, loved.guide), loved.principle ?? null];
+  return {
+    ...rest, principle: works ? { text: works, by: NOT_THEIRS } : null, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), ...(loved.tries?.length ? { tries: loved.tries.map((x) => x.text) } : {}),
+    at: AT[loved.at] ?? null, how: short ? how?.title ?? null : how, file: loved.file, ...(here && loved.guide ? { guide: loved.guide } : {}), ...(short || (here && heard()) ? {} : { use: USE(r.id, works) }),
+  };
 }
 
 // Whether something of this film names it already: a question that offered it, or a reference of the film that uses it.
@@ -161,9 +175,10 @@ function offeredIn(store, project, id) {
     || store.db.prepare("SELECT data FROM decisions WHERE project = ?1 AND instr(data, ?2) > 0 UNION ALL SELECT data FROM posts WHERE project = ?1 AND kind = 'decision' AND instr(data, ?2) > 0").all(project, id).some((r) => names.test(r.data));
 }
 const lineOf = (store, r, { quoted, plain }) => {
-  const how = howTo(store, r.loved.guide)?.title;
+  const [how, works] = [howTo(store, r.loved.guide)?.title, r.loved.principle];
   const said = r.loved.said[0]?.text;
-  return `${r.id}${r.loved.at ? `, ${AT[r.loved.at]}` : ''}: ${said ? quoted(said) : 'liked, with no word to it'}${how ? `, made as "${plain(how)}"` : ''}. ${[how ? 'How it was made' : 'What there is of it', r.loved.file ? 'its file' : null].filter(Boolean).join(' and ')}: cut0://reference/${r.id}`;
+  const told = works ? `. What makes it work, as an agent read it: ${quoted(works)}. ${said ? `They said ${quoted(said)} of` : 'They liked, with no word to it,'} "${plain(how)}"` : `: ${said ? quoted(said) : 'liked, with no word to it'}${how ? `, made as "${plain(how)}"` : ''}`;
+  return `${r.id}${r.loved.at ? `, ${AT[r.loved.at]}` : ''}${told}. ${[how ? 'How it was made' : 'What there is of it', r.loved.file ? 'its file' : null].filter(Boolean).join(' and ')}: cut0://reference/${r.id}`;
 };
 const asItIs = { quoted: (t) => `"${cut(t, 200)}"`, plain: String };
 
@@ -187,7 +202,7 @@ const wordsOf = (t) => (String(t ?? '').toLowerCase().normalize('NFKC').match(/[
 export function lovedFor(store, ways, { project = null } = {}) {
   const all = standing(store).map((r) => {
     const how = howTo(store, r.loved.guide);
-    const text = [r.reason, ...r.loved.said.map((x) => x.text), r.loved.file, how?.title, how?.goal, how?.why, how?.app, ...(how?.steps ?? []).flatMap((s) => [s.part, s.do])].join(' ');
+    const text = [r.reason, ...r.loved.said.map((x) => x.text), r.loved.principle, r.loved.file, how?.title, how?.goal, how?.why, how?.app, ...(how?.steps ?? []).flatMap((s) => [s.part, s.do])].join(' ');
     return { r, words: new Set(wordsOf(text).map(one)), at: r.loved.at };
   });
   const fits = (way) => {
@@ -217,14 +232,15 @@ export function lovedOnMac(store, id = null) {
   const said = (what, x, more = '') => (x ? `${what}: ${x.path}${more}${x.there ? '' : ', not there now'}` : null);
   const root = r.loved.file ? inferProjectRoot(store, r.project) : null;
   const file = root ? at(path.join(root, r.loved.file)) : null;
+  const what = file?.there && fs.statSync(file.path).isDirectory() ? 'folder' : 'file';
   // An agent types this: a clip they keep to themselves is not named.
   const hold = store.heldOf(r.asset);
   const theirs = hold === true || (Array.isArray(hold) && hold.some(([s, e]) => s < r.range.out && e > r.range.in));
   const clip = theirs ? null : at(store.assetPaths(r.asset, r.project)[0]?.path ?? null);
   return {
     id: r.id, file, clip: clip && { ...clip, from_s: r.range.in, to_s: r.range.out },
-    line: [lineOf(store, r, asItIs), said('Its file', file) ?? (r.loved.file ? `Its file was ${r.loved.file} in the folder of its film, which cut0 no longer finds.` : 'No file was written down with how it was made.'),
-      theirs ? 'The person keeps its clip to themselves.' : said('Its clip', clip, `, ${r.range.in} to ${r.range.out} s`), `${file ? 'Copy the file into the folder of your own film before you change it. ' : ''}Make something of the same kind out of what your film has.`].filter(Boolean).join('\n'),
+    line: [lineOf(store, r, asItIs), said(`Its ${what}`, file) ?? (r.loved.file ? `Its file was ${r.loved.file} in the folder of its film, which cut0 no longer finds.` : 'No file was written down with how it was made.'),
+      theirs ? 'The person keeps its clip to themselves.' : said('Its clip', clip, `, ${r.range.in} to ${r.range.out} s`), `${file ? `Copy the ${what} into the folder of your own film before you change it. ` : ''}Make something of the same kind out of what your film has.`].filter(Boolean).join('\n'),
   };
 }
 
@@ -237,7 +253,7 @@ export function createLovedViews({ store }) {
       return {
         items: standing(store).map((r) => ({
           id: r.id, time: r.time, film: { id: r.project, title: store.getProject(r.project)?.title ?? r.project }, clip: r.asset, from_s: r.range.in, to_s: r.range.out,
-          said: r.loved.said.map((x) => x.text), at: AT[r.loved.at] ?? null, how: howTo(store, r.loved.guide)?.title ?? null, file: r.loved.file,
+          principle: r.loved.principle ?? null, said: r.loved.said.map((x) => x.text), tries: (r.loved.tries ?? []).map((x) => x.text), at: AT[r.loved.at] ?? null, how: howTo(store, r.loved.guide)?.title ?? null, file: r.loved.file,
         })),
       };
     },

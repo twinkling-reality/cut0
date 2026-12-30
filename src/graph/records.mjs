@@ -378,23 +378,25 @@ export function graphStore(ctx) {
         if (name) extra.app = { name, ...(version ? { version } : {}) };
       }
     }
-    // What came out of it: the clips, the working file by its place in the film's folder, and whether AI made them. By it a thing they
-    // loved is told with how it was made (loved.mjs), so it is said here and never guessed.
+    // What came out of it: the clips, the tries before too, the working file or the folder that holds all of it by its place in the film's
+    // folder, whether AI made them, and what makes it work, whatever it looks like. By it a thing they loved is told with how it was made
+    // (loved.mjs), so it is said here and never guessed.
     if (input.made !== undefined) {
       const m = input.made;
-      if (!m || typeof m !== 'object' || Array.isArray(m)) c.fail('made', 'made is {"clips": ["<asset id>"], "file"?: "3d/opening.blend", "ai_made": true or false}.');
+      if (!m || typeof m !== 'object' || Array.isArray(m)) c.fail('made', 'made is {"clips": ["<asset id>"], "file"?: "3d/opening.blend", "ai_made": true or false, "principle"?: "what makes it work, in one sentence"}.');
       else {
-        if (strict) c.problems.push(...unknownFields(m, ['clips', 'file', 'ai_made'], { prefix: 'made', what: 'made' }));
+        if (strict) c.problems.push(...unknownFields(m, ['clips', 'file', 'ai_made', 'principle'], { prefix: 'made', what: 'made' }));
         const clips = c.list(m.clips, 'made.clips', { max: 50 }).map((x, i) => {
           const id = String(x).replace(/^cut0:\/\/asset\//, '');
           return ctx.assetIn(project, id) ? id : c.fail(`made.clips[${i}]`, `${JSON.stringify(x)} is not in project ${project}: name a clip of this film by its id or its file name.`);
         }).filter(Boolean);
         if (!clips.length && !c.problems.some((p) => p.field.startsWith('made.clips'))) c.fail('made.clips', 'add clips: which clips of this film came out of it.');
         const file = c.text(m.file, 'made.file', { max: 300 });
-        const at = file && insideFolder(file);
-        if (file && !at) c.fail('made.file', 'file is the working file by its place inside the film\'s folder, like "3d/opening.blend". Copy it there first when it lies somewhere else.');
+        const at = file && insideFolder(file.replace(/(?<=[^/])\/+$/, ''));
+        if (file && !at) c.fail('made.file', 'file is the working file, or the folder with all that made it, by its place inside the film\'s folder, like "3d/opening.blend". Copy it there first when it lies somewhere else.');
+        const principle = c.text(m.principle, 'made.principle', { max: 300 });
         if (typeof m.ai_made !== 'boolean') c.fail('made.ai_made', 'say whether AI made these clips: true or false.');
-        extra.made = { clips: [...new Set(clips)], ...(at ? { file: at } : {}), ai_made: m.ai_made };
+        extra.made = { clips: [...new Set(clips)], ...(at ? { file: at } : {}), ai_made: m.ai_made, ...(principle ? { principle } : {}) };
       }
     }
     const pitfalls = c.list(input.pitfalls, 'pitfalls', { max: 20 }).map((p, i) => {

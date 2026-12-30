@@ -47,14 +47,21 @@ test('one press under a shot they like keeps it for all their films, and one in 
   assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'lagoon', folder: footage })).status, 200);
   await waitFor(() => d.store.listAssets('lagoon').length === 3);
   saveProjectFormat(d.store, DAEMON, 'lagoon', { project_root: film, manifest: { path: 'film/v1/FILM.tsv' }, parts_dir: 'film/v1', sent_dir: 'film/v1/sent', last_sent_file: 'film/v1/LAST-SENT.txt', previews_dir: 'renders', fps: String(FPS), duration_basis: 'frames' });
+  // The first try of the opening, and what they said to it.
+  write('Opening', [['darkgreen', 3, 5]]);
+  write('Lake', [['maroon', 1, 3]]);
+  await buildKitPreview(film, { name: 'cut-0', sent: true, told: 'An opening.', store: d.store, project: 'lagoon' });
+  const TRY = 'This looks like a screensaver';
+  assert.equal((await tool(d, d.leadToken, 'relay', { project: 'lagoon', version: 'cut-0', verdicts: [{ text: TRY, verdict: 'no', t: '0:01' }] })).status, 201);
   write('Opening', [['navy', 0, 2]]);
   write('Lake', [['maroon', 1, 3], ['darkgreen', 0, 2]]);
-  await buildKitPreview(film, { name: 'cut-1', sent: true, told: 'A new opening.', store: d.store, project: 'lagoon' });
-  const opening = d.store.db.prepare("SELECT asset FROM asset_paths WHERE project = 'lagoon' AND path = ?").get(clip.navy).asset;
+  await buildKitPreview(film, { name: 'cut-1', sent: true, told: 'A new opening.', whys: { Opening: 'The things drop into place one by one.', Lake: 'The last look at the water is longer.' }, store: d.store, project: 'lagoon' });
+  const [opening, before] = [clip.navy, clip.darkgreen].map((file) => d.store.db.prepare("SELECT asset FROM asset_paths WHERE project = 'lagoon' AND path = ?").get(file).asset);
   // What they said of it goes along: in the chat, on the cut that has it.
   const LOVED = 'This opening is exactly what I love';
+  const WORKS = 'Each thing gets a moment of its own';
   assert.equal((await tool(d, d.leadToken, 'relay', { project: 'lagoon', version: 'cut-1', verdicts: [{ text: LOVED, verdict: null, t: '0:01' }] })).status, 201);
-  const guide = { title: 'Things of the trip in a 3D scene', goal: 'What they brought home drops into place', why: 'They asked for no list of clips.', subgoals: [{ label: 'The drop', steps: [{ do: 'Let them fall one after another', why: 'together they were a mess', check: 'each lands by itself' }] }], made: { clips: [opening], file: '3d/opening.blend', ai_made: true } };
+  const guide = { title: 'Things of the trip in a 3D scene', goal: 'What they brought home drops into place', why: 'They asked for no list of clips.', subgoals: [{ label: 'The drop', steps: [{ do: 'Let them fall one after another', why: 'together they were a mess', check: 'each lands by itself' }] }], made: { clips: [before, opening], file: '3d/opening.blend', ai_made: true, principle: WORKS } };
 
   const chrome = await launchChrome();
   t.after(() => chrome.close());
@@ -105,14 +112,15 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await says(['Kept for All Films', 'Add Guide', 'Take Back']);
   await shot('film-3-more');
   await press('all-add');
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 Files', 'Take Back']);
   await shot('film-4-with-how');
   // Written anew since: the older one stays with it until they press.
   assert.equal((await tool(d, d.leadToken, 'propose', { project: 'lagoon', guides: [{ ...guide, goal: 'They drop into place one by one' }] })).status, 201);
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Update Guide', 'Take Back']);
+  await says(['Kept for All Films', 'Update Guide', 'Take Back']);
+  assert.equal(await ev('const x = document.querySelector(".cut-all > p"); return x.getBoundingClientRect().height < 24'), true, 'on one line');
   await shot('film-4-newer-guide');
   await press('all-add');
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 Files', 'Take Back']);
   // By keyboard: it is the next stop after what they said, and the row that takes its place keeps the keys.
   const at = () => ev('return document.activeElement?.dataset?.act ?? document.activeElement?.className ?? null');
   await ev('[...document.querySelectorAll(".cut-comment")].at(-1).focus()');
@@ -124,7 +132,7 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await waitFor(async () => (await at()) === 'all-films', { timeoutMs: 5000 }).catch(() => {});
   assert.equal(await at(), 'all-films');
   await key('Enter');
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 Files', 'Take Back']);
   await waitFor(async () => (await at()) === 'all-back', { timeoutMs: 5000 }).catch(() => {});
   assert.equal(await at(), 'all-back');
   // With the pointer: Space after it plays the film, and takes nothing back.
@@ -132,12 +140,12 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await click('all-back');
   await says(['Keep for All Films']);
   await click('all-films');
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 Files', 'Take Back']);
   await key(' ');
   await wait('!document.querySelector(".cut video").paused');
   await ev('document.querySelector(".cut video").pause()');
   await key('ArrowLeft'); await key('ArrowLeft');
-  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 Files', 'Take Back']);
 
   // Another one, of which they said nothing and nobody wrote how it was made.
   await key('ArrowRight');
@@ -177,7 +185,7 @@ test('one press under a shot they like keeps it for all their films, and one in 
   assert.deepEqual(await words('.mk-card .ln-strip'), ['Kept for All Films 1']);
   assert.deepEqual([await words('.mk-what'), await words('.mk-stands'), await words('.mk-keep')], [['Things of the trip in a 3D scene'], ['The lagoon'], ['Take Back']]);
   assert.deepEqual(await words('.mk-head .mk-words'), ['They can offer something like it in your other films.']);
-  assert.deepEqual(await words('.mk-told > div'), [`Said \u201c${LOVED}\u201d`, 'Guide Things of the trip in a 3D scene', 'File 3d/opening.blend']);
+  assert.deepEqual(await words('.mk-told > div'), [`Principle ${WORKS} By an agent`, `Said \u201c${LOVED}\u201d`, `Earlier Tries \u201c${TRY}\u201d`, 'Guide Things of the trip in a 3D scene', 'Files 3d/opening.blend'], 'what makes it work first, and whose reading that is');
   assert.deepEqual(await ev('const x = document.querySelector(".mk-stands"); return [x.scrollWidth <= x.clientWidth, x.title]'), [true, `The lagoon \u00b7 Kept ${day}`], 'the name of the film is whole');
   await shot('learned-1');
   await size(390, 844, true);

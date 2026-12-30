@@ -316,12 +316,15 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
 - Add references to this work's lookbook with `references`. Give the reason and say whether
   it was made by AI.
 - What they loved in another film and keep for all of them is told as a chat starts ("Loved before"), and `find` has it under
-  `loved` ("openings they liked"). `cut0://reference/<id>` gives their words, how it was made and its file. Where the same kind of
-  thing fits this film, offer it as one option among others and say that they loved it before. Never copy it: make it of what this
-  film has. Name its id in the question. `cut0 kit loved <id>` says where its file lies on this Mac: work on a copy.
+  `loved` ("openings they liked"). `cut0://reference/<id>` gives what makes it work, their words, also on the tries before it, how it
+  was made and its file. Offer what makes it work first, by the means of this film, as one option among others, and say that they
+  loved it before. How it looked and its file come second. Never copy it: make it of what this film has. Name its id in the
+  question. `cut0 kit loved <id>` says where its file lies on this Mac: work on a copy.
 - When you make something yourself (a 3D scene, a title, an animation) and they like it, write down how while you still know:
-  `guides` in `propose`, with the steps, what went wrong on the way, and `made: {clips, file, ai_made}`, the working file by its
-  place in the film's folder. When they say they want such a thing in other films, tell them to stop at that shot on the Film page
+  `guides` in `propose`, with the steps, what went wrong on the way, and `made: {clips, file, ai_made, principle}`: the clips of the
+  tries before too, the working file or the folder with all that made it, by its place in the film's folder, and what makes it work,
+  in one sentence that says nothing of its look. Where their words do not show why they like it, ask them or leave `principle` out:
+  it is told as your reading, never as theirs. When they say they want such a thing in other films, tell them to stop at that shot on the Film page
   and press Keep for All Films: only their own press does it.
 - `cut0://bible/<identity>` is the identity's bible, read only. `cut0://skills` shows what the
   owner has met, been guided through, done unaided and explained. Learned means done unaided in a

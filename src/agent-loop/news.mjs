@@ -277,7 +277,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           if (!d?.loved || (p.retire === undefined ? r.status !== 'standing' : !knew(r.event))) break;
           const what = say.clip({ asset: d.asset, in_s: d.range.in, out_s: d.range.out }) ?? 'a shot of a clip they hold back from agents';
           add('keep', r.id, e.id, p.retire !== undefined ? `${r.id}, ${at} no longer keeps this for all their films: ${what}.`
-            : `${r.id}, ${at} keeps this for all their films: ${what}.${d.loved.guide ? '' : ' How it was made is not written down: if you made it, propose a guide with made, and they can add it.'}`);
+            : `${r.id}, ${at} keeps this for all their films: ${what}.${!d.loved.guide ? ' How it was made is not written down: if you made it, propose a guide with made, and they can add it.' : !d.loved.principle ? ' What makes it work is not in its guide: where their words show it, propose the guide again with made.principle, and they can add it.' : ''}`);
           break;
         }
         case 'verdict':

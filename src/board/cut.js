@@ -814,7 +814,7 @@ function drawLine() {
 }
 // Under it, while it stands still in a shot they like: the press that keeps it for all their films, for agents in the others to
 // offer such a thing, and then what went along and the way back. A guide written since goes along with one more.
-const forAllSaid = ({ how, file, more }) => ['Kept for All Films', how ? 'Guide' : more ? null : 'No Guide Yet', file ? 'File' : null].filter(Boolean).join(' \u00b7 ');
+const forAllSaid = ({ how, file, more }) => ['Kept for All Films', ...(more ? [] : [how ? 'Guide' : 'No Guide Yet', file ? 'Files' : null])].filter(Boolean).join(' \u00b7 ');
 function allEl() {
   const me = C;
   const k = me.video.paused ? keptHere(likable()) : null;
@@ -830,7 +830,7 @@ function allEl() {
   const set = (act, text, op, title = null) => h('button', { class: 'cut-set', type: 'button', 'data-act': act, title, text, onclick: (ev) => press(op, ev.currentTarget) });
   const keep = { op: 'keep_for_all', project: me.project, kept: k.id };
   return h('div', { class: 'cut-all', 'data-of': JSON.stringify([k.id, k.for_all]) }, ...(id ? [h('p', { role: 'status', text: forAllSaid(k.for_all), title: how || more ? null : 'How it was made is not written down yet. Ask your agent for a guide.' }), more ? set('all-add', how ? 'Update Guide' : 'Add Guide', keep) : null, set('all-back', 'Take Back', { op: 'reference', retire: id })]
-    : [set('all-films', 'Keep for All Films', keep, 'Agents in your other films are told what you said of it and how it was made, and can offer something like it.')]));
+    : [set('all-films', 'Keep for All Films', keep, 'Agents in your other films are told what you said of it and of the tries before it, and how it was made. They can offer something like it.')]));
 }
 function drawAll() {
   const foot = C.side.querySelector('.cut-foot');

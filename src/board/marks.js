@@ -36,7 +36,7 @@ const WORDS = {
 };
 const ALL_FILMS = 'all-films';
 // What he keeps for all his films as one of the lists: each with the film it is from.
-const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, said: list(x.said), file: x.file, seen: x.time, kept: false })) });
+const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
 // The card in Learned's row: four of its moments, so that it is seen to hold several.
 const CARD_W = 216;
 const STRIP = 30;
@@ -342,7 +342,11 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   // What agents of other films are told of one that is kept for all of them.
   const toldOf = (m) => {
     const row = (dt, words, none) => h('div', {}, h('dt', { text: dt }), h('dd', {}, ...(words.length ? words.map((text) => h('span', { text })) : [h('span', { class: 'ln-pale', text: none })])));
-    return h('dl', { class: 'mk-told', 'data-of': m.id }, row('Said', m.said.map((t) => `\u201c${t}\u201d`), 'Nothing yet'), row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('File', [m.file]) : null);
+    const quoted = (l) => l.map((t) => `\u201c${t}\u201d`);
+    // What makes it work is how an agent read it, and stands there as that.
+    const works = m.name ? row('Principle', m.principle ? [m.principle] : [], 'Not written yet') : null;
+    if (works && m.principle) works.lastChild.append(h('span', { class: 'ln-pale', text: 'By an agent' }));
+    return h('dl', { class: 'mk-told', 'data-of': m.id }, works, row('Said', quoted(m.said), 'Nothing yet'), m.tries.length ? row('Earlier Tries', quoted(m.tries)) : null, row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('Files', [m.file]) : null);
   };
   // One line through the films in the order they were made.
   let pen = null;

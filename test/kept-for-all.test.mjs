@@ -15,6 +15,8 @@ const [FIRST, LATER] = ['lagoon', 'fjord'];
 const LOVED = 'This opening is exactly what I love, the mango, the paddle and the ticket drop into place one by one';
 const NOTE = 'And the light on them is so warm';
 const FILE = '3d/opening.blend';
+const WORKS = 'Each thing gets a moment of its own';
+const TRIES = ['This looks like a screensaver', 'Closer, but they all fall at once'];
 const [ONE, TWO, THREE] = ['a', 'b', 'c'].map(clipId); // the three tries
 const FILMED = clipId('d');
 let d;
@@ -37,7 +39,7 @@ const made = (more = {}) => ({
   subgoals: [{ label: 'The table', steps: [{ do: 'Model each thing small and round, with one warm light from the left', why: 'they said the first one looked like a screensaver', check: 'nothing floats' }] },
     { label: 'The drop', steps: [{ do: 'Let them fall one after another, on the beat, 9 frames apart', why: 'together they were a mess', check: 'each lands on its own beat' }] }],
   pitfalls: [{ text: 'All of them at once read as a screensaver' }],
-  made: { clips: [THREE], file: FILE, ai_made: true, ...more },
+  made: { clips: [ONE, TWO, THREE], file: FILE, ai_made: true, principle: WORKS, ...more },
 });
 const propose = (guides, token = first, project = FIRST) => tool(d, token, 'propose', { project, guides });
 
@@ -48,9 +50,9 @@ before(async () => {
   fs.writeFileSync(path.join(film.root, FILE), 'made up');
   const rest = { Lake: { shots: [['d', 2, 6], ['e', 0, 4]] } };
   film.send('cut-1', { Opening: { shots: [['a', 0, 6]] }, ...rest });
-  film.relay({ version: 'cut-1', t: 1, verdict: 'no', text: 'This looks like a screensaver' });
+  film.relay({ version: 'cut-1', t: 1, verdict: 'no', text: TRIES[0] });
   film.send('cut-2', { Opening: { shots: [['b', 0, 6]] }, ...rest });
-  film.relay({ version: 'cut-2', t: 1, verdict: 'note', text: 'Closer, but they all fall at once' });
+  film.relay({ version: 'cut-2', t: 1, verdict: 'note', text: TRIES[1] });
   film.send('cut-3', { Opening: { shots: [['c', 0, 6]] }, ...rest });
   d.store.createProject(DAEMON, { id: LATER, title: 'The fjord' });
   [first, later] = [await connect(FIRST), await connect(LATER)];
@@ -64,14 +66,15 @@ test('a guide says which clips it made, in which file and whether AI made them, 
   await wrong({ file: '../kept.blend' }, 'made.file', /inside the film's folder/);
   await wrong({ clips: [clipId('z')] }, 'made.clips[0]', /not in project lagoon/);
   await wrong({ ai_made: undefined }, 'made.ai_made', /whether AI made/);
+  await wrong({ principle: 'It works, '.repeat(40) }, 'made.principle', /at most 300/);
   assert.equal((await propose([made({ file: path.join(film.root, FILE) })])).status, 422, 'a whole path is refused');
   guide = ok(await propose([made()]), 201).records.guides[0];
-  assert.deepEqual(ok(await read(first, `cut0://guide/${guide}`)).guide.made, { clips: [THREE], file: FILE, ai_made: true });
+  assert.deepEqual(ok(await read(first, `cut0://guide/${guide}`)).guide.made, { clips: [ONE, TWO, THREE], file: FILE, ai_made: true, principle: WORKS });
 });
 
 test('without the press nothing of it leaves the film', async () => {
   const all = await everything(later, LATER);
-  for (const word of ['mango', 'Blender', 'blender', FILE, guide, THREE, 'lagoon', 'Loved']) assert.ok(!all.replaceAll('"text":"mango"', '').includes(word), `${word}: ${all}`);
+  for (const word of ['mango', 'Blender', 'blender', FILE, guide, THREE, 'lagoon', 'Loved', WORKS, 'screensaver']) assert.ok(!all.replaceAll('"text":"mango"', '').includes(word), `${word}: ${all}`);
   // No agent can do it in their place: not the chat of the film, not one of another, not as passed on.
   for (const token of [first, later]) {
     assert.equal((await tool(d, token, 'propose', { project: FIRST, references: [{ level: 'person', asset: THREE, reason: LOVED, ai_made: true }] })).status >= 400, true);
@@ -97,11 +100,15 @@ test('one press keeps the clip, their words, how it was made and its file, and s
 
 test('a chat of a later film reads it as loved before, to offer and not to copy', async () => {
   const text = await starts(later);
-  assert.match(text, /^Loved before, in another film of theirs\. Where it fits this one offer it as one way, and do not copy it:$/m);
+  assert.match(text, /^Loved before, in another film of theirs\. Where it fits this one offer what makes it work as one way, and do not copy it:$/m);
   const line = text.split('\n').find((l) => l.startsWith(`- ${loved}`));
-  assert.ok(line.includes(LOVED) && line.includes('Things of the trip in a 3D scene') && line.includes(`cut0://reference/${loved}`), line);
+  // What makes it work comes first, and is said to be an agent's reading; then their words, then how it looks, and where the rest is.
+  const at = [`as an agent read it: "${WORKS}"`, `"${LOVED}"`, 'Things of the trip in a 3D scene', `cut0://reference/${loved}`].map((x) => line.indexOf(x));
+  assert.ok(at.every((x, i) => x > (at[i - 1] ?? 0)), `${at}: ${line}`);
   const { reference: r } = ok(await read(later, `cut0://reference/${loved}`));
+  assert.deepEqual(r.principle, { text: WORKS, by: 'an agent, not confirmed by them' });
   assert.deepEqual(r.said, [LOVED, NOTE]);
+  assert.deepEqual(r.tries, TRIES, 'and what they said of the tries before it, the oldest first');
   assert.equal(r.at, 'at the start of the film');
   assert.equal(r.how.title, 'Things of the trip in a 3D scene');
   assert.equal(r.how.app, 'Blender 5.0');
@@ -110,6 +117,7 @@ test('a chat of a later film reads it as loved before, to offer and not to copy'
   assert.deepEqual(r.how.pitfalls, ['All of them at once read as a screensaver']);
   assert.equal(r.file, FILE);
   assert.equal(r.ai_made, true);
+  assert.match(r.use, /^They loved this in another film\. Offer what makes it work first, .* How it was made and its file come second/);
   assert.match(r.use, /do not copy/i);
   // What is that film's own stays there: which film, which clip, where in it, whose notes.
   for (const said of [JSON.stringify(r), text, await everything(later, LATER)]) for (const word of [THREE, FIRST, 'lagoon', guide, film.root, 'Only for me']) assert.ok(!said.includes(word), `${word}: ${said}`);
@@ -130,7 +138,7 @@ test('it is found by the words a person would use, in the later film and in its 
 
 test('its file and its clip are found on this Mac by a command there, and by no answer to an agent', async () => {
   const run = (...args) => execFileSync(process.execPath, [path.join(import.meta.dirname, '../bin/cut0.mjs'), 'kit', 'loved', ...args, '--data', d.dataDir, '--keys', d.keyDir], { encoding: 'utf8', cwd: tmpDir('kept-for-all-later') });
-  assert.match(run(), new RegExp(`^${loved}, at the start of the film: "${LOVED}"`, 'm'));
+  assert.match(run(), new RegExp(`^${loved}, at the start of the film\\. What makes it work, as an agent read it: "${WORKS}"\\. They said "${LOVED}"`, 'm'));
   const out = run(loved);
   assert.ok(out.includes(path.join(film.root, FILE)), out);
   assert.ok(out.includes('/made/clip-c.mov') && /not there now/.test(out), 'a clip whose file is gone is said to be gone');
@@ -167,14 +175,16 @@ test('what was written down later goes along only with another press', async () 
   assert.deepEqual(k.for_all, { id: null, words: 0, how: null, file: false });
   const one = (await own('keep_for_all', { project: FIRST, kept: k.id })).ref;
   const bare = ok(await read(later, `cut0://reference/${one}`)).reference;
-  assert.deepEqual([bare.said, bare.how, bare.file, bare.ai_made], [[], null, null, null], 'what is not known is not made up');
+  assert.deepEqual([bare.said, bare.how, bare.file, bare.ai_made, bare.principle, bare.tries], [[], null, null, null, null, undefined], 'what is not known is not made up');
   assert.match(await starts(first, 'four'), new RegExp(`- ${one}, .*How it was made is not written down: if you made it, propose a guide with made`));
-  ok(await propose([{ ...made({ clips: [FILMED], file: undefined, ai_made: false }), title: 'A slow look over the water' }]), 201);
+  ok(await propose([{ ...made({ clips: [FILMED], file: '3d/', ai_made: false, principle: undefined }), title: 'A slow look over the water' }]), 201);
   assert.equal(ok(await read(later, `cut0://reference/${one}`)).reference.how, null, 'an agent adds nothing to what they kept');
   assert.deepEqual((await kept()).find((x) => x.shot === 2).for_all, { id: one, words: 0, how: null, file: false, more: true });
   const two = (await own('keep_for_all', { project: FIRST, kept: k.id })).ref;
-  assert.equal(ok(await read(later, `cut0://reference/${two}`)).reference.how.title, 'A slow look over the water');
+  const after = ok(await read(later, `cut0://reference/${two}`)).reference;
+  assert.deepEqual([after.how.title, after.file, after.principle], ['A slow look over the water', '3d', null], 'a folder that holds all of it is as good as a file, and a principle nobody wrote is not made up');
   assert.equal((await read(later, `cut0://reference/${one}`)).status, 404, 'one stands, the newer one');
+  assert.match(await starts(first, 'five'), new RegExp(`- ${two}, .*What makes it work is not in its guide: where their words show it, propose the guide again with made\\.principle`));
   assert.deepEqual((await boardGet(d, '/api/board/loved')).json.items.map((x) => x.id), [two, loved]);
 });
 
