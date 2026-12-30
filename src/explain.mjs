@@ -1440,6 +1440,10 @@ function* explainSteps(store, project, { version = null, compareTo = null, follo
   return { base, findClip, buildClipDetail };
 }
 
+// What an answer about a film hangs on that the log does not have: its followed files, which version was made last (the time of its
+// file), and what was sent.
+export const filmMark = (store, project, followed = null) => `${followed?.version?.() ?? ''}\0${[...versionShotsOf(store).filmsOf(project).now.values()].map((x) => x.id).join()}\0${sentMark(store, project)}`;
+
 // Where what was read for these questions is kept until the log or a followed file moves on: { slot, key }.
 function placeOf(store, project, opts) {
   const head = store.head?.()?.hash ?? null;

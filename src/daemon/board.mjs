@@ -19,7 +19,7 @@ export function createBoardRoutes({
   store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
   passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app = false,
   fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
-  followedRoute, rulesRoute, viewRoute,
+  followedRoute, rulesRoute, viewRoute, whileMeasured,
 }) {
   const qJobsSig = store.db.prepare(
     "SELECT count(*) AS n, coalesce(max(id), 0) AS m, coalesce(max(coalesce(ended, started, created)), '') AS t, coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS r, coalesce(sum(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS d, coalesce(sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS f FROM jobs",
@@ -137,11 +137,8 @@ export function createBoardRoutes({
     // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
     if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
 
-    const rulesView = rulesRoute(p, url.searchParams);
-    if (rulesView !== undefined) return answer(await rulesView);
-
-    const view = viewRoute(p, url.searchParams, slim);
-    if (view !== undefined) return answer(await view);
+    const view = await whileMeasured(p, url.searchParams, () => { const r = rulesRoute(p, url.searchParams); return r !== undefined ? r : viewRoute(p, url.searchParams, slim); }, slim ? url.search : '');
+    if (view !== undefined) return answer(view);
 
     const project = url.searchParams.get('project') || undefined;
     if (p === '/api/board/passkeys') return answer(passkeys.view());
