@@ -25,6 +25,7 @@
 //   claude                      whether one press connects every chat (no Claude on this Mac)
 //   learned                     what he learned from his notes (nothing)
 //   marks                       the moments he liked and turned down (none)
+//   loved                       what he keeps for all his films (nothing)
 //   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
@@ -37,6 +38,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/said': { said: [] },
   '/api/board/learned': { entries: [] },
   '/api/board/marks': { project: 'film', lists: [] },
+  '/api/board/loved': { items: [] },
   '/api/board/rules/waiting': { waiting: 0, since: null, next: null },
   '/api/board/faces': { clusters: [] },
   '/api/board/faces/precision-sample': { project: 'film', enabled: false, samples: [] },

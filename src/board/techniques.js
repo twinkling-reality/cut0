@@ -116,7 +116,7 @@ export function techniquesRoom(page, { api, project, title, half = 'techniques',
   };
   const rules = half === 'rules';
   me.rules = createRules({ api, project, changed: () => { if (T === me) page.draw(); }, went: (key) => { if (T === me) goRule(key); } });
-  me.learned = createLearned({ api, project, title, changed: () => { if (T === me) drawSoon(); }, techniqueAt: (...at) => (T === me ? techniqueAt(...at) : null), openTechnique: (at) => openAt(at) });
+  me.learned = createLearned({ api, project, title, changed: () => { if (T !== me) return; if (rules && onLearned() && me.learned.gone()) standOn(null); drawSoon(); }, techniqueAt: (...at) => (T === me ? techniqueAt(...at) : null), openTechnique: (at) => openAt(at) });
   // With it and without it, how it is done and where to try it, as beside the film (craft.js).
   me.craft = rules ? null : createCraft({ api, picture: triedPicture, changed: () => { if (T === me) drawSoon(); }, starts: () => { if (T === me) stopPlay(); } });
   build();

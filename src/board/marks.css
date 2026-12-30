@@ -59,6 +59,9 @@
 .mk-words { overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
 .mk-kept { margin-left: auto; color: var(--ink-3); }
 .mk-head > .ln-set { margin-top: 0; }
+/* What agents are told of the one in hand, of those kept for all films. */
+.mk-told { padding-bottom: 6px; }
+.mk-told > .mk-said { margin: 0 0 4px; }
 /* The line: its names under it, a break pressed on its mark or its name. */
 .mk-line { position: relative; height: 46px; margin-top: 6px; }
 .mk-line > .ln-versions { margin: 0; }

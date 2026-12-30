@@ -124,6 +124,11 @@ button.cut-name:hover > .icon { color: var(--ink); }
 .cut-foot { flex: none; }
 .cut-chose { margin: 8px 10px; }
 .cut-next { margin: 6px 6px 10px; color: var(--ink-2); }
+/* A shot they like, for all their films. */
+.cut-all { display: flex; align-items: center; gap: 8px; margin: 8px 2px 8px 10px; }
+.cut-all > p { flex: 1; min-width: 0; margin: 0; }
+.cut-set { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); cursor: pointer; }
+.cut-set:hover { background: var(--hair); }
 button.cut-chose { display: block; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
 button.cut-chose::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 2px 2px 8px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; rotate: 45deg; transition: translate 120ms ease-out; }
 button.cut-chose:hover::after { translate: 2px 0; }
@@ -312,6 +317,8 @@ button.story-premise.none:hover { color: var(--ink); }
 /* What they say next stands over the pages at the foot, whatever is scrolled. */
 .cut.small .cut-foot { position: fixed; z-index: 50; left: 0; right: 0; bottom: calc(49px + env(safe-area-inset-bottom, 0px)); padding: 8px 10px; background: var(--page); border-top: 1px solid var(--hair); }
 .cut.small .cut-chose { margin: 2px 10px 10px; }
+.cut.small .cut-all { margin: 0 0 8px 10px; }
+.cut.small .cut-set { height: 44px; padding: 0 16px; border-radius: 22px; }
 .cut.small .cut-comments { order: 3; overflow: visible; padding-top: 6px; }
 .cut.small :is(.story, .story-technique, .vers) { order: 3; overflow: visible; padding-top: 6px; }
 .cut.small .vers > .cut-more { height: 44px; border-radius: 22px; }

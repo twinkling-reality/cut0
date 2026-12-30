@@ -63,7 +63,7 @@ it is used once you choose that version. With Techniques open the field searches
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
 | Suggested, My rules, Film rules | The rules agents suggest, those that hold for all your films, and those of this one |
-| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), and what came out of your notes |
+| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
 opens from the menu under the name of the cut, with `R` on the parts where there is no cut yet, and by its
@@ -177,6 +177,10 @@ press on a comment goes to its time. The heart, or `L`, likes the shot that is t
 liked shot that a later cut lost stands first in the comments as "Missing", with its picture and where it was, and a
 press goes there. While a version plays the heart likes the shot of that version. Your agents read it as liked, with the
 version and its part, and it stands in the comments of that version. No cut is said to miss it before one has had it.
+
+While the film stands still in a shot you like, Keep For All Films stands over the field. One press keeps it
+[for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and the line there then says what went along,
+with Take Back beside it. Where your agent writes down later how it was made, Add It takes that in too.
 
 Under the picture all of the cut lies in one strip, each part under its name and each shot as long as it plays, with a
 mark where you commented or liked. The arrows go from shot to shot, and the story then says why your agent put that shot

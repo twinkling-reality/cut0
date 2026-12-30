@@ -64,7 +64,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     play: null, want: null, places: new Map(), finding: null, called: false, told: new Set(), kept: new Map(), busy: false, line: null, timer: 0, order: new Map(), show: null, ended: false,
   };
   const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
-  const marks = createMarks({ api, project, changed, button, techniqueAt, openTechnique });
+  // The last one of a list can be taken back while it is open: the next that is there opens.
+  const marks = createMarks({ api, project, changed: () => { if (L.entries && !ids().includes(L.at)) L.at = ids()[0] ?? null; changed(); }, button, techniqueAt, openTechnique });
   const entry = () => L.entries?.find((e) => e.id === L.at) ?? null;
   const ids = () => [...marks.ids(), ...(L.entries ?? []).map((e) => e.id)];
   const onMarks = () => marks.ids().includes(L.at);
@@ -649,7 +650,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   }
   return {
     load, draw, hide, stop, commands, command, key, open,
-    count: () => ids().length, there: () => !!ids().length || !!L.looking, plays: () => !!L.play || !!L.finding || marks.plays() || (onMarks() && marks.opened()), back: () => (L.finding ? back() : onMarks() && marks.opened() ? marks.back() : (marks.stop(), stop())),
+    count: () => ids().length, there: () => !!ids().length || !!L.looking, gone: () => !!L.entries && !ids().length && !L.looking, plays: () => !!L.play || !!L.finding || marks.plays() || (onMarks() && marks.opened()), back: () => (L.finding ? back() : onMarks() && marks.opened() ? marks.back() : (marks.stop(), stop())),
     // A key while the moment plays by itself ends that and is used up (techniques.js).
     ends() { if (!L.show) return false; L.show({}); return true; },
     end() { L.show?.(); stop(); marks.end(); L.ended = true; clearTimeout(L.timer); },
