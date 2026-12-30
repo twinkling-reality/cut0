@@ -671,5 +671,19 @@ export function createStands({ store, graph, carries, aside, cutsWith = () => ne
   // The noes to single moments of a film: Map(id -> the moment as it is named), null for one that a newer word took the place of.
   const momentNoes = (project, reader) => new Map(rowsOf(project, reader).filter((r) => r.moment && r.kind === 'rejection').map((r) => [r.id, r.stands ? momentSaid(r.moment, reader) : null]));
   const hasDecided = (project, reader) => (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).length > 0;
-  return { turnedDownAmong, downLine, hasDecided, momentNoes, openOf, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
+  // The newest cut they were sent, versions that they did not turn down and films nobody was sent (unsent: [{ name, time }]), in words
+  // that hold what each is called by: of all of them the newest few, the newest first.
+  function newestPieces(project, unsent, most = 4) {
+    const reader = graph.reader();
+    const cut = readSentLedger(store, project).films.find((f) => f.current);
+    const seen = store.listBranches({ project }).filter((b) => reader.seen(project, b.class) && !['building', 'superseded'].includes(b.state)).map((b) => ({ b, time: Date.parse(timeOf(b)) })).sort((x, y) => y.time - x.time).slice(0, 3 * most);
+    const down = turnedDownAmong(project, seen.map(({ b }) => b.id));
+    return [
+      ...(cut ? [{ time: Date.parse(cut.date), text: `${plain(cut.name)} (the newest cut they were sent` }] : []),
+      ...seen.filter(({ b }) => !down.has(b.id)).map(({ b, time }) => ({ time, text: `${b.id} (a version${b.label ? `, ${quoted(b.label, 40)}` : ''}` })),
+      ...unsent.map((x) => ({ time: x.time, text: `${quoted(x.name, 40)} (a film in the renders folder, never sent` })),
+    ].sort((x, y) => y.time - x.time).slice(0, most).map((x) => `${x.text}, ${clock(x.time)})`);
+  }
+
+  return { turnedDownAmong, downLine, newestPieces, hasDecided, momentNoes, openOf, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
 }

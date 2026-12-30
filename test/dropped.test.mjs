@@ -4,6 +4,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { tool } from './helpers.mjs';
 import { madeFilm, P } from './loop-made.mjs';
 import { listFilm } from './list-film.mjs';
 
@@ -106,4 +107,26 @@ test('finished films in the renders folder that were never sent are named once f
   put('third.mp4', 50); put('fourth.mp4', 40);
   await f.page('two');
   assert.match(await f.end('two'), /never sent to the person: "fourth" \([^)]+\), "third" \([^)]+\), "bloopers" \([^)]+\) and 1 more\. /);
+});
+
+test('a yes that names no piece is not kept: the chat is to ask which one, and hears of the newest', async () => {
+  const f = await film();
+  await f.page('one');
+  f.send('cut-1', parts([A, B], [C]), null, { date: f.now(-5000) });
+  await f.look();
+  const file = path.join(f.root, 'renders', 'bloopers.mp4'); const old = new Date(Date.now() - 60000);
+  fs.writeFileSync(file, 'made up'); fs.utimesSync(file, old, old);
+  const yes = (more) => tool(f.d, f.c.token, 'relay', { project: P, verdicts: [{ verdict: 'yes', ...more }] });
+  for (const text of ['yes, that one', 'Perfect', 'yes, the second one', 'approved']) {
+    const r = await yes({ text });
+    assert.ok(r.status >= 400, `${text}: ${r.text}`);
+    assert.match(r.text, /this yes does not say to what\. Where this chat does not know it, ask the person which piece they mean, then give it as version, or as t its time in a cut they were sent\. The newest here: /);
+    assert.match(r.text, /cut-1 \(the newest cut they were sent, \d\d:\d\d\)/);
+    assert.match(r.text, /bloopers[^,]* \(a film in the renders folder, never sent, \d\d:\d\d\)/);
+    assert.ok(!r.text.includes(f.root), r.text);
+  }
+  assert.equal(f.d.store.db.prepare("SELECT count(*) AS n FROM precedents WHERE kind = 'pick'").get().n, 0);
+  // With the piece it is kept, and so is one whose words say what it is to.
+  for (const more of [{ text: 'yes, that one', version: 'bloopers' }, { text: 'yes', context: 'May the song play under all of it?' }, { text: 'the music is perfect' }]) assert.equal((await yes(more)).status, 201, JSON.stringify(more));
+  assert.match(f.d.store.db.prepare("SELECT data FROM precedents WHERE kind = 'pick' ORDER BY event LIMIT 1").get().data, /"pick":"bloopers"/);
 });

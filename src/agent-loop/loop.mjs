@@ -621,6 +621,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     saidBefore: (project, question) => stands.saidBefore(project, question),
     // What comes next for the chat that passes on a no to a cut, where it is not the first in a row, or null.
     afterNoes: (project) => aside(project, 'What comes after their noes', () => stands.noesSaid(project, graph.reader())),
+    // What a yes may be to where nobody said to what: the newest cut, versions and films in the renders folder, the newest first.
+    newestPieces: (project) => aside(project, 'Its newest pieces', () => stands.newestPieces(project, follows?.unsentFilms?.(project, null, readSentLedger(store, project).films.map((x) => x.name)) ?? [])) ?? [],
     // Where a film stands, for a chat that asks: the page a chat starts with, or all of one kind of it (stands.mjs).
     soFar(project, topic, query, lane) {
       if (topic !== null || query.size) return stands.topic(project, topic, query);
