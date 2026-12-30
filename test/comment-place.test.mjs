@@ -87,3 +87,19 @@ test('a comment on a cut is told with its time and its shot, wherever an agent r
   assert.match(after, /at 0:09 of cut-1, on shot 3 of "LAKE"\. In their words: "hold this longer"/i);
   assert.ok(!JSON.stringify(await f.ask(chat.token, 'board_inbox', { after: 0 })).includes(CLIPS.net));
 });
+
+test('credits cut from the list of the outtakes: the outtakes are not said to be out of the film, and an earlier try is', async (t) => {
+  const f = await madeFilm('credits-over', { parts: ['Outtakes', 'Old try'], follow: false });
+  t.after(() => f.d.stop());
+  const v1 = path.join(f.root, 'film', 'film/v1');
+  const own = path.join(v1, 'sent/cut-1');
+  fs.mkdirSync(own, { recursive: true });
+  const row = { kind: 'pic', row: '1', media: 'boat.mov', file: `/made/${P}/boat.mov`, src_in: 1, src_out: 5, rec_in: 0, rec_out: 4 * FPS, lane: 0 };
+  for (const dir of [v1, own]) fs.writeFileSync(path.join(dir, 'OUTTAKES.tsv'), `${EDIT_TABLE_COLUMNS.join('\t')}\n${EDIT_TABLE_COLUMNS.map((k) => row[k] ?? '').join('\t')}\n`);
+  fs.writeFileSync(path.join(v1, 'FILM.tsv'), `part\tfile\tframes\tstarts\nCredits\trenders/Credits.mp4\t${4 * FPS}\t0\n`);
+  fs.writeFileSync(path.join(own, 'SENT.json'), JSON.stringify({ name: 'cut-1', told: 'First.', date: '2026-01-01T00:00:00.000Z', fps: FPS, total_frames: 4 * FPS, total_duration_s: 4, parts: [{ name: 'Credits', frames: 4 * FPS, starts: 0 }] }));
+  fs.writeFileSync(path.join(v1, 'LAST-SENT.txt'), 'renders/cut-1-phone.mp4\n');
+  saveProjectFormat(f.d.store, DAEMON, P, { project_root: path.join(f.root, 'film'), manifest: { path: 'film/v1/FILM.tsv' }, parts_dir: 'film/v1', sent_dir: 'film/v1/sent', last_sent_file: 'film/v1/LAST-SENT.txt' });
+  const brief = await f.hear((await f.chat()).token, 'session_brief', { session: 'one' });
+  assert.match(brief, /of one part: "Credits"\. Not in it, and so not in the film now: "Old try"\. /);
+});

@@ -5,6 +5,7 @@
 //
 // Of a film that was sent to them it says more, so that a chat that never saw it can go on: what they said to the newest
 // cut, what was left unfinished, what was tried and what is decided (stands.mjs), each with the one address that has all of it.
+import path from 'node:path';
 import { askedLine, asksOutOf } from '../asks-out.mjs';
 import { FILM } from '../scenes.mjs';
 import { formatClock } from '../clock.mjs';
@@ -143,12 +144,13 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
   // The cut the person has: what stands in the film now, whatever parts the story has kept from earlier tries.
   function newestCut(project, reader, planned = []) {
     let cut;
-    try { cut = readSentFilmTimeline(store, project); } catch { return null; }
+    try { cut = readSentFilmTimeline(store, project, { lists: true }); } catch { return null; }
     if (!cut.sent || !cut.shots.length) return null;
     const names = cut.parts.map((p) => quoted(p.name, MOST_TITLE)).filter(Boolean);
     const some = names.length > MOST_PARTS ? `${names.slice(0, MOST_PARTS).join(', ')} and ${names.length - MOST_PARTS} more` : names.join(', ');
     // The parts of the story an earlier try left behind: they are not in the film now, whatever they hold.
-    const here = new Set(cut.parts.map((p) => listKey(p.name)));
+    // A part cut from another part's list has that one in it: credits that run over the outtakes.
+    const here = new Set(cut.parts.flatMap((p) => [listKey(p.name), ...(p.list ? [listKey(path.basename(p.list).replace(/\.tsv$/i, ''))] : [])]));
     const rows = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM);
     const out = rows.filter((r) => !here.has(listKey(r.name)) && !rows.some((x) => x.parent === r.id) && reader.seen(project, r.class)).map((r) => quoted(r.name, MOST_TITLE)).filter(Boolean);
     const gone = out.length ? ` Not in it, and so not in the film now: ${out.slice(0, MOST_PARTS).join(', ')}${out.length > MOST_PARTS ? ` and ${out.length - MOST_PARTS} more` : ''}.` : '';
