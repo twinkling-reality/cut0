@@ -157,6 +157,9 @@ export const FULL_TOOLS = [
         text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
         phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'one sentence with all you look for, or several ways of saying it, by its name and by what one sees and hears; of several, a shot or a record needs only one, and some of its words' },
         pieces: { type: 'object', description: 'with project: the question taken apart, in place of a sentence or beside one, by the names asked.pieces gives; each must be so', properties: Object.fromEntries(Object.entries(PIECES).map(([k, description]) => [k, { description }])) },
+        album: { type: 'object', description: 'with project: is all of an album here, by names with no ending. The names of its files, or how many it has and the folder it was saved to. Nothing is downloaded', properties: {
+          names: { type: 'array', maxItems: 10000, items: { type: 'string' } }, count: { type: 'integer', minimum: 1 }, folder: { type: 'string', description: 'the name of a folder of the film' },
+        }, additionalProperties: false },
         project: { type: 'string' },
         ...declareProps,
         type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words', 'fact', 'range_fact', ...STORY_TYPES] },

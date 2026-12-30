@@ -15,7 +15,7 @@ const SAY = {
   find: {
     what: 'Ask a film for anything in one plain sentence, in phrasings: ["quiet moments by the water with two people, not used yet"], or said a few ways. Each shot comes with its seconds and why, the best first, with how the sentence was read, how much was looked through, and the owner\'s rules and decisions beside them; or list one type.',
     fields: {
-      text: 'a name you know: every word must appear; "#358" is the clip with that number', phrasings: 'a sentence with all of it: what is seen, said and heard, who, where, when, how it moves and feels', pieces: 'or taken apart, as asked.pieces gives it back', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
+      text: 'a name you know: every word must appear; "#358" is the clip with that number', phrasings: 'a sentence with all of it: what is seen, said and heard, who, where, when, how it moves and feels', pieces: 'or taken apart, as asked.pieces gives it back', album: 'is all of an album here: {names: its file names}, or {count, folder}', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
     },
   },
   read_many: { what: 'Read up to 50 cut0:// addresses in one call.', fields: {} },

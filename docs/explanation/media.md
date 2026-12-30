@@ -71,6 +71,14 @@ that lie in it twice.
 Of such a file only the steps are queued that are not done in this film. Another film analyses the clip for itself, since the
 records of a film are its own. The small copy, the poster and the hash are of the file, not of a film, and are made once.
 
+## Is all of an album here
+
+An agent asks `find` with `album`: the names of the album's files, or how many it has and the folder it was saved to. The
+answer is one line, `Album 460 · Here 458 · Missing 2 · Also in First Album 194`, with the names that are missing. Names are
+compared with no ending, in every folder of the film, and nothing is downloaded. A file that is here and could not be read
+is Unreadable. A name the album has more often than there are clips of it is Unsure, as two cameras can count alike. What the
+owner holds back counts as missing. A file that was renamed is not found by name.
+
 ## Scheduling
 
 Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and

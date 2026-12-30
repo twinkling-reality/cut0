@@ -1,5 +1,6 @@
 // Door tool handlers for find, propose_many, and propose.
 import { numbersBeside, numbersIn } from '../clip-numbers.mjs';
+import { albumCheck } from '../album-check.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from '../refusal.mjs';
 import { readTime, round6, ASSET_ID } from '../records.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
@@ -47,6 +48,11 @@ export function createProposeTools({
     need(ctx, 'read');
     const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
     if (a.project !== undefined) store.needProject(a.project);
+    if (a.album !== undefined) {
+      const beside = Object.keys(a).filter((k) => !['album', 'project', 'limit'].includes(k));
+      if (!a.project || beside.length) throw new Refusal({ field: a.project ? beside[0] : 'project', fix: 'album is asked alone, with the project whose files it is compared with.' });
+      return albumCheck(store, a.project, a.album, { hidden: (id) => heldOf(id) === true });
+    }
     const numbers = a.project && isStr(a.text) ? numbersIn(store, a.project, a.text) : null;
     if (numbers?.asset) a = { ...a, asset: numbers.asset, text: numbers.text };
     const types = a.type ? [].concat(a.type) : undefined;
