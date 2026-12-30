@@ -33,6 +33,7 @@ import { formatClock } from '../clock.mjs';
 import { halfMade, sweepHalfMade } from './half-made.mjs';
 import { frameOf, parseKitRate, partFileName, partSlug, sizeWithin } from './init.mjs';
 import { joinParts, lufsIn } from './join.mjs';
+import { stopAtTheirs } from './not-ours.mjs';
 import { MADE_DIR, madeIn } from './made.mjs';
 import { parsePiecesTsv, renderPartFromTsv } from './render-part.mjs';
 import { PHONE_MAX_BYTES, computePhoneBitrate, encodePhoneMp4 } from './phone.mjs';
@@ -251,6 +252,13 @@ export async function buildKitPreview(rootDir, given = {}) {
   try { return await previewIn(rootDir, given, aside); } finally { for (const dir of aside) fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// The movie of each part: where the list of parts says, unless another part's is there.
+function moviesOfParts(parts, dir) {
+  const out = [];
+  for (const p of parts) out.push(p.preview_rel && !p.preview_rel.includes('..') && !out.includes(p.preview_rel) ? p.preview_rel : path.posix.join(dir, `${partSlug(p.name)}-preview.mp4`));
+  return out;
+}
+
 async function previewIn(rootDir, {
   name = null,
   declared = null,
@@ -375,18 +383,21 @@ async function previewIn(rootDir, {
   if (pairs && !sentList.films.some((f) => pairsSaid((f.note.parts ?? []).map((p) => listIn(f.full_dir, p.name)).filter(Boolean).map((x) => fs.readFileSync(x, 'utf8'))) === pairs)) setsUp = setUpsOfStory(texts, fps);
 
   // 2. Make what is another than before of each part, and its movie
+  const wholePreviewPath = path.join(previewsDir, `${cutName}.mp4`);
+  const phonePath = path.join(previewsDir, `${cutName}-phone.mp4`);
+  const tables = manifest.parts.map((p) => findPartTsv(partsDir, p.name)).filter(Boolean);
+  stopAtTheirs([wholePreviewPath, phonePath], { root: absRoot, tables, pieces, unsure: !!had, fix: 'Give this cut another name with --name, or move that file and name its new place in the lists.' });
+  const partMovies = moviesOfParts(manifest.parts, fmt.previews_dir ?? 'renders');
+  stopAtTheirs(partMovies.map((f) => path.join(absRoot, f)), { root: absRoot, tables, pieces, unsure: true, fix: 'It is where the movie of a part goes: move that file, and name its new place in the lists that play it.' });
   const keep = madeIn(path.join(previewsDir, MADE_DIR), { force });
   const size = sizeWithin(fmt, 1280, 720);
   const renderedParts = [];
-  for (const part of manifest.parts) {
+  for (const [i, part] of manifest.parts.entries()) {
     const tsvPath = findPartTsv(partsDir, part.name);
     if (!tsvPath) {
       throw new Error(`No part TSV found for "${part.name}" in ${partsDir}.`);
     }
-    // Where the list of parts says, unless another part's movie is there.
-    const previewRel = part.preview_rel && !part.preview_rel.includes('..') && !renderedParts.some((p) => p.fileRel === part.preview_rel)
-      ? part.preview_rel
-      : path.posix.join(fmt.previews_dir ?? 'renders', `${partSlug(part.name)}-preview.mp4`);
+    const previewRel = partMovies[i];
     const previewAbs = path.join(absRoot, previewRel);
     const res = await renderPartFromTsv(tsvPath, previewAbs, {
       rootDir: absRoot,
@@ -427,8 +438,6 @@ async function previewIn(rootDir, {
 
   // 4. Concatenate whole-film preview and encode < 30 MB phone MP4
   fs.mkdirSync(previewsDir, { recursive: true });
-  const wholePreviewPath = path.join(previewsDir, `${cutName}.mp4`);
-  const phonePath = path.join(previewsDir, `${cutName}-phone.mp4`);
   // The one that takes the place of another is made beside it: until it is whole they may still begin with the first, and a
   // movie that goes with other lists would have what they say of it put on the wrong shots.
   const movies = [wholePreviewPath, phonePath];

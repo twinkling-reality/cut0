@@ -20,6 +20,7 @@ import { arg, saying } from './command-words.mjs';
 import { changesOf, matchShots, removedOf } from '../work-folders/changes.mjs';
 import { frameOf, partSlug, sizeWithin } from './init.mjs';
 import { MADE_DIR, madeIn } from './made.mjs';
+import { stopAtTheirs } from './not-ours.mjs';
 import { TRIES, calledIn, kitFilm, listIn, partNamed, sameRows, tryNamed, tryStem, versionNamed, versionsOf, withReason, bare } from './versions.mjs';
 import { renderPartFromTsv, resolveMediaFile } from './render-part.mjs';
 
@@ -176,6 +177,7 @@ async function finish(film, part, name, { force, why, asked, encoder = 'auto' })
   const list = path.join(film.triesDir, `${stem}.tsv`);
   const { kept, dropped } = piecesFor(was.pieces ?? [], before, text, path.basename(list));
   const movie = path.join(film.previewsDir, TRIES, `${partSlug(part)}-${partSlug(name)}.mp4`);
+  stopAtTheirs([movie], { root: film.root, tables: [work], pieces: kept, unsure: true, fix: 'Give this try another --name.' });
   const keep = madeIn(path.join(film.previewsDir, MADE_DIR), { force });
   const res = await renderPartFromTsv(work, movie, { rootDir: film.root, fps: film.rate, ...sizeWithin(film.fmt, 1280, 720), frame: frameOf(film.fmt), crf: 21, preset: 'veryfast', encoder, pieces: kept.map((p) => ({ ...p, table: path.basename(work) })), dirs: [film.partsDir], keep, force });
   keep.sweep();
