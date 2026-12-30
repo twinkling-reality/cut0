@@ -1,7 +1,7 @@
 // The page that lists changes to the films (src/board/one-place.js over src/setup/film-changes.mjs), in headless
 // Chrome on a real test daemon with made-up films: every change with its tick and what it does, one press for those
 // ticked, by hand and by the keyboard, the state as it is now when something changed since, and Undo, also later. And
-// Take Out beside the facts of a folder in Settings. Set CUT0_FILMS_SHOTS to a folder for pictures.
+// Take Out of Film beside the facts of a folder in Settings. Set CUT0_FILMS_SHOTS to a folder for pictures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const SHOTS = process.env.CUT0_FILMS_SHOTS ?? null;
 const SEEN = `const t = (e) => e?.textContent ?? null; const v = document.querySelector('.place .place-open'); if (!v) return null;
   const all = (s) => [...v.querySelectorAll(s)];
   const col = document.querySelector('.place-column').getBoundingClientRect();
-  return { of: v.dataset.waits, question: t(v.querySelector('.place-question')), lines: all('.place-choices > li').map((li) => [t(li.querySelector('.place-choice > span')), t(li.querySelector('.place-how')), li.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? null]),
+  return { of: v.dataset.waits, question: t(v.querySelector('.place-question')), lines: all('.place-choices > li').map((li) => [t(li.querySelector('.place-choice > span')), [...li.querySelectorAll('.place-how')].map(t).join(' '), li.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? null]),
     answered: t(v.querySelector('.place-answered')), fault: t(v.querySelector('.place-fault')), acts: all('.place-act').map(t),
     inside: all('p, li, button').every((e) => { const r = e.getBoundingClientRect(); return r.left >= col.left - 1 && r.right <= col.right + 1 && e.scrollWidth <= e.clientWidth + 1; }) && col.right <= innerWidth };`;
 
@@ -47,11 +47,11 @@ async function made(name) {
 }
 const shot = async (p, name) => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); const { data } = await p.tab.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
 const looks = async (p, name) => {
-  for (const [w, height, size] of [[390, 844, 'phone'], [1380, 800, 'desktop']]) {
+  for (const [w, height, size] of [...(name.startsWith('changes') ? [[390, 844, 'phone']] : []), [1380, 800, 'desktop']]) {
     await p.tab.send('Emulation.setDeviceMetricsOverride', { width: w, height, deviceScaleFactor: SHOTS ? 2 : 1, mobile: false });
     for (const value of ['dark', 'light']) {
       await p.tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
-      await pause(500);
+      await pause(SHOTS ? 1500 : 500);
       const s = await p.ev(SEEN);
       if (s) assert.ok(s.inside, `${name} ${size}: ${JSON.stringify(s)}`);
       await shot(p, `${name}-${size}-${value}`);
@@ -76,26 +76,29 @@ test('one page with every change ticked, one press for those left ticked, and on
     assert.equal(first.of, id);
     assert.deepEqual(first.lines.map((l) => l[2]), ['true', 'true', 'true']);
     assert.match(first.lines[0][0], /Boats of June.*Harbour.*Harbour 2/);
-    for (const l of first.lines) assert.match(l[1], /Nothing is deleted\.|only the name/i, l[0]);
-    assert.deepEqual(first.acts, ['Not now', 'Make Changes']);
+    for (const l of first.lines) assert.match(l[1], / · Nothing is deleted |^No footage · Only the name changes$/, l[0]);
+    assert.deepEqual(first.acts, ['Not Now', 'Make Changes']);
     await looks(p, 'changes-asked');
     // By the keyboard: the third is turned off, and something changes before the press.
     for (let i = 0; i < 12 && !await p.ev("return document.activeElement?.closest('[data-line=c2]') !== null"); i++) await p.key('Tab', 60);
     await p.key('Space');
     assert.deepEqual((await see()).lines.map((l) => l[2]), ['true', 'true', 'false']);
     await shot(p, 'changes-keyboard-desktop-light');
+    // The page has not heard of it yet: what it reads of what waits comes late.
+    await p.ev("const f = window.fetch; const late = []; window.fetch = (u, ...a) => (/\\/api\\/board\\/setup$/.test(String(u?.url ?? u)) ? new Promise((r) => { late.push(r); }).then(() => f(u, ...a)) : f(u, ...a)); window.comes = () => { window.fetch = f; late.forEach((r) => r()); }; return true;");
     ok(await ownerPost(m.d, 'project_title', { project: 'harbour', title: 'Harbour days' }), 201);
     await p.press('.place-act.first', 600);
     await shows('!!s.fault');
+    await p.ev('window.comes(); return true;');
     const now = await see();
     assert.match(now.fault, /changed since/);
     assert.match(now.lines[0][0], /Harbour days/);
     assert.deepEqual([now.lines.map((l) => l[2]), m.folders('harbour')], [['true', 'true', 'false'], ['Boats of June']], 'nothing was done, and what was off stays off');
     await looks(p, 'changes-changed-since');
     await p.press('.place-act.first', 600);
-    await shows('!!s.answered');
+    await shows("s.acts[0] === 'Undo'");
     const done = await see();
-    assert.deepEqual(done.acts, ['Undo', 'Close']);
+    assert.deepEqual([done.question, done.lines.map((l) => l[1]), done.acts], ['Films Changed', ['Done', 'Done', 'Left out'], ['Undo', 'Close']]);
     assert.deepEqual([m.folders('harbour'), m.folders('harbor-2'), m.title('harbor-2'), m.listed().includes('imported')], [[], ['Boats of June'], 'Boats', true]);
     await looks(p, 'changes-done');
     // Closed and opened again: what was done today is a row, and Undo is in it.
@@ -106,7 +109,7 @@ test('one page with every change ticked, one press for those left ticked, and on
     await p.press('[data-card=films] .place-fold', 600);
     await shows("s.acts[0] === 'Undo'");
     await p.press('.place-act:not(.first)', 600);
-    await shows("s.acts[0] === 'Not now'");
+    await shows("s.acts[0] === 'Not Now'");
     assert.deepEqual([m.folders('harbour'), m.folders('harbor-2'), m.title('harbor-2')], [['Boats of June'], [], 'Harbour 2']);
     await looks(p, 'changes-undone');
     // Yes after all, then no to one asked anew: each says what came of it.
@@ -116,7 +119,7 @@ test('one page with every change ticked, one press for those left ticked, and on
     await p.key('Esc');
     const next = await m.propose([{ do: 'bring_back', film: 'imported' }]);
     await p.ev(`location.hash = '#/see/${next}'; return true;`);
-    await shows(`s.of === '${next}' && s.acts[0] === 'Not now'`);
+    await shows(`s.of === '${next}' && s.acts[0] === 'Not Now'`);
     assert.deepEqual((await see()).lines.map((l) => l[2]), [null], 'one alone is the question itself');
     await looks(p, 'changes-one');
     await p.press('.place-act:not(.first)', 600);
@@ -127,7 +130,7 @@ test('one page with every change ticked, one press for those left ticked, and on
   } finally { await chrome.close(); await m?.d.stop(); }
 });
 
-test('a folder in Settings has Take Out beside its facts, asked first, by hand and by the keyboard', { skip, timeout: 240000 }, async () => {
+test('a folder in Settings has Take Out of Film beside its facts, asked first, by hand and by the keyboard', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   let m;
   try {
@@ -144,6 +147,7 @@ test('a folder in Settings has Take Out beside its facts, asked first, by hand a
     await p.ev(`${row}.click(); return true;`);
     await p.wait("return !!document.querySelector('.st-detail [data-out=ask]')");
     await looks(p, 'take-out');
+    assert.equal(await p.ev("return document.querySelector('.st-detail [data-out=ask]').textContent"), 'Take Out of Film');
     await p.press('.st-detail [data-out=ask]', 300);
     const asks = "return document.querySelector('.st-detail [data-ask=out]')?.textContent ?? null";
     await p.wait(asks);
@@ -155,16 +159,17 @@ test('a folder in Settings has Take Out beside its facts, asked first, by hand a
       await pause(500);
       await p.ev(`${row}.click(); return true;`);
       await pause(600);
-      await shot(p, 'take-out-phone-chosen');
+      await shot(p, 'take-out-phone');
       await p.ev("(document.querySelector('.st-detail [data-out=ask]')).click(); return true;");
       await pause(800);
-      await shot(p, 'take-out-phone-chosen-asked');
+      await shot(p, 'take-out-asked-phone');
       await p.key('Esc');
       await p.tab.send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 800, deviceScaleFactor: 1, mobile: false });
       await pause(500);
     }
     assert.deepEqual([await p.ev(asks), m.folders('harbour')], [null, ['Boats of June']]);
     await p.ev("document.querySelector('.st-detail [data-out=ask]').focus(); return true;");
+    await shot(p, 'take-out-keyboard');
     // As a real one: a button is pressed by the character of it.
     for (const type of ['keyDown', 'keyUp']) await p.tab.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
     await p.wait(asks);

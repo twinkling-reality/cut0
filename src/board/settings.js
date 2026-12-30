@@ -1107,6 +1107,8 @@ function ownAt(r, e, label, displayValue) {
   return null;
 }
 
+// What removes a folder says from what, so that nobody takes it for the files.
+const TAKE_OUT = 'Take Out of Film';
 const doButton = (text, run, more = {}) => h('button', { type: 'button', class: 'only-action st-do', text, onclick: run, ...more });
 // What the chosen row and its commands are about: the row, and what of it he is changing.
 const inHandOf = (r) => `${r?.key} ${S.scope} ${S.editing?.kind} ${S.editing?.number}`;
@@ -1125,7 +1127,7 @@ function drawDetail(lay, r) {
       if (e.line) kids.push(h('p', { class: `st-d-said${e.fault ? ' refused' : ''}`, text: e.line }));
     } else if (e?.kind === 'out') {
       kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }),
-        h('div', { class: 'st-acts' }, doButton('Take Out', save, { 'data-out': 'yes' }), doButton('Back', () => S.page.back(), { 'data-out': 'no' })));
+        h('div', { class: 'st-acts' }, doButton(TAKE_OUT, save, { 'data-out': 'yes' }), doButton('Back', () => S.page.back(), { 'data-out': 'no' })));
     } else if (S.field && !e?.number && !inRow(r)) kids.push(editBarEl());
     else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const saved = !e ? S.saved.get(r.key) : null;
@@ -1162,7 +1164,7 @@ function drawDetail(lay, r) {
       || (r.change.kind === 'choice' && !turns(r) && (r.change.options?.length ?? 0) > 0)
     );
     // A folder of footage has its way out of the film beside it.
-    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: S.busy === r.key }) : null, !e && r.out ? doButton('Take Out', askOut, { 'data-out': 'ask', disabled: !!S.busy }) : null].filter(Boolean);
+    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: S.busy === r.key }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: !!S.busy }) : null].filter(Boolean);
     if (does.length) kids.push(does.length > 1 ? h('div', { class: 'st-acts' }, ...does) : does[0]);
     if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
@@ -1387,7 +1389,7 @@ async function chooseOne(r, c) {
   }
 }
 
-// Z or Take Out on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
+// Z or Take Out of Film on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
 async function askOut() {
   const r = S.cur;
   if (!r?.out || S.busy || S.editing) return;

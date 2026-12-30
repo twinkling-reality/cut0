@@ -24,8 +24,9 @@ export const CONNECTION = {
 };
 // Changes to the films themselves, asked by a chat as one question (src/setup/film-changes.mjs).
 export const FILMS = {
-  yes: 'Make Changes', busy: 'Changing', undo: 'Undo', undoing: 'Undoing', close: 'Close', row: 'Films Changed',
-  done: 'Done. Undo puts all of it back as it was.', some: 'Not all of it could be done.', declined: 'Nothing was changed.', changed: 'Something changed since this was asked. This is how it is now.',
+  from: (folder, ago) => `From ${folder} · ${ago}`, facts: (list) => list.join(' · '),
+  yes: 'Make Changes', busy: 'Making Changes', notNow: 'Not Now', undo: 'Undo', undoing: 'Undoing', close: 'Close', row: 'Films Changed', none: 'No Films Changed',
+  wrong: (value, why) => `${value}. ${why}`, declined: 'Nothing was changed.', changed: 'Something changed since this was asked. This is how it is now.',
 };
 export const QUESTION = { at: (i, k) => `${i} of ${k}`, later: 'Later', show: 'Show it in the film', sent: (chat) => `Sent to ${whom(chat)}.` };
 export const CHAT = {

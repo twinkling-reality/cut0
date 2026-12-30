@@ -81,6 +81,8 @@
 .settings .st-copy { color: var(--ink); user-select: all; -webkit-user-select: all; }
 /* What the row does, as cut0's one button. */
 .settings .st-do { margin-top: 18px; }
+/* Inside its edge: the column cuts what stands past it. */
+.settings .st-do:focus-visible { outline-offset: -1px; }
 .settings .st-acts { display: flex; flex-wrap: wrap; gap: 0 var(--gap); }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }

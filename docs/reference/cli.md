@@ -369,7 +369,7 @@ asks it. `<changes>` is a list in JSON:
 `film` and `to` are ids of films, `folder` the id the list gives (`f61`). What cannot be done is refused with the reason.
 Nothing changes before the person's press, nothing is ever deleted, and one press undoes it. What they left out
 or said no to is not asked again until `--again`, for when they ask for it. `--wait` stays until they have answered and
-says what was done. Takes the lead's token: a chat's key reads and asks for its own film alone. See [When something is in the
+says what was done, and so does the same command run again after their yes. Takes the lead's token: a chat's key reads and asks for its own film alone. See [When something is in the
 wrong film](../how-to/ingest-footage.md#when-something-is-in-the-wrong-film).
 
 ## kit begin

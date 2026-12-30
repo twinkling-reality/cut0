@@ -477,19 +477,21 @@ function connection(o) {
     h('div', { class: 'place-acts ends' }, act('', CONNECTION.notNow, () => connect(o, []), { disabled: !!P.busy || F.away }),
       act('first', busy ? CONNECTION.busy : connects(o) ? CONNECTION.yes : CONNECTION.add, () => connect(o, take), { disabled: !!P.busy || !take.length || F.away })));
 }
-// Changes to the films themselves: each with a tick and what it does, and one press for those ticked. What cannot be done
-// as the films are now says why and has no tick. Answered, each says how it went, and one press puts it all back.
+// Changes to the films themselves: each with a switch and what it does, and one press for those left on. What cannot be done
+// as the films are now says why and has none. Answered, each says how it went, and one press puts it all back.
 function filmsChange(o) {
   const said = P.said.get(o.id);
   const busy = P.busy === o.id;
   const still = { disabled: !!P.busy || F.away };
-  const asks = [h('p', { class: 'place-question', text: askOf(o) }), h('p', { class: 'place-from', text: CONNECTION.from(o.folder, agoOf(o.time)) })];
-  const words = (x, how) => h('span', { class: 'place-choice' }, h('span', { text: x.name }), h('span', { class: 'place-how', text: how }));
+  const done = o.state === 'yes';
+  const head = !done ? askOf(o) : o.items.some((x) => !x.done.off && !x.done.wrong) ? FILMS.row : FILMS.none;
+  const asks = [h('p', { class: 'place-question', role: done ? 'status' : null, text: head }), h('p', { class: 'place-from', text: FILMS.from(o.folder, agoOf(o.time)) })];
+  const words = (x, ...lines) => h('span', { class: 'place-choice' }, h('span', { text: x.name }), ...lines.filter(Boolean).map((text) => h('span', { class: 'place-how', text })));
+  const says = (x) => words(x, x.facts && FILMS.facts(x.facts), x.how);
   const fault = said ? h('p', { class: 'place-fault', text: said }) : null;
   const list = (row) => h('ul', { class: 'place-choices' }, ...o.items.map((x) => h('li', { 'data-line': x.key }, row(x))));
-  if (o.state === 'yes') {
-    return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, list((x) => words(x, x.done.wrong ?? x.done.value)),
-      h('p', { class: 'place-answered', role: 'status', text: wrongIn(o) ? FILMS.some : o.undo ? FILMS.done : '' }), fault,
+  if (done) {
+    return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, list((x) => words(x, x.done.wrong ? FILMS.wrong(x.done.value, x.done.wrong) : x.done.value)), fault,
       h('div', { class: 'place-acts ends' }, o.undo ? act('', busy ? FILMS.undoing : FILMS.undo, () => changeFilms(o, { op: 'films_undo', offer: o.id }), still) : null, act('first', FILMS.close, closePlace)));
   }
   if (o.state === 'no' && !o.again) return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, h('p', { class: 'place-answered', role: 'status', text: FILMS.declined }));
@@ -499,9 +501,9 @@ function filmsChange(o) {
   const before = o.state === 'no' && o.line ? h('p', { class: 'place-quiet', text: o.line }) : null;
   const answer = (keys) => changeFilms(o, { op: 'films_change', offer: o.id, seen: o.seen, take: keys });
   return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, before,
-    list((x) => (x.cannot || o.items.length === 1 ? words(x, x.how)
-      : h('button', { class: 'place-turn', type: 'button', role: 'switch', 'aria-checked': String(!off.has(x.key)), disabled: busy, onclick: () => turn(x.key) }, words(x, x.how), h('span', { class: 'switch-sign' })))),
-    fault, h('div', { class: 'place-acts ends' }, act('', CONNECTION.notNow, () => (o.again ? closePlace() : answer([])), still), act('first', busy ? FILMS.busy : FILMS.yes, () => answer(take), { disabled: still.disabled || !take.length })));
+    list((x) => (x.cannot || o.items.length === 1 ? says(x)
+      : h('button', { class: 'place-turn', type: 'button', role: 'switch', 'aria-checked': String(!off.has(x.key)), disabled: busy, onclick: () => turn(x.key) }, says(x), h('span', { class: 'switch-sign' })))),
+    fault, h('div', { class: 'place-acts ends' }, act('', FILMS.notNow, () => (o.again ? closePlace() : answer([])), still), act('first', busy ? FILMS.busy : FILMS.yes, () => answer(take), { disabled: still.disabled || !take.length })));
 }
 async function changeFilms(o, op) {
   const me = P;
@@ -518,7 +520,7 @@ async function changeFilms(o, op) {
     me.said.set(o.id, e?.status === 409 ? FILMS.changed : e?.line ?? FIELD.notSent);
     // As it is now, in the place of what was on the page.
     const now = await D.api.read(`/api/board/setup?${new URLSearchParams({ id: o.id })}`).catch(() => null);
-    if (now?.state === 'waiting') me.left.delete(o.id); else if (now) me.left.set(o.id, now);
+    if (now?.state === 'waiting') { me.left.delete(o.id); F.offers = [now, ...F.offers.filter((x) => x.id !== o.id)]; } else if (now) me.left.set(o.id, now);
   }
   me.busy = null;
   await read();

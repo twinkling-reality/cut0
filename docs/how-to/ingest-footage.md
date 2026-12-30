@@ -51,8 +51,8 @@ command line only.
 
 ## Take a folder out again
 
-In Settings, under Folders, choose the folder and press **Take Out** beside its facts, or `Z`. It says how many clips
-leave the film and how many stay, and Take Out or Return takes the folder out. Only you can; no agent can.
+In Settings, under Folders, choose the folder and press **Take Out of Film** beside its facts, or `Z`.
+It says how many clips leave the film and how many stay, and Take Out of Film or Return takes the folder out. Only you can; no agent can.
 
 - The files stay where they are, and cut0 deletes nothing of its own either: its log gets one event more.
 - The folder's clips are in no answer from then on: not on the Footage page or in a search, and not in what

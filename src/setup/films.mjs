@@ -48,9 +48,11 @@ export async function films(a, [what, given], { ask, keysOf, dataOf, notSent, re
   if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true || r.state !== 'waiting') return 0; }
   const no = r.no ? `The person said no to ${r.state === 'no' ? 'that' : `${r.no.changes.length} of them`} before, ${clock(r.no.at)}${r.state === 'no' ? ', so nothing was asked' : ', so the page leaves it out'}. Do not ask again by yourself. When they ask for it: the same command with --again` : null;
   if (r.state === 'no') { if (a.json !== true) out(no); return 0; }
+  const went = (s) => [`The person said yes${s.left ? `, without ${s.left} of them` : ''}. Done:`, ...s.done.map((l) => `  ${l}`), ...(s.wrong ?? []).map((l) => `  Not done: ${l}`)].forEach((l) => out(l));
+  if (r.state === 'yes') { if (a.json !== true) went(r); return 0; }
   if (a.json !== true) {
     out(SAY);
-    out(`  ${r.lines.length === 1 ? 'One change to your films' : `${r.lines.length} changes to your films`}, each with a tick. Nothing changes before you say yes: ${r.url}`);
+    out(`  ${r.lines.length === 1 ? 'One change to your films' : `${r.lines.length} changes to your films`}, each with a switch. Nothing changes before you say yes: ${r.url}`);
     if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);
     out('It lists:');
     r.lines.forEach((l) => out(`  ${l}`));
@@ -64,7 +66,7 @@ export async function films(a, [what, given], { ask, keysOf, dataOf, notSent, re
     if (s.state === 'yes' || s.state === 'no') {
       if (a.json === true) out(JSON.stringify(s));
       else if (s.state === 'no') out('The person said no. Nothing was changed. Do not ask again by yourself.');
-      else [`The person said yes${s.left ? `, without ${s.left} of them` : ''}. Done:`, ...s.done.map((l) => `  ${l}`), ...(s.wrong ?? []).map((l) => `  Not done: ${l}`)].forEach((l) => out(l));
+      else went(s);
       return 0;
     }
     if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }

@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { DAEMON, Refusal, checkProjectId, isStr, requestMeta, singleLine, unknownFields } from '../refusal.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { linkTo } from '../links.mjs';
-import { clock, plain, plural } from '../agent-loop/words.mjs';
+import { clock, plain } from '../agent-loop/words.mjs';
 import { SPEECH } from '../speech-switch.mjs';
 import { ensureOffers, refusedIn } from './offers-kept.mjs';
 import { FOLDER, counts, inside, nameOf, under } from './films-overview.mjs';
@@ -47,6 +47,7 @@ export function createFilmChanges({ store, overview, ingest, origin, signedIn = 
     end: db.prepare('UPDATE setup_offers SET state = ?, answered = ?, answer = ? WHERE n = ?'),
     one: db.prepare('SELECT * FROM setup_offers WHERE n = ?'),
     waits: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ? ORDER BY n DESC LIMIT 1"),
+    last: db.prepare('SELECT * FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1'),
     open: db.prepare("SELECT * FROM setup_offers WHERE folder LIKE 'films:%' AND state <> 'no'"),
     event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
     ours: db.prepare(`SELECT id, time, payload FROM events INDEXED BY events_owner WHERE actor_type = 'owner' AND kind = 'connector' AND json_extract(payload, '$.source') = '${SOURCE}' AND json_extract(payload, '$.offer') = ? ORDER BY id DESC LIMIT 1`),
@@ -115,6 +116,11 @@ export function createFilmChanges({ store, overview, ingest, origin, signedIn = 
     if (extra.length) throw new Refusal(extra);
     if (!Array.isArray(a.changes) || !a.changes.length || a.changes.length > MOST_CHANGES) bad('changes', `changes lists 1 to ${MOST_CHANGES} changes, e.g. [{"do":"rename","film":"imported-2","title":"Island Trip 2025"}].`);
     if (!isStr(a.from) || a.from.length > 1024 || !path.isAbsolute(a.from)) bad('from', 'from is the absolute path of the folder you work in.');
+    const key = `${SOURCE}:${path.resolve(a.from)}`;
+    // The very same asked once more after the yes, to hear of it: how it went, and nothing is asked.
+    const given = createHash('sha256').update(JSON.stringify(a.changes)).digest('base64url').slice(0, 16);
+    const last = a.again === true ? null : opened(q.last.get(key));
+    if (last?.state === 'yes' && last.offer.given === given) return state(ctx, last.id);
     const asked = a.changes.map(changeIn);
     const about = new Map();
     const on = listed();
@@ -132,9 +138,8 @@ export function createFilmChanges({ store, overview, ingest, origin, signedIn = 
     const changes = asked.filter((c) => !refused.some((x) => x.c === c));
     const no = refused.length ? { no: { at: refused.map((x) => x.at).sort().at(-1), changes: refused.map((x) => asked.indexOf(x.c)) } } : {};
     if (!changes.length) return { state: 'no', ...no };
-    const key = `${SOURCE}:${path.resolve(a.from)}`;
     const had = opened(q.waits.get(key));
-    const offer = JSON.stringify({ changes });
+    const offer = JSON.stringify({ changes, given });
     const id = had ? (q.put.run(offer, iso(), had.n), had.id) : `s${q.add.run(key, offer, iso()).lastInsertRowid}`;
     return { ...asState(get(id)), lines: changes.map((c) => said(c)), ...no, signed: signedIn() };
   }
@@ -159,27 +164,30 @@ export function createFilmChanges({ store, overview, ingest, origin, signedIn = 
     return c.do === 'take_off' ? `Take ${film} off the list` : `Bring ${film} back to the list`;
   }
   const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  const NOTHING = 'Nothing is deleted.';
+  const NOTHING = 'Nothing is deleted';
+  // What a change is about in short facts, and in sentences what its line does not say by itself.
   function howOf(c) {
     const film = titleOf(c.film);
-    const holdsNow = `${upper(counts(overview.clipsOf(c.film)))}.`;
-    if (c.do === 'rename') return `${holdsNow} Only the name changes.`;
-    if (c.do === 'take_off') return `${holdsNow} It is not shown among your films any more. Its footage, versions and chats stay as they are. ${NOTHING}`;
-    if (c.do === 'bring_back') return `${holdsNow} It is shown among your films again, as it was.`;
-    if (!holds(c.film, c.folder)) return NOTHING;
+    const has = overview.clipsOf(c.film);
+    const holdsNow = upper(counts(has));
+    if (c.do === 'rename') return { facts: [holdsNow, 'Only the name changes'], how: null };
+    if (c.do === 'take_off') return { facts: [holdsNow, NOTHING], how: `Its ${Object.values(has).some(Boolean) ? 'footage, ' : ''}versions and chats stay as they are.` };
+    if (c.do === 'bring_back') return { facts: [holdsNow], how: null };
+    if (!holds(c.film, c.folder)) return { facts: [NOTHING], how: null };
     const { clips: go, stay, shared } = ingest.leaving({ project: c.film, folder: c.folder });
     const keeps = [
-      ...(stay ? [`${stay === go ? 'All of them stay' : `${stay} of them ${stay === 1 ? 'stays' : 'stay'}`} in ${film} too, because a version uses ${stay === 1 ? 'it' : 'them'}.`] : []),
+      ...(stay ? [`${stay === go ? 'All of them stay' : `${stay} of them ${stay === 1 ? 'stays' : 'stay'}`} in ${film}${c.do === 'move' ? ' too' : ''}, because a version uses ${stay === 1 ? 'it' : 'them'}.`] : []),
       ...(shared ? [`${shared} more ${shared === 1 ? 'is' : 'are'} in another folder of ${film} too and ${shared === 1 ? 'stays' : 'stay'}.`] : []),
     ];
-    if (c.do === 'take_out') return [`${plural(go, 'clip')} ${go === 1 ? 'leaves' : 'leave'} ${film}.`, ...keeps, `${NOTHING} The files stay where they are.`].join(' ');
+    const inIt = upper(counts(overview.foldersOf(c.film).find((f) => f.path === c.folder)));
+    if (c.do === 'take_out') return { facts: [inIt, NOTHING], how: [...keeps, 'The files stay where they are.'].join(' ') };
     const there = q.both.get(c.to, c.film, ...under(c.folder)).n;
     const to = titleOf(c.to);
     const words = store.settingsOf(c.to)[SPEECH] === true && store.settingsOf(c.film)[SPEECH] !== true;
-    return [
-      `${upper(counts(overview.foldersOf(c.film).find((f) => f.path === c.folder)))}${there ? `, ${there} of them in ${to} already` : ''}. What cut0 found in them goes along, so they are not looked at again.`, ...keeps,
-      `Labels and notes stay in ${film}.`, ...(words ? [`Spoken Words is on in ${to}, so its agents can search what is said in them.`] : []), NOTHING,
-    ].join(' ');
+    return {
+      facts: [inIt, ...(there ? [`${there} in ${to} already`] : []), NOTHING],
+      how: ['What cut0 found in them goes along, so they are not looked at again.', ...keeps, `Labels and notes stay in ${film}.`, ...(words ? [`Spoken Words is on in ${to}, so its agents can search what is said in them.`] : [])].join(' '),
+    };
   }
   function view(id) {
     const o = get(id);
@@ -193,13 +201,13 @@ export function createFilmChanges({ store, overview, ingest, origin, signedIn = 
         return { key, name: said(c, o.answer), done: !took ? { value: 'Left out', off: true } : wrong ? { value: 'Not done', wrong } : { value: 'Done' } };
       }
       const why = cannot(c, on);
-      return { key, name: said(c), how: why ?? howOf(c), ...(why ? { cannot: true, off: true } : {}) };
+      return { key, name: said(c), ...(why ? { how: why, cannot: true, off: true } : howOf(c)) };
     });
     return {
       id: o.id, state: o.state, films: true, seen: stampOf(o, on), project: null, film: null, made: false, items, time: o.time, folder: nameOf(o.folder.slice(SOURCE.length + 1)), program: null,
       ...(o.state === 'yes' ? { undo: o.answer.take.some((k) => standsAs(o, k)) } : {}),
-      question: items.length === 1 ? 'Change this in your films?' : `Make these ${items.length} changes to your films?`,
-      line: o.state === 'no' ? `${o.answer.undone ? 'You took this back' : 'You said no to this'}, ${clock(o.answered, now())}. You can still say yes.` : null,
+      question: items.length === 1 ? 'Make this change to your films?' : `Make these ${items.length} changes to your films?`,
+      line: o.state === 'no' ? `${o.answer.undone ? 'Undone' : 'Declined'} · ${clock(o.answered, now())}` : null,
     };
   }
 

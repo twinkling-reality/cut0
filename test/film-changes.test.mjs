@@ -108,14 +108,14 @@ test('one page lists every change in plain words, and nothing changes before the
   const f = (await one('harbour')).folders[0].id;
   const r = await propose([{ do: 'move', film: 'harbour', folder: f, to: 'harbor-2' }, { do: 'rename', film: 'harbor-2', title: 'Boats' }, { do: 'take_off', film: 'imported' }, { do: 'take_out', film: 'trip', folder: hills }]);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^Say this to the person, .*\n {2}4 changes to your films, each with a tick\. Nothing changes before you say yes: http:\/\/localhost:\d+\/#\/see\/s\d+$/m);
+  assert.match(r.out, /^Say this to the person, .*\n {2}4 changes to your films, each with a switch\. Nothing changes before you say yes: http:\/\/localhost:\d+\/#\/see\/s\d+$/m);
   assert.ok(!r.out.includes(root));
   done = idIn(r);
   const v = await view(done);
   assert.deepEqual([v.state, v.films, v.question, v.folder], ['waiting', true, 'Make these 4 changes to your films?', 'agent work']);
   assert.deepEqual(v.items.map((x) => x.name), ['Move Boats of June from Harbour to Harbour 2', 'Rename Harbour 2 to Boats', 'Take Imported from an earlier board off the list', 'Take Hills out of Hill trip']);
-  assert.match(v.items[0].how, /^2 clips and 1 still\. What cut0 found in them goes along, so they are not looked at again\. .*Nothing is deleted\.$/);
-  assert.match(v.items[3].how, /^1 clip leaves Hill trip\. Nothing is deleted\. The files stay where they are\.$/);
+  assert.deepEqual([v.items[0].facts, v.items[0].how], [['2 clips and 1 still', 'Nothing is deleted'], 'What cut0 found in them goes along, so they are not looked at again. Labels and notes stay in Harbour.']);
+  assert.deepEqual([v.items[3].facts, v.items[3].how], [['1 clip', 'Nothing is deleted'], 'The files stay where they are.']);
   assert.deepEqual([folders('harbour'), folders('harbor-2'), folders('trip'), d.store.listProjects().length], [[boats], [], [hills], 4]);
   // Something changed since: the press is refused, and what stands is shown.
   ok(await ownerPost(d, 'project_title', { project: 'trip', title: 'Hills in May' }), 201);
@@ -128,9 +128,11 @@ test('one page lists every change in plain words, and nothing changes before the
 
 test('one press does what is ticked: the folder moves with all that was found, and nothing is looked at twice', async () => {
   const was = { found: found('harbour'), clips: clips('harbour') };
-  const waits = propose([{ do: 'move', film: 'harbour', folder: boats, to: 'harbor-2' }, { do: 'rename', film: 'harbor-2', title: 'Boats' }, { do: 'take_off', film: 'imported' }, { do: 'take_out', film: 'trip', folder: hills }], ['--wait']);
+  const ASK = [{ do: 'move', film: 'harbour', folder: boats, to: 'harbor-2' }, { do: 'rename', film: 'harbor-2', title: 'Boats' }, { do: 'take_off', film: 'imported' }, { do: 'take_out', film: 'trip', folder: hills }];
+  const waits = propose(ASK, ['--wait']);
   // The same question, asked again to wait for its answer.
-  for (;;) { await new Promise((r) => { setTimeout(r, 300); }); if ((await view(done)).items[3].name.includes('May')) break; }
+  const { time } = await view(done);
+  for (;;) { await new Promise((r) => { setTimeout(r, 300); }); if ((await view(done)).time !== time) break; }
   const out = ok(await press(done, ['c0', 'c1', 'c2']), 201);
   assert.deepEqual([out.setup.state, out.setup.undo], ['yes', true]);
   assert.deepEqual(out.setup.items.map((x) => x.done.value), ['Done', 'Done', 'Done', 'Left out']);
@@ -140,7 +142,9 @@ test('one press does what is ticked: the folder moves with all that was found, a
   assert.ok(d.store.getProject('imported'), 'it is still there');
   const said = await waits;
   assert.equal(said.code, 0, said.err);
-  assert.match(said.out, /The person said yes, without 1 of them\. Done:\n {2}Move Boats of June from Harbour to Harbour 2\n {2}Rename Harbour 2 to Boats\n/);
+  const later = await propose(ASK);
+  assert.equal(later.code, 0, later.err);
+  for (const x of [said, later]) assert.match(x.out, /The person said yes, without 1 of them\. Done:\n {2}Move Boats of June from Harbour to Harbour 2\n {2}Rename Harbour 2 to Boats\n/);
   await d.ingest.idle();
   assert.deepEqual(clips('harbor-2'), was.clips);
   assert.deepEqual(clips('harbour'), []);
@@ -171,7 +175,7 @@ test('one press undoes all of it, also after a start, and the films are as they 
   assert.deepEqual([v.state, v.undo], ['yes', true]);
   const r = ok(await ownerPost(d, 'films_undo', { offer: done }), 201);
   assert.equal(r.setup.state, 'no');
-  assert.match(r.setup.line, /^You took this back/);
+  assert.match(r.setup.line, /^Undone · /);
   assert.deepEqual([folders('harbour'), folders('harbor-2'), d.store.getProject('harbor-2').title, d.store.listProjects().length], [[boats], [], 'Harbour 2', 4]);
   assert.deepEqual(found('harbour'), was);
   assert.equal((await ownerPost(d, 'films_undo', { offer: done })).status, 409);
