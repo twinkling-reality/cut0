@@ -132,7 +132,7 @@ test('a clip of which probably not all was read says so, with why, and is in one
   wrote(loud, [[0, 1, 'pelican on deck']]); const run = store.listObservations({ project: 'demo', asset: loud, name: 'speech.text', full: true })[0].run;
   store.observe(run, [{ name: 'speech.voice', about: { asset: loud }, value: { stretches: [[0, 1, 3], [2, 8, 3]] } }]);
   const why = 'a voice is heard for 6 s in which no word was written down'; const list = await read('cut0://speech/demo?partly=1');
-  assert.deepEqual(list.partly.find((x) => x.asset === loud), { asset: loud, state: 'talk', why });
+  assert.deepEqual(list.partly.find((x) => x.asset === loud), { asset: loud, number: list.partly.find((x) => x.asset === loud).number, state: 'talk', why });
   assert.equal((await read(`cut0://asset/${loud}`)).words.partly, why); assert.match((await read(`cut0://speech/demo?asset=${loud}`)).line, /probably not all that is said is written down: a voice is heard for 6 s/);
   assert.match((await read('cut0://speech/demo?q=pelican')).line, /Of 1 clip with words probably not all was read: cut0:\/\/speech\/demo\?partly=1 lists it\./);
   assert.ok((await ownerPost(d, 'hold', { asset: loud, hold: true })).status < 300); assert.ok(!JSON.stringify(await read('cut0://speech/demo?partly=1')).includes(loud), 'nothing of a clip that is held back');

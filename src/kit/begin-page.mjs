@@ -102,7 +102,7 @@ export function pageOf(o) {
     ...part(`CLIPS, as filmed. ${note}`, lines),
     ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
   ].join('\n');
-  const note = 'Name, its number (#358 names it in a story and to cut0, and is what they say in a chat), clock, length | what is seen | what happens, at its second | what is said | the best seconds. All in seconds of the clip.';
+  const note = 'Name, #number, clock, length | what is seen | what happens, at its second | what is said | best seconds. In seconds of a clip.';
   for (const how of LESS) { const text = whole(byLine(o.clips, how), note); if (text.length <= MOST) return { text, by: 'clip', shown: o.clips.length }; }
   if (o.day) {
     // One day that is too much for a page: from its first clip on, and where the rest begins.
