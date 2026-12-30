@@ -11,10 +11,20 @@ import { KEPT } from './learning.mjs';
 import { holdingOf, keepsOf } from './keeps.mjs';
 import { formatClock } from './clock.mjs';
 import { shotOfNote } from './film-notes.mjs';
+import { partsIn } from './made-pieces.mjs';
 import { readSentFilmTimeline, readSentLedger } from './sent-films.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
-const played = (tl) => tl.shots.map((s) => ({ asset: s.asset, in: s.src_in_s, out: s.src_out_s, index: s.index }));
+// Its shots, and of a made piece among them the clips known to be in it.
+function played(store, project, tl) {
+  const made = versionShotsOf(store).madeNamed(project);
+  return tl.shots.flatMap((s) => {
+    const is = !s.asset && s.src_in_s !== null && s.src_out_s > s.src_in_s ? made.of(s.file ?? s.media) : null; const speed = s.film_out_s > s.film_in_s ? (s.src_out_s - s.src_in_s) / (s.film_out_s - s.film_in_s) : 1;
+    const inside = is?.kind !== 'picture' ? [] : partsIn({ in_s: s.src_in_s, from_s: s.film_in_s, to_s: s.film_out_s, speed }, is.parts.filter((p) => p.sure !== false)).map((p) => ({ asset: p.asset ?? clipNamed(store, project, p.media), in: p.in, out: p.out, index: s.index }));
+    return [{ asset: s.asset, in: s.src_in_s, out: s.src_out_s, index: s.index }, ...inside.filter((p) => p.asset)];
+  });
+}
 
 // The clip a range names: by its id, else by its file name, with or without the ending, where one clip has it.
 function clipNamed(store, project, name) {
@@ -97,9 +107,10 @@ function playedIn(store, project, film, root, cuts) {
   if (!sent.has(store)) sent.set(store, new Map());
   const { n } = store.db.prepare('SELECT COUNT(*) AS n FROM asset_paths WHERE project = ?').get(project);
   let of = sent.get(store).get(project);
-  if (of?.clips !== n || of.cuts !== cuts) sent.get(store).set(project, of = { clips: n, cuts, films: new Map() });
+  const made = versionShotsOf(store).madeNamed(project).size;
+  if (of?.clips !== n || of.cuts !== cuts || of.made !== made) sent.get(store).set(project, of = { clips: n, cuts, made, films: new Map() });
   const key = [root, film.name, film.date].join('\u0000');
-  if (!of.films.has(key)) of.films.set(key, played(readSentFilmTimeline(store, project, { name: film.name, root })));
+  if (!of.films.has(key)) of.films.set(key, played(store, project, readSentFilmTimeline(store, project, { name: film.name, root })));
   return of.films.get(key);
 }
 
@@ -114,7 +125,7 @@ export function keptInFilm(store, project, tl, { agent = false, root = null } = 
   const standing = keptShots(store, project).filter((c) => !agent || !c.as_is);
   if (!standing.length) return { kept: [], lost: [], not_yet: [] };
   const holds = holder(store, project);
-  const now = played(tl);
+  const now = played(store, project, tl);
   // The other films, the newest first.
   let before = null;
   const was = (c) => {

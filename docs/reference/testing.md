@@ -41,6 +41,22 @@ logo and bars over them (`test/marked-clips-made.mjs`, with this Mac's own fonts
 before the lens, quick turns of the head with frames missing. `node scripts/filmed-eval.mjs` counts what is told of them, all
 of it false.
 
+`node scripts/inside-eval.mjs sound` and `pictures` count how well cut0 finds the clips a rendered piece was made of
+([what it finds inside](../how-to/work-folders.md#what-cut0-finds-inside-by-itself)). Its clips and its renders are drawn and composed, and
+among them are near misses: a clip that is not there, another take from the same spot, the same words said again,
+another microphone, the song of the film out of a speaker. Last counted:
+
+| Renders | Seconds inside | Found, sure | Said to be unsure | Sure and wrong |
+| --- | --- | --- | --- | --- |
+| 76 sounds: other gain, equalizer, compressor, noise taken away, a song 12 dB under to as loud, joined, speed 0.8 to 1.25 with and without its pitch, two voices at once, near misses | 225.2 | 224.5 | 0, and 11.7 of another microphone | 0.8, all at joins |
+| 83 pictures: graded, cropped, pushed in on, upright, words and bars over them, speed 0.5 to 1.5, joined, dissolved, near misses | 145.5 | 122.8 | 9.8, and 13.8 at a wrong time or of another take | 2.9: 2.0 in one nearly still clip, the right one, its ends 0.1 s off, the rest at their ends |
+
+No near miss was called sure. What is missed most is a slow push in, half of which stays unsure.
+
+A sound is looked for in each made piece and not in the finished movie. In a made-up film of 4 minutes, with 12 lines of 3 s laid 12 dB over a
+song, each piece alone gave 35.9 of 36 s and nothing wrong. The movie as one sound gave 6.7 s that were sure and 31.8 s that were
+wrong, and a plain correlation of each clip with it found all 12 clips and 37 others above 0.25.
+
 Listening is tested with a stand-in capture tool and a stand-in separation model
 (`test/fixtures/stub-capture.mjs`, `test/fixtures/stub-separate.mjs`) that speak the real tools'
 protocols, so the suite taps nothing, needs no permission and loads no model. The separation model

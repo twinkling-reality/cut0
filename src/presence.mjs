@@ -24,6 +24,7 @@ import { readSentLedger } from './sent-films.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { forgettable } from './newest.mjs';
 
+import { picturesInside } from './made-pieces.mjs';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const LABEL_SCORE_FLOOR = 0.3;
 // Not who speaks: a voice is heard over other pictures too.
@@ -520,7 +521,7 @@ function playedBy(ctx, film, ref, scope, pinned = null) {
     const when = pinned ? { event: pinned } : null;
     const shots = (when && plays.filedAt(id, when)) ?? plays.matched(file);
     const list = onScreenOfList(ctx, shots, plays.placeOf(file.project, shots, file.fps ?? null, file.fcp?.sequence ?? null));
-    const stretches = withPieces(ctx, list.stretches, plays.shownBy(id, when)?.pieces ?? []);
+    const shown = plays.shownBy(id, when); const stretches = withPieces(ctx, list.stretches, [...shown?.pieces ?? [], ...picturesInside(shown?.made)]);
     return { res, ...list, stretches, listed: true, under: stretches };
   }
   return { res, stretches: onScreen(ctx, res, { isOwner }), get under() { return onScreen(ctx, res, { isOwner, under: true }); }, duration: res.duration.toNumber(), open: 0 };
@@ -637,11 +638,13 @@ export function filmSaid(store, project, reader = OWNER_READER, { safe = (x) => 
   return filmLines({ ...finalizePresence(acc, plays.seconds), ...nobodyIn(acc, plays.seconds) }, project, safe, { newest, all: newest.length === plays.parts.length });
 }
 
-// What of each clip is in the film as it is now, as a reader may know it: a clip -> [stretches].
+// What of each clip is in the film as it is now, seen or only heard, as a reader may know it: a clip -> [stretches].
 export function playedInFilm(store, project, reader = OWNER_READER) {
   const ctx = createProjectContext(store, project, reader);
   const out = new Map();
-  for (const x of filmPlays(ctx, filmForReader(ctx)).parts.flatMap((p) => p.stretches)) if (x.asset) out.set(x.asset, [...(out.get(x.asset) ?? []), x]);
+  const film = filmForReader(ctx); const add = (asset, x) => out.set(asset, [...(out.get(asset) ?? []), x]);
+  for (const x of filmPlays(ctx, film).parts.flatMap((p) => p.stretches)) if (x.asset) add(x.asset, x);
+  for (const h of filmParts(ctx, film).flatMap((p) => p.heard ?? [])) if (h.asset && h.sourceIn !== null && (reader.owner || !h.held)) add(h.asset, { asset: h.asset, way: 'range', from: h.sourceIn.toNumber(), to: h.sourceOut.toNumber(), at: h.at.toNumber(), end: h.end.toNumber() });
   return out;
 }
 

@@ -22,6 +22,7 @@ import { SPEECH_SWITCH } from '../speech-switch.mjs';
 import { asChat } from './as-chat.mjs';
 import { wishesIn } from './asked.mjs';
 import { MOST, nameOf, pageOf } from './begin-page.mjs';
+import { openLine, playedIn } from '../moments.mjs';
 import { word } from './command-words.mjs';
 import { daysSaid, gather, plural, s1, sheetFolder, told } from './footage.mjs';
 import { happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
@@ -230,7 +231,7 @@ export async function beginIn(dir, { open, keyDir = null, port = null, message =
       `Their page plays a cut after cut0 kit send . --name ${nameFor(films)} --told "<what it is, in a sentence>" --happens "<part>=<what happens in it, in a sentence>", that once for each part. From their comments to the finished file: ${path.join(CLONE, 'docs', 'how-to', 'make-a-film.md')}. A shot you still look for: cut0 call read '{"uri":"cut0://footage/${project}?q=<what is seen in it>"}'. All of a clip: cut0 kit footage . --day <day>`,
     ];
     const o = {
-      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, asks, wishes: wishes ?? await wishesKept(project, { keyDir, dir }, how), reading, next, working,
+      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, asks, wishes: wishes ?? await wishesKept(project, { keyDir, dir }, how), reading, next, working, film: [openLine(playedIn(store, project, null, g.reader).open, { names: true })].filter(Boolean),
       pictures: picturesSaid(made, { ask: stills ? null : 'Look only when they allow it.', again: begin }), more: (d) => `${begin} --day "${d}"`,
     };
     // What was filmed in one go, and what of it nobody looked at yet: of a day that is asked for, only that.

@@ -15,7 +15,7 @@ import {
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { among } from './among.mjs';
-import { playedIn } from '../moments.mjs';
+import { openLine, playedIn } from '../moments.mjs';
 import { laughsView } from './laughs.mjs';
 import { howMany, peopleOf } from '../people.mjs';
 import { measureConceptLinks } from './concept-links.mjs';
@@ -779,6 +779,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(visualHits && _vis > -90 ? { visual_score: _vis } : {}),
   })));
   const outMatches = told(finalList);
+  // How it is known of a shot the film has where no list names its clip there, and once what of the film is not known.
+  const film = against ?? playedIn(store, project, null, reader); const unknown = openLine(film.open, reader);
+  const byWhat = (m) => { const how = [...new Set((film.uses.get(m.asset)?.uses ?? []).filter((u) => u.how && u.in_s < m.to_s && u.out_s > m.from_s).map((u) => u.how))].join(', '); return !how ? m : opts.short ? { ...m, in_film_by: how } : { ...m, clip: { ...m.clip, in_film_by: how } }; };
+  outMatches.forEach((m, i) => { outMatches[i] = byWhat(m); });
 
   const asAsked = !asked ? {} : matches.length || asked.empty ? { ...asked.told } : { ...asked.told, ...asked.emptied() };
   // A word that no label and no description has, and a line of what happens does, was looked for all the same.
@@ -801,6 +805,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ),
     ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
+    ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
     line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,

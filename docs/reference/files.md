@@ -26,6 +26,8 @@ with mode 700 and every file in it 600. It holds:
   encode again, what it measured, the small parts of the phone copy) and `state.json`, how the film
   stands. Deleting `deliver/<project>/` loses no film: the next one is made from the start, and the
   parts you settled are asked about again.
+- `soundprints/`: what the sound of each clip is known again by, once a made sound was looked into. Deleting it loses nothing: it
+  is made again when it is needed.
 - `version-movies/`: the movies cut0 made of versions of a part that had none, to play them on the Film page: 2 GB or 400
   of them at the most, the ones longest not looked at go first. Deleting it loses nothing: they are made again when asked for.
 - The footage reader, built from `native/cut0-extract.swift` soon after the first start, and what it needs to hear voices better, from

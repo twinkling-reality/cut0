@@ -67,7 +67,7 @@ export function record({ scene, take, camera = 'hand', people = 2, seconds = 8, 
 
 // What the room sounds like: 'room' (its own noise, and talk in it), 'music' (a song, the same wherever it
 // is played: words is its seed), 'hum' (one even tone), 'still' (nothing but a faint noise).
-function roomOf({ take, words, seconds, sound, tempo }) {
+export function roomOf({ take, words, seconds, sound, tempo }) {
   const n = Math.round(seconds * HZ);
   const out = new Float32Array(n);
   const r = random(take * 104729 + 7);
