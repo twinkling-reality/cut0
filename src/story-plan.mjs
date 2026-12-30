@@ -269,7 +269,8 @@ export function readStoryPlanSummary(store, project, { reader = OWNER_READER } =
 }
 
 // One short line for the top of session_brief (keeps total brief cleanly inside MOST_BRIEF).
-export function storyPlanBriefLine(store, project, { reader = OWNER_READER, plain = (x) => String(x ?? ''), quoted = (x) => `"${x}"` } = {}) {
+// when: when it was written, as words, and whether anything was made of it since, where the caller tells that.
+export function storyPlanBriefLine(store, project, { reader = OWNER_READER, plain = (x) => String(x ?? ''), quoted = (x) => `"${x}"`, when = null, unused = false } = {}) {
   const row = rawPlanRow(store, project);
   if (!isRowVisible(store, project, row, reader)) return null;
   let parts = [];
@@ -278,7 +279,7 @@ export function storyPlanBriefLine(store, project, { reader = OWNER_READER, plai
   try { songs = JSON.parse(row.songs_json); } catch { songs = []; }
   const visibleSongs = songs.filter((s) => !s?.asset || reader?.owner || !reader?.shown || reader.shown({ asset: s.asset, in_s: null, out_s: null }));
   const label = row.status === 'confirmed' ? 'agreed by owner' : 'proposed, not yet confirmed';
-  const bits = [`Story & songs plan (${label})${row.premise ? `: ${quoted(row.premise, 110)}` : ''}.`];
+  const bits = [`Story & songs plan (${label})${when ? `, ${when}` : ''}${row.premise ? `: ${quoted(row.premise, 110)}` : ''}.`];
   if (parts.length) {
     const names = parts.slice(0, 6).map((p) => plain(p.name)).filter(Boolean);
     if (names.length) bits.push(`Parts (${parts.length}): ${names.join(', ')}${parts.length > 6 ? ', ...' : ''}.`);
@@ -287,6 +288,7 @@ export function storyPlanBriefLine(store, project, { reader = OWNER_READER, plai
     const labels = visibleSongs.slice(0, 4).map((s) => plain(s.title ?? s.asset)).filter(Boolean);
     if (labels.length) bits.push(`Songs (${visibleSongs.length}): ${labels.join(', ')}${visibleSongs.length > 4 ? ', ...' : ''}.`);
   }
+  if (unused) bits.push('Nothing was made of it since: ask whether it still holds before you build on it.');
   return bits.join(' ');
 }
 
