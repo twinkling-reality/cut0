@@ -21,6 +21,7 @@ import { relayBatchVerdicts } from './relay-verdicts.mjs';
 import { relayedStory } from './stories.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
 import { plural, rulesIn, stillOpen } from './views.mjs';
+import { postAt } from '../links.mjs';
 
 // Why a post does not take a file, the same for every one it does not take: where it would be taken,
 // what the owner does for it, and the way that needs no post.
@@ -44,7 +45,7 @@ export function createBoardLaneTools({
       const pushed = graph.standing(p.project, said);
       const first = store.postUnder(ctx.lane, p.key);
       if (first) {
-        return { id: first.id, duplicate: true, url: `${origin}/#/p/${first.id}`, line: `Already posted: ${p.key.startsWith('auto:') ? 'the same content' : `key "${p.key}"`} is ${first.id} "${first.title}"; returned that post. To post a new version, use a new key and "supersedes": "${first.id}".` };
+        return { id: first.id, duplicate: true, url: postAt(origin, first.id), line: `Already posted: ${p.key.startsWith('auto:') ? 'the same content' : `key "${p.key}"`} is ${first.id} "${first.title}"; returned that post. To post a new version, use a new key and "supersedes": "${first.id}".` };
       }
       if (p.kind === 'measurement' && typeof p.detail.about === 'string' && !store.getPost(p.detail.about)) throw new Refusal({ field: 'detail.about', fix: `post ${p.detail.about} does not exist.` });
       if (p.kind === 'decision' && Array.isArray(p.detail.evidence)) {
@@ -102,7 +103,7 @@ export function createBoardLaneTools({
         }
         return out;
       });
-      if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };
+      if (duplicate) return { id: post.id, duplicate: true, url: postAt(origin, post.id), line: `Already posted as ${post.id}; returned that post.` };
       for (const id of heldSince(store, was)) remakeFor(id);
       ingest.queuePostMedia(post);
       for (const m of pub.filter((x) => x.preview)) {
@@ -113,7 +114,7 @@ export function createBoardLaneTools({
       if (p.supersedes) postNotes.push(`folds ${p.supersedes} under it`);
       const left = input.answers_asks === undefined ? null : stillOpen(store, input.answers_asks);
       const before = p.kind === 'decision' ? loop.saidBefore(p.project, p.detail?.question ?? p.title) : [];
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}` };
+      return { id: post.id, url: postAt(origin, post.id), ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}` };
     },
 
     board_inbox(ctx, a = {}) {
@@ -210,7 +211,7 @@ export function createBoardLaneTools({
       const films = filmsOf(ctx);
       const row = store.lane(lane);
       const { from: cursor, line: wentBack } = store.inboxPlace(lane, null, { tell: true });
-      const posts = store.listPosts({ lane }).filter((p) => hears(p.project)).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
+      const posts = store.listPosts({ lane }).filter((p) => hears(p.project)).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: postAt(origin, p.id), older: p.older }));
       const box = store.inbox(lane, cursor);
       const inbox = inboxForAgent({ ...box, items: box.items.map(graph.inboxItem) });
       loop.read(lane, inbox.items);

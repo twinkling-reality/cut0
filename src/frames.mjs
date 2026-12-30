@@ -132,7 +132,7 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
     if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: `look_at_frames takes project, asset, in, out and one of count or every.${looksLikeFile(extra) ? '' : didYouMean(extra, Object.keys(FRAMES_TOOL.inputSchema.properties))}` });
     const project = checkProjectId(a.project, 'project');
     store.needProject(project);
-    if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents are off for this film, and only the owner can turn them on: cut0, ${FRAMES_AT}.` }, 403);
+    if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents are off for this film, and only the owner can turn them on in cut0: ${FRAMES_AT}.` }, 403);
     if (ctx.via !== 'mcp') throw new Refusal({ field: 'tool', fix: 'pictures are given over MCP alone: call look_at_frames there.' }, 400);
     if (!isStr(a.asset) || !ASSET_ID.test(a.asset) || !store.inProject(project, a.asset)) throw new Refusal({ field: 'asset', fix: 'no such clip in this film: give the clip\'s id, from find.' }, 404);
     const clip = store.getAsset(a.asset);
@@ -171,7 +171,7 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
         for (const f of got) if (f && f.at_s < to) { if (heldAt(clip.id, f.at_s)) late++; else made.set(f.at_s, f); }
       }
       // What the owner changed while they were made counts.
-      if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents were just turned off for this film, and only the owner can turn them on: cut0, ${FRAMES_AT}.` }, 403);
+      if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents were just turned off for this film, and only the owner can turn them on in cut0: ${FRAMES_AT}.` }, 403);
       const frames = [...made.values()].filter((f) => !heldAt(clip.id, f.at_s)).sort((x, y) => x.at_s - y.at_s);
       if (!frames.length) throw new Refusal({ field: 'in', fix: late ? 'the owner holds all of that range; no picture of it is given.' : 'the clip shows no picture in that range.' }, late ? 403 : 409);
       const speech = reader.speechSeen(project, 'P');

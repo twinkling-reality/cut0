@@ -189,6 +189,8 @@ try {
   await a.is('window reopens for cut0:// link', (x) => x.visible === true);
   await a.ask('link', 'cut0://see/..%2F..%2Fapi');
   await a.ask('link', 'cut0://else/s1');
+  await a.ask('link', 'cut0://at/no-such-film/settings/permissions?turn=on');
+  await a.ask('link', 'cut0://at/no-such-film/api/permissions');
   assert.equal((await a.state()).page.includes('api'), false);
   held('a link an agent gave reopens the app, and malformed/foreign links are ignored');
 

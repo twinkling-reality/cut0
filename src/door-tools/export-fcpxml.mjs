@@ -15,6 +15,7 @@ import { checkShape } from '../door-filter.mjs';
 import { unlookedShots } from '../happenings.mjs';
 import { resolveCutList } from './cut-list.mjs';
 import { short, plural } from './views.mjs';
+import { fileAt } from '../links.mjs';
 
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
 const EXPORT_EXTRA_FIELDS = ['version', 'answers_notes'];
@@ -268,7 +269,7 @@ export function createExportTool({
     await turn();
     const checked = checks.run(a.project, ranges, { whole: true, ...over });
     const unlookedExp = unlookedShots(store, a.project, ranges.map((r) => r.asset), graph.reader());
-    const link = `${origin}/#/x/${ev.ref}`;
+    const link = fileAt(origin, ev.ref);
     const opens = isOf ? `It is the file of ${isOf.id} ("${short(isOf.label)}"), and the owner finds it there (${link}).`
       : `The owner opens it from the board (${link}).${Number.isInteger(ctx.budget?.exports) ? '' : ' It is the file of no version: give version ("b12") and it stands with that one.'}`;
     if (base) {

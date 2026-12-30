@@ -15,7 +15,7 @@ import { STATIC_TYPES, readBody, readJson } from './http-utils.mjs';
 
 export function createBoardRoutes({
   store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
-  passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port,
+  passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app = false,
   fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
   followedRoute, rulesRoute, viewRoute,
 }) {
@@ -273,7 +273,9 @@ export function createBoardRoutes({
     if (file) {
       try {
         // The very file checked: its resolved path, opened without following a link put there since.
-        const data = readRegularNoFollow(file.real);
+        let data = readRegularNoFollow(file.real);
+        // Where the Mac app is, the page offers it to a browser nobody is signed in in (sign-in.js).
+        if (app && rel === 'index.html') data = Buffer.from(data.toString('utf8').replace('<html lang="en">', '<html lang="en" data-app>'));
         res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
         return res.end(req.method === 'HEAD' ? undefined : data);
       } catch { /* gone or swapped since: not found */ }

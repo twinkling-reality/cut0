@@ -264,6 +264,18 @@ has, or by what it is.
 | `/#/x/<id>` | The version an exported file is of, with its Download |
 | `/#/part/<id>` | That part, open. The page keeps it in the address while a part is open |
 
+Where the Mac app is, agents get the same places as addresses that open in the app, and give those to the person. Each one
+only shows something. None changes a setting.
+
+| Address | What it opens in the app |
+| --- | --- |
+| `cut0://at/<film>` | That film |
+| `cut0://at/<film>/<view>/<at>` | A page of it, and a place on that page: `cut0://at/island-trip/settings/permissions` |
+| `cut0://see/<ids>`, `cut0://p/<id>`, `cut0://x/<id>` | The versions, the post or the file with those ids |
+| `cut0://open` | The app |
+
+A browser that is not signed in offers "Open In App" first where the app is there, and "Sign In" below it.
+
 ## What the owner can do
 
 | Act | How | Owner op |

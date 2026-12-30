@@ -18,13 +18,35 @@ const MOST_AGAIN = 100;
 
 // The ids in an address or in words, each once, in their order.
 export const idsOf = (text) => [...new Set(String(text ?? '').match(ANY) ?? [])].slice(0, MOST_LINKED);
-export const linkTo = (origin, ids) => `${origin}/#/see/${ids.slice(0, MOST_LINKED).join('-')}`;
-// A film as the person watches it, and the line that gives them a cut of it: the same from `cut0 kit send`, which makes
-// the cut, and as the turn of the chat that made it ends.
-export const filmAt = (origin, project) => `${origin}/?project=${encodeURIComponent(project)}`;
+// Where an address opens: a page of cut0 in a browser, by its origin, or the Mac app, where it is there (app-here.mjs).
+// The app takes the same places in a form of its own (mac/App.swift): cut0://see/b12-b13, cut0://p/p9, cut0://x/x4,
+// and cut0://at/<film>/<page>/<place> for a page. Each only shows something, and changes nothing.
+export const APP = 'cut0:';
+const hash = (origin, at) => (origin === APP ? `cut0://${at}` : `${origin}/#/${at}`);
+export const linkTo = (origin, ids) => hash(origin, `see/${ids.slice(0, MOST_LINKED).join('-')}`);
+export const postAt = (origin, id) => hash(origin, `p/${id}`);
+export const fileAt = (origin, id) => hash(origin, `x/${id}`);
+// A film as the person watches it, a page of it (`view`), and a place on that page (`at`), by their names in the address.
+export const placeAt = (origin, project, view = null, at = null) => {
+  const parts = [project, ...(view ? [view, ...(at ? [at] : [])] : [])];
+  if (origin === APP) return `cut0://at/${parts.map(encodeURIComponent).join('/')}`;
+  return `${origin}/?${new URLSearchParams({ project, ...(view ? { view, ...(at ? { at } : {}) } : {}) })}`;
+};
+export const filmAt = (origin, project) => placeAt(origin, project);
 // Settings at the switches that only the owner turns, for an agent that asks for one: it opens them and turns none.
-export const permissionsAt = (origin, project) => `${filmAt(origin, project)}&view=settings&at=permissions`;
-export const cutLine = (origin, project, name) => `${name} is ready to watch: ${filmAt(origin, project)}`;
+export const permissionsAt = (origin, project) => placeAt(origin, project, 'settings', 'permissions');
+// The line that gives them a cut of it: the same from `cut0 kit send`, which makes the cut, and as the turn of the
+// chat that made it ends.
+export const readyWhere = (origin) => (origin === APP ? ' in the cut0 app' : '');
+export const cutLine = (origin, project, name) => `${name} is ready to watch${readyWhere(origin)}: ${filmAt(origin, project)}`;
+
+// What cut0 says to an agent names a place in Settings in words ("in cut0: Settings, Permissions, ..."). With the
+// app there the address that opens it goes before them, so that no chat has to make one up. text: an answer
+// as it goes out, JSON or lines: the address holds nothing that either writes otherwise.
+const PLACES = { Permissions: 'permissions', Folders: 'folders', 'This Mac': 'this-mac', Chats: 'chats' };
+const NAMED = new RegExp(`(?<=cut0[:,] |cut0 \\(|\\bin |this Mac: |where\\\\?":\\\\?")Settings, (${Object.keys(PLACES).join('|')})\\b`, 'g');
+export const withPlaces = (text, origin, project) => (origin === APP && project && text.includes('Settings, ')
+  ? text.replace(NAMED, (words, page) => `${placeAt(APP, project, 'settings', PLACES[page])}, or ${words}`) : text);
 
 // setup(id): a setup question as it stands, or null.
 export function createLinks({ store, setup = () => null, now = () => Date.now() }) {

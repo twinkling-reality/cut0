@@ -13,7 +13,7 @@ is no finished app to download yet: [build it](#build-it) from this repository.
 3. **Example Film** (`Cmd+2` in the File menu) shows a small made-up film in a temporary folder that is
    removed afterwards. **My Film** (`Cmd+1`) goes back to yours.
 4. When your agent has something to show, it ends its answer with a link (`cut0://see/...`, `cut0://p/...`,
-   or `cut0://x/...`). Opening that link brings the app window forward at what it names.
+   `cut0://x/...`, or `cut0://at/<film>/...` for a page such as Settings). Opening that link brings the app window forward at what it names.
 
 ## While it runs
 

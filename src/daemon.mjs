@@ -93,7 +93,8 @@ import { chatAt } from './setup/caller.mjs';
 import { createForward, forwardProgram } from './setup/forward.mjs';
 import { createEveryFolder } from './claude-code/every-folder.mjs';
 import { mendLines, takeChats } from './agent-loop/mend-connections.mjs';
-import { createLinks } from './links.mjs';
+import { APP, createLinks } from './links.mjs';
+import { appHere } from './app-here.mjs';
 import { createFrames } from './frames.mjs';
 import { createExportChecksViews } from './export-checks.mjs';
 import { createPeopleMomentsViews } from './people-moments.mjs';
@@ -394,6 +395,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   if (port === null) await listen().catch((e) => { store.close(); throw e; });
   for (const s of servers) s.on('connection', (sock) => sock.setNoDelay(true));
   const boardOrigin = `http://localhost:${port}`;
+  // What an agent gives the person to open opens in the Mac app, where that is there.
+  const app = opts.app ?? appHere({ usual: opts.chooser?.usual === true, dataDir: realData, port });
+  const opens = app ? APP : boardOrigin;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
   let sessionMgr = null;
@@ -424,7 +428,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
   // What a chat shows the person of their footage, from this Mac (chat-view.mjs).
   const chatView = createChatView({
-    store, previews, dataDir: realData, log, api: `http://127.0.0.1:${port}`, boardOrigin, pathOf: (fd, st) => pathOf(fd, st),
+    store, previews, dataDir: realData, log, api: `http://127.0.0.1:${port}`, boardOrigin, opens, pathOf: (fd, st) => pathOf(fd, st),
     shotsOf: (project, ref, reader) => {
       const own = shotsOfVersion(store, project, ref, { limit: 1000 }, reader ?? undefined);
       return workFolders.shots(project, own.version, { limit: 1000 }) ?? own;
@@ -435,7 +439,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
-  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -474,8 +478,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const makeReader = () => { withJobSignal(making.signal, () => extractor.info()).catch(() => { /* the first step that needs it says why */ }); };
   // All films for an agent to read, and changes over any of them with one press (setup/film-changes.mjs).
   const overview = createFilmsOverview({ store, ingest: ownerIngest, chats, called: (project) => offers.called(project), waiting: () => films.waiting() });
-  const filmChanges = createFilmChanges({ store, overview, ingest: ownerIngest, origin: boardOrigin, signedIn: () => signedIn(), wake: () => ingest.kick(), log });
-  const offers = createOffers({ store, films: filmChanges, signedIn: () => signedIn(), ready: makeReader, origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
+  const filmChanges = createFilmChanges({ store, overview, ingest: ownerIngest, origin: opens, signedIn: () => !!app || signedIn(), wake: () => ingest.kick(), log });
+  const offers = createOffers({ store, films: filmChanges, signedIn: () => !!app || signedIn(), ready: makeReader, origin: opens, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   // The Mac's own window that asks whether a browser may sign in (sign-in-ask.mjs), under the same switch.
@@ -690,14 +694,14 @@ async function startOn(servers, opts, hold, say = () => {}) {
   });
   const boardRoutes = createBoardRoutes({
     store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
-    passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port,
+    passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app,
     fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
     followedRoute: (p, q) => workFolders.route(p, q) ?? every.route(p, q) ?? profiles.route(p, q) ?? chats.route(p, q) ?? agentWork.route(p, q) ?? chatView.route(p, q) ?? links.route(p, q) ?? offers.route(p, q) ?? frames.route(p, q),
     rulesRoute: (p, q) => ownerRules.route(p, q) ?? acts.route(p, q) ?? ruleHistoryOf(store).route(p, q) ?? overTimeOf(store).route(p, q),
     viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
   });
   const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
-  const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log });
+  const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log, opens });
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);

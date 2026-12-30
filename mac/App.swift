@@ -471,15 +471,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
   func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { show() }; return true }
 
-  // cut0://see/b12-b13, cut0://p/p9, cut0://x/x4, or cut0://open: what an agent gave, sent on by a browser that knows nobody
-  // (src/board/linked.js). It only says what to look at, and the page opens it as it opens any address.
+  // cut0://see/b12-b13, cut0://at/<film>/<page>/<place> and the others (Link): what an agent gave, or a browser that knows
+  // nobody sent on. It only says what to look at, and the page opens it as it opens any address (src/board/at-place.js),
+  // once it is there.
   private var wanted: String?
   func application(_ a: NSApplication, open urls: [URL]) {
     guard let u = urls.last(where: { $0.scheme == "cut0" }) else { return }
-    let to = String(u.path.dropFirst())
-    if u.host == "see", to.range(of: "^[bdpsx][0-9]{1,12}(-[bdpsx][0-9]{1,12}){0,11}$", options: .regularExpression) != nil { wanted = "see/\(to)" }
-    else if u.host == "p", to.range(of: "^p[0-9]{1,12}$", options: .regularExpression) != nil { wanted = "p/\(to)" }
-    else if u.host == "x", to.range(of: "^x[0-9]{1,12}$", options: .regularExpression) != nil { wanted = "x/\(to)" }
+    if let to = Link.place(u) { wanted = to }
     if example != nil { myFilm() } else { show() }
     see()
   }
@@ -962,6 +960,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
   }
   #endif
+}
+
+// What a cut0:// address may say: things by cut0's own ids, or a page of a film and a place on it, each by its name in
+// the page's own address. Only what is written here goes on to the page, each part written anew, and nothing it can say
+// turns anything on. Tested by itself, out of this file (test/app-links.test.mjs).
+enum Link {
+  static let pages: Set<String> = ["film", "story", "footage", "settings", "review", "sent", "watch", "face-check", "story-plan", "shots", "shown", "agents", "library", "breakdown", "techniques"]
+  private static func fits(_ s: String, _ pattern: String) -> Bool { s.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil }
+
+  static func place(_ u: URL) -> String? {
+    guard u.scheme == "cut0", let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.query == nil, c.fragment == nil, c.user == nil, c.port == nil else { return nil }
+    let parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map { String($0).removingPercentEncoding ?? "" }
+    switch (c.host, parts.count) {
+    case ("see", 1): return fits(parts[0], "[bdpsx][0-9]{1,12}(-[bdpsx][0-9]{1,12}){0,11}") ? "see/\(parts[0])" : nil
+    case ("p", 1): return fits(parts[0], "p[0-9]{1,12}") ? "p/\(parts[0])" : nil
+    case ("x", 1): return fits(parts[0], "x[0-9]{1,12}") ? "x/\(parts[0])" : nil
+    case ("at", 1...3):
+      guard fits(parts[0], "[a-z0-9][a-z0-9._-]{0,63}"), parts.count < 2 || pages.contains(parts[1]),
+        parts.count < 3 || fits(parts[2], "[\\p{L}\\p{N}][\\p{L}\\p{N} ._:&()+-]{0,79}") else { return nil }
+      let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+      return "at/" + parts.map { $0.addingPercentEncoding(withAllowedCharacters: plain)! }.joined(separator: "/")
+    default: return nil
+    }
+  }
 }
 
 // The agents' own programs on this Mac, by the name macOS gives each: an app keeps what it is to macOS when

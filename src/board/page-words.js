@@ -5,6 +5,8 @@
 const ANOTHER = 'Another way';
 export const PAGES = Object.freeze({
   // Nobody is signed in in this browser (sign-in.js).
+  // openApp: where the Mac app is, which knows its person (at-place.js appLink).
+  openApp: { title: 'Open this in cut0', line: 'This browser is not signed in. The app needs no sign-in.', button: 'Open In App', more: 'Sign In' },
   signIn: { title: 'Sign in to cut0', line: 'Your Mac asks you to allow this browser.', button: 'Sign in', more: ANOTHER },
   asking: { title: 'Press Allow on your Mac', number: (n) => `The window shows ${n}.`, more: ANOTHER },
   late: { title: 'That took too long', button: 'Try again', more: ANOTHER },

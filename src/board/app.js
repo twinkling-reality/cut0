@@ -43,6 +43,8 @@ import { firstOf } from './first-facts.js';
 import { movieAct } from './movie.js';
 import { beforeStanding, closeBefore, drawBefore, playBefore, beforeTyping } from './before-cut.js';
 import { createLinked } from './linked.js';
+import { appLink } from './at-place.js';
+import { canChoose } from './mac-app.js';
 import { createFilms, NEW } from './films.js';
 import { filmName } from './film-about.js';
 import { cornersOf, travel, calmNow } from './motion.js';
@@ -124,6 +126,7 @@ const reasonOf = (e) => (e instanceof Refused && e.status !== 500 && typeof e.an
 
 const signIn = createSignIn({
   passkey: api.signInPasskey, ask: api.askMac, wait: api.waitMac, show: (p) => only(root, p),
+  app: 'app' in document.documentElement.dataset && !canChoose() ? () => { location.href = appLink({ ...(linked.ids ? { ids: linked.ids } : {}) }); } : null,
   came: () => liveSync.goOn(), lost: async () => { const there = await liveSync.status(); draw(); return !there; },
 });
 const SAID = ['asking', 'late', 'refused', 'elsewhere', 'passkeyFailed'];

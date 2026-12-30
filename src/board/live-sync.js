@@ -16,6 +16,7 @@ import { readMovie } from './movie.js';
 import { filmHolds } from './film-holds.js';
 import { closeBefore, readBefore } from './before-cut.js';
 import { idsIn, keepLinked, takeLinked } from './linked.js';
+import { placeIn, searchOf } from './at-place.js';
 import { canChoose, signIn as macAppSignIn, tryAllowed } from './mac-app.js';
 
 const QUIET_MS = 250;
@@ -52,6 +53,8 @@ export function createLiveSync({
   let jobsEnded = null;
   let signing = null;
   let none = 0;
+  // What an address asked for while the page was still opening.
+  let later = null;
 
   // Whether a rule an agent suggests waits for him (/api/board/rules/waiting). A daemon without that
   // read says so once and is not asked again.
@@ -355,6 +358,24 @@ export function createLiveSync({
     page('notOpened', { line: reasonOf(e), run: () => location.reload() });
   }
 
+  // The page an address names, at the place on it. False for one that is none.
+  function openNamedView(view, at) {
+    if (view === 'agents') openPlace('chats');
+    else if (Object.hasOwn(MOVED, view ?? '')) goView(...MOVED[view]);
+    else if (Object.hasOwn(VIEWS, view ?? '')) goView(view, at);
+    else return false;
+    return true;
+  }
+  // From where he is to a place an address names: its film first, if it is another one.
+  async function goPlace(p) {
+    if (p.project !== st.project) {
+      if (!st.projects?.some((x) => x.id === p.project)) return location.replace(location.pathname + searchOf(p));
+      await goFilm(p.project);
+      if (st.project !== p.project) return;
+    }
+    if (!openNamedView(p.view, p.at)) goView('film');
+  }
+
   async function bootBoard() {
     const initLink = new URLSearchParams(location.search);
     if (initLink.get('shown')) preloadView('shown');
@@ -362,6 +383,8 @@ export function createLiveSync({
     await openFilm();
     placeChanged();
     openNamed();
+    // Another film than the one that was asked for is never shown without a word, and none of its pages is opened.
+    if (initLink.get('project') && st.project && initLink.get('project') !== st.project) say('The film in that address is not in this cut0.');
     if (linked.ids) clean();
     if (linked.ids) {
       const to = await linked.read();
@@ -369,18 +392,21 @@ export function createLiveSync({
     }
     const link = new URLSearchParams(location.search);
     if (link.get('shown')) goView('shown', link.get('shown'));
-    else if (link.get('view') === 'agents') openPlace('chats');
-    else if (Object.hasOwn(MOVED, link.get('view') ?? '')) goView(...MOVED[link.get('view')]);
-    else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version') ?? link.get('at'));
+    else if (openNamedView(link.get('view'), link.get('version') ?? link.get('at'))) { /* there */ }
     else if (!linked.ids && !typedBack() && link.get('view') !== 'film') storyFirst();
     live();
     api.status().then(keepStarted, () => {});
     setTimeout(() => films.load(), FILMS_MS);
     for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'story-page']) sheet(name);
     drawPhoneDock();
+    const next = later;
+    later = null;
+    if (next) next();
   }
 
   async function start() {
+    const at = placeIn(location.hash);
+    if (at) history.replaceState(null, '', location.pathname + searchOf(at));
     const code = new URLSearchParams(location.hash.slice(1)).get('code');
     linked.take(idsIn(location.hash));
     if (!linked.ids) clean();
@@ -423,16 +449,22 @@ export function createLiveSync({
     else if (st.project) tryAllowed(api, st.project).then((did) => { if (did) { rereadSoon(); settingsChanged(); } }, () => {});
   });
 
-  addEventListener('hashchange', async () => {
-    const ids = idsIn(location.hash);
+  async function cameAddress() {
+    const at = placeIn(location.hash);
+    // Signed out, it stands in the address until he is in (bootBoard reads it there).
+    if (at && st.gone) { history.replaceState(null, '', location.pathname + searchOf(at)); return draw(); }
+    const ids = at ? null : idsIn(location.hash);
     if (ids && st.gone) { linked.take(ids); return keepLinked(ids); }
-    if (!ids || !st.read) return;
+    if (!at && !ids) return;
+    if (!st.read) { const { hash } = location; later = () => { if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash); return cameAddress(); }; return; }
+    if (at) { clean(); return goPlace(at); }
     linked.take(ids);
     const there = await linked.read();
     if (there?.project && there.project !== st.project) return location.reload();
     clean();
     await linked.open();
-  });
+  }
+  addEventListener('hashchange', cameAddress);
 
   setTimeout(() => { if (root.querySelector(':scope > [data-opening]')) page('busy'); }, SLOW_MS);
 

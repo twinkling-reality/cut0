@@ -16,6 +16,7 @@ import { listed } from '../agent-loop/words.mjs';
 import { unlookedShots } from '../happenings.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
+import { postAt } from '../links.mjs';
 
 export const short = (v, n = 80) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
@@ -219,7 +220,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   };
   const postView = (p) => p && {
     id: p.id, time: p.time, project: p.project, lane: p.lane, kind: p.kind, title: p.title, body: p.body, made: p.made, detail: p.detail,
-    where: p.where, status: p.status, supersedes: p.supersedes, superseded_by: p.superseded_by, older: p.older, url: `${origin}/#/p/${p.id}`,
+    where: p.where, status: p.status, supersedes: p.supersedes, superseded_by: p.superseded_by, older: p.older, url: postAt(origin, p.id),
     media: p.media.map((m) => ({ n: m.n, label: m.label ?? null, asset: m.asset, ...(m.preview ? { preview: m.preview } : {}), type: m.type, duration: m.duration ?? null, status: m.status ?? null })),
     answers: p.answers, comments: p.comments,
   };
@@ -242,7 +243,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
     }
     if (hit.type === 'post') {
       const p = store.getPost(hit.ref);
-      return p && { id: p.id, type: 'post', uri: `cut0://post/${p.id}`, url: `${origin}/#/p/${p.id}`, line: `${p.kind} "${short(p.title)}" by ${p.lane} (${p.status})`, status: p.status };
+      return p && { id: p.id, type: 'post', uri: `cut0://post/${p.id}`, url: postAt(origin, p.id), line: `${p.kind} "${short(p.title)}" by ${p.lane} (${p.status})`, status: p.status };
     }
     if (hit.type === 'owner_words') {
       const w = store.listOwnerWords({ project: hit.project }).find((x) => x.id === hit.ref);
