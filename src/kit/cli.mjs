@@ -1,4 +1,4 @@
-// CLI handler for `cut0 kit <begin|init|clips|footage|look|stories|song|lay|voices|preview|send|try|next|export|inspect|helpers>`.
+// CLI handler for `cut0 kit <begin|init|clips|footage|look|stories|loved|song|lay|voices|preview|send|try|next|export|inspect|helpers>`.
 import { sayNumber } from '../clip-numbers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -196,6 +196,13 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
     return 0;
   }
   if (sub === 'columns') { console.log(columnsUsage()); return 0; }
+  // What they keep for all their films is of no one film: from cut0's records, whatever folder this is typed in.
+  if (sub === 'loved') {
+    const { lovedOnMac } = await import('../loved.mjs'); let wrong = null;
+    const out = fromRecords(a, usualData, (s) => { try { return lovedOnMac(s, args[0] ?? null); } catch (e) { wrong = e; return null; } });
+    if (!out) throw new Said(wrong?.problems?.[0]?.fix ?? 'cut0 has no records here, so it keeps nothing for all films yet.');
+    emit(a, out); return 0;
+  }
   if (sub === 'begin') {
     const { beginIn, MOST_WAIT_MS } = await import('./begin.mjs'); const dir = args[0] ?? '.'; let message = null;
     if (a.asked !== undefined) { if (typeof a.asked !== 'string') throw new Said('Say where their message is: --asked asked.txt, or --asked - for what is typed into it.'); try { message = fs.readFileSync(a.asked === '-' ? 0 : path.resolve(a.asked), 'utf8'); } catch { throw new Said(`${a.asked} is not there, or cannot be read. Nothing was kept.`); } }

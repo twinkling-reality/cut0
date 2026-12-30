@@ -53,6 +53,33 @@ verdict `"reversal"` with its time. "You can change 0:22" ends a lock the same w
 [at that place](#when-a-cut-changes-what-you-said-not-to-touch). An agent can take back what you said in the chat, never a shot you kept by
 liking it on the Film page.
 
+## When you give a rule
+
+"No shot longer than 4 seconds" and "never the same moment twice" are rules. The agent passes them on with the verdict
+`"rule"`, and every chat of this film is told them at once, in your words. cut0 checks one from the moment you keep it
+yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Add Check under Learned.
+Until then it says that nothing checks it yet, and what it would catch. An agent makes no check in your name.
+
+## When you say how you always want it
+
+"Never use slow motion in my videos" is a wish for more than this cut. You say it once, and by the next film nobody would
+know it. So the agent that passes it on is told to ask you, once: "You said 'never use slow motion in my videos'. Shall
+that hold for this film, or for every film?"
+
+- **This film**, or a plain yes: it is a rule of this film from then on, in your words.
+- **Every film**: the same, and it waits under Suggested in Settings for one press of yours, Keep for all my work. No agent
+  can do that part for you.
+- **Neither**: it stays a note, and no agent asks again.
+
+cut0 reads this from your words alone, in English, and only where they are plain: "always", "never", "from now on", "my
+videos", "I hate zoom transitions". What you say of one shot, one clip or one part is never asked about, and neither is
+"never cut this". When no agent asked you, or you did not answer, what you said waits under Suggested in your words, the five
+newest at most. A chat that starts is told how many wait there, and not what they say.
+
+A chat can also forget to pass on what you type. After five messages of yours with nothing passed on it is told so, once,
+and to pass on what you want, like or do not want. cut0 counts the messages for this and does not read them. It needs a
+program that tells cut0 of each message: Claude Code, Codex and Gemini do.
+
 ## When you say the same again and again
 
 "Too short" of a face at the lake, "longer please" of one in the car, "stay on this" at the end: from the third or

@@ -58,13 +58,20 @@ const ROUND_S = 1;
 const HEARD = { before: 2.6, after: 1.5 };
 const FAILED = new Set(['failed', 'refused', 'none', 'gone']);
 
-export function createLearned({ api, project, title = null, changed, techniqueAt = () => null, openTechnique = () => {} }) {
+export function createLearned({ api, project, title = null, changed: drawn, techniqueAt = () => null, openTechnique = () => {} }) {
   const L = {
     entries: null, at: null, side: 0, el: null, parts: null, built: null, pieces: new Map(), sounds: new Map(), stills: new Map(),
     play: null, want: null, places: new Map(), finding: null, called: false, told: new Set(), kept: new Map(), busy: false, line: null, timer: 0, order: new Map(), show: null, ended: false,
   };
   const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
-  const marks = createMarks({ api, project, changed, button, techniqueAt, openTechnique });
+  // A press that takes its own button away leaves the keys on the card that is open.
+  const changed = () => {
+    const keys = L.el?.contains(document.activeElement);
+    drawn();
+    if (keys) requestAnimationFrame(() => { if (document.activeElement === document.body) L.el?.querySelector('.ln-card.on')?.focus({ preventScroll: true }); });
+  };
+  // The last one of a list can be taken back while it is open: the next that is there opens.
+  const marks = createMarks({ api, project, changed: () => { if (L.entries && !ids().includes(L.at)) L.at = ids()[0] ?? null; changed(); }, button, techniqueAt, openTechnique });
   const entry = () => L.entries?.find((e) => e.id === L.at) ?? null;
   const ids = () => [...marks.ids(), ...(L.entries ?? []).map((e) => e.id)];
   const onMarks = () => marks.ids().includes(L.at);
@@ -291,6 +298,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   // The version he said it of, where cut0 had guessed it; and a word a chat kept for him, taken out again.
   const heard = async (e) => { if (await act({ op: 'heard', id: e.note.id, about: e.note.version.id })) { await load(); changed(); } };
   const drop = async (e) => { stop(); if (await act({ op: 'learned_drop', project, entry: e.id })) { await load(); changed(); } };
+  // One he said in a chat, that an agent passed on: his press has it checked, as far as it reaches already.
+  const check = async (e) => { if (L.busy) return; if (await act({ op: 'rule', project, rule: e.agents.rule.id, level: e.agents.rule.level })) { await load(); changed(); } };
   // What cut0 found, made a rule of his: the entry goes on as that rule's.
   const RULE = 'Never cut inside a word.';
   async function makeRule(e) {
@@ -518,7 +527,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
           broke.length ? row(e.found ? 'Found in' : 'Broken in', h('span', { text: and(broke.map(versionWords)) })) : null,
           a.held_since && !e.found ? row('Kept since', h('span', { text: versionWords(a.held_since) })) : null,
           ...partRows(a.versions),
-          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: 'Not by cut0: it cannot measure this one' }))),
+          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: a.can_check ? `Not yet \u00b7 ${a.can_check}` : 'Not by cut0: it cannot measure this one' }))),
+        a.can_check && a.rule ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'check', onclick: () => check(e) }, 'Add Check')) : null,
         e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make it a rule')) : null,
         hereLine(e, a, past)) : null);
   }
@@ -646,7 +656,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   }
   return {
     load, draw, hide, stop, commands, command, key, open,
-    count: () => ids().length, there: () => !!ids().length || !!L.looking, plays: () => !!L.play || !!L.finding || marks.plays() || (onMarks() && marks.opened()), back: () => (L.finding ? back() : onMarks() && marks.opened() ? marks.back() : (marks.stop(), stop())),
+    count: () => ids().length, there: () => !!ids().length || !!L.looking, gone: () => !!L.entries && !ids().length && !L.looking, plays: () => !!L.play || !!L.finding || marks.plays() || (onMarks() && marks.opened()), back: () => (L.finding ? back() : onMarks() && marks.opened() ? marks.back() : (marks.stop(), stop())),
     // A key while the moment plays by itself ends that and is used up (techniques.js).
     ends() { if (!L.show) return false; L.show({}); return true; },
     end() { L.show?.(); stop(); marks.end(); L.ended = true; clearTimeout(L.timer); },

@@ -9,19 +9,23 @@
 //
 // By itself, this is strictly a measurement (ok: true, findings: []). It fails ONLY when a
 // standing owner rule for `footage.repeat` reaches the project and matches a non-exempt repeat.
+// With nothing to look at it is not_measured (ok: null), never a pass.
 import fs from 'node:fs';
 import path from 'node:path';
-import { SAME_MOMENT_S } from './continuity/duplicates.mjs';
+import { OWNER_READER } from './continuity/context.mjs';
+import { SAME_MOMENT_S, picturesOf } from './continuity/duplicates.mjs';
 import { standingChecksFor, intentMarksFor, matchingIntent, DETECTOR_RULES } from './continuity/rules.mjs';
 import { parseEditTableTsv, clipKeyOf, isPartTableFile, resolvePartKey } from './edit-table-parse.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { round6 } from './records.mjs';
 import { formatClock as fmtClock } from './clock.mjs';
 import { DEFAULT_FPS } from './frame-rate.mjs';
-import { readerKey } from './reader-key.mjs';
-import { forgettable } from './newest.mjs';
-
-const repeatsCache = forgettable();
+import { FILM } from './scenes.mjs';
+import { lacking } from './moments.mjs';
+import { readSentFilmTimeline } from './sent-films.mjs';
+import { filmNow, filmParts } from './timeline-expand.mjs';
+import { versionShotsOf } from './version-shots.mjs';
+import { listKey } from './work-folders/version-file.mjs';
 
 const CREDIT_RE = /\bcredits?\b/i;
 const OUTTAKE_RE = /\bouttakes?\b/i;
@@ -245,9 +249,11 @@ export function findRepeats({
     }
     : null;
 
+  // With nothing to look at there is nothing to pass.
+  const none = !uses.length && !photos.length;
   return {
-    status: !standing.length ? 'measured' : findings.length ? 'fail' : 'pass',
-    ok: findings.length === 0,
+    status: none ? 'not_measured' : !standing.length ? 'measured' : findings.length ? 'fail' : 'pass',
+    ok: none ? null : findings.length === 0,
     rule_count: standing.length,
     counts: {
       overlaps: overlaps.length,
@@ -261,61 +267,66 @@ export function findRepeats({
     findings,
     exempted,
     ...(suggestion ? { suggestion } : {}),
-    line: standing.length
+    line: none ? 'Nothing was read, so this is no pass.' : standing.length
       ? `${findings.length} repeat rule failure${findings.length === 1 ? '' : 's'} (${overlaps.length} overlap, ${near.length} near, ${same_clip.length} same-clip measured).`
       : `Measured repeats (${overlaps.length} overlap, ${near.length} near, ${same_clip.length} same-clip, ${photoRepeats.length} photo): no standing repeat rule, so nothing fails.`,
   };
 }
 
-// Run repeat finder on a cut0 store project (reads its active work-folder/sent film or continuity uses).
-export function projectRepeats(store, project, { reader = { owner: true } } = {}) {
-  store.needProject(project);
-  const head = store.head?.()?.hash ?? null;
-  const key = head ? `${project}|${readerKey(reader, project)}` : null;
-  let slot = head ? repeatsCache.get(store) : null;
-  if (slot && slot.head === head && slot.entries.has(key)) return slot.entries.get(key);
-  const canonicalOf = copyIndexOf(store, project).canonicalOf;
-  // Collect shot uses from work_folder.version / active branches of each live scene,
-  // strictly respecting class P visibility and owner holds for non-owner readers.
-  const isOwner = Boolean(reader?.owner);
-  const canSee = (cls) => isOwner || (typeof reader?.seen === 'function' ? reader.seen(project, cls ?? 'D') : (cls ?? 'D') === 'D');
-  const canShowRange = (asset, inS, outS) => isOwner || (typeof reader?.shown === 'function' ? reader.shown({ asset, in_s: inS, out_s: outS }) : true);
-  const scenes = store.sceneRows(project).filter((s) => s.status === 'live' && s.id !== 'film');
-  const sceneName = new Map(scenes.map((s) => [s.id, canSee(s.class) ? s.name : s.id]));
-  const branches = store.listBranches({ project }).filter((b) => canSee(b.class));
-  const latestByScene = new Map();
-  for (const b of branches) {
-    if (!b.scene || b.scene === 'film') continue;
-    if (!latestByScene.has(b.scene)) latestByScene.set(b.scene, b);
-  }
+// What is seen in the film as it is now: in the newest cut that was sent, but a part that was made again since as its newest
+// version has it, and where no cut was sent in the film as it stands, part by part (timeline-expand.mjs filmParts).
+// Gives { uses, parts, read: { cut, versions: [{ part, version }] }, not_read }. not_read: how many shots nothing can be said
+// of, as cut0 lacks their clip, or it is held back from whoever asks.
+function seenNow(store, project, reader, canonicalOf) {
+  const { ctx, film } = filmNow(store, project, reader);
+  const shots = versionShotsOf(store);
+  const tl = readSentFilmTimeline(store, project, {});
+  const cut = tl.sent && tl.shots.length ? tl : null;
+  const later = ({ branch: b }) => !!b && (shots.savedOf(b.id) ?? shots.movedAt(b.id, b.time)) > Date.parse(cut.date);
+  const stands = filmParts(ctx, film).filter((p) => !p.under && (!cut || later(p)));
+  const nameOf = ({ id, row }) => (id === FILM ? 'the film' : reader.owner || reader.seen(project, row.class) ? row.name : id);
   const uses = [];
-  for (const [sid, b] of latestByScene) {
-    const part = sceneName.get(sid) ?? sid;
-    for (const [idx, r] of (b.ranges ?? []).entries()) {
-      const a = Number(r.in_s ?? r.in);
-      const out = Number(r.out_s ?? r.out);
-      if (!r.asset || !Number.isFinite(a) || !Number.isFinite(out) || !(out > a)) continue;
-      if (!canShowRange(r.asset, a, out)) continue;
-      uses.push({
-        part,
-        scene: sid,
-        scene_name: part,
-        row: `S${idx + 1}`,
-        asset: r.asset,
-        key: canonicalOf.get(r.asset) ?? r.asset,
-        media: r.asset,
-        source_in_s: round6(a),
-        source_out_s: round6(out),
-        film_in_s: null,
-        film_out_s: null,
-      });
-    }
+  let not_read = 0;
+  const put = (part, asset, from, to, more) => uses.push({
+    part, row: null, asset, key: canonicalOf.get(asset) ?? asset, media: asset, source_in_s: round6(from), source_out_s: round6(to), film_in_s: null, film_out_s: null, ...more,
+  });
+
+  const again = new Set(stands.flatMap(({ node }) => [node.row.name, node.id]).filter(Boolean).map(listKey));
+  for (const s of cut?.shots ?? []) {
+    if (s.kind !== 'pic' || again.has(listKey(s.part))) continue;
+    if (s.asset && s.src_out_s > s.src_in_s && (reader.owner || reader.shown({ asset: s.asset, in_s: s.src_in_s, out_s: s.src_out_s }))) {
+      put(s.part, s.asset, s.src_in_s, s.src_out_s, { row: s.row, film_in_s: s.film_in_s, film_out_s: s.film_out_s, clock: s.clock });
+    } else not_read += 1;
   }
-  const out = { project, parts: [...latestByScene.keys()].map((id) => sceneName.get(id) ?? id), ...findRepeats({ uses, store, project, reader, canonicalOf }) };
-  if (head && key) {
-    if (!slot || slot.head !== head) { slot = { head, entries: new Map() }; repeatsCache.set(store, slot); }
-    if (slot.entries.size >= 32) slot.entries.clear();
-    slot.entries.set(key, out);
+
+  const all = stands.flatMap((p) => p.uses.map((it) => ({ it, target: p })))
+    .filter(({ it }) => it.enabled !== false && it.kind !== 'gap' && it.kind !== 'transition' && ctx.assetOf(it.asset)?.type !== 'audio');
+  const pictures = picturesOf(all, { isOwner: !!reader.owner, ctx, clipOf: (id) => id });
+  for (const { it, target: p, from, to } of pictures) {
+    const plays = !cut && !p.made && !it.off;
+    put(nameOf(p.node), it.asset, from, to, { row: it.shot ? `S${it.shot}` : null, ...(plays ? { film_in_s: round6(it.at.toNumber()), film_out_s: round6(it.end.toNumber()) } : {}), clock: fmtClock(it.part_at.toNumber()) });
   }
-  return out;
+  not_read += all.length - pictures.length + stands.reduce((n, p) => n + (p.branch ? lacking(store, p.branch.id, p.pinned) : 0), 0);
+
+  return {
+    uses, not_read,
+    parts: [...new Set([...(cut?.parts.map((p) => p.name) ?? []), ...stands.map((p) => nameOf(p.node))])],
+    read: { cut: cut?.name ?? null, versions: stands.filter((p) => p.branch).map((p) => ({ part: nameOf(p.node), version: p.branch.id })) },
+  };
+}
+
+// The repeats of the film as it is now. What was read is said first, and where nothing was, that this is no pass.
+export function projectRepeats(store, project, { reader = OWNER_READER } = {}) {
+  store.needProject(project);
+  const { canonicalOf } = copyIndexOf(store, project);
+  const { uses, parts, read, not_read } = seenNow(store, project, reader, canonicalOf);
+  const found = findRepeats({ uses, store, project, reader, canonicalOf });
+  const missed = not_read ? `${not_read} shot${not_read === 1 ? '' : 's'} could not be read` : null;
+  const newer = read.versions.map((v) => `${v.part} as ${v.version} has it`);
+  const of = read.cut ? `${read.cut}${newer.length ? `, with ${newer.length > 3 ? `${newer.length} parts as they were made again since` : newer.join(', ')}` : ''}` : `the film as it stands, ${parts.length} part${parts.length === 1 ? '' : 's'}`;
+  return {
+    project, parts, read, not_read, ...found,
+    line: uses.length ? `Read: ${of}. ${found.line}${missed ? ` ${missed}, and nothing is said of ${not_read === 1 ? 'it' : 'them'}.` : ''}`
+      : `Nothing was read: ${missed ?? 'no cut was sent, and no part has a version'}. This is no pass.`,
+  };
 }

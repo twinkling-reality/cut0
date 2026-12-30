@@ -56,10 +56,12 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 
 - Before you change a shot, read what they want of it: `cut0://so-far/<project>/shots` (`?part=<name>` for one part).
   "Longer" and later "too long" leave a length between the two. A shot they kept stays whole.
-- Before you ask them something, look whether they answered it: `cut0://so-far/<project>/decided?about=<your question>`.
-  When you ask in the chat, pass the answer on with `relay` and your question as `context`: the next chat has both.
+- Before you ask them something or build something new, such as a 3D scene or a title, look whether they answered it or said no to
+  it: `cut0://so-far/<project>/decided?about=<your question or idea>`. When you ask in the chat, pass the answer on with `relay` and
+  your question as `context`: the next chat has both.
 - Before you make a version of a part, see `cut0://so-far/<project>/tried`: what was tried and why it was dropped. Try with
-  `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it.
+  `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it. Where they said no to something
+  like it, it says so before you change the list, by the words alone. Then try another way, unless they ask for it again.
 - What you leave in the lists, the tries you began and the questions you put on the board are told to the next chat by
   themselves. You write no report.
 
@@ -126,9 +128,9 @@ words or from the same acts.
 
 `session_brief`, `lay_shots` and `cut0://learning/<project>` tell you what they ask for again and again, with their words and the
 shots of the newest cut that are as they asked not to have them. That is no rule: go by it where they said nothing else, and
-say so when you do otherwise. When you are given a question to ask them ("Shall that hold for this film?"), ask it once, in
+say so when you do otherwise. When you are given a question to ask them ("Shall that hold for this film, or for every film?"), ask it once, in
 your next message, in their language. Pass the answer on with `relay`, letter for letter: `{"verdict": "rule", "suggestion":
-"<its id>", "text": "<their yes>"}`, or `"verdict": "no"`. A yes with a "but" is a rule in their own words, without
+"<its id>", "text": "<their answer>"}`, or `"verdict": "no"`. For every film only they can set it: tell them where. A yes with a "but" is a rule in their own words, without
 `suggestion`. Never answer it for them, and never ask twice.
 
 You may keep notes or a table of your own of what he liked and refused, which cut0 never sees. Hand in
@@ -318,6 +320,17 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
   point back to them in a work of the same identity.
 - Add references to this work's lookbook with `references`. Give the reason and say whether
   it was made by AI.
+- What they loved in another film and keep for all of them is told as a chat starts ("Loved before"), and `find` has it under
+  `loved` ("openings they liked"). `cut0://reference/<id>` gives what makes it work, their words, also on the tries before it, how it
+  was made and its file. Offer what makes it work first, by the means of this film, as one option among others, and say that they
+  loved it before. How it looked and its file come second. Never copy it: make it of what this film has. Name its id in the
+  question. `cut0 kit loved <id>` says where its file lies on this Mac: work on a copy.
+- When you make something yourself (a 3D scene, a title, an animation) and they like it, write down how while you still know:
+  `guides` in `propose`, with the steps, what went wrong on the way, and `made: {clips, file, ai_made, principle}`: the clips of the
+  tries before too, the working file or the folder with all that made it, by its place in the film's folder, and what makes it work,
+  in one sentence that says nothing of its look. Where their words do not show why they like it, ask them or leave `principle` out:
+  it is told as your reading, never as theirs. When they say they want such a thing in other films, tell them to stop at that shot on the Film page
+  and press Keep for All Films: only their own press does it.
 - `cut0://bible/<identity>` is the identity's bible, read only. `cut0://skills` shows what the
   owner has met, been guided through, done unaided and explained. Learned means done unaided in a
   later work. There are no scores.
@@ -340,7 +353,7 @@ cut0 measures neutrally; only the owner's standing rules judge. Unruled measurem
 - **Project format descriptor**: Store or place `cut0.project.json` in the work folder to describe the project's own manifest (`FILM.tsv`), part TSV folder, `fps`, `reason_column`, `sent_dir`, `last_sent_file`, and ignored backup/scratch paths.
 - **The shape of the film**: `cut0://film-shape/<project>` is the newest cut as a whole: where it builds, rests, turns and is highest and what the song does there, where nothing new comes, what is seen twice, and what it sets up and pays off. Read it before you change the order or the length of the parts.
 - **What fits a place**: before you search for a shot to put after shot 12, or in the place of one the owner does not like, read `cut0://fits/<project>?after=12` (`before=`, `instead_of=`, and `need=` with what is wanted there in words). It holds all the footage against that place and gives the best few pieces with their seconds and why, by what counts in this owner's own cuts. It says so when nothing fits well. Look at a piece before you use it, and at the other seconds of the same clip under `or`: each says what only it has, and any of the three may be the wanted one.
-- **Sent ledger & declared changes**: Read `cut0://sent-films/<project>`, `cut0://sent-compare/<project>/<prev>/<cur>`, and `cut0://repeats/<project>` to inspect every sent cut, compare shot and credits-photo diffs against what the owner last saw, and verify that nothing changed outside declared parts.
+- **Sent ledger & declared changes**: Read `cut0://sent-films/<project>`, `cut0://sent-compare/<project>/<prev>/<cur>`, and `cut0://repeats/<project>` to inspect every sent cut, compare shot and credits-photo diffs against what the owner last saw, and verify that nothing changed outside declared parts. The repeats are those of the newest cut, with a part made again since as its newest version has it. `read` says what was read, and `not_measured` is no pass: nothing could be read.
 
 ## Portable Film Kit (`cut0 kit`)
 

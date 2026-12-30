@@ -99,6 +99,7 @@ import { heardDoor } from './claude-code/heard.mjs';
 import { notSearched, leftOutLine } from './not-searched.mjs';
 import { createMarkdownViews } from './door-graph/markdown.mjs';
 import { exportClass } from './private-source.mjs';
+import { checkMadeFile, lovedFor, lovedTold } from './loved.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -120,6 +121,8 @@ export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branch
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
+// The most of what they kept for all their films that one search names.
+const MOST_LOVED = 8;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The verdict words that turn a version down.
 const TURNED_DOWN = new Set(['reject', 'cut']);
@@ -436,7 +439,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // The owner's precedents an agent must follow for a scene and topics, found without searching.
   // A lane given a scene or a thread (scene-work.mjs) gets those of its work when it names no scene.
-  function standing(project, { scene, topics } = {}, { conflicts = null } = {}) {
+  function standing(project, { scene, topics } = {}, { conflicts = null, every = false } = {}) {
     const work = scene ? null : scopeOf(store, calling.getStore());
     const mine = work?.project === project ? work : null;
     if (!project || (!scene && !mine && !topics?.length)) return undefined;
@@ -449,7 +452,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const deduped = dedupeStanding(raw);
     const annotated = annotateConflicts(deduped, { parseRule: readRule, atOdds, conflicts: conflicts ?? store.conflictsOf(project) });
     const ranked = rankStanding(annotated, { scene: activeScene, ancestorScenes: near, threads, topics: topics ?? [] });
-    return told(project, ranked);
+    return every ? { list: ranked, left: null } : told(project, ranked);
   }
   // Those rules as one answer carries them: { list, left }. Past STANDING_MOST the ones that apply least
   // are left out, never an active no or locked rule, and left says how many and where they all are.
@@ -501,7 +504,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // ---------- levels ----------
 
   const rangeShown = (r) => seen(r.project, r.class) && shown({ asset: r.asset, in_s: r.in_s, out_s: r.out_s });
-  const refShown = (r) => (r.asset && heldOf(r.asset) ? { ...r, asset: undefined, range: undefined, withheld: HELD.withheld } : r);
+  // One they loved in another film is told with what they said of it and how it was made (loved.mjs).
+  const refShown = (r, short = false) => { const t = lovedTold(store, r, { short }); return t?.asset && heldOf(t.asset) ? { ...t, asset: undefined, range: undefined, withheld: HELD.withheld } : t; };
   const checkRow = (id) => store.db.prepare('SELECT * FROM checks WHERE id = ?').get(id);
   // What rests on something the owner keeps private (private-source.mjs) is told without its words: the
   // reason for setting a private rule aside, the quote and the reasons of a suggestion made from one. Nor
@@ -549,14 +553,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     };
     return {
       ...l, overrides: l.overrides.map(({ rule }) => ({ ...set.get(rule), rule })), conflicts: l.conflicts.map(clashShown), lift_proposals: l.lift_proposals.map(worded), checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, worded(p))), open_setups: l.open_setups.filter(rangeShown),
-      references: { person: refs.person.map(refShown), identity: refs.identity.map(refShown), work: refs.work.map(refShown) },
+      references: Object.fromEntries(['person', 'identity', 'work'].map((k) => [k, refs[k].map((r) => refShown(r, true))])),
     };
   }
   function levelRecordView(type, id) {
     const r = store.getLevelRecord(type, id);
     if (!r) return null;
     if (['setup', 'payoff'].includes(type)) return rangeShown(r) && !left(r.project, r.asset) ? r : null;
-    return type === 'reference' ? refShown(r) : worded(r);
+    return type === 'reference' ? refShown(store.levelHeard(r)) : worded(r);
   }
   function identityShown(id) {
     const v = store.identityView(id);
@@ -564,7 +568,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const ps = (ids) => ids.map((x) => precedentView(store.getPrecedent(x))).filter(Boolean).map(compact);
     return {
       ...v, precedents: ps(v.precedents), outlet_precedents: ps(v.outlet_precedents), person_precedents: ps(v.person_precedents),
-      setups: v.setups.filter(rangeShown), payoffs: v.payoffs.filter(rangeShown), look_book: v.look_book.map(refShown), overrides: v.overrides.map(worded),
+      setups: v.setups.filter(rangeShown), payoffs: v.payoffs.filter(rangeShown), look_book: v.look_book.map((r) => refShown(r, true)), overrides: v.overrides.map(worded),
     };
   }
   const relayKey = (a) => Object.keys(RELAY_LEVELS).find((k) => a?.[k] !== undefined) ?? null;
@@ -757,6 +761,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
           if (k === 'links') return store.addLink(env, project, item).id;
           if (k === 'steps') return store.addStep(env, project, item).id;
           if (k === 'withdraw') return store.withdrawQuestion(env, project, item).id;
+          checkMadeFile(store, project, item?.made);
           return store.addGuide(env, project, item).id;
         } catch (e) { throw at(e, `${k}[${i}]`); }
       });
@@ -1739,7 +1744,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // for the part a lane works on or names, else every one that reaches the film.
   const rulingsFor = (project, scene = null) => {
     const on = scopeOf(store, calling.getStore());
-    return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
+    return scene || on?.project === project ? standing(project, scene ? { scene } : {}, { every: true }) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, loved: (ways, project) => (ways.length ? lovedFor(store, ways, { project }).slice(0, MOST_LOVED) : []), asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

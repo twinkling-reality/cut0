@@ -56,7 +56,7 @@ export const ASK = Object.freeze([
     ['cut0://compare/<p>/<a>/<b>', 'what changed between two'],
     ['cut0://sent-films/<p>', 'every sent cut, with what the owner was told'],
     ['cut0://sent-compare/<p>/<a>/<b>', 'shot and credits-photo diff between two sent cuts'],
-    ['cut0://repeats/<p>', 'clip and photo repeats across the film'],
+    ['cut0://repeats/<p>', 'moments seen twice in the newest cut, a part made since as its newest version has it'],
     ['cut0://fits/<p>?after=<n>', 'what fits a place in the newest cut: the best pieces of the footage after shot n (before=, instead_of=), with their seconds and why'],
     ['cut0://film-shape/<p>/<cut>', 'the shape of a sent cut (the newest without a name): where it builds, rests, turns and is highest, against the song; where nothing new comes; what it sets up and pays off'],
     ['cut0://edit-table/<p>/<v>', 'its rows, as they go to Final Cut'],
@@ -82,6 +82,7 @@ export const ASK = Object.freeze([
     ['cut0://acts/<p>', 'what the owner did: shots kept, parts locked, versions picked, each with its numbers, and how long the shots they keep are'],
     ['cut0://learning/<p>', 'whether their rules are broken less often, version by version, and what they had to say twice'],
     ['cut0://heard/<p>', 'what the owner typed in a followed chat, where they allow it'],
+    ['find', 'what they loved in another film and keep for all: "openings they liked", under loved, with how it was made'],
     ['cut0://vocabulary', 'the owner\'s words, for phrasings'],
   ] },
   { want: 'know more of a clip or a film', ask: [

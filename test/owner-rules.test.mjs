@@ -68,6 +68,13 @@ test('his words are read as a check only when a detector can measure all they sa
   is('No one in more than five shots in a row', ['person.run', { max: 5 }]);
   is('At most three empty views of the same place', ['scenery.reveal', { max: 3 }]);
   for (const t of ['End every part on water', 'Held frames are fine', 'No shots longer than 3 s except at the end', 'no shot held over 4 s without a payoff', 'Never three shots in a row of rain', 'keep it calm', '']) is(t);
+  // A moment seen twice, as people say it: the measure of the whole film, with its own numbers.
+  const twice = ['footage.repeat', { min_overlap_s: 4 / 24, cross_part: true, include_credits: true, include_outtakes: true, exempt_marked_intent: true, blocking: true }];
+  for (const t of ['No moment twice', 'no moment twice across the film', 'Never show the same moment twice', 'don\u2019t ever use the same shot twice in the film', 'Do not repeat footage', 'no repeated shots', 'Never reuse a moment', 'every moment only once', 'I never want to see the same moment of a clip more than once']) is(t, twice);
+  // One clip may have two moments in the film, which nothing here tells apart; and words of less, or of something else.
+  for (const t of ['Never use the same clip twice', 'never the same shot twice in a row', 'No shot twice as long as the one before', 'The same moment twice is fine', 'never the same moment twice in one part', 'No moment twice except the opening', 'watch it twice', 'Never zoom into a moment twice']) is(t);
+  const near = [{ measure: 'footage.repeat', condition: { ...twice[1], cross_part: false } }];
+  assert.deepEqual(readRule('never show a moment twice', near), near, 'what he had set of it stays');
   const hold = [{ measure: 'hold.payoff', condition: { max: 7, payoff_score: 60 } }];
   assert.deepEqual(readRule('No shot held over 4 s without a payoff', hold), [{ measure: 'hold.payoff', condition: { max: 4, payoff_score: 60 } }], 'the number he changed, the rest as it was');
   const posed = [{ measure: 'look.posed', condition: { window_s: 6, words: ['posed', 'waving'] } }];

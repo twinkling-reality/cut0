@@ -60,7 +60,7 @@ export function sameMoments(uses, asked = () => true) {
 export const timesSaid = (n) => (n === 2 ? 'twice' : `${n} times`);
 
 // The uses that show a picture a reader may know of, as sameMoments takes them: [{ clip, from, to, it, target, n }].
-function picturesOf(all, { isOwner, ctx, clipOf }) {
+export function picturesOf(all, { isOwner, ctx, clipOf }) {
   const uses = [];
   for (const { it, target } of all) {
     if (it.kind === 'gap' || it.kind === 'transition' || it.enabled === false) continue;

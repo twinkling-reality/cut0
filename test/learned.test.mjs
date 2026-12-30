@@ -214,7 +214,7 @@ test('a rule they took for all their films is theirs in the next one too: not as
   await fourCuts(next, async (v) => { const r = await say(v); assert.equal(r.ask, undefined); return r.items[0].id; });
   const brief = async (session) => ok(await tool(d, token, 'session_brief', { session })).text;
   const told = await brief('n1');
-  assert.match(told, new RegExp(`- ${rule} \\(a rule\\): "Hold shots with a face in them longer"`));
+  assert.match(told, new RegExp(`- ${rule} \\(a rule, for every film of theirs\\): "Hold shots with a face in them longer"`));
   assert.doesNotMatch(told, /again and again|Ask them once/);
   assert.equal(ok(await boardGet(d, '/api/board/rules?project=next')).suggested.length, 0);
   next.send('v5', cutOf(5, { faces: 4 }));

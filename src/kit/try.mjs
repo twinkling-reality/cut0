@@ -15,6 +15,7 @@ import { keptAmong } from '../kept-in-film.mjs';
 import { mixAgainst, mixOf } from '../list-differs.mjs';
 import { round6 } from '../records.mjs';
 import { noReason, unbracket } from '../says-why.mjs';
+import { SAID_NO, turnedDown } from '../turned-down.mjs';
 import { arg, saying } from './command-words.mjs';
 import { changesOf, matchShots, removedOf } from '../work-folders/changes.mjs';
 import { frameOf, partSlug, sizeWithin } from './init.mjs';
@@ -132,13 +133,16 @@ function begin(film, part, name, { why, asked, from }) {
     out ? `The song comes in from ${out}: keep where in the song it begins.` : null,
     'Everything that was not asked about.',
   ].filter(Boolean);
+  const whys = new Map(versionsOf(film, part).flatMap((v) => v.names.map((n) => [n.toLowerCase(), v.reason])));
+  const nos = film.store && film.project ? turnedDown(film.store, film.project, `${part}. ${name}. ${why}`, { whys }).map((x) => x.line) : [];
   const pieces = start.pieces.map((p) => `  ${p.file} stands in for ${clock(p.from / film.fps)} to ${clock(p.to / film.fps)}${p.what ? `: ${p.what}` : ''}. It is left out by itself once those shots change.`);
   return {
     step: 'change the list', part, name, why: oneLine(why), asked: asked ?? null, from: { name: start.name, kind: start.kind, version: start.branch, ...(start.shots_only ? { shots_only: true } : {}) },
-    list: film.rel(list), duration_s: round6(long), shots: picsOf(rows).length, kept: [...keeps.keys()], stays: stay,
+    list: film.rel(list), duration_s: round6(long), shots: picsOf(rows).length, kept: [...keeps.keys()], stays: stay, ...(nos.length ? { turned_down: nos } : {}),
     line: [
       `${calledIn(part, start)} (${clock(long)}, ${picsOf(rows).length} ${picsOf(rows).length === 1 ? 'shot' : 'shots'}) is copied to ${film.rel(list)}. Change that file: rows are shots and sounds, src in seconds of the clip, rec in frames of the part.`,
       ...(asked ? [`Asked for: ${saying(oneLine(asked))}`] : []),
+      ...(nos.length ? [`${SAID_NO}: ${nos.join('; ')}. If they did not ask for it again, try another way.`] : []),
       ...(start.shots_only ? ['cut0 knows only the shots of this version: put its sound in by hand if it had some.'] : []),
       'Shots:', ...shotsWords(rows, film.fps, keeps),
       ...(rows.some((r) => r.kind === 'snd') ? ['Sound:', ...songWords(rows, film.fps)] : []),

@@ -62,8 +62,8 @@ it is used once you choose that version. With Techniques open the field searches
 | Folders | The folders of footage, those followed for versions, and those of Claude Code |
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
-| Suggested, My rules, Film rules | The rules agents suggest, those that hold for all your films, and those of this one |
-| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), and what came out of your notes |
+| Suggested, My rules, Film rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
+| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
 opens from the menu under the name of the cut, with `R` on the parts where there is no cut yet, and by its
@@ -177,6 +177,10 @@ press on a comment goes to its time. The heart, or `L`, likes the shot that is t
 liked shot that a later cut lost stands first in the comments as "Missing", with its picture and where it was, and a
 press goes there. While a version plays the heart likes the shot of that version. Your agents read it as liked, with the
 version and its part, and it stands in the comments of that version. No cut is said to miss it before one has had it.
+
+While the film stands still in a shot you like, Keep for All Films stands over the field. One press keeps it
+[for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and the line there then says what went along,
+with Take Back beside it. A guide your agent writes later goes along with Add Guide, and a newer one with Update Guide.
 
 Under the picture all of the cut lies in one strip, each part under its name and each shot as long as it plays, with a
 mark where you commented or liked. The arrows go from shot to shot, and the story then says why your agent put that shot
@@ -456,7 +460,7 @@ The panel holds one thing at a time:
   buttons that say what they mean. Two chats that ask the same ask it once, and the answer goes to both. The field
   under it takes your own words. Later goes on to the next one, and it
   still waits. A connection that waits stands first, and is answered here too. A rule an agent suggests is no
-  question: it is in Settings, under Film rules.
+  question: it is in Settings, under Suggested.
 - **Who works now**, with the field, when nothing waits.
 - **Your chats**, from Settings, Chats, Connect a chat, and by itself while no chat hears you. One row each, those
   at work first: the part it works on as a picture, its name, what it does in its own words, and since when. A
@@ -566,7 +570,8 @@ place, and once there is footage behind their row under the story. They are thos
 owner gave an earlier film alone, waiting for his answer, then those that hold for all his work. One is
 open at a time: the moment it came from (a picture from the version it was said of and one from the first that kept it), his
 words, how often he said it and since which version it holds, and the answers on their number keys: keep
-it for this film, keep it for all his work, change its words, or drop it. `K` keeps all that wait. `Up` and
+it for this film, keep it for all his work, change its words, or drop it. A rule he only said in a chat is checked
+from the moment he keeps it; one that stands already and nothing checks yet has Add Check. `K` keeps all that wait. `Up` and
 `Down` go from one to another, and a drop is taken back in its place. Nothing is kept by itself. They wait
 until the film has its first version, and after it only where he has answered one.
 

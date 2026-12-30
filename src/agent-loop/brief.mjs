@@ -14,7 +14,7 @@ import { keepsOf } from '../keeps.mjs';
 import { filmSaid } from '../presence.mjs';
 import { footageKnown } from '../happenings.mjs';
 import { readStoryPlanSummary, storyPlanBriefLine } from '../story-plan.mjs';
-import { versionPicked } from './news.mjs';
+import { reachOf, versionPicked } from './news.mjs';
 import { readSentFilmTimeline } from '../sent-films.mjs';
 import { saidOnly } from '../kept-in-film.mjs';
 import { stretchesOf } from '../stretches.mjs';
@@ -22,6 +22,8 @@ import { listKey } from '../work-folders/version-file.mjs';
 import { leaningsOf, pullOf } from '../leaning.mjs';
 import { RUN_LINE } from './ask.mjs';
 import { outgrown, toldBefore } from '../learned.mjs';
+import { lovedBefore } from '../loved.mjs';
+import { ownerRulesOf } from '../owner-rules.mjs';
 import { WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
@@ -29,13 +31,15 @@ import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mj
 // holds for whatever it makes.
 export const MOST_BRIEF = 320;
 const SHARE = { rules: 112, leans: 50, stays: 60, asks: 45, news: 60 };
-const HELPER = { rules: 90, leans: 50, stays: 45, asks: 0, news: 0 };
+// With something they loved in another film each gives some of its room to that.
+const withLoved = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
+const HELPER = { rules: 84, leans: 50, stays: 45, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
 const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, asks: 35, news: 30 };
 // Of a film they were sent: the most letters of the whole, under 1,200 tokens, and what each kind of line has of them at the
 // least. What is over goes to those that have more to say, in this order.
 export const MOST_PAGE = 4780;
-const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 420, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200 };
+const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 520, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
 const RULING = 150;
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
@@ -46,9 +50,24 @@ const floor = (s) => formatClock(Math.max(0, s), { hours: true, floor: true });
 function within(lines, words) {
   let left = words;
   let n = 0;
-  for (const l of lines) { left -= wordsIn(l); if (n && left < 0) break; n++; }
+  for (const l of lines) { left -= wordsIn(l.text ?? l); if (n && left < 0) break; n++; }
   return lines.slice(0, n);
 }
+// A line whose words are put together once somebody asks for them: of hundreds of rules a few are told.
+const lineLater = (make, more) => { let text; return { ...more, get text() { return (text ??= make()); } }; };
+// What holds beyond this film (far) has a third of the room, the second line and every third one after it, however much was
+// said of this one. The lines as they get their room, each with its place among those that have it (at).
+function shared(lines) {
+  let near = 0; let far = 0;
+  for (const [at, l] of lines.entries()) {
+    Object.assign(l, { at, turn: l.far ? 1 + 3 * far : near + Math.ceil(near / 2) });
+    if (l.far) far += 1; else near += 1;
+  }
+  return [...lines].sort((a, b) => a.turn - b.turn);
+}
+
+// A line with the record it is of, by the id it begins with.
+const lineOf = (text) => { const id = /^- ([a-z]+\d+) /.exec(text)?.[1]; return { text, ...(id ? { id, event: Number(id.replace(/\D/g, '')) } : {}) }; };
 
 export function createBrief({ store, graph, follows, news, carries, aside, stands }) {
   const { plain, quoted } = safeWords(carries);
@@ -65,14 +84,16 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const p = store.getPrecedent(r.id);
     const by = r.voice === 'owner' ? '' : `, passed on by ${plain(p?.relayed_by ?? 'another chat')}`;
     const what = r.kind === 'rejection' ? (r.scope === 'kind' ? `no to ${quoted(r.kind_of, MOST_TITLE)}` : r.scope === 'rule' ? 'a no' : `no to ${p?.rejected?.map((x) => plain(x.id ?? 'one item')).slice(0, 3).join(', ') || 'one item'}`) : r.kind === 'correction' ? 'a correction' : 'a rule';
-    return `- ${r.id} (${what}${by}${r.scene && r.scene !== FILM ? `, for part ${r.scene}` : ''})${r.words ? `: ${quoted(r.words.text, RULING)}` : ''}${older ? ` Earlier they said ${quoted(older.words.text, 90)} (${older.id}): where the two differ, this one holds.` : ''}`;
+    return `- ${r.id} (${what}${by}${r.scene && r.scene !== FILM ? `, for part ${r.scene}` : ''}${reachOf(r.level)})${r.words ? `: ${quoted(r.words.text, RULING)}` : ''}${older ? ` Earlier they said ${quoted(older.words.text, 90)} (${older.id}): where the two differ, this one holds.` : ''}`;
   }
+  // What the words of a rule are about, read once for all it is held against.
+  const saidIn = (() => { const kept = new Map(); return (text) => { if (kept.size > 2000) kept.clear(); if (!kept.has(text)) kept.set(text, { themes: themes(text), long: saysHowLong(text), leans: leaningsOf(text) }); return kept.get(text); }; })();
   // Whether two rules are about one thing: both say how long it may be, they go against each other by plain words, or have two words in common.
-  const ofOneThing = (a, b) => { if (!a.words || !b.words) return false; const [x, y] = [themes(a.words.text), themes(b.words.text)]; return (saysHowLong(a.words.text) && saysHowLong(b.words.text)) || Boolean(pullOf(leaningsOf(a.words.text), leaningsOf(b.words.text), { film: true })) || [...x].filter((w) => y.has(w)).length > 1; };
+  const ofOneThing = (a, b) => { if (!a.words || !b.words) return false; const [x, y] = [saidIn(a.words.text), saidIn(b.words.text)]; return (x.long && y.long) || Boolean(pullOf(x.leans, y.leans, { film: true })) || [...x.themes].filter((w) => y.themes.has(w)).length > 1; };
 
   // film: what they said of its cuts is told apart (stands.mjs), so that a no to one shot is not among the rules.
   function rulings(project, scene, { film = false } = {}) {
-    const { list, left } = graph.rulingsFor(project, scene);
+    const { list } = graph.rulingsFor(project, scene);
     const one = (r) => r.kind === 'rejection' && r.scope === 'item';
     const mine = list.filter((r) => RULES.has(r.kind) && r.status === 'standing' && !r.overridden_here && !(film && one(r)));
     // A no to a kind of thing stands first, then what is said of this part, of this film, and of everything they make; a no
@@ -88,7 +109,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
       if (o) older.set(r, o);
     }
     for (const o of older.values()) mine.splice(mine.indexOf(o), 1);
-    const told = new Set([...mine, ...older.values()].map((r) => plain(r.words?.text).toLowerCase()).filter(Boolean));
+    let told = null;
+    const saidAbove = (text) => (told ??= new Set([...mine, ...older.values()].map((r) => plain(r.words?.text).toLowerCase()).filter(Boolean))).has(plain(text).toLowerCase());
     const reader = graph.reader();
     const ids = new Set(list.map((r) => r.id));
     // A rule taken as a check alone: cut0's own words for it, when no ruling above says it.
@@ -97,13 +119,13 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
       const text = d && reader.ruleSeen(d.project, checkWordsClass(db, d)) ? JSON.parse(d.data).text : undefined;
       const from = d?.precedent ? store.getPrecedent(d.precedent) : null;
       if (from && (ids.has(from.id) || !reader.ruleSeen(from.project, from.class))) return null;
-      if (text && told.has(plain(text).toLowerCase())) return null;
-      return `- ${c.id} (a rule cut0 measures): ${text ? quoted(text, RULING) : plain(MEASURES[c.measure]?.says(c.condition) ?? c.measure)}`;
+      if (text && saidAbove(text)) return null;
+      return { ...lineOf(`- ${c.id} (a rule cut0 measures${reachOf(c.level)}): ${text ? quoted(text, RULING) : plain(MEASURES[c.measure]?.says(c.condition) ?? c.measure)}`), far: c.level !== 'work' };
     }).filter(Boolean);
     // A rule they went against twice since they gave it: said with it, for the agent to ask them.
     const since = new Map((aside(project, 'What they did against a rule since', () => outgrown(store, project, reader, { plain, quoted, who: 'they' })) ?? []).map((x) => [x.rule, ` ${x.line} Ask them whether it still holds.`]));
-    const lines = [...mine.map((r) => `${rulingLine(r, older.get(r))}${since.get(r.id) ?? ''}`), ...checks];
-    return { lines, left: left?.count ?? 0, older: [...older.values()].map((r) => r.id) };
+    const lines = [...mine.map((r) => lineLater(() => `${rulingLine(r, older.get(r))}${since.get(r.id) ?? ''}`, { id: r.id, event: at(r), far: near(r) === 3 })), ...checks];
+    return { lines, older: [...older.values()].map((r) => r.id) };
   }
 
   function stays(project, scene, say, reader, film = null) {
@@ -160,13 +182,13 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
   }
 
   // The page of a film they were sent, put together from blocks: { head, lines: [{ id?, event?, text }], more(n) }, each with as many of its
-  // lines as there is room for. First what each has at the least, then the rest of the room in the order of LEAST.
+  // lines as there is room for. First what each has at the least (least: so many lines, whatever they take), then the rest of the room in the order of LEAST.
   function fitted(blocks, room) {
     const long = (b) => b.lines.slice(0, b.n).reduce((n, l) => n + l.text.length + 1, 0) + (b.n < b.lines.length ? b.more(b.lines.length - b.n, b.n).length + 1 : 0);
     const all = () => blocks.reduce((n, b) => n + b.head.length + 1 + long(b), 0);
-    for (const b of blocks) { b.n = 0; do b.n++; while (b.n < b.lines.length && long({ ...b, n: b.n + 1 }) <= LEAST[b.key]); b.n = Math.min(b.n, b.lines.length); }
+    for (const b of blocks) { b.n = 0; do b.n++; while (b.n < b.lines.length && long({ ...b, n: b.n + 1 }) <= LEAST[b.key]); b.n = Math.min(Math.max(b.n, b.least), b.lines.length); }
     const order = Object.keys(LEAST).map((k) => blocks.find((b) => b.key === k)).filter(Boolean);
-    for (const b of [...order].reverse()) while (b.n > 1 && all() > room) b.n--;
+    for (const b of [...order].reverse()) while (b.n > b.least && all() > room) b.n--;
     for (const b of order) while (b.n < b.lines.length && all() + b.lines[b.n].text.length < room) b.n++;
     return blocks;
   }
@@ -181,10 +203,11 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const film = aside(project, 'Where the film stands', () => stands.gather(project, reader));
     const page = !!film && !helper;
     const wants = page ? [] : stands.wantsOf(project, film, reader);
-    const share = wants.length ? { ...WITH_WANTS, ...(helper ? { asks: 0, news: 0 } : {}) } : helper ? HELPER : SHARE;
+    const loved = helper ? [] : aside(project, 'What they loved in another film', () => lovedBefore(store, project, { plain, quoted: (t) => quoted(t, RULING) })) ?? [];
+    const usual = wants.length ? { ...WITH_WANTS, ...(helper ? { asks: 0, news: 0 } : {}) } : helper ? HELPER : SHARE;
+    const share = loved.length ? withLoved(usual) : usual;
     const told = [];
     let left = []; // of what was decided since, what has no room here
-    const lineOf = (text) => { const id = /^- ([a-z]+\d+) /.exec(text)?.[1]; return { text, ...(id ? { id, event: Number(id.replace(/\D/g, '')) } : {}) }; };
     const out = [`cut0 keeps the record of this film, ${project}, titled ${quoted(p?.title ?? project, MOST_TITLE)}. ${helper ? `The chat that started you is ${lane} there` : `This chat is ${lane} there`}${on ? `, on ${say.part(on)}` : scope?.thread ? `, on the thread ${scope.thread}` : ''}.`];
     const plan = aside(project, 'The plan of the story', () => readStoryPlanSummary(store, project, { reader }));
     const planLine = storyPlanBriefLine(store, project, { reader, plain, quoted });
@@ -193,7 +216,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     if (cut) out.push(cut);
     const everything = `cut0://md/${project}/brief`;
     const blocks = [];
-    const block = (key, head, lines, more) => { if (lines.length) blocks.push({ key, head, lines, more, n: page ? 0 : within(lines.map((l) => l.text), share[key]).length }); };
+    const block = (key, head, lines, more, least = 1) => { if (lines.length) blocks.push({ key, head, lines, more, least, n: page ? 0 : Math.max(least, within(lines, share[key]).length) }); };
 
     const parts = page ? stands.sections(film, reader, lane) : [];
     const put = (...keys) => { for (const x of parts) if (keys.includes(x.key)) { if (x.lines.length) block(x.key, x.head, x.lines, (n) => `${n} more: ${x.more}`); else out.push(x.head); } };
@@ -205,11 +228,12 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     if (page) waitsFor();
 
     const r = rulings(project, on, { film: page });
-    block('rules', "The owner's standing rulings, nearest to this work first:", r.lines.map(lineOf), (n) => `${n + r.left} more ${n + r.left === 1 ? 'is' : 'are'} at cut0://precedents/${project}.`);
+    block('rules', "The owner's standing rulings, nearest to this work first:", shared(r.lines), (n) => `${n} more ${n === 1 ? 'is' : 'are'} at cut0://precedents/${project}.`, Math.min(2, new Set(r.lines.map((l) => l.far)).size));
     // How they want it, by what comes back in what they said and did: before anything is cut. A part whose name they keep to themselves is in the cut by its id.
     const under = on && on !== FILM ? new Set([...store.scenesUnder(project, on), ...store.scenesAround(project, on)].flatMap((id) => [id, store.sceneRow(project, id)?.name ?? id].map(listKey))) : null;
     const leans = aside(project, 'What they ask for again and again', () => toldBefore(store, project, reader, { plain, quoted, short: page, parts: under && ((name) => under.has(listKey(name))) }));
     if (leans) block('leans', leans.head, leans.lines, (n) => `${n} more: cut0://learning/${project}.`);
+    block('loved', 'Loved before, in another film of theirs. Where it fits this one offer what makes it work as one way, and do not copy it:', loved, (n) => `${n} more: find "what they loved before".`);
     if (page) put('wants'); else block('wants', film ? WANTS : 'What they asked for of the film, of which no cut was sent yet:', wants, (n) => `${n} more: cut0://so-far/${project}/decided`);
     told.push(...r.older?.map((id) => ({ ref: id, event: Number(id.slice(1)) })) ?? []);
     const s = stays(project, on, say, reader, film);
@@ -222,14 +246,18 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const unshared = graph.notShared(['speech', 'records'], project);
     if (unshared) rest.push(unshared);
     if (leans?.ask && !helper) rest.push(leans.ask);
+    // What waits for the person themself is a number here, and never what it says. The one the chat asks about just above is not counted again.
+    const wait = helper ? 0 : aside(project, 'How many suggested rules wait', () => ownerRulesOf(store).heardToWait(project, reader).filter((s) => !leans?.ask?.includes(`"${s.id}"`)).length) ?? 0;
+    if (wait) rest.push(`${plural(wait, 'suggested rule')} ${wait === 1 ? 'waits' : 'wait'} for their yes or no in cut0, under Settings, Suggested. ${wait === 1 ? 'It does not hold' : 'None of them holds'} until then: tell them once.`);
     // Somebody in a clip asks that it stays out: before anything is cut (asks-out.mjs).
     const outs = aside(project, 'Who asks to stay out of the video', () => asksOutOf(store, project, reader)) ?? [];
     if (outs.length) rest.push(plain(askedLine(outs, { most: 3 })));
     const known = helper ? null : aside(project, 'What is known of the footage', () => footageKnown(store, project, reader)); if (known) rest.push(known);
     // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none.
     const heavy = q.video.get(project) ? [RUN_LINE] : [];
-    const words = (b) => [b.head, ...b.lines.slice(0, b.n).map((l) => l.text), ...(b.n < b.lines.length || (b.key === 'rules' && r.left) || (b.key === 'stays' && b.n < every) ? [b.more(b.lines.length - b.n, b.n)] : [])];
-    const note = (b) => { for (const l of b.lines.slice(0, b.n)) if (l.id && l.event) told.push({ ref: l.id, event: l.event }, ...(l.older ?? [])); return words(b); };
+    const shown = (b) => b.lines.slice(0, b.n).sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
+    const words = (b) => [b.head, ...shown(b).map((l) => l.text), ...(b.n < b.lines.length || (b.key === 'stays' && b.n < every) ? [b.more(b.lines.length - b.n, b.n)] : [])];
+    const note = (b) => { for (const l of shown(b)) if (l.id && l.event) told.push({ ref: l.id, event: l.event }, ...(l.older ?? [])); return words(b); };
     if (helper) return { text: [...out, ...blocks.flatMap(note), ...rest, ...heavy].join('\n'), told, left };
 
     if (!page) waitsFor();

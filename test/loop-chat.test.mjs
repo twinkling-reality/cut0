@@ -56,6 +56,8 @@ test('the whole loop: a version saved, its faults heard, put right, a pick heard
   assert.match(await cc.message('next: the market'), new RegExp(`- ${pick}, \\d\\d:\\d\\d: the owner picked version ${f.branch('opening-v2')}`));
   const rule = (await f.owned('rule', { text: 'Shots 6 s or shorter', level: 'work' })).ref;
   assert.match(await cc.message(), new RegExp(`- ${rule}, .*"Shots 6 s or shorter"`));
+  // Five messages by now, and the chat passed nothing on of what they said: it hears that once.
+  assert.match(await cc.message(), /^5 messages came in and nothing was passed on\./);
   assert.equal(await cc.message(), '');
   const all = cc.heard.map((x) => x.text).join('\n');
   for (const id of [pick, rule]) assert.equal(all.match(new RegExp(`- ${id}, `, 'g')).length, 1, 'told once');
@@ -222,7 +224,7 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   // 8. Another chat, that was never told, has it from its first word, and its version is checked too.
   const two = await chat('66666666-a');
   const brief = await two.cc.start();
-  assert.match(brief, new RegExp(`- ${rule} \\(a rule\\): "drop the slow pan"`));
+  assert.match(brief, new RegExp(`- ${rule} \\(a rule, for every film of theirs\\): "drop the slow pan"`));
   assert.match(brief, /"Shots 2 s or shorter"/);
   assert.equal(await two.cc.wrote(write('meadow-v3', 'only the turn, without the wide one before it', [[long, 1, 3, 'the turn alone']])), '');
   for (const n of ['meadow-v1', 'meadow-v2', 'meadow-v3']) assert.ok(d.workFolders.status().versions.find((v) => v.file === `${n}.json`)?.branch, n);

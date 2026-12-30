@@ -34,6 +34,7 @@ import { listIn, reasonIn, sameRows } from './kit/versions.mjs';
 import { keptAmong, keptInFilm } from './kept-in-film.mjs';
 import { OWNER_READER } from './footage/common.mjs';
 import { unlookedChecker } from './happenings.mjs';
+import { forAll } from './loved.mjs';
 import { inferProjectRoot, partsKept, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
 import { begunIn } from './work-folders/begun.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
@@ -164,7 +165,7 @@ export function createFilmCut({ store, followed = null }) {
           src_in_s: s.src_in_s, src_out_s: s.src_out_s, picture: file ? picture(file, middle(s)) : null,
         })),
         said: said.filter((n) => !lost.some((x) => repliedIn(x) === n)),
-        kept: keeps.kept,
+        kept: forAll(store, project, keeps.kept, { read: ({ name: n = null } = {}) => from.cut(n ?? current) }),
         // A shot they keep that the newest cut has not: its picture is from the last cut that had it.
         lost: lost.map((x) => {
           const was = x.was && from.file(x.was.film) ? from.cut(x.was.film).shots.find((s) => s.index === x.was.shot) : null;
@@ -366,7 +367,7 @@ export function createFilmCut({ store, followed = null }) {
     const start = v.play?.from_s ?? 0;
     const to = matchShots(v.shots, own.shots);
     const list = v.shots.map((s, i) => ({ ...(to[i] === null ? { other: true } : {}), index: s.index ?? s.n, asset: s.asset, src_in_s: s.in, src_out_s: s.out, in_s: round6(s.in_s - start), out_s: round6(s.out_s - start) }));
-    return { list, kept: keptAmong(store, project, list.map((s) => ({ index: s.index, asset: s.asset, in: s.src_in_s, out: s.src_out_s }))) };
+    return { list, kept: forAll(store, project, keptAmong(store, project, list.map((s) => ({ index: s.index, asset: s.asset, in: s.src_in_s, out: s.src_out_s })))) };
   }
   // One that a cut has taken since it was read is still found by the version it was.
   const isIt = (v, id) => idOf(v) === id || (/^made:/.test(id ?? '') ? v.made.includes(id.slice(5)) : /^cut:/.test(id ?? '') && v.cuts.includes(id.slice(4)));

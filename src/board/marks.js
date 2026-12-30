@@ -10,7 +10,12 @@
 // Under a moment's picture stands its name, never his words: as the Shots page names a shot, what the shot it stands
 // in now shows (the what of /api/board/shots, read once a version after the cards stand), else its clip's name.
 //
-// Reads /api/board/marks; his press is `marks_keep`. Nothing is counted but what happened: no share, no praise.
+// A third card holds what he keeps for all his films (src/loved.mjs), from whichever film each is: named by how it was made where
+// that is written down, with the film it is from under it and the press that takes it back. What agents are told of the one in hand,
+// his own words and the file it was made in, stands under the row.
+//
+// Reads /api/board/marks and /api/board/loved; his presses are `marks_keep` and, for one kept for all films, `reference` with
+// `retire`. Nothing is counted but what happened: no share, no praise.
 import { h, toLines } from './view.js';
 import { MOVE, SPRING, calmNow } from './motion.js';
 import { clipsById } from './clips.js';
@@ -27,7 +32,11 @@ const dayWords = (at) => { const d = new Date(at ?? NaN); return Number.isNaN(d.
 const WORDS = {
   liked: { name: 'Moments you liked', lost: 'lost', not: 'missing', keep: 'Keep these for this film', one: 'Keep it', kept: 'Kept for this film' },
   'turned-down': { name: 'Moments you turned down', lost: 'back', not: 'still there', keep: 'Keep these out of this film', one: 'Keep it out', kept: 'Kept out of this film' },
+  'all-films': { name: 'Kept for All Films', one: 'Take Back', line: 'They can offer something like it in your other films.' },
 };
+const ALL_FILMS = 'all-films';
+// What he keeps for all his films as one of the lists: each with the film it is from.
+const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
 // The card in Learned's row: four of its moments, so that it is seen to hold several.
 const CARD_W = 216;
 const STRIP = 30;
@@ -59,6 +68,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   // `at`: for each of the two, the version whose break is pressed and the moment last in hand.
   const M = { lists: [], at: new Map(), parts: null, play: null, urls: new Map(), names: new Map(), whats: new Map(), keeper: stillsKeeper(api, () => changed()), busy: false, line: null, way: null, from: null, ended: false };
   const of = (way) => M.lists.find((l) => l.way === way) ?? null;
+  const filmOf = (m) => m.film?.id ?? project;
   const own = (way) => { if (!M.at.has(way)) M.at.set(way, { broke: null, m: null, open: null }); return M.at.get(way); };
   // The moment that is open, and those that can be: of the break pressed, else all.
   const openIn = (l) => l?.moments.find((m) => m.id === own(l.way).open && m.instead) ?? null;
@@ -70,18 +80,19 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   const pressedOf = (l) => { const i = list(l.versions).findIndex((v) => v.id === own(l.way).broke); return i < 0 ? null : breakAt(l.versions, i); };
 
   async function load() {
-    const r = await api.read(`/api/board/marks?${new URLSearchParams({ project })}`).catch(() => null);
+    const [r, all] = await Promise.all([api.read(`/api/board/marks?${new URLSearchParams({ project })}`).catch(() => null), api.read('/api/board/loved').catch(() => null)]);
     if (M.ended || !Array.isArray(r?.lists)) return;
-    M.lists = r.lists.filter((l) => WORDS[l.way] && list(l.moments).length);
-    need(M.lists.flatMap((l) => l.moments.map((m) => m.clip)));
+    M.lists = [...r.lists, keptForAll(list(all?.items))].filter((l) => WORDS[l.way] && list(l.moments).length);
+    const moments = M.lists.flatMap((l) => l.moments);
+    for (const film of new Set(moments.map(filmOf))) need(moments.filter((m) => filmOf(m) === film).map((m) => m.clip), film);
     whats(M.lists.flatMap((l) => l.moments.map((m) => m.now?.version)));
   }
-  // Where the files of clips are and what the clips are called, asked once for each.
-  function need(ids) {
+  // Where the files of clips are and what the clips are called, asked once for each, in the film they are of.
+  function need(ids, film = project) {
     const clips = ids.filter((id) => id && !M.urls.has(id));
     if (!clips.length) return;
     for (const id of clips) M.urls.set(id, undefined);
-    clipsById(api, project, clips, 'url,label,label_source,file_name,name').then((found) => {
+    clipsById(api, film, clips, 'url,label,label_source,file_name,name').then((found) => {
       for (const id of clips) { M.urls.set(id, found.get(id)?.url ?? null); if (found.has(id)) M.names.set(id, nameOf(found.get(id))); }
       if (!M.ended) changed();
     }, () => {});
@@ -97,11 +108,11 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
       }, () => {});
     }
   }
-  const nameOfMoment = (m) => M.whats.get(m.now?.version)?.get(m.now?.shot) ?? (m.clip ? M.names.get(m.clip) : null) ?? '';
+  const nameOfMoment = (m) => m.name ?? M.whats.get(m.now?.version)?.get(m.now?.shot) ?? (m.clip ? M.names.get(m.clip) : null) ?? '';
 
   // ---------- pictures ----------
 
-  const stillOf = (m, where) => (m.clip ? M.keeper.pick([clipAsk(project, m.clip, (m.from_s + m.to_s) / 2, m.to_s)], `${where}:${m.id}`)?.img ?? null : null);
+  const stillOf = (m, where) => (m.clip ? M.keeper.pick([clipAsk(filmOf(m), m.clip, (m.from_s + m.to_s) / 2, m.to_s)], `${where}:${m.id}`)?.img ?? null : null);
   const show = (box, img) => { if (img && box.firstChild !== img) box.prepend(img); };
 
   function stop() {
@@ -184,7 +195,8 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     if (M.busy) return;
     M.busy = true;
     M.line = null;
-    try { await api.act([{ op: 'marks_keep', project, way, ...(moments ? { moments } : {}), keep: on }]); } catch (err) { M.line = err?.line ?? err?.message ?? 'That could not be kept.'; }
+    const act = way === ALL_FILMS ? { op: 'reference', retire: moments[0] } : { op: 'marks_keep', project, way, ...(moments ? { moments } : {}), keep: on };
+    try { await api.act([act]); } catch (err) { M.line = err?.line ?? err?.message ?? 'That could not be kept.'; }
     M.busy = false;
     if (M.ended) return;
     await load();
@@ -212,6 +224,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
 
   // Where a moment stands now; one of the break pressed, where it stood there.
   function standsOf(l, m, names, b) {
+    if (m.film) return { text: m.film.id === project ? 'This Film' : m.film.title, title: `${m.film.title} \u00b7 Kept ${dayWords(m.seen)}` };
     const last = list(l.versions).at(-1);
     if (m.known === false) return { text: 'cut0 does not have this clip' };
     if (!last) return null;
@@ -244,7 +257,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     const stands = h('span', { class: 'mk-stands' });
     const term = button({ class: 'mk-term', hidden: true, onclick: () => { const t = m.clip && techniqueAt(m.clip, m.from_s, m.to_s); if (t) openTechnique(t); } });
     const one = m.clip ? button({ class: 'mk-keep', onclick: () => keep(way, [m.id], !now().kept) }) : null;
-    return { el: h('div', { class: 'mk-moment', 'data-id': m.id }, go, term, h('span', { class: 'mk-foot' }, stands, h('i', { class: 'ln-tick' }), h('span', { class: 'mk-when', text: dayWords(m.seen) }), one)), pic, what, stands, one, term };
+    return { el: h('div', { class: 'mk-moment', 'data-id': m.id }, go, term, h('span', { class: 'mk-foot' }, stands, h('i', { class: 'ln-tick' }), h('span', { class: 'mk-when', text: m.film ? '' : dayWords(m.seen) }), one)), pic, what, stands, one, term };
   }
   const builtOf = (l) => `${l.way} ${l.moments.map((m) => m.id).join(' ')}`;
   function build(box, l) {
@@ -300,6 +313,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
       p.term.textContent = t?.name ?? '';
       const s = standsOf(l, m, names, b);
       p.stands.textContent = s?.text ?? '';
+      if (s?.title) p.stands.title = s.title;
       p.stands.classList.toggle('broke', !!s?.fault);
       p.el.classList.toggle('plays', M.play?.id === m.id);
       p.el.classList.toggle('kept', !!m.kept);
@@ -314,16 +328,26 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     const can = l.moments.filter((m) => m.clip);
     const all = can.length > 0 && can.every((m) => m.kept);
     // Only what is new: a picture that comes in while he presses must not take the mark from under his press.
-    const says = JSON.stringify([w, b?.i ?? null, all, can.length, M.line, l.line, l.versions, document.fonts?.status]);
+    const told = way === ALL_FILMS ? l.moments.find((m) => m.id === own(way).m) ?? l.moments[0] : null;
+    const says = JSON.stringify([w, b?.i ?? null, all, can.length, M.line, l.line, l.versions, told, document.fonts?.status]);
     if (M.parts.says === says) { M.keeper.askSoon(); return; }
     M.parts.says = says;
     line.replaceChildren(
       h('div', { class: 'mk-head' }, h('h3', { text: 'Your agents' }), h('p', { class: 'mk-words', role: 'status', text: (b ? b.v.line : l.line) ?? '' }),
         h('span', { class: M.line ? 'mk-kept ln-fault' : 'mk-kept', text: M.line ?? (all ? WORDS[way].kept : '') }),
-        can.length ? button({ class: 'ln-set', 'data-act': 'keep', onclick: () => keep(way, null, !all) }, all ? 'Take it back' : WORDS[way].keep) : null),
-      ...(list(l.versions).length ? [versionLine(l, names, w - 32, b)] : []));
+        can.length && WORDS[way].keep ? button({ class: 'ln-set', 'data-act': 'keep', onclick: () => keep(way, null, !all) }, all ? 'Take it back' : WORDS[way].keep) : null),
+      ...(told ? [toldOf(told)] : []), ...(list(l.versions).length ? [versionLine(l, names, w - 32, b)] : []));
     M.keeper.askSoon();
   }
+  // What agents of other films are told of one that is kept for all of them.
+  const toldOf = (m) => {
+    const row = (dt, words, none) => h('div', {}, h('dt', { text: dt }), h('dd', {}, ...(words.length ? words.map((text) => h('span', { text })) : [h('span', { class: 'ln-pale', text: none })])));
+    const quoted = (l) => l.map((t) => `\u201c${t}\u201d`);
+    // What makes it work is how an agent read it, and stands there as that.
+    const works = m.name ? row('Principle', m.principle ? [m.principle] : [], 'Not written yet') : null;
+    if (works && m.principle) works.lastChild.append(h('span', { class: 'ln-pale', text: 'By an agent' }));
+    return h('dl', { class: 'mk-told', 'data-of': m.id }, works, row('Said', quoted(m.said), 'Nothing yet'), m.tries.length ? row('Earlier Tries', quoted(m.tries)) : null, row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('Files', [m.file]) : null);
+  };
   // One line through the films in the order they were made.
   let pen = null;
   function versionLine(l, names, w, b) {

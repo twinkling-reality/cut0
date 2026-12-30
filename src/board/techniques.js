@@ -116,7 +116,7 @@ export function techniquesRoom(page, { api, project, title, half = 'techniques',
   };
   const rules = half === 'rules';
   me.rules = createRules({ api, project, changed: () => { if (T === me) page.draw(); }, went: (key) => { if (T === me) goRule(key); } });
-  me.learned = createLearned({ api, project, title, changed: () => { if (T === me) drawSoon(); }, techniqueAt: (...at) => (T === me ? techniqueAt(...at) : null), openTechnique: (at) => openAt(at) });
+  me.learned = createLearned({ api, project, title, changed: () => { if (T !== me) return; if (rules && onLearned() && me.learned.gone()) standOn(null); drawSoon(); }, techniqueAt: (...at) => (T === me ? techniqueAt(...at) : null), openTechnique: (at) => openAt(at) });
   // With it and without it, how it is done and where to try it, as beside the film (craft.js).
   me.craft = rules ? null : createCraft({ api, picture: triedPicture, changed: () => { if (T === me) drawSoon(); }, starts: () => { if (T === me) stopPlay(); } });
   build();
@@ -1269,7 +1269,7 @@ function ruleCommands() {
   const rules = { id: 'groups', keys: ['↑', '↓'], label: 'Rules' };
   if (panel?.mode === 'take') return [rules, shots, playing, typed('In your words')];
   if (panel) return [rules, playing, { id: 'new', keys: ['N'], label: 'New rule' }];
-  return [rules, shots, x && { id: 'change', keys: ['Return'], label: 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
+  return [rules, shots, x && { id: 'change', keys: ['Return'], label: x.item.can_check ? 'Keep or Drop' : 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
 }
 function commands() {
   if (T.ask.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'back', keys: ['Esc'], label: 'Close' }];

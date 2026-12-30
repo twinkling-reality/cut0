@@ -261,7 +261,7 @@ export const FULL_TOOLS = [
       + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges [{asset or file, in, out}] or version_file, song, option: {decision, option}}; '
       + 'version_states {branch, state?, built_s?, row?, held?, why?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state; why gives the reason of a version saved without one); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
-      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
+      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}], made: {clips, file, ai_made, principle}} (made: the clips that came out of it, the tries before too, and the working file, or the folder with all that made it, by its place in the film\'s folder, so that what they love of it is told with how it was made; principle: what makes it work, in one sentence that says nothing of its look, as far as their words show it, else left out); actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
       + 'check_proposals {measure, its numbers and words, quote, said, acts, precedent, why} (suggest a check to the owner: it rests on his own words, quote, and where he said them, said; or on what he did, acts: at least three ids from cut0://acts/<project> that point the same way; or on both; a shot length outside the shots it cites needs a why that says where the number comes from; it changes nothing until he accepts it, and one he declined is not offered again, from the same words or the same acts); '
@@ -510,6 +510,12 @@ export const FULL_TOOLS = [
                 },
               },
               supersedes: { type: 'string' }, app: appRefSchema,
+              made: {
+                type: 'object',
+                properties: { clips: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' } }, file: { type: 'string' }, ai_made: { type: 'boolean' }, principle: { type: 'string' } },
+                required: ['clips', 'ai_made'],
+                additionalProperties: false,
+              },
               pitfalls: {
                 type: 'array', maxItems: 20,
                 items: {
@@ -1074,7 +1080,7 @@ export const FULL_TOOLS = [
               clip: { type: 'string', maxLength: 17, description: 'the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
               verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'note', 'rule', 'correction', 'reversal'] },
               lets_go: { type: 'string', enum: ['sound', 'all'], description: 'with a reversal at t of a stretch they said not to touch: "sound" where they want it to sound otherwise there and the pictures as they are; left out, it is taken from their words.' },
-              suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
+              suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes or how far it holds ("every film") as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
               version: { type: 'string' },
               scene: { type: 'string' },
               part: { type: 'string' },

@@ -55,6 +55,12 @@ const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
 const DECIMAL = /^(\d{1,15}\.\d{1,20})s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
+// The place of a file as an agent may give it: inside the film's folder, written from there ("3d/opening.blend"), or null.
+export function insideFolder(file) {
+  if (typeof file !== 'string' || !file.trim() || /^[/~\\]|^[A-Za-z]:|[\\\0]/.test(file)) return null;
+  const parts = file.trim().split('/').filter((x) => x && x !== '.');
+  return parts.length && !parts.includes('..') && !file.trim().endsWith('/') ? parts.join('/') : null;
+}
 
 // A short one-line direction on a version (1 to 8 words, at most 120 characters).
 export function checkDirection(text, field = 'direction') {

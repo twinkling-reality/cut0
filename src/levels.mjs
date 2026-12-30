@@ -517,14 +517,14 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       }
       let aiMade = a.ai_made;
       if (aiMade === undefined && used) aiMade = JSON.parse(used.data).ai_made;
-      if (typeof aiMade !== 'boolean') c.fail('ai_made', 'say whether the reference was made by AI: "ai_made": true or false. Nothing goes in unmarked.');
+      if (typeof aiMade !== 'boolean' && !(used && aiMade === null)) c.fail('ai_made', 'say whether the reference was made by AI: "ai_made": true or false. Nothing goes in unmarked.');
       const source = c.text(a.source, 'source', { max: 500 });
       c.done();
       const base = used ? JSON.parse(used.data) : {};
       return {
         kind: 'reference', project, ref_prefix: PREFIX.reference, class: 'D',
         payload: {
-          level, ...(identity ? { identity } : {}), ...(a.asset ? { asset: a.asset } : base.asset ? { asset: base.asset } : {}), ...(a.url ? { url: a.url } : base.url ? { url: base.url } : {}),
+          level, ...(identity ? { identity } : {}), ...(a.asset ? { asset: a.asset } : base.asset && !base.loved ? { asset: base.asset } : {}), ...(a.url ? { url: a.url } : base.url ? { url: base.url } : {}),
           ...(used ? { uses: used.id } : {}), reason, ...(range ? { range } : {}), ai_made: aiMade, ...(source ? { source } : {}), ...relayedBy(env),
         },
       };
@@ -613,7 +613,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
   const hearsClip = (asset) => !asset || !heard() || heard().some((film) => !!assetIn(film, asset));
   const asHeard = (r) => {
     if (hears(r?.project) && (r?.project || hearsClip(r?.asset))) return r;
-    const { project: _p, asset: _a, range: _r, ...rest } = r;
+    const { project: _p, asset: _a, range: _r, loved: _l, ...rest } = r;
     return rest;
   };
   const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ${['setup', 'payoff'].includes(kind) ? `AND ${STAYS('level_records')}` : ''} ORDER BY event`, kind, ...args)
@@ -803,6 +803,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       const row = recordRow(id, LEVEL_TYPES[type]);
       return row ? recordOut(row) : null;
     },
+    // Such a record as whoever hears of some films alone may have it: of another film's, nothing that is that film's own.
+    levelHeard: asHeard,
     // Open check proposals for a work, oldest first.
     checkProposals: (project) => records('check_proposal', "AND project = ? AND status = 'open'", project),
     overridesIn, conflictsOf, checksFor, levelsOf, identityView, skills, referencesFor, openSetups,

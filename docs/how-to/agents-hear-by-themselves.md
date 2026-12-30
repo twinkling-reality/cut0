@@ -35,8 +35,8 @@ folder's files does not hear cut0: start it in the film's own folder.
 
 | When | What the chat gets | The most it waits |
 | --- | --- | --- |
-| it starts, or its history was shortened | the brief: who it is here, your standing rules, [what you ask for again and again](notes-from-chat.md#when-you-say-the-same-again-and-again), what has to stay, what waits for you, how much of each person, thing and place is in the film as it is now, and once a cut was sent [where the film stands](#where-the-film-stands); and [`cut0 run` for heavy commands](limit-heavy-work.md) | 3 s |
-| you send a message | what you decided since it last heard, each thing once | 1.5 s |
+| it starts, or its history was shortened | the brief: who it is here, your standing rules, [what you ask for again and again](notes-from-chat.md#when-you-say-the-same-again-and-again), what you [loved in another film](keep-and-lock.md#keep-something-you-love-for-all-your-films) and nobody has offered in this one, how many [suggested rules](notes-from-chat.md#when-you-say-how-you-always-want-it) wait for your answer, what has to stay, what waits for you, how much of each person, thing and place is in the film as it is now, and once a cut was sent [where the film stands](#where-the-film-stands); and [`cut0 run` for heavy commands](limit-heavy-work.md) | 3 s |
+| you send a message | what you decided since it last heard, each thing once, or after five messages of which it passed on nothing that it is to pass on what you want | 1.5 s |
 | it has written a file or run a command | what is wrong with the version it saved: a stretch you said [not to touch](notes-from-chat.md#when-a-cut-changes-what-you-said-not-to-touch) that is not as it was, with the rows to put back, a thing you asked for that the newest cut has and this version [takes back](notes-from-chat.md#when-a-cut-takes-back-what-you-asked-for), the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, what the film shows twice and what else the checks of a cut find, and the form to give a reason in where the version or a shot has none | 1.5 s |
 | its turn ends | the same, whether the preview movie is missing, and [the line for you](#what-the-chat-tells-you) | 1.5 s |
 | a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
@@ -72,7 +72,9 @@ it is not running, and what starts it. A cut0 that was too slow to brief it as i
 starts says so in one line too, with the command that waits for the brief (`cut0 brief --wait`). After a cut0 that was too slow to
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
-address holds it. Once a cut was sent it is one page, under 1,200 tokens after 300 notes as after two.
+address holds it. A third of the room for your rules is for those that hold for all your films, however many this film has
+of its own, and each of them says so ("for every film of theirs"). Once a cut was sent it is one page, under 1,200 tokens
+after 300 notes as after two.
 
 First of what is found in a version stands a clip in which somebody asks that it stays out of the video: the clip, the
 seconds, the shots it is in, and that you are to be asked. It comes with each version that has the clip until you have said
@@ -143,6 +145,10 @@ What does not fit is counted, with one address for all of it:
 | `cut0://so-far/<film>/left` | what was begun since the newest cut and is in none |
 
 A chat that puts a question to you on the board like one you answered before gets that answer back with it, and says for itself whether it settles this one.
+It is the same with an idea you said no to, as a question and as a version of a part that a chat begins with `cut0 kit try`: your no
+is told with it, in your words. cut0 goes by the words alone, those of your no, of the question it answered and of what the version
+you turned down was to do. So it does not find the same idea in other words, and it decides nothing: you may want it by now. A no
+to one shot or one clip is not told this way.
 
 Nothing on the page is written by hand. It comes from your words as they were passed on, the lists of each cut, the
 versions that were tried and the board, so a note that was never passed on is not in it. That is why every chat is told, as

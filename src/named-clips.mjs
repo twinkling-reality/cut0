@@ -20,7 +20,7 @@ import { SOURCE } from './work-folders/settings.mjs';
 // Where a clip may stand in what propose takes. * is each item of a list.
 const CLIPS = [
   'branches.*.ranges.*', 'branches.*.song', 'claims.*', 'claims.*.subject', 'range_facts.*', 'facts.*',
-  'decisions.*.about.*', 'decisions.*.options.*.media.*', 'decisions.*.options.*.song', 'version_states.*.held_about.*',
+  'decisions.*.about.*', 'decisions.*.options.*.media.*', 'decisions.*.options.*.song', 'version_states.*.held_about.*', 'guides.*.made.clips.*',
 ].map((p) => p.split('.'));
 const MOST_SAID = 20;
 const isMap = (x) => !!x && typeof x === 'object' && !Array.isArray(x);

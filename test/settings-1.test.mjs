@@ -580,8 +580,8 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual(e.acts, []);
     } finally { await e.close(); }
 
-    // Every read asked for the film; the only answers of 400 or more were the refusals asked for.
-    assert.ok(d.reads.filter((r) => !r.startsWith('/api/board/claude') && !r.startsWith('/api/board/this-mac') && !r.startsWith('/api/board/space') && !r.startsWith('/api/board/lanes') && !r.startsWith('/api/board/agents') && !r.startsWith('/api/board/activity')).every((r) => r.includes('project=film')), 'every read with its project');
+    // Every read asked for the film, but for those of the whole Mac and of all films; the only answers of 400 or more were the refusals asked for.
+    assert.ok(d.reads.filter((r) => !r.startsWith('/api/board/loved') && !r.startsWith('/api/board/claude') && !r.startsWith('/api/board/this-mac') && !r.startsWith('/api/board/space') && !r.startsWith('/api/board/lanes') && !r.startsWith('/api/board/agents') && !r.startsWith('/api/board/activity')).every((r) => r.includes('project=film')), 'every read with its project');
     assert.deepEqual(d.refused, wanted, 'only the refusals asked for');
     assert.deepEqual(chrome.outside, [], 'nothing sent outside this Mac');
     // The longest column of same-looking lines and the rows cut, state by state, printed at the end.

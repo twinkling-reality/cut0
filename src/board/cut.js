@@ -759,7 +759,7 @@ function drawSide() {
     ways ?? (story ? me.story.body(me.at, !me.video.paused) : h('div', { class: 'cut-comments' }, ...(list.length ? list.map((c) => h('button', { class: 'cut-comment', type: 'button', 'data-comment': c.id, 'data-t': c.gone || c.t === null ? '' : String(c.t), onclick: () => goComment(c) },
       c.gone ? h('span', { class: 'cut-still' }, c.was?.picture ? pick(c.was.picture, `lost ${c.id}`) : null) : h('span', { class: 'cut-at', text: c.t === null ? '' : clock(c.t) }),
       h('span', { class: 'cut-words' }, c.text ? h('span', { text: c.text }) : null, c.liked ? icon('liked') : null, c.gone ? h('span', { class: 'cut-gone', text: c.gone }) : null, c.reply ? h('span', { class: 'cut-reply', text: c.reply }) : null))) : [h('p', { class: 'cut-none', text: 'No notes yet' })]))),
-    h('div', { class: 'cut-foot' }, lineEl(), h('div', { class: 'cut-say' }, h('span', { class: 'cut-at' }),
+    h('div', { class: 'cut-foot' }, lineEl(), allEl(), h('div', { class: 'cut-say' }, h('span', { class: 'cut-at' }),
       h('textarea', { class: 'cut-field', rows: '1', enterkeyhint: 'send', placeholder: 'Tell your agent', 'aria-label': 'Tell your agent', oninput: (ev) => { C.draft = ev.currentTarget.value; watched(); grow(ev.currentTarget); atNow(); }, onfocus: () => { if (!C.video.paused) C.video.pause(); } }),
       h('button', { class: 'cut-like', type: 'button', 'data-act': 'like', 'aria-label': 'Like', title: 'Like (L)', onclick: () => like() }),
       h('button', { class: 'cut-send', type: 'button', 'data-act': 'say', 'aria-label': 'Send', title: 'Send (Return)', onclick: () => say() }, icon('send'))),
@@ -812,6 +812,34 @@ function drawLine() {
   if (was && now) was.replaceWith(now); else if (now) foot.prepend(now); else was?.remove();
   footHigh();
 }
+// Under it, while it stands still in a shot they like: the press that keeps it for all their films, for agents in the others to
+// offer such a thing, and then what went along and the way back. A guide written since goes along with one more.
+const forAllSaid = ({ how, file, more }) => ['Kept for All Films', ...(more ? [] : [how ? 'Guide' : 'No Guide Yet', file ? 'Files' : null])].filter(Boolean).join(' \u00b7 ');
+function allEl() {
+  const me = C;
+  const k = me.video.paused ? keptHere(likable()) : null;
+  if (!k?.for_all) return null;
+  const { id, how, more } = k.for_all;
+  // The row that comes in its place keeps the keys, where the press was one of theirs: after one with the pointer they are the film's.
+  const press = async (op, button) => {
+    if (me.saving) return;
+    const keys = document.activeElement === button && me.pressed !== button;
+    await write([op]);
+    if (keys && C === me) me.side.querySelector('.cut-all > button:last-child')?.focus({ preventScroll: true });
+  };
+  const set = (act, text, op, title = null) => h('button', { class: 'cut-set', type: 'button', 'data-act': act, title, text, onclick: (ev) => press(op, ev.currentTarget) });
+  const keep = { op: 'keep_for_all', project: me.project, kept: k.id };
+  return h('div', { class: 'cut-all', 'data-of': JSON.stringify([k.id, k.for_all]) }, ...(id ? [h('p', { role: 'status', text: forAllSaid(k.for_all), title: how || more ? null : 'How it was made is not written down yet. Ask your agent for a guide.' }), more ? set('all-add', how ? 'Update Guide' : 'Add Guide', keep) : null, set('all-back', 'Take Back', { op: 'reference', retire: id })]
+    : [set('all-films', 'Keep for All Films', keep, 'Agents in your other films are told what you said of it and of the tries before it, and how it was made. They can offer something like it.')]));
+}
+function drawAll() {
+  const foot = C.side.querySelector('.cut-foot');
+  if (!foot) return;
+  const [was, now] = [foot.querySelector('.cut-all'), allEl()];
+  if (was?.dataset.of === now?.dataset.of) return;
+  if (was && now) was.replaceWith(now); else if (now) foot.querySelector('.cut-say').before(now); else was.remove();
+  footHigh();
+}
 // How high the field stands over the pages of a phone: what stays in view over it stands on that.
 const footHigh = () => { const foot = C.side.querySelector('.cut-foot'); if (C.lay?.phone && foot) C.side.style.setProperty('--foot', `${foot.offsetHeight}px`); };
 // What an agent makes of a sentence, from when it has begun until the version is there.
@@ -846,6 +874,7 @@ function atNow() {
   const want = on ? 'liked' : 'like';
   if (b.firstElementChild?.dataset.icon !== want) b.replaceChildren(icon(want));
   say.querySelector('.cut-send').hidden = !typed;
+  drawAll();
   for (const el of me.side.querySelectorAll('.cut-comment')) el.classList.toggle('now', !!s && el.dataset.t !== '' && Number(el.dataset.t) >= s.in_s - 1e-3 && Number(el.dataset.t) < s.out_s - 1e-3);
 }
 const grow = (el) => { el.style.height = ''; el.style.height = `${Math.min(140, el.scrollHeight)}px`; };

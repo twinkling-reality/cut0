@@ -333,7 +333,8 @@ where it is published, such as a YouTube channel.
 ## Checks, counters and suggestions
 
 A rule the owner states that a detector can measure (integrated loudness, the shortest and longest
-shot, held frames) can become a check, for the whole film or for one clip (`asset`). Checks run on
+shot, held frames, a moment seen twice) can become a check, for the whole film or for one clip (`asset`).
+One he said in a chat becomes it once he keeps it in cut0 himself, for an agent makes no check. Checks run on
 every proposal of ranges and on every export, and the reply says what failed, where, and which
 precedent it came from. A check made from a standing no refuses the export instead (see
 [Why a no holds](#why-a-no-holds)). Only the owner makes, widens or retires a check.
@@ -362,6 +363,13 @@ checked by nothing, and he drops it as any other. An agent cannot say it for him
 ([heard](../how-to/claude-code-sessions.md)): the words have to be among what he typed since there was something to ask, what he typed once answers one such question alone, and a "but" or a "wait, no" beside it makes it no yes. It cannot take a suggestion
 that rests on something private it was not told of either, and to all his films only he puts it, in cut0. A no ends the
 asking.
+
+What he means for more than the moment he may say only once: "never use slow motion in my videos". cut0 tells such a sentence
+by its words, with no model, and where they are not plain it stays a note. The agent that passed it on is told to ask him
+how far it holds. For this film, it is a rule of this film in his words. For every film, it is that too, and the wider rule
+waits under Suggested for his press, with his answer beside it. What nobody asked him about waits there as he said it. A
+chat that starts hears how many suggestions wait and nothing of what they say, and none that rests on something private it
+may not read is in the number. A remark on one shot, one clip or one part is never one of these.
 
 A rule he goes against twice, with nothing said its way after that, is not kept in silence: agents are told what he
 said since and to ask him whether it still holds, and he finds it with the rule in cut0, under Since then. cut0 changes

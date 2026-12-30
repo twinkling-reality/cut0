@@ -42,6 +42,37 @@ any of the range. To let a shot change again, let it go:
 {"op": "keep", "project": "harbour", "let_go": "q12"}
 ```
 
+## Keep something you love for all your films
+
+An opening that took many tries, and is what you wanted at last, is worth more than one film. On the Film page like its shot
+with the heart, stop there, and press Keep for All Films. What goes along:
+
+- the clip and its seconds, and whether it stood at the start or the end of the film
+- what you said of that shot, up to three notes, and of the tries before it, up to six. None that you kept from agents
+- the guide, which is how it was made, step by step, and the working file, such as a .blend, or the folder with all that made it,
+  where your agent wrote that down. "No Guide Yet" stands there when it did not. Your agent is asked for it, and Add Guide then
+  takes it in
+- the principle: what makes it work, whatever it looks like, in one sentence of the guide. "Each thing gets a moment of its own" can
+  carry another film, which a second table of 3D things cannot
+
+A chat of another film reads it as it starts: loved before, to offer where it fits and not to copy. The principle comes first, as an
+agent's reading that you did not confirm, then your words, then how it was made and its file. It never reads which film it is from,
+which clip it is or what else you said there. Once it has asked you about it in a film, the next chat of that film does not begin with
+it again. "The kind of opening I liked" finds it at any time.
+
+Your press alone does this. An agent cannot do it for you, and without it nothing of a film is told in another. All of them stand in
+Settings, Learned, Kept for All Films, from whichever film you look, with what agents are told of each. Press Take Back there, or
+under the shot itself, and it is gone from every other film.
+
+It is one shot at a time: an opening of several shots is kept shot by shot, or as the one clip it was made as.
+
+As an app or a script sends it, by the id of the shot you like, and to take it back:
+
+```json
+{"op": "keep_for_all", "project": "harbour", "kept": "q12"}
+{"op": "reference", "retire": "z31"}
+```
+
 ## Lock a part
 
 Lock a part as it stands in a version you are happy with:
@@ -91,5 +122,5 @@ whole shot again. To drop it, send `{"op": "ask_agent", "project": "harbour", "t
 
 ## Who may do this
 
-Both are owner actions: the board sends them to `/api/owner/begin`, then `/api/owner/finish`. See
+All of these are owner actions: the board sends them to `/api/owner/begin`, then `/api/owner/finish`. See
 [Owner actions and settings](../reference/owner-actions.md). No agent can make one or let one go.
