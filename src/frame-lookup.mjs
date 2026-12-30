@@ -73,6 +73,12 @@ export function printPlan(asset) {
   return dense ? { every: 0.5, tolerance: 0.25, bands: true, rate: 'two a second' } : { every: 1, tolerance: 0.5, bands: true, rate: 'key frames, about one a second' };
 }
 
+// What the prints of an asset are made with (ingest/asked.mjs).
+export function printAsk(asset, read) {
+  const plan = printPlan(asset);
+  return { tool: 'Vision feature prints', params: { canon: CANON, every_s: plan.every, tolerance_s: plan.tolerance, bands: plan.bands, read } };
+}
+
 // The file an asset is printed from, and checked against at lookup: the source when AVFoundation
 // or ImageIO reads it, else the proxy. Null when neither is on this Mac.
 export function printInput(project, asset, sourceOf) {
@@ -212,8 +218,8 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
       // it is the one checked here.
       await fsp.writeFile(`${noteFile(dataDir, asset.id)}.part`, JSON.stringify({ read: input.read, size: before.size, mtime_ms: before.mtimeMs }), { mode: 0o600 });
       await fsp.rename(`${noteFile(dataDir, asset.id)}.part`, noteFile(dataDir, asset.id));
-      const env = await actor('prints', 'Vision feature prints');
-      const run = store.startRun(env, job.project, { asset: asset.id, params: { canon: CANON, revision: out.revision, every_s: plan.every, tolerance_s: plan.tolerance, bands: plan.bands, read: input.read } });
+      const { tool, params } = printAsk(asset, input.read);
+      const run = store.startRun(await actor('prints', tool), job.project, { asset: asset.id, params: { ...params, revision: out.revision } });
       store.observe(run, [{
         name: 'frame.prints',
         value: { entries: out.entries, frames: out.frames, rate: plan.rate, every_s: plan.every, tolerance_s: plan.tolerance, canon: CANON, dims: out.dims,

@@ -7,7 +7,8 @@
 //            moments of this one, instead of measuring it again. The run names the clip and the run it
 //            came from (carried_from), and each record names the one it was read off (derived).
 //
-// The very same file in another film of this Mac is no copy: what was heard in it there is written here (readBefore).
+// The very same file in another film of this Mac is no copy: what a step found in it there is written here (readBefore), where
+// the step is the same and asks for the same (asked.mjs). It is measured once, and each film has its own records of it.
 //
 // The link is looked at once more over the whole clip before anything is carried, when both are measured
 // from end to end. When that says no, the link is undone and every step does its own work.
@@ -26,6 +27,11 @@ import { seconds } from '../../time.mjs';
 import { extractorActor, VERSION } from '../../store.mjs';
 import { gridOf, round6, snap, toRange } from '../../records.mjs';
 import { cloudModelOf, sameQuestion } from '../../stills-sent.mjs';
+import { SHOTS } from '../../clip-cuts.mjs';
+import { printsFile } from '../../frame-lookup.mjs';
+import { SIGLIP2_MODEL } from '../../visual-search.mjs';
+import { ASKED } from '../asked.mjs';
+import { RUNS, createFound, itemOf, once, unpaid } from './found.mjs';
 import { vlmSearchText } from '../../vlm.mjs';
 
 const TOOL = 'cut0 copy look';
@@ -33,8 +39,15 @@ const TOOL = 'cut0 copy look';
 const CARRIED = ['sound', 'speech', 'vision', 'faces', 'faces-reid', 'music', 'segment', 'vlm', 'visual-embed', 'follow'];
 // Steps that look at the picture: what was seen in a small file is not taken for what a bigger one shows.
 const PICTURES = new Set(['vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'follow']);
-// Which program hears what is said in a clip: the same file in a second film is not listened to again (readBefore).
-const HEARD_BY = { sound: 'SoundAnalysis', speech: 'SpeechTranscriber' };
+// What a step goes by that another found: its answer is that of another film only where they found the same there. needs: with
+// none of it here the step has nothing to go by.
+const RESTS = {
+  speech: { on: ['sound.speech'], needs: true }, music: { on: ['sound.windows'] }, marks: { on: [SHOTS] },
+  'faces-reid': { on: ['vision.frames', 'vision.faces'] }, 'speech-face': { on: ['vision.faces', 'speech.turn'], needs: true },
+};
+// Only where the owner has faces looked for in this film.
+const OF_FACES = new Set(['faces', 'faces-reid', 'speech-face']);
+const milli = (t) => Math.round(Number(t) * 1000);
 const SEEN_AT = 768; // pixels of the long side the sharpest of them looks at
 const SOUNDS = new Set(['sound', 'speech', 'music']); // steps that hear only: their times go by the sound
 // For one new clip: the clips of its length and shape whose small picture is held against its own, the nearest
@@ -48,14 +61,19 @@ const long = (a) => Math.max(a?.width ?? 0, a?.height ?? 0);
 const exactly = (a) => { try { return seconds(a.duration_exact ?? a.duration).toNumber(); } catch { return Number(a.duration) || 0; } };
 const soundOf = (a) => (a.sound && a.sound_status !== 'no decoder' && a.media?.sound_status !== 'no decoder' ? a.sound.stream ?? 0 : null);
 
+// The steps that are measured once for every film that has the very same file.
+export const SHARED = [...Object.keys(ASKED).filter((kind) => kind !== 'speech-face'), 'visual-embed'];
+
 export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
-  const { store, sourceFile, localFile, ownFile, log } = ctx;
+  const { store, dataDir, sourceFile, sourceOf, localFile, ownFile, log } = ctx;
+  const measured = createFound(store);
   ctx.takeIn = takeIn;
   ctx.candidates = candidates;
   ctx.waitForSource = waitForSource;
   ctx.carry = carry;
   ctx.sourceFor = sourceFor;
   ctx.saidBefore = saidBefore;
+  ctx.readBefore = readBefore;
   const glances = new Map();
   const actor = (tool = TOOL) => extractorActor('copy', tool, VERSION);
 
@@ -135,6 +153,24 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     name: 'copy.of',
     value: found ? { of: found.other.id, offset_s: found.seen.offset_s, sound_offset_s: found.seen.sound_offset_s, by: byOf(found.seen), numbers: found.seen.numbers, looked } : { of: null, looked },
   }]);
+  // The same, where another film looked at this very file beside each of these clips. Of what it says only these are told.
+  function besideBefore(project, asset, others) {
+    if (store.hasHolds() && [asset, ...others].some((a) => store.heldOf(a.id))) return null;
+    for (const film of measured.films(asset.id, project)) {
+      const [run] = measured.runsBy(film, asset.id, 'copy');
+      const [row] = measured.newest(film, asset.id, 'copy.of');
+      const said = row && run?.version === VERSION ? JSON.parse(row.value) : null;
+      if (!said) continue;
+      const of = said.of ? others.findIndex((a) => a.id === said.of) : others.length;
+      const before = others.slice(0, of < 0 ? 0 : of).map((a) => said.looked?.find((x) => x.asset === a.id && x.same === false));
+      if (of < 0 || before.some((x) => !x)) continue;
+      if (!said.of) return { found: null, looked: before };
+      const at = said.looked?.find((x) => x.asset === said.of);
+      if (!at) continue;
+      return { found: { other: others[of], seen: { ...at, offset_s: said.offset_s, sound_offset_s: said.sound_offset_s, numbers: said.numbers } }, looked: [...before, at] };
+    }
+    return null;
+  }
 
   // Writes a file down. What the look found beside the held clips goes in with it, so that another file of one,
   // and one that may be, is held in the write that says it is there: no read comes between.
@@ -158,7 +194,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     const others = candidates(job.project, asset);
     if (!others.length) return { status: 'skipped', note: 'no clip of its length and shape is here' };
     const held = holdsNow(store);
-    const { found, looked } = await beside(job.project, asset, others);
+    const { found, looked } = besideBefore(job.project, asset, others) ?? await beside(job.project, asset, others);
     keep(job.project, asset, { found, looked });
     for (const id of heldSince(store, held)) ctx.holdChanged(id);
     if (found && store.heldOf(asset.id)) return { note: 'another file of a clip that is held back: held with it' };
@@ -236,7 +272,8 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     for (const o of store.listObservations({ project, run: run.id, latest: false, full: true, limit: 1e6 })) {
       const about = shift.about(o.about);
       if (about === null) continue;
-      items.push({ name: o.name, about, class: o.class, derived: [o.id], value: once(shift.value(o.value)), ...(o.text ? { text: o.text } : {}) });
+      const text = measured.textOf(Number(o.id.slice(1)));
+      items.push({ name: o.name, about, class: o.class, derived: [o.id], value: once(shift.value(o.value)), ...(text ? { text } : {}) });
     }
     const carried = store.startRun(extractorActor(kind, run.tool, run.version), project, {
       asset: id, params: { ...shift.value(unpaid(run.params)), carried_from: { asset: source.id, run: run.id, offset_s: offset } },
@@ -245,27 +282,88 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return { note: `${note} (${items.length} records)`, data: { carried_from: source.id } };
   }
 
-  // What was heard in the very same file for another film, written for this one too: it would hear the same again. Only what the
-  // programs that listen here now heard in all of it, with nothing silenced, and nothing of a clip that is held. The film it
-  // was read for is not named, and no record of it: what a film has names its own records alone.
-  async function readBefore(kind, tool, { project, ref, data }) {
-    const none = () => !store.db.prepare('SELECT 1 FROM runs WHERE project = ? AND asset = ? AND extractor = ? LIMIT 1').get(project, ref, `cut0.${kind}`);
-    if (data?.force === true || store.heldOf(ref) || !none()) return null;
-    const found = store.db.prepare('SELECT id, project, params, tool, version FROM runs WHERE asset = ? AND extractor = ? AND project <> ? ORDER BY event DESC LIMIT 1').get(ref, `cut0.${kind}`, project);
-    const { carried_from: from, held, muted, ...params } = JSON.parse(found?.params || '{}');
-    if (!found || from || held?.length || muted?.length) return null;
-    const env = await ctx.actor(kind, tool);
-    if (env.tool !== found.tool || env.version !== found.version) return null;
-    const [gate] = kind === 'speech' ? store.listObservations({ project, asset: ref, name: 'sound.speech' }) : [];
-    if (kind === 'speech' && !gate) return null;
-    const items = store.listObservations({ project: found.project, run: found.id, latest: false, full: true, limit: 1e6 })
-      .map((o) => ({ name: o.name, about: o.about?.in === undefined ? { asset: ref } : { asset: ref, in: o.about.in, out: o.about.out }, class: o.class, value: o.value, derived: gate ? [gate.id] : [], ...(o.text ? { text: o.text } : {}) }));
-    return store.atomic(() => {
-      if (store.heldOf(ref) || !none()) return null;
-      const run = store.startRun(env, project, { asset: ref, params: { ...params, ...(held ? { held, muted } : {}), read_before: true } });
-      if (items.length) store.observe(run, items);
-      return { note: `this file was listened to before (${items.length} records)` };
-    });
+  // What a step found in the very same file for another film of this Mac, for this one too: it would find the same again. Null
+  // where it has to be measured, else { whole, write() }: whole is false where a part is left to the step. Only what the same
+  // program in the same version found with the same settings (asked.mjs), going by the same, in all of the clip: nothing silenced,
+  // none of a clip that is held or that was measured before a hold on it changed, and none that was itself read off another run.
+  // Asked for again it is measured, unless another film did since. A record keeps its class, and a run with one that never
+  // leaves (N) is left alone. The film it was read for is not named, and no record of it: what a film has names its own records.
+  async function readBefore(kind, { project, ref, data }) {
+    const asks = ASKED[kind];
+    if ((!asks && kind !== 'visual-embed') || data?.force === true || store.heldOf(ref)) return null;
+    if (OF_FACES.has(kind) && store.settingOf(project, 'vision.faces') !== true) return null;
+    const films = measured.films(ref, project);
+    const asset = films.length ? store.getAsset(ref) : null;
+    const src = asset && sourceOf(project, ref);
+    if (!src) return null;
+    if (kind === 'visual-embed') return picturesBefore(project, asset, films);
+    const asked = asks(asset, src);
+    const [of] = RUNS[kind] ?? [kind];
+    const newest = (film) => measured.runsBy(film, ref, of)[0] ?? null;
+    const own = newest(project)?.event ?? 0;
+    for (const film of films) {
+      const run = newest(film);
+      const tool = asked.tools[run?.kind];
+      if (!run || run.event <= own || tool !== run.tool) continue;
+      const { held, muted, ...params } = run.params;
+      if (params.carried_from || params.read_before || held?.length || muted?.length) continue;
+      if (Object.entries(asked.params).some(([k, v]) => JSON.stringify(params[k]) !== JSON.stringify(v)) || heldAbout(film, kind, ref, run)) continue;
+      const env = kind === 'faces-reid' ? await ctx.finerActor(tool) : await ctx.actor(run.kind, tool);
+      if (env.version !== run.version) continue;
+      const derived = restsOn(kind, project, film, ref, run);
+      const rows = derived && measured.rowsOf(run.id, ref);
+      if (!rows || rows.some((o) => o.class === 'N') || (kind === 'prints' && !printsStand(ref, rows))) continue;
+      const write = () => store.atomic(() => {
+        if (store.heldOf(ref)) return null;
+        const mine = store.startRun(env, project, { asset: ref, params: { ...unpaid(params), ...(held ? { held, muted } : {}), read_before: true } });
+        if (rows.length) store.observe(mine, rows.map((o) => itemOf(measured, ref, o, JSON.parse(o.derived_from).length ? derived : [])));
+        return { note: `this file was ${SOUNDS.has(kind) ? 'listened to' : 'measured'} before (${rows.length} records)` };
+      });
+      return { whole: true, write };
+    }
+    return null;
+  }
+  // What this film has of what a step goes by, as the ids of its records, or null where that is not what the run went by.
+  function restsOn(kind, project, film, ref, run) {
+    const { on = [], needs = false } = RESTS[kind] ?? {};
+    const ids = [];
+    for (const name of on) {
+      const [mine, theirs] = [project, film].map((p) => measured.newest(p, ref, name));
+      const said = (list) => JSON.stringify(list.map((o) => [o.t_in, o.t_out, o.value]));
+      if ((needs && !mine.length) || theirs.some((o) => o.event > run.event) || said(mine) !== said(theirs)) return null;
+      ids.push(...mine.map((o) => o.id));
+    }
+    return ids;
+  }
+  // Whether a hold on a clip came or went since the step that wrote this run began, so that a part may be missing in it.
+  const holds = store.db.prepare("SELECT time FROM events WHERE kind = 'hold' AND (about_asset = ?1 OR json_extract(payload, '$.path') IN (SELECT path FROM main.asset_paths WHERE asset = ?1)) ORDER BY id DESC LIMIT 1");
+  function heldAbout(film, kind, ref, run) {
+    const last = holds.get(ref)?.time;
+    if (!last) return false;
+    const began = store.jobFor(kind, ref, film)?.started;
+    return !(began > last && run.time >= began);
+  }
+  // The prints lie in one file for every film: they are those of the run while that file is.
+  const printsStand = (ref, rows) => { try { return fs.statSync(printsFile(dataDir, ref)).size === JSON.parse(rows[0].value).bytes; } catch { return false; } };
+  // The pictures that were made searchable: those of the moments this film looked at. The step does what is left.
+  function picturesBefore(project, asset, films) {
+    const looked = measured.newest(project, asset.id, 'vision.frames')[0];
+    if (asset.type === 'video' && !looked) return null;
+    const wanted = looked && asset.type === 'video' ? new Set(JSON.parse(looked.value).frames.map((f) => milli(f.t))) : null;
+    const rows = new Map();
+    const of = store.db.prepare('SELECT t, model, dim, vec FROM main.visual_embeddings WHERE project = ? AND asset = ? AND model = ?');
+    for (const film of films) for (const r of of.all(film, asset.id, SIGLIP2_MODEL)) if (!wanted || wanted.has(milli(r.t))) rows.set(milli(r.t), r);
+    if (!rows.size) return null;
+    const whole = !wanted || rows.size === wanted.size;
+    return {
+      whole,
+      write() {
+        const put = store.db.prepare('INSERT OR IGNORE INTO main.visual_embeddings (project, asset, t, model, dim, vec, created) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        const now = new Date().toISOString();
+        store.atomic(() => { if (!store.heldOf(asset.id)) for (const r of rows.values()) put.run(project, asset.id, r.t, r.model, r.dim, r.vec, now); });
+        return whole ? { note: `this file was measured before (${rows.size} pictures)` } : null;
+      },
+    };
   }
 
   function carryEmbeddings(project, source, asset, shift, note) {
@@ -316,21 +414,25 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return done ?? handler(job);
   };
 
-  // A step that listens, which first asks whether this file was listened to for another film.
-  const heardOnce = (kind, handler) => async (job) => {
+  // A step that first asks whether it was done in the very same file for another film. then: what comes after it all the same.
+  const measuredOnce = (kind, handler, then = null) => async (job) => {
     let done = null;
-    try { done = await readBefore(kind, HEARD_BY[kind], job); } catch (e) { log(`what was heard in ${job.ref} before could not be used: ${e.message}. It is listened to again.`); }
-    if (done && kind === 'speech') await ctx.extractor.dropWav?.(`${job.ref}-${job.project}-16k`);
-    return done ?? handler(job);
+    try { done = (await readBefore(kind, job))?.write() ?? null; } catch (e) { log(`what ${kind} found in ${job.ref} before could not be used: ${e.message}. It is measured again.`); }
+    if (!done) return handler(job);
+    if (kind === 'speech') await ctx.extractor.dropWav?.(`${job.ref}-${job.project}-16k`);
+    await then?.(job);
+    return done;
   };
+  // Whether a step has nothing to measure any more, since its answer is here. Not where who says what may be left to look at
+  // after it (mouths.mjs): that takes a turn.
+  async function known(job) {
+    if (job.data?.from || (['speech', 'faces'].includes(job.kind) && store.settingOf(job.project, 'vision.faces') === true)) return false;
+    try { return (await readBefore(job.kind, job))?.whole === true; } catch { return false; }
+  }
 
-  return { twin, carried, heardOnce };
+  return { twin, carried, measuredOnce, known };
 }
 
-// What a step cost was paid once, and what it sent was sent once: neither is written a second time.
-const PAID = ['cost_usd', 'most_usd', 'sent', 'input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'wall_ms'];
-const unpaid = (params) => Object.fromEntries(Object.entries(params).filter(([k]) => !PAID.includes(k)));
-const once = (value) => (value?.cost_usd ? { ...value, cost_usd: 0 } : value);
 const byOf = (seen) => [...(seen.sound === 'same' ? ['sound'] : []), ...(['same', 'little'].includes(seen.pictures) ? ['movement'] : []), 'pictures'];
 
 // Times of the first clip as times of the copy: each a little later or earlier, and on the copy's own

@@ -16,7 +16,7 @@ import { createSecondLook } from './ingest/second-look.mjs';
 import { countHere } from './ingest/count-here.mjs';
 import { createNeeds } from './ingest/needs.mjs';
 import { createTryAgain, problemsOf, waitsOnTool } from './ingest/again.mjs';
-import { createCopyHandlers } from './ingest/handlers/copy.mjs';
+import { SHARED, createCopyHandlers } from './ingest/handlers/copy.mjs';
 import { createMediaHandlers } from './ingest/handlers/media.mjs';
 import { createAudioHandlers } from './ingest/handlers/audio.mjs';
 import { createVisionHandlers } from './ingest/handlers/vision.mjs';
@@ -66,13 +66,17 @@ export function createIngest({
   const wakeAll = () => scheduler?.wakeAll();
 
   const copyH = createCopyHandlers(ctx, { sideBySide });
-  const { carried, heardOnce } = copyH;
+  const { carried, measuredOnce } = copyH;
+  // A clip's playback copy is wanted: one that was put away (space.mjs) is made again.
+  const here = copies ? (id) => copies.here(id, { brief: true }) : async () => {};
+  // A step that reads it, where the clip has one.
+  const seen = (step) => async (job) => { await here(job.ref); return step(job); };
   const mediaH = createMediaHandlers(ctx);
   const audioH = createAudioHandlers(ctx);
   const visionH = createVisionHandlers(ctx, frames);
   const shotsH = createShotsHandlers(ctx);
   const faceH = createFaceHandlers(ctx);
-  const andMouths = createMouths(ctx);
+  const { mouths, andMouths } = createMouths(ctx, { here });
   const vlmH = createVlmHandlers(ctx, { isStopping: () => scheduler?.isStopping() ?? false });
   const lookH = createLookHere(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
@@ -83,40 +87,30 @@ export function createIngest({
     scan: async (job) => { const out = await mediaH.scan(job); toCount.add(job.project); return out; },
     twin: copyH.twin,
     proxy: mediaH.proxy,
-    loudness: audioH.loudness,
-    motion: visionH.motion,
-    sound: carried('sound', heardOnce('sound', audioH.sound)),
-    speech: carried('speech', andMouths(heardOnce('speech', audioH.speech))),
-    vision: carried('vision', visionH.vision),
-    faces: carried('faces', andMouths(faceH.faces)),
-    'faces-reid': carried('faces-reid', faceH.facesReid),
-    vlm: carried('vlm', vlmH.vlm),
+    loudness: measuredOnce('loudness', audioH.loudness),
+    motion: measuredOnce('motion', seen(visionH.motion)),
+    sound: carried('sound', measuredOnce('sound', audioH.sound)),
+    speech: carried('speech', measuredOnce('speech', andMouths(audioH.speech), mouths)),
+    vision: carried('vision', measuredOnce('vision', seen(visionH.vision))),
+    faces: carried('faces', measuredOnce('faces', seen(andMouths(faceH.faces)), mouths)),
+    'faces-reid': carried('faces-reid', measuredOnce('faces-reid', seen(faceH.facesReid))),
+    vlm: carried('vlm', seen(vlmH.vlm)),
     'vlm-batch': vlmH.vlmBatch,
     'look-here': lookH.lookHere,
-    'visual-embed': carried('visual-embed', embedH.visualEmbed),
-    music: carried('music', audioH.music),
+    'visual-embed': carried('visual-embed', measuredOnce('visual-embed', seen(embedH.visualEmbed))),
+    music: carried('music', measuredOnce('music', audioH.music)),
     segment: carried('segment', audioH.segment),
     hash: mediaH.hash,
     meta: mediaH.meta,
-    prints: visionH.prints,
-    shots: shotsH.shots,
-    marks: shotsH.marks,
-    follow: carried('follow', createFollow(ctx)),
+    prints: measuredOnce('prints', seen(visionH.prints)),
+    shots: measuredOnce('shots', seen(shotsH.shots)),
+    marks: measuredOnce('marks', seen(shotsH.marks)),
+    follow: carried('follow', measuredOnce('follow', seen(createFollow(ctx)))),
     'post-media': mediaH.postMedia,
     'fcp-read': fcpH.fcpRead,
   };
 
   const { moved } = createMoved(ctx);
-  // These read a clip's playback copy where it has one: one that was put away (space.mjs) is made again first.
-  if (copies) {
-    for (const kind of ['motion', 'vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'prints', 'shots', 'marks', 'follow']) {
-      const step = handlers[kind];
-      handlers[kind] = async (job) => { await copies.here(job.ref, { brief: true }); return step(job); };
-    }
-    // What is said is read from the clip's own file: only who says it is looked up in the picture (mouths.mjs).
-    const said = handlers.speech;
-    handlers.speech = async (job) => { if (store.settingOf(job.project, 'vision.faces') === true) await copies.here(job.ref, { brief: true }); return said(job); };
-  }
   for (const kind of MOVED) handlers[kind] = moved(kind, handlers[kind]);
 
   scheduler = createScheduler({
@@ -134,6 +128,8 @@ export function createIngest({
     pools,
     changedWhileMeasured,
     explain: ctx.explain,
+    known: copyH.known,
+    shared: SHARED,
     queueSpeechWithSegment: ctx.queueSpeechWithSegment,
   });
 

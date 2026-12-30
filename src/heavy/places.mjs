@@ -111,6 +111,14 @@ export function createPlaces({ dir, every = 250, pid = process.pid, now = Date.n
       try { put(path.join(placesDir, name), kind); } catch (e) { broken = e; own++; return placeOf(null); }
       return placeOf(name);
     },
+    // A place for work that stands in no line, or null: only where one stays free beyond it and everybody in the line.
+    async spare({ kind, most, why = async () => null }) {
+      if (await why() || !ready()) return null;
+      const taken = listed(placesDir);
+      if (most() - taken.length - listed(lineDir).length < 2) return null;
+      for (let n = 1; n <= most(); n++) if (!taken.includes(String(n)) && put(path.join(placesDir, String(n)), kind)) return placeOf(String(n));
+      return null;
+    },
     // Waits for a place. most(): how many there are now. why(): a reason that nothing new starts now,
     // or null. onWait(reason) is told once it has to wait, and each time the reason changes.
     async take({ kind, first = false, most, why = async () => null, signal, onWait = () => {} }) {

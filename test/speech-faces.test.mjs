@@ -98,8 +98,8 @@ test('drawn faces, looked at with the Mac\'s own reader: the one that speaks, th
     { name: 'speech.text', about: about(s), value: { text: i ? 'who left the gate open' : 'we never made it to the lake', words: [], speaker: `speaker-${i + 1}` }, text: 'made up', class: 'P' },
   ]));
   const said = [];
-  const ctx = { store, extractor, actor: async (n) => by(n), sourceFile: () => file, soundFor: async () => ({ index: 0 }), log: (x) => said.push(x) };
-  const step = createMouths(ctx)(async () => ({ note: 'done' }));
+  const ctx = { store, extractor, actor: async (n) => by(n), sourceFile: () => file, soundFor: async () => ({ index: 0 }), readBefore: async () => null, log: (x) => said.push(x) };
+  const step = createMouths(ctx).andMouths(async () => ({ note: 'done' }));
   assert.deepEqual(await step({ project: P, ref: A }), { note: 'done' });
   assert.deepEqual(said, []);
 

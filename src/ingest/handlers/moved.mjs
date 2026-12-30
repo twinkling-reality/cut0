@@ -11,26 +11,17 @@
 import fs from 'node:fs';
 import { extractorActor, VERSION } from '../../store.mjs';
 import { printsFile } from '../../frame-lookup.mjs';
-import { SHOTS } from '../../clip-cuts.mjs';
-import { MARKS } from '../../clip-marks-told.mjs';
+import { RUNS, createFound, itemOf, unpaid } from './found.mjs';
 
-// Each step and whose newest run it is: of an extractor, or the one that found a thing of this name, where two may have.
-const RUNS = {
-  meta: ['meta'], loudness: ['loudness'], sound: ['sound'], speech: ['speech'], music: ['music'], motion: ['motion'], vision: ['vision', 'vlm'],
-  faces: ['faces', 'speech-face'], 'faces-reid': ['faces-reid'], prints: ['prints'], shots: [{ name: SHOTS }], marks: [{ name: MARKS }], follow: ['follow'], segment: ['segment', 'reference'],
-};
 export const MOVED = Object.freeze([...Object.keys(RUNS), 'twin', 'visual-embed']);
 
 export function createMoved(ctx) {
   const { store, dataDir, log } = ctx;
   const { db } = store;
+  const found = createFound(store);
   const q = {
-    of: db.prepare('SELECT id, tool, version, extractor, params FROM main.runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY event DESC'),
-    named: db.prepare('SELECT r.id, r.tool, r.version, r.extractor, r.params FROM main.observations o JOIN main.runs r ON r.id = o.run WHERE o.project = ? AND o.asset = ? AND o.name = ? ORDER BY o.event DESC LIMIT 1'),
-    text: db.prepare("SELECT json_extract(payload, '$.text') AS text FROM events WHERE id = ?"),
     copy: db.prepare("SELECT value FROM main.observations WHERE project = ? AND asset = ? AND name = 'copy.of' ORDER BY event DESC LIMIT 1"),
     has: db.prepare("SELECT 1 FROM main.runs WHERE project = ? AND asset = ? AND json_extract(params, '$.carried_from.run') = ? LIMIT 1"),
-    rows: db.prepare('SELECT * FROM main.observations WHERE run = ? AND asset = ? ORDER BY in_s, event'),
     pictures: db.prepare('INSERT OR IGNORE INTO main.visual_embeddings (project, asset, t, model, dim, vec, created) SELECT ?, asset, t, model, dim, vec, ? FROM main.visual_embeddings WHERE project = ? AND asset = ?'),
   };
   const NOTE = 'moved here with what was found in the film it came from';
@@ -38,7 +29,7 @@ export function createMoved(ctx) {
   // The runs a step takes: the newest, and of the descriptions one for each way they were asked for.
   function runsOf(from, asset, kind) {
     return RUNS[kind].flatMap((of) => {
-      const all = (typeof of === 'string' ? q.of.all(from, asset, `cut0.${of}`) : [q.named.get(from, asset, of.name)].filter(Boolean)).map((r) => ({ ...r, kind: r.extractor.replace(/^cut0\./, ''), params: JSON.parse(r.params || '{}') }));
+      const all = found.runsBy(from, asset, of);
       if (of !== 'vlm') return all.slice(0, 1);
       const way = ({ params: p }) => JSON.stringify([p.backend ?? 'local', p.pass ?? 'clip', p.moment_range ?? null]);
       return [...new Map(all.reverse().map((r) => [way(r), r])).values()];
@@ -46,13 +37,8 @@ export function createMoved(ctx) {
   }
   function take(project, asset, run) {
     if (q.has.get(project, asset, run.id)) return 0;
-    const { cost_usd: _cost, most_usd: _most, sent: _sent, input_tokens: _in, output_tokens: _out, wall_ms: _wall, ...params } = run.params;
-    const mine = store.startRun(extractorActor(run.kind, run.tool, run.version), project, { asset, params: { ...params, carried_from: { asset, run: run.id } } });
-    const items = q.rows.all(run.id, asset).map((o) => {
-      const { text } = q.text.get(o.event) ?? {};
-      const value = JSON.parse(o.value);
-      return { name: o.name, class: o.class, derived: [o.id], about: o.t_in === null ? { asset } : { asset, in: o.t_in, out: o.t_out }, value: value?.cost_usd ? { ...value, cost_usd: 0 } : value, ...(text ? { text } : {}) };
-    });
+    const mine = store.startRun(extractorActor(run.kind, run.tool, run.version), project, { asset, params: { ...unpaid(run.params), carried_from: { asset, run: run.id } } });
+    const items = found.rowsOf(run.id, asset).map((o) => itemOf(found, asset, o, [o.id]));
     if (items.length) store.observe(mine, items);
     return items.length;
   }

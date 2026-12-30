@@ -16,6 +16,9 @@ back to the default.
 | Time per job | A job that runs longer is stopped. Where one job works through many clips or pieces, each counts by itself. Time while the Mac sleeps does not count. | 120 minutes, 240 with fewer than 8 cores | 120 min |
 | Memory kept free | No new job starts while less memory than this is free, or while macOS warns that memory is short. Only the list of new clips is still made, one file after the other, as it takes next to none: down to half of this. | A fifth of the memory | 6 GB |
 
+While the load of the Mac is high, the steps of reading footage that nobody waits for leave one of the jobs at once free. With
+Jobs at once at 1 they wait until the load is down.
+
 A change counts from the next job on; a job that runs keeps the limits it began with. Only you set them: no
 agent can. They are kept for this Mac alone, so a cut0 that moves to another one works them out anew.
 

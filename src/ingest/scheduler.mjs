@@ -23,6 +23,12 @@ const BUSY_MOST = 0.9;
 export const FIRST_STEPS = ['scan', 'twin', 'proxy', 'vision', 'meta', 'loudness', 'sound', 'speech', 'music'];
 const FIRST_MOST = 2;
 const FULL_MOST = 1;
+// The other steps go on over the load limit too, but slowly: so many at once of all kinds while cores are free, and one at
+// background while they are all in use (FULL_MOST). They take no slot and no place that a first step could want.
+const REST_MOST = 2;
+const ROOM_MS = 250; // so often it is looked whether a first step waits for a place that one of them has
+// But for this: a model on this Mac that describes clips when nothing else is to be done.
+const IDLE_ONLY = ['look-here'];
 // Steps that only read the head of one file after the other: next to no memory. One at a time they go on while the memory is short,
 // until the Mac runs out: a list of the clips, and stills of them, is what a first cut begins with.
 const SMALL_STEPS = ['scan', 'meta'];
@@ -30,6 +36,8 @@ const SMALL_STEPS = ['scan', 'meta'];
 const LOOK = 'visual-embed';
 // Said with what ingest waits on where these go on all the same.
 export const ALL_BUT_FIRST = ', all but the first steps of new footage';
+// And where every step does, if slowly.
+export const SLOWLY = ', and goes on slowly';
 export const isFirstStep = (job) => FIRST_STEPS.includes(job.kind) && job.tier < LATER_TIER;
 
 // What a job runs at (withQos, media.mjs). The media the board plays at utility. The first look at new footage, what a
@@ -75,8 +83,11 @@ export function createScheduler({
   changedWhileMeasured = new Set(),
   explain = async (e) => ({ why: 'other', error: scrub(e?.stderr || e?.message) }),
   queueSpeechWithSegment,
+  // Whether a step has nothing to measure, since it was done in the same file for another film, and which steps may be so (handlers/copy.mjs).
+  known = async () => false,
+  shared = [],
 }) {
-  // The load over which nothing new starts. Where the owner set it himself, nothing at all.
+  // The load over which only the first steps go on as usual. Where the owner set it himself, nothing at all.
   const loadLimit = askedLimit ?? Math.min(20, os.availableParallelism());
   const ownLimit = askedLimit !== undefined;
   const poolSlots = resolvePoolSlots(resources, pools);
@@ -86,6 +97,7 @@ export function createScheduler({
   const running = new Map();
   const stops = new Map();
   const activeByResource = new Map(resources.map((r) => [r, 0]));
+  const resting = new Set(); // the jobs that run as one of the rest over the load limit, in no slot
   const waiters = [];
   const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false, added: null };
   let stopController = null;
@@ -166,11 +178,13 @@ export function createScheduler({
   // Whether the first steps of new footage go on over the load limit (gate): not under a limit of the owner's own, nor
   // while the memory is short.
   const firstGoOn = () => !ownLimit && !(paused.now && paused.why === 'memory');
+  // The rest does where it can leave a place free.
+  const restGoesOn = () => firstGoOn() && (heavy.limits?.().jobs_at_once ?? Infinity) > 1;
   function waitNote() {
     const loadNow = loadOf();
     if ((paused.now && paused.why === 'load') || (Number.isFinite(loadLimit) && loadNow > loadLimit)) {
       const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
-      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${firstGoOn() ? ALL_BUT_FIRST : ''}`;
+      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${restGoesOn() ? SLOWLY : firstGoOn() ? ALL_BUT_FIRST : ''}`;
     }
     const lined = [...inLine].map((x) => x.why);
     if ((paused.now && paused.why === 'memory') || lined.includes('memory')) return 'waiting on memory pressure';
@@ -193,10 +207,10 @@ export function createScheduler({
   // Near the load limit and over it the first steps of footage that was just added (FIRST_STEPS) and the look at
   // its pictures still start: two at once of a kind of work while the cores themselves are not all in use (BUSY_MOST,
   // read over some seconds: heavy/cores.mjs), one while they are. Someone waits for them, and with much open the load
-  // is always high. Not where the owner set the limit himself.
+  // is always high. Not where the owner set the limit himself. What the other steps do then: restLoop.
   let reading = null;
   let readAt = 0;
-  async function gate(resource) {
+  async function look() {
     if (!reading || performance.now() - readAt >= pollMs) {
       readAt = performance.now();
       reading = (async () => ({ load: loadOf(), busy: cores.busy(), pressure: await pressure(), short: await heavy.short(), out: await heavy.short({ small: true }) }))();
@@ -208,16 +222,28 @@ export function createScheduler({
     // What footage that was just added does over the limit: 'on', or 'slow' where the cores are all in use.
     const added = why !== 'load' || free === null ? null : free ? 'on' : 'slow';
     Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled, added });
+    return { why, throttled, free, level, out };
+  }
+  async function gate(resource) {
+    const { why, throttled, free, level, out } = await look();
     const slots = poolSlots[resource] ?? 1;
     const active = activeByResource.get(resource) ?? 0;
     const cap = throttled && LOCAL_HEAVY.has(resource) ? 1 : slots;
-    if (!why && active < cap) return { cap, pick: () => store.nextJob([resource], { first: FIRST_STEPS, ...(looking() ? { not: LOOK } : {}) }) };
+    if (!why && active < cap) return { cap, pick: () => store.nextJob([resource], { first: FIRST_STEPS, ...(looking() ? { not: [LOOK] } : {}) }) };
     if (why === 'memory' && !out && !(level >= 4) && active < slots) return { cap: slots, small: true, pick: () => ([...running.values()].some((j) => SMALL_STEPS.includes(j.kind)) ? null : store.nextJob([resource], { only: SMALL_STEPS })) };
     if (why === 'memory' || free === null || active >= slots) return null;
     const most = free ? FIRST_MOST : FULL_MOST;
     return { cap: slots, pick: () => (firstIn(resource) >= most ? null : store.nextJob([resource], { only: looking() ? FIRST_STEPS : [...FIRST_STEPS, LOOK], onTime: !free })) };
   }
   const firstIn = (resource) => [...running.values()].filter((j) => j.resource === resource && isFirstStep(j)).length;
+  // One of the other steps over the load limit, or null: none while a first step could start instead. One that ran out of
+  // time before goes behind the others, and waits while the cores are all in use.
+  function restNext(free) {
+    const most = free ? FIRST_MOST : FULL_MOST;
+    if (resources.some((r) => firstIn(r) < Math.min(most, poolSlots[r] ?? 1) && store.nextJob([r], { only: FIRST_STEPS, onTime: !free }))) return null;
+    const rest = (onTime) => store.nextJob(resources, { not: [...FIRST_STEPS, LOOK, ...IDLE_ONLY], never: IDLE_ONLY, onTime });
+    return rest(true) ?? (free ? rest(false) : null);
+  }
   const looking = () => [...running.values()].some((j) => j.kind === LOOK);
   // How far the look at the pictures of new footage of a film is, or null where there is nothing of it to do:
   // { clips, rest, since, first, finding, waits, slow }. clips: how many had no turn yet or, where all had one, how
@@ -264,16 +290,44 @@ export function createScheduler({
       if (!next) { settle(); await nap(pollMs); continue; }
       // Its place among all heavy work on this Mac, then the job: while it waited, another slot may
       // have taken that one.
-      const turn = await placeFor(next, resource, small);
+      const turn = await placeFor(next, resource, small, pick);
       if (!turn) continue;
       try { await work(resource, turn, cap, pick); } finally { turn.release(); }
     }
   }
+  async function restLoop() {
+    loops++;
+    while (!stopping) {
+      try { if (!await restTurn()) await nap(pollMs); } catch (e) { log(`jobs (the rest): ${String(e?.stack ?? e).slice(0, 400)}`); await nap(pollMs); }
+    }
+    loops--;
+  }
+  async function restTurn() {
+    const { why, free } = await look();
+    const most = free ? REST_MOST : FULL_MOST;
+    const next = !stopping && why === 'load' && free !== null && resting.size < most ? restNext(free) : null;
+    const turn = next && await heavy.ask({ kind: 'reading footage', place: LOCAL_HEAVY.has(next.resource), spare: true });
+    if (!turn) return false;
+    try { return await work(next.resource, turn, most, () => { const job = restNext(free); return job?.resource === next.resource ? job : null; }, { rest: true, free }); } finally { turn.release(); }
+  }
+  // Somebody waits for a step that finds no place: the last of the rest makes room, one at a time, and is done again later.
+  let leaving = null;
+  function makeRoom() {
+    if (leaving !== null) return;
+    leaving = [...resting].at(-1) ?? null;
+    stops.get(leaving)?.abort();
+  }
+
   // Work that only talks to a service or reads a few bytes fills no place. The words that are read while small copies are made
   // stand in one line with these: behind them, they would never have a place on a Mac that gives cut0 only one or two.
-  async function placeFor(job, resource, small) {
+  // More slots than one may wait for the same job, so what is asked is whether a first step is still to be started.
+  async function placeFor(job, resource, small, pick) {
     const me = { why: null };
     inLine.add(me);
+    const wait = setInterval(() => {
+      const wanted = resting.size && me.why === 'place' ? pick() : null;
+      if (wanted && (wanted.tier < FIRST_ANALYSIS_TIER || isFirstStep(wanted))) makeRoom();
+    }, ROOM_MS);
     try {
       return await heavy.ask({
         kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER || !!job.early, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
@@ -282,26 +336,32 @@ export function createScheduler({
     } catch (e) {
       if (e?.name === 'AbortError') return null;
       throw e;
-    } finally { inLine.delete(me); }
+    } finally { clearInterval(wait); inLine.delete(me); }
   }
-  async function work(resource, turn, cap, pick) {
-    if (stopping || (activeByResource.get(resource) ?? 0) >= cap) return;
+  // rest: one of the rest over the load limit (free: while cores were free). aside: it has nothing to measure (follow). Both
+  // fill no slot. Tells whether a job was worked on.
+  async function work(resource, turn, cap, pick, { rest = false, free = null, aside = false } = {}) {
+    const full = () => !aside && (rest ? resting.size : activeByResource.get(resource) ?? 0) >= cap;
+    if (stopping || full()) return false;
     const job = pick();
-    if (!job) return;
+    if (!job) return false;
     // Taken in one go: between a job that is no longer queued and one that is running nobody looks.
     const started = await room(() => {
-      if (store.getJob(job.id)?.status !== 'queued') return null;
+      if (store.getJob(job.id)?.status !== 'queued' || full()) return null;
       const now = store.startJob(job.id);
-      activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
+      if (rest) resting.add(job.id);
+      else if (!aside) activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
       running.set(job.id, now);
       return now;
     });
-    if (!started) return;
+    if (!started) return false;
     onJobStarted(started);
     const t0 = Date.now();
     // Over the load limit the steps somebody waits for run at nice: at utility a full Mac leaves them next to nothing, and
     // a small copy that takes 11 s takes 109 s.
-    const level = paused.added && isFirstStep(job) ? 'nice' : levelOf(job);
+    // The rest gets a little more than background while cores are free: background keeps to the slowest of them.
+    const usual = levelOf(job);
+    const level = paused.added && isFirstStep(job) ? 'nice' : rest && free && usual === 'background' && job.tier < LATER_TIER ? 'utility' : usual;
     const qos = withQos(level, qosNow);
     // Stopped with cut0, or by itself when its clip left the film (stopHidden).
     const own = new AbortController();
@@ -310,6 +370,8 @@ export function createScheduler({
     let status = 'done';
     let outData = null;
     let aborted = false;
+    const tried = Number(started.data?.late) || 0;
+    const crowded = () => rest && paused.added === 'slow';
     try {
       const handler = handlers[job.kind];
       if (!handler) throw new Error(`unknown job kind ${job.kind}`);
@@ -326,12 +388,13 @@ export function createScheduler({
       if (stopping || sig?.aborted || e?.name === 'AbortError') {
         aborted = true;
         await room(() => store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
-      } else if (e?.timedOut && (Number(started.data?.late) || 0) < LATE_TRIES) {
+      } else if (e?.timedOut && (tried < LATE_TRIES || crowded())) {
         // A Mac that is busy makes everything slow: that is not held against the clip. The gate lets it go on
-        // when the Mac has room again, also where it is new footage (onTime).
+        // when the Mac has room again, also where it is new footage (onTime). One of the rest that ran while the cores
+        // were all in use has not used up a try.
         aborted = true;
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} took too long and is tried again: ${e.message}`);
-        await room(() => store.putBack(job.id, 'took too long while the Mac was busy: it is tried again', { late: (Number(started.data?.late) || 0) + 1 }));
+        await room(() => store.putBack(job.id, 'took too long while the Mac was busy: it is tried again', { late: crowded() ? Math.max(1, tried) : tried + 1 }));
       } else {
         status = 'failed';
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
@@ -342,7 +405,8 @@ export function createScheduler({
     } finally {
       stops.delete(job.id);
       running.delete(job.id);
-      activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
+      if (leaving === job.id) leaving = null;
+      if (!resting.delete(job.id) && !aside) activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
     }
     onJobFinished(started, status, outData, aborted);
     if (!aborted && HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
@@ -350,9 +414,34 @@ export function createScheduler({
     }
     // What it took of the cores is not what others take.
     if (job.kind === LOOK) { cores.anew(); readAt = 0; }
+    if (!aside && status === 'done' && !aborted && shared.includes(job.kind)) await follow(job.ref, turn);
     // A finished job can free jobs on this or other pools.
     wakeAll();
     settle();
+    return true;
+  }
+  // What was just measured in a clip answers the same step for each other film that has the very same file, and that may free
+  // others: they are written now and wait for no turn of their own.
+  async function follow(ref, turn) {
+    const seen = new Set();
+    for (;;) {
+      const next = stopping ? null : store.readyOn(ref, shared).find((j) => !seen.has(j.id));
+      if (!next) return;
+      seen.add(next.id);
+      if (await known(next)) await work(next.resource, turn, 0, () => store.getJob(next.id), { aside: true });
+    }
+  }
+  // At a start: what waits for a film though it was measured for another before.
+  async function followAll() {
+    loops++;
+    try {
+      const turn = shared.length ? await heavy.ask({ kind: 'reading footage', place: false, small: true, signal: stopController.signal }) : null;
+      for (const ref of turn ? store.sharedWaiting(shared) : []) {
+        if (stopping) break;
+        await follow(ref, turn);
+        await new Promise((r) => { setImmediate(r); });
+      }
+    } catch (e) { if (e?.name !== 'AbortError') log(`what was measured for another film could not be looked up: ${String(e?.message ?? e).split('\n')[0]}`); } finally { loops--; }
   }
 
   // Asked by a long job between two parts of its work: why it should stop here and wait for its next turn, or
@@ -384,6 +473,8 @@ export function createScheduler({
           const slots = poolSlots[r] ?? 1;
           for (let i = 0; i < slots; i++) slotLoop(r);
         }
+        for (let i = 0; i < REST_MOST; i++) restLoop();
+        followAll();
       }
     },
     running: () => [...running.values()],

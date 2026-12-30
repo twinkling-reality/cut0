@@ -126,3 +126,15 @@ test('where the folder cannot be written the work goes on, counted in this proce
   await waitFor(() => got, { timeoutMs: 2000, everyMs: 10 });
   (await b).release();
 });
+
+test('work that stands in no line gets a place only where one stays free beyond it and all who wait', async () => {
+  const { p } = at('places-spare'); let short = null;
+  const spare = (n) => p.spare({ kind: 'slow', most: () => n, why: async () => short });
+  assert.equal(await spare(1), null, 'never the only place');
+  const a = await spare(3); const b = await spare(3);
+  assert.deepEqual([!!a, !!b, await spare(3), p.taken(), p.waiting()], [true, true, null, 2, 0], 'the last is left free');
+  b.release(); short = 'memory'; assert.equal(await spare(3), null); short = null;
+  const c = await p.take({ kind: 'x', most: () => 2 }); const stop = new AbortController(); const waits = p.take({ kind: 'y', most: () => 2, signal: stop.signal }).catch(() => null);
+  await soon(); assert.equal(await spare(4), null, 'one waits, and two are free');
+  assert.ok(await spare(5)); stop.abort(); await waits; c.release(); a.release();
+});
