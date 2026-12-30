@@ -6,7 +6,7 @@ import { GRAPH_TYPES, RECORD_LISTS } from '../door-graph.mjs';
 import { reviewVersion, applyCriticHold } from '../critic.mjs';
 import { BUDGET, fitFindBudget } from '../read-budget.mjs';
 import { BEST, BESIDE } from '../footage/short.mjs';
-import { NOTHING } from '../footage/looked.mjs';
+import { LOOK_AT_THEM, NOTHING } from '../footage/looked.mjs';
 import { emptiedLine } from '../footage/asked.mjs';
 import { piecesGiven } from '../footage/sentence.mjs';
 import { problemsAt } from '../problems.mjs';
@@ -92,8 +92,8 @@ export function createProposeTools({
       const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
       const how = [...(items.length ? ['One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>.'] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
       return {
-        count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
-        ...(all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,
+        count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${shots.short_events ? ` ${shots.short_events}` : ''}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
+        ...(shots.short_events ? { next: LOOK_AT_THEM } : all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,
       };
     };
     if (phrasings.length || pieces) return inFootage();

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { Refusal } from '../refusal.mjs';
 import { wordsIn } from './common.mjs';
 import { LONG_NAMES, MEANT_WORDS, asOne, rootOf } from './meanings.mjs';
+import { doesIt } from './mishaps.mjs';
 
 // What an agent may hand over itself, by the same names the answer gives them back under, and what each takes.
 export const PIECES = Object.freeze({
@@ -360,12 +361,14 @@ export function piecesGiven(given, field = 'pieces') {
   }
   return out;
 }
-// And the other way round: how a sentence was read, as pieces that can be changed and handed back.
+// And the other way round: how a sentence was read, as pieces that can be changed and handed back. A word that names a thing as well is told so that it means the same
+// when it comes back: "falls" for what somebody does and "the falls" for the place.
+const again = (w, all, as) => (as?.[w]?.[0] === '*' ? doesIt(w) : as?.[w] && doesIt(w) === w && all.length === 1 ? `the ${w}` : w);
 export function piecesTold(pieces) {
   const out = {};
   for (const p of pieces) {
     const is = p.not && p.is === 'words' ? 'without' : p.is;
-    const v = typeof p.value !== 'string' ? p.value : p.not && is !== 'without' ? `not ${p.value}` : ['words', 'heard'].includes(p.is) ? p.value.replace(/_/g, ' ') : p.value;
+    const v = typeof p.value !== 'string' ? p.value : p.not && is !== 'without' ? `not ${p.value}` : ['words', 'heard'].includes(p.is) ? p.value.split('/').map((w, i, all) => again(w, all, p.as)).join('/').replace(/_/g, ' ') : p.value;
     if (['words', 'heard', 'person', 'without'].includes(is)) (out[is] ??= []).push(v);
     else if (!(is === 'speech' && v === true && pieces.some((x) => x.is === 'said'))) out[is] = p.of ? `${v} ${p.of}` : v;
   }

@@ -8,9 +8,9 @@ const upper = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const TOLD = { owner_words: (t) => `Your words: "${clip(t, 90)}"`, note: (t) => `Your comment: "${clip(t, 90)}"`, claim: (t) => `Noted: ${clip(t, 90)}`, music: (t) => `Music: ${clip(t, 90)}`, name: () => 'Found by its name' };
 
-// { q, rows, fit, near, said, typed, left, emptied, order, unread }: `rows` each { clip, at: { in_s, out_s } or null,
+// { q, rows, fit, near, said, typed, left, emptied, order, unread, short }: `rows` each { clip, at: { in_s, out_s } or null,
 // why, kind, lacks }, the first `fit` of them fit all of it, `near` whether any only comes close, `lacks` in a word or
-// two what such a one has not of it, `said` what went wrong. clipOf(id, card): the page's own clip of a file, and
+// two what such a one has not of it, `said` what went wrong, `short` that what is over in a moment may lie between two stills. clipOf(id, card): the page's own clip of a file, and
 // whether it is a clip, a photo or a sound.
 export async function foundBy(api, project, q, clipOf) {
   const [film, told] = await Promise.all([
@@ -49,6 +49,7 @@ export async function foundBy(api, project, q, clipOf) {
     emptied: film.asked?.emptied_by ?? [],
     order: film.asked?.order_only ?? [],
     unread: /\d[^.]* not read yet\./.exec(film.looked ?? '')?.[0].replace(' more ', ' ') ?? null,
+    short: film.short_events ?? null,
   };
 }
 
@@ -79,6 +80,7 @@ export function headOf(r) {
   return [
     r.near ? (r.fit ? null : `Nothing fits all of it. ${CLOSE}`) : !r.rows.length ? `Nothing found.${r.unread ? ` ${upper(r.unread)}` : ''}` : r.rows.length > FEW ? `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]}.` : null,
     r.fit ? null : missing(r.emptied ?? []),
+    (r.fit ?? r.rows.length) < ENOUGH ? r.short : null,
     r.order?.length && r.rows.length > FEW ? `${quoted(r.order)} ${r.order.length > 1 ? 'choose' : 'chooses'} only the order.` : null,
     r.typed.length ? `Read as ${quoted(r.typed)}.` : null,
     alone.length ? `Looked for ${quoted(alone)} in the pictures alone.` : null,

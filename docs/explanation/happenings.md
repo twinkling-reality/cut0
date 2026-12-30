@@ -40,7 +40,8 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
 - What is seen in a clip goes with it wherever clips are chosen: search, laughs, moments, what fits a place, and which seconds to take.
 - What is new in the footage is all that is left to look at later. Where to go on is kept nowhere: it is what has no words.
 - A search looks at these lines before it looks at the labels of the pictures, in everyday words too: "falls into the water" finds
-  "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)).
+  "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)). A label or a claim that says in words what
+  happens at some seconds is read with them.
 
 ## Where nobody looks
 

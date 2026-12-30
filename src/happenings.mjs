@@ -283,6 +283,21 @@ export function seenByClip(store, project, reader = OWNER_READER) {
   }
   seenOf.set(happenings, out); return out;
 }
+// What somebody wrote of a clip or of some seconds of it under another name: a label of a kind of their own, or a claim that is a sentence, for the search.
+// By every file of the clip: [{ from_s, to_s, what, by }]. Nothing of what was turned down, taken back or is not for this reader.
+const wroteOf = new WeakMap();
+export function wroteOfSeconds(store, project, reader = OWNER_READER) {
+  const { happenings } = readHappenings(store, project, reader); const was = wroteOf.get(happenings); if (was) return was;
+  const clipOf = new Map(groupsOf(store, project).items.flatMap((x) => x.files.map((f) => [f, x]))); const out = new Map();
+  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN (${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS);
+  const claims = store.db.prepare("SELECT asset, in_s AS from_s, out_s AS to_s, COALESCE(owner_value, value) AS what, actor_type, class FROM claims WHERE project = ? AND asset IS NOT NULL AND superseded_by IS NULL AND status != 'rejected' AND actor_type IN ('owner', 'agent') ORDER BY event").all(project).map((r) => ({ ...r, what: parse(r.what) }));
+  for (const r of [...labels, ...claims]) {
+    const x = clipOf.get(r.asset); if (!x || typeof r.what !== 'string' || !/\S\s+\S/.test(r.what)) continue; const [from_s, to_s] = [r.from_s ?? 0, r.to_s ?? x.dur];
+    if (!reader.owner && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: from_s, out_s: to_s }))) continue;
+    const all = [...(out.get(x.id) ?? []), { from_s, to_s, what: r.what, by: r.actor_type === 'owner' ? 'person' : 'agent' }]; for (const f of x.files) out.set(f, all);
+  }
+  wroteOf.set(happenings, out); return out;
+}
 // The same as an answer says it of a clip, or of these seconds of it: { seen: { what, at_s, by }, looked_at: false }. by is said where it was
 // no agent, and looked_at where neither an agent nor the person looked, whatever a model wrote.
 export function seenTold(store, project, reader = OWNER_READER) {

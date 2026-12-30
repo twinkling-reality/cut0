@@ -71,7 +71,9 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   counted apart. `cut0://moments/<project>?limit=10` gives the best moments no version uses yet, and
   `find` searches the records with the footage. A search gives the 12 best shots in a line each; `limit=<n>`
   gives that many with every measure. Nothing measures what is funny or went wrong: ask for "funny moments" or "bloopers", which
-  find what somebody saw happen, and look at each where `looked_at` is false. `?view=laughs` gives the lines that end in a laugh,
+  find what somebody saw happen, and look at each where `looked_at` is false. Where the answer says that
+  short events may be missed, the clips are known from stills alone: look at them once (below) and write down what you see at its
+  second. Every later search gives that first. `?view=laughs` gives the lines that end in a laugh,
   `?view=angles` what shows a shot of the film from another side, `?view=retakes` what was filmed again. New clips alone:
   `folder=<name of their folder>`, or `since=6h` for what was read in since.
 - **What happened, and when**: `cut0://happenings/<project>` is the whole film in about a page, one line for what was filmed in

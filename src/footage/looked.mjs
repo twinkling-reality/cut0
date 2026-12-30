@@ -72,6 +72,15 @@ export function heardLine(c, shared, { finding = false } = {}) {
   return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}${more}`;
 }
 
+// What is over in a moment may lie between two stills, and then no search finds it. clips: how many a model described from stills that stand further apart than a fall
+// lasts, and nobody looked at; apart_s: how far apart those are.
+export const A_MOMENT_S = 1.5;
+export function shortEventsLine({ clips, apart_s }, owner = false) {
+  const [is, was, them] = clips === 1 ? ['is', 'was', 'it'] : ['are', 'were', 'them'];
+  return `Short events may be missed: ${clipsOf(clips)} ${owner ? `${is} known from stills about ${apart_s} s apart` : `${was} described from stills about ${apart_s} s apart, and nobody looked at ${them}`}.`;
+}
+export const LOOK_AT_THEM = 'Next: look at them once, and every search finds what happens in them: with a shell, cut0 kit look; else the tool look_at_happenings.';
+
 export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';
 
 // The one step that could still find it. ways: in how many ways it was asked for; conditions: what else the

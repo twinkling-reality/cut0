@@ -23,14 +23,14 @@ import { anglesView, detectTakeGroups, retakesView } from './together.mjs';
 import { describedIn, isAsked, namesPeople } from './described.mjs';
 import { askedOf, emptiedLine } from './asked.mjs';
 import { findLines, saidInLines, secondsIn } from '../happenings/search.mjs';
-import { seenByClip, seenTold } from '../happenings.mjs';
+import { seenByClip, seenTold, wroteOfSeconds } from '../happenings.mjs';
 import { lookedBy, saidBy } from '../happenings/store.mjs';
 import { picturesLike, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
 import { findingClips } from '../kit/files-in.mjs';
-import { LITTLE, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine } from './looked.mjs';
+import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 import { openGate } from '../heavy/gate.mjs';
@@ -99,6 +99,16 @@ const ofClip = (prof, asset) => [...prof.clips.values()].filter((c) => !asset ||
 // What is heard in a clip, which a search of what a shot shows leaves alone.
 const SPOKEN = new Set(['speech', 'sound_event']);
 const covered = (prof, descriptionsOf, files, asset = null) => coverageOf(ofClip(prof, asset), (c) => descriptionsOf(c).some((x) => x.whole), { hasFile: (c) => files.has(c.asset.id) });
+// The clips that are known from a model's word alone and from stills too far apart for what is over in a moment: { clips, apart_s }, or null where there are none.
+function farApart(store, project, reader, clips, factsOf) {
+  const seen = seenByClip(store, project, reader); const wrote = wroteOfSeconds(store, project, reader); const gaps = [];
+  for (const c of clips) {
+    const of = seen.get(c.asset.id); if (c.asset.type !== 'video' || [of, ...(of?.parts ?? []), ...(wrote.get(c.asset.id) ?? [])].some((x) => lookedBy(x?.by))) continue;
+    const at = [...new Set(factsOf(c).filter((f) => f.kind === 'vlm_shot').flatMap((f) => f.raw?.keyframes_s ?? []))].sort((a, b) => a - b); if (!at.length) continue;
+    const gap = Math.max(...[...at, Number(c.asset.duration) || 0].map((t, i) => t - (at[i - 1] ?? 0))); if (gap > A_MOMENT_S) gaps.push(gap);
+  }
+  if (!gaps.length) return null; const middle = gaps.sort((a, b) => a - b)[gaps.length >> 1]; return { clips: gaps.length, apart_s: middle < 3 ? Math.round(middle * 10) / 10 : Math.round(middle) };
+}
 // The clips with a file on this Mac: not those that are known from a library or a board alone.
 const withFile = (store) => new Set(store.db.prepare("SELECT DISTINCT asset FROM asset_paths WHERE path LIKE '/%'").all().map((r) => r.asset));
 const spoken = (prof, asset = null) => coverageOf([...prof.clips.values()].filter((c) => c.asset.type !== 'image' && (!asset || c.asset.id === asset)), () => false, { layers: ['speech'] });
@@ -300,7 +310,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   }) : null;
   // What somebody wrote who looked at the footage goes before what a label says: the clips by what happens in them.
   const written = new Map(); if (asked && !asked.top && asked.saying.length) for (const x of findLines(store, project, reader, asked.saying)) written.set(x.asset, x);
-  const leastTold = written.size ? Math.max(TOLD_LEAST, TOLD_NEAR * [...written.values()][0].score) : 0;
+  // Next to a line that has all of it one with little of it does not fit; what somebody saw is held against what was asked alone.
+  const mostTold = Math.max(0, ...[...written.values()].filter((x) => !x.misses).map((x) => x.score)); const leastTold = (line) => (line.looked ? TOLD_LEAST : Math.max(TOLD_LEAST, TOLD_NEAR * mostTold));
   // opts.short: each shot in one line (short.mjs), with the part of its description, or of what is said in
   // it, that has what was asked for.
   // The words as they were typed go before the others they were looked for under.
@@ -325,8 +336,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   // what is heard or recognised alone, what was seen in the clip. looked: false where neither an agent nor the person looked at it.
   const seenIn = opts.short || written.size ? seenByClip(store, project, reader) : null;
   const shown = (aid, line, by) => {
-    const all = seenIn.get(aid) ?? null; const parts = all?.parts ?? []; const told = line ? { text: line.part?.what ?? line.c.what ?? line.h.title, from: line.c.what ? line.c : null } : by().text ? by() : { ...by(), text: all?.what ?? parts[0]?.what, from: all?.what ? all : parts[0] };
-    return { ...told, who: { ...(told.text && told.from && told.from.by !== 'agent' ? { by: saidBy(told.from) } : {}), ...(lookedBy(all?.by) || parts.some((p) => lookedBy(p.by)) ? {} : { looked_at: false }) } };
+    const all = seenIn.get(aid) ?? null; const parts = all?.parts ?? []; const told = line ? { text: line.part?.what ?? line.c.what ?? line.h.title, from: line.part?.by ? line.part : line.c.what ? line.c : null } : by().text ? by() : { ...by(), text: all?.what ?? parts[0]?.what, from: all?.what ? all : parts[0] };
+    return { ...told, who: { ...(told.text && told.from && told.from.by !== 'agent' ? { by: saidBy(told.from) } : {}), ...([told.from, all, ...parts].some((p) => lookedBy(p?.by)) ? {} : { looked_at: false }) } };
   };
   // Clips that fit everything else and could not be looked through for one thing, each counted once.
   const apart = { not_described: 0, not_looked: 0, unsure: 0, time_unknown: 0, no_time_zone: 0 };
@@ -609,9 +620,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const line = written.get(aid) ?? null; if (asked.empty && !line) { if (!ways && !asked.asks) fitting.push({ c, spans, r: null, visHit, counted }); continue; }
       const r = asked.of(c); const fair = line ? line.score * asked.allows(c, line.h.who.filter((p) => line.c.who?.includes(p.key)).map((p) => p.name).filter(Boolean)) : 0;
       const lacks = line ? line.lacks.map((w) => `${w} is not in what is said of it`) : [];
-      if (fair && fair >= leastTold) {
+      // A clip of which nobody wrote that somebody falls has only a part of a question for who falls, however much else of it is there.
+      if (fair && fair >= leastTold(line) && !line.misses) {
         const at = intersectSpanLists(spans, [secondsIn(line, baseDur)]); const fits = r?.fits ? r : null;
-        fitting.push({ c, spans: at.length ? [at[0]] : spans, r: { words: line.has, shots: [], in_short: [], without: [], first: null, ...fits, why: [`what happens in it: ${line.has.join(', ')}`, ...(fits?.why ?? []).filter((w) => !/^its description/.test(w))], score: 0, told: fair + 0.15 * Math.min(1, (fits?.score ?? 0) / 2) }, line, visHit, counted }); continue;
+        fitting.push({ c, spans: at.length ? [at[0]] : spans, r: { words: line.has, shots: [], in_short: [], without: [], first: null, ...fits, why: [`what happens in it: ${line.has.join(', ')}`, ...(fits?.why ?? []).filter((w) => !/^its description/.test(w))], score: 0, told: fair + 0.15 * Math.min(1, (fits?.score ?? 0) / 2) + (line.looked ? 1 : 0) }, line, visHit, counted }); continue;
       }
       if (fair >= TOLD_LEAST / 2 && !r?.fits) { const at = intersectSpanLists(spans, [secondsIn(line, baseDur)]); near.push({ c, spans: at.length ? [at[0]] : spans, r: { words: line.has, shots: [], first: null, why: [`what happens in it: ${line.has.join(', ')}`], without: lacks, in_short: line.lacks.length ? [`nothing says ${line.lacks.map((w) => `"${w}"`).join(' or ')}`] : [], near: 1 + fair, part: 1, score: 0, told: fair }, line, visHit, counted }); continue; }
       if (!r) continue;
@@ -795,10 +807,12 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(visualHits && _vis > -90 ? { visual_score: _vis } : {}),
   })));
   const outMatches = told(finalList);
+  // Asked for what is over in a moment: how much of the film is known from stills that may not show it.
+  const far = asked?.quick ? farApart(store, project, reader, ofClip(prof, opts.asset), factsOf) : null; const missed = far && shortEventsLine(far, isOwner);
 
   const asAsked = !asked ? {} : matches.length || asked.empty ? { ...asked.told } : { ...asked.told, ...asked.emptied() };
   // A word that no label and no description has, and a line of what happens does, was looked for all the same.
-  if (written.size) for (const k of ['not_there', 'could_not_use']) if (asAsked[k]) { asAsked[k] = asAsked[k].filter((x) => !saidInLines(store, project, reader, x.said)); if (!asAsked[k].length) delete asAsked[k]; }
+  if (written.size) for (const k of ['not_there', 'could_not_use']) if (asAsked[k]) { asAsked[k] = asAsked[k].filter((x) => !saidInLines(store, project, reader, x.said, asked.as)); if (!asAsked[k].length) delete asAsked[k]; }
   const out = {
     project,
     view,
@@ -815,11 +829,11 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       visualHits ? seenThrough(store, project, prof, visualHits.clips, files, opts.asset) + (finding ? ` ${MORE_COME}` : '') : lookedLine(coverage, { because, finding, strange: isStrange(prof, opts.asset), off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(prof, pictures, files, opts.asset) : null,
     ),
-    ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
+    ...(missed ? { short_events: missed } : {}), ...(missed && !isOwner ? { next: LOOK_AT_THEM } : finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {

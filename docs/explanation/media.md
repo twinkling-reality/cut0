@@ -107,7 +107,17 @@ Where somebody looked at the footage and wrote down what happens in each clip ([
 "who falls into the water", "the kite finally flies", in the words one would type. The words count by how few clips have them,
 everyday words for the same doing stand for each other (`src/happenings/deeds.mjs`), the second it happens at comes with the clip, and
 of several takes of one happening the best stands first. The pieces above still hold beside it: "Teo falls into the water,
-not used yet". What was only labelled comes after.
+not used yet". What a chat or the person wrote of some seconds, as a line, a label or a claim, comes before what a model wrote,
+with those seconds. What was only labelled comes after.
+
+**A word for what somebody does** is told from the thing of that name. "Somebody falls" finds "one falls onto the carpet", and
+not the falls, the light that falls on a table, a day trip or slip-on shoes. "The falls" finds those and not who fell. `read_as` says which of the
+two was understood. Where nobody is said to do it, nothing fits, however much of the rest a clip has: that comes near, with what it lacks
+(`src/footage/mishaps.mjs`).
+
+**Short events may be missed.** A model describes a clip from a few stills, and a fall that lasts a second lies between two of them. Asked
+for something so short (a fall, a jump, bloopers), the answer says how many clips are known from stills more than 1.5 seconds apart that nobody
+looked at, how far apart those are, and that they have to be looked at.
 
 **What is funny or went wrong** nothing measures, and no answer rates it. "Funny moments" and "bloopers" find what was seen to
 happen: that somebody falls, spills, drops, misses or fools about, by the words of who looked before those of a model

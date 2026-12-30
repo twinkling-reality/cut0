@@ -9,7 +9,7 @@ import { intersectSpanLists, mergeSpans, round2, stem, subtractSpanList, wordsIn
 import { matchCameraMotionFilter } from './filters.mjs';
 import { looksForIt, mishapOf, rootOf, waysOf } from './meanings.mjs';
 import { allSmall, hoursOf, mostOf, nth, piecesGiven, piecesTold, readSentence, saysLittle, sentenceWithout, spokenDay, understood } from './sentence.mjs';
-import { MISHAPS, mishapsIn } from './mishaps.mjs';
+import { DONE_WORDS, MISHAPS, askedAs, doesIt, doneNames, likeIt, mishapsIn } from './mishaps.mjs';
 
 // "Than most" is than three in five of the seconds of this footage.
 const MOST = 0.6;
@@ -42,16 +42,25 @@ const roots = new WeakMap();
 const allRoots = (text) => new Map(wordsIn(text).map((w) => [rootOf(w), w]));
 const rootsOf = (f, text) => { let r = roots.get(f); if (!r) { r = new Map(wordsIn(text).map((w) => [rootOf(w), w])); roots.set(f, r); } return r; };
 const KINDS = { vision_label: 'seen', sound_event: 'heard', speech: 'said' };
-// What goes wrong, and who fools about, in what was written of a shot: mark -> the word as it stands there. Of what a model wrote only what it says
-// happens: that the focus slips is a note on the picture.
+// What goes wrong, and who fools about, in what was written of a shot, and by which of the two each word stands there that names a thing as well ("*fall" where
+// somebody falls, "=fall" for the falls): name -> the word as it stands there. Of what a model wrote only what it says happens: that the focus slips is a note on the picture.
 const marks = new WeakMap();
-function marksOf(f) {
-  let m = marks.get(f); if (m) return m; marks.set(f, m = new Map());
-  for (const text of f.kind === 'vlm_shot' ? [f.raw?.action, f.raw?.shot_description, f.raw?.expression] : [f.label, f.note]) for (const x of mishapsIn(text)) if (!m.has(x.mark)) m.set(x.mark, x.said);
-  return m;
+function marksOf(f, whole) {
+  let m = marks.get(f); if (m) return m; marks.set(f, m = new Map()); const put = (name, said) => { if (!m.has(name)) m.set(name, said); };
+  const model = f.kind === 'vlm_shot'; const says = model ? [f.raw?.action, f.raw?.shot_description, f.raw?.expression] : [f.label, f.note];
+  for (const text of says) { for (const x of mishapsIn(text)) put(x.mark, x.said); for (const x of doneNames(text)) if (x.name[0] === '*') put(x.name, x.said); }
+  for (const text of model ? [whole] : says) for (const x of doneNames(text)) if (x.name[0] === '=') put(x.name, x.said); return m;
 }
+// A label, or what is said, does not tell the two apart.
+const DONE_ROOTS = new Map(DONE_WORDS.map((w) => [rootOf(w), w])); const bothOf = (roots) => new Map([...roots].flatMap(([r, w]) => (DONE_ROOTS.has(r) ? [[`*${DONE_ROOTS.get(r)}`, w], [`=${DONE_ROOTS.get(r)}`, w]] : [])));
 // Which of the two that nothing measures a piece asks for, funny or a blooper (mishaps.mjs), or null.
 const mishapIn = (p) => (p.is === 'words' ? p.value.split('/').map(mishapOf).find(Boolean) ?? null : null);
+// Whether it asks for what somebody does, by a word that names a thing as well; and for what is over in a moment, which no still of a clip need show.
+const doneBy = (p) => p.is === 'words' && !!p.as && p.value.split('/').every((w) => p.as[w]?.[0] === '*');
+const isThing = (p) => p.is === 'words' && !!p.as && Object.values(p.as).every((x) => x[0] === '=');
+const QUICK = new Set('fall crash stumble tumble spill slip jump leap hop dive throw toss kick punch clap wink kiss sneeze hiccup clink splash explode'.split(' ').map(rootOf));
+const isQuick = (p) => p.is === 'words' && !p.not && (!!mishapIn(p) || p.value.split('/').some((w) => (p.as?.[w] ? p.as[w][0] === '*' : QUICK.has(rootOf(w)))));
+const whoDoes = (p) => `somebody or something ${p.value.split('/').map(doesIt).join(' or ')}`;
 // The word something was found by, as it stands in what was written: "falls", where bloopers were asked for.
 const asWritten = ({ e, way }) => e.marks?.get(way.stems[0]) ?? e.roots.get(way.stems[0]) ?? way.name;
 
@@ -92,8 +101,9 @@ function footageOf(prof, head, factsOf) {
       const kind = KINDS[f.kind] ?? 'described';
       const sure = kind === 'seen' || kind === 'heard' ? Number(f.raw?.mean_confidence ?? f.confidence ?? 1) : 1;
       const label = kind === 'seen' || kind === 'heard' ? f.label : null;
-      const e = { id, kind, text: d.text, from_s: d.from_s, to_s: d.to_s, sure, label, whole: d.whole, fact: f, roots: rootsOf(f, d.text), ends: kind === 'seen' ? endsOf(f) : null, marks: kind === 'described' ? marksOf(f) : null };
-      if (e.marks) for (const m of e.marks.keys()) { const list = by.get(m); if (list) list.push(e); else by.set(m, [e]); }
+      const e = { id, kind, text: d.text, from_s: d.from_s, to_s: d.to_s, sure, label, whole: d.whole, fact: f, roots: rootsOf(f, d.text), ends: kind === 'seen' ? endsOf(f) : null, marks: null };
+      e.marks = kind === 'described' ? marksOf(f, d.text) : bothOf(e.roots);
+      for (const m of e.marks.keys()) { const list = by.get(m); if (list) list.push(e); else by.set(m, [e]); }
       if (label) best.set(`${kind} ${label}`, Math.max(best.get(`${kind} ${label}`) ?? 0, sure));
       for (const [r, w] of e.roots) { const list = by.get(r); if (list) list.push(e); else by.set(r, [e]); if (!said.has(w)) said.set(w, 0); said.set(w, said.get(w) + 1); }
     }
@@ -130,11 +140,13 @@ function onlyBeside(e, root) {
   return of.get(root);
 }
 
-// Where a word is found: clip -> { sure: [evidence], perhaps: [evidence] }. only: seen, heard, said, or every way.
-function foundFor(footage, value, { only = null } = {}) {
-  const out = new Map();
+// The ways of a word that names a thing as well, by which of the two it was asked for (askedAs): who falls is found where somebody falls or tumbles, and the falls are not.
+const waysAs = (word, name) => [{ name: word, stems: [name], weight: 1 }, ...(name[0] === '*' ? likeIt(name).map((x) => ({ name: x.slice(1), stems: [x], weight: 0.9 })) : waysOf(word).filter((x) => x.stems.join(' ') !== rootOf(word)))];
+// Where a word is found: clip -> { sure: [evidence], perhaps: [evidence] }. only: seen, heard, said, or every way. as: how the words of it are meant.
+function foundFor(footage, value, { only = null, as = null } = {}) {
+  const out = new Map(); const done = !!as && value.split('/').some((w) => as[w]?.[0] === '*');
   for (const word of value.split('/')) {
-    for (const way of waysOf(word)) {
+    for (const way of as?.[word] ? waysAs(word, as[word]) : waysOf(word)) {
       const [first, ...more] = way.stems;
       for (const e of footage.by.get(first) ?? []) {
         if ((only && e.kind !== only) || more.some((r) => !e.roots.has(r))) continue;
@@ -150,8 +162,8 @@ function foundFor(footage, value, { only = null } = {}) {
       }
     }
   }
-  // Of what is seen, heard or described somewhere here, talk alone is only a guess: who says rain need not stand in it.
-  if (!only && [...out.values()].some((x) => x.sure.some(({ e }) => e.kind !== 'said'))) for (const x of out.values()) {
+  // Of what is seen, heard or described somewhere here, talk alone is only a guess: who says rain need not stand in it. That somebody fell is told long after.
+  if (!only && (done || [...out.values()].some((x) => x.sure.some(({ e }) => e.kind !== 'said')))) for (const x of out.values()) {
     x.perhaps.push(...x.sure.filter(({ e }) => e.kind === 'said'));
     x.sure = x.sure.filter(({ e }) => e.kind !== 'said');
   }
@@ -171,10 +183,10 @@ const shotsOf = (es) => mergeSpans(es.map((e) => [e.from_s, e.to_s]), -1e-3);
 
 // How much each shot has of the words as they were typed, in its own description. A word that stands in few shots says more
 // than one that stands in most, and all of them in one shot more than each somewhere in the clip. Gives { of(id): the shots
-// of a clip, the best first, each with its share }, or null where nothing is described. words: [{ w, half }], half: read as a
-// measure, which knows better than the word.
+// of a clip, the best first, each with its share }, or null where nothing is described. words: [{ w, half, as }], half: read as a
+// measure, which knows better than the word, as: which of the two is meant by a word that names a thing as well.
 function typedIn(footage, words) {
-  const seen = words.map((x) => ({ ...x, root: rootOf(x.w) })).filter((x, i, all) => all.findIndex((y) => y.root === x.root) === i)
+  const seen = words.map((x) => ({ ...x, root: x.as ?? rootOf(x.w) })).filter((x, i, all) => all.findIndex((y) => y.root === x.root) === i)
     .map((x) => ({ ...x, at: (footage.by.get(x.root) ?? []).filter((e) => e.kind === 'described' && e.whole) }));
   const here = seen.filter((x) => x.at.length);
   if (!footage.shots || !here.length) return null;
@@ -184,7 +196,7 @@ function typedIn(footage, words) {
   for (const x of here) for (const e of x.at) {
     const had = by.get(e) ?? { e, share: 0, n: 0, words: [] };
     // What the sentence itself says of the shot comes before a note on its light or its clothes.
-    had.share += (says(x) / total) * (footage.plainly(e).has(x.root) ? 1 : ASIDE); had.n += 1; had.words.push(x.w);
+    had.share += (says(x) / total) * (x.as || footage.plainly(e).has(x.root) ? 1 : ASIDE); had.n += 1; had.words.push(x.w);
     by.set(e, had);
   }
   // Of two that say it alike the one that says less besides is more about it.
@@ -403,7 +415,7 @@ const LOOK = {
     }
     if (r?.sure.length) {
       const top = best(r.sure);
-      if (!mishapIn(p)) return yes(top.s, wordWhy(p, top), { spans: stretches(r.sure), list: r.sure, told: top.e.kind === 'described' ? plain(p.value) : null });
+      if (!mishapIn(p)) return yes(top.s, wordWhy(p, top), { spans: stretches(r.sure), list: r.sure, told: top.e.kind !== 'described' ? null : doneBy(p) ? asWritten(top) : plain(p.value) });
       // Of what nothing measures the stretches where it is written, before those where a laugh is only heard. What is found both ways stands before what is found one way.
       const [said, heard] = ['described', 'heard'].map((kind) => r.sure.filter(({ e }) => e.kind === kind)); if (!said.length) return yes(top.s, wordWhy(p, top), { spans: stretches(r.sure), list: r.sure });
       return yes(top.s + (heard.length ? 0.1 : 0), null, { spans: stretches(said), list: r.sure, told: asWritten(best(said)), ...(heard.length ? { also: wordWhy(p, best(heard)) } : {}) });
@@ -415,7 +427,7 @@ const LOOK = {
       // It has what the thing is a kind of, or it has the thing for all that is known, and not surely.
       return { is: 'perhaps', s: top.s * 0.6, has: top.e.kind === 'described' && !top.way.perhaps ? null : top.way.perhaps ? top.e.label ?? null : `perhaps ${top.e.label ?? plain(p.value)}`, why: top.way.perhaps ? `nothing says ${plain(p.value)}` : `${top.e.label ?? plain(p.value)} is not sure in it`, spans: stretches(r.perhaps), list: r.perhaps, what: c.described ? null : 'not_described' };
     }
-    if (mishapIn(p)) return c.described ? no('nothing written of it says so') : unknown('nobody wrote down what happens in it', 'not_described');
+    if (mishapIn(p) || doneBy(p)) return c.described ? no(doneBy(p) ? `nothing says that ${whoDoes(p)}` : 'nothing written of it says so') : unknown('nobody wrote down what happens in it', 'not_described');
     // No picture of it is known to be outdoors.
     if (isInside(p) && c.analyzers.vision && !k.outdoors(c.asset.id)) return { is: 'perhaps', s: 0.3, has: 'nothing outdoors in it', why: `nothing says ${plain(p.value)}` };
     if (like) return { is: 'perhaps', s: like.s * 0.6, why: `nothing says ${plain(p.value)}`, spans: isPhoto(c) ? null : like.spans };
@@ -473,6 +485,9 @@ const FOR_ALL = ['used', 'people', 'person', 'place', 'day', 'time', 'type', 'sh
 const ABOUT = ['words', 'heard', 'said', 'person', 'place'];
 const ORDER = ['most', 'people', 'person', 'words', 'heard', 'said', 'speech', 'camera', 'framing', 'sound', 'feel', 'light', 'looks', 'place', 'day', 'time', 'length', 'type', 'shape', 'used'];
 
+// A piece with how its words are meant that name a thing as well (askedAs), where it has any: { as: { falls: '*fall' } }.
+const meant = (p, as) => { const own = ['words', 'heard'].includes(p.is) ? String(p.value).split('/').filter((w) => as[w]) : []; return own.length ? { ...p, as: Object.fromEntries(own.map((w) => [w, as[w]])) } : p; };
+const meaning = (p) => (p.as ? Object.values(p.as).join(' ') : '');
 // ways: the sentences, each one thing said in another way. given: the pieces an agent sends, which go before what is read. skip: the kinds
 // the question names elsewhere already. k: { prof, reader facts and helpers, see query.mjs }.
 export function askedOf({ ways, given = null, skip = [], ...k }) {
@@ -481,7 +496,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
   const parts = new Map();
   const daysWith = (part) => { if (!parts.has(part)) parts.set(part, [...new Set([...k.prof.clips.values()].flatMap((c) => { const t = ['video', 'image'].includes(c.asset.type) && c.day && clockOf(c); return t && within(t, hoursOf(part)) ? [part === 'night' && Number(t[1]) < 5 ? before(c.day) : c.day] : []; }))].sort()); return parts.get(part); };
   const known = { daysWith, people: k.prof.people.map((p) => p.name).filter(Boolean), places: k.placeNames, days: footage.days, words: footage.words };
-  const own = piecesGiven(given);
+  const own = piecesGiven(given).map((p) => meant(p, askedAs(p.said)));
   const fixed = [];
   const aside = new Set();
   const typedOf = [];
@@ -491,7 +506,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
     for (const x of r.aside) aside.add(x);
     const kinds = new Set(own.filter((p) => p.is !== 'words').map((p) => p.is));
     // Handed over with a sentence, the words are looked for beside those of the sentence.
-    typedOf.push(r.typed);
+    const as = askedAs(r.fixed.reduce((t, [typed, to]) => t.replace(new RegExp(`(?<![\\p{L}])${typed}(?![\\p{L}])`, 'giu'), to), w)); typedOf.push(r.typed.map((x) => ({ w: x, as: as[x] }))); r.pieces = r.pieces.map((p) => meant(p, as));
     // Of words alone that say little ("across together camera") those are looked for, where a shot is described with all of them.
     if (!r.pieces.length && !own.length && r.typed.length > 1) {
       const t = typedIn(footage, r.typed.map((x) => ({ w: x })));
@@ -503,13 +518,13 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
     const from = readings.find((r) => r.some((p) => p.is === kind));
     if (from) for (const r of readings) if (r !== from && !r.some((p) => p.is === kind)) r.push(...from.filter((p) => p.is === kind));
   }
-  const pieces = [...new Map(readings.flat().map((p) => [`${p.is} ${p.value} ${!!p.not}`, p])).values()];
+  const pieces = [...new Map(readings.flat().map((p) => [`${p.is} ${p.value} ${!!p.not} ${meaning(p)}`, p])).values()];
   const wordMemo = new Map();
-  const memo = (p, make) => { const key = `${p.is} ${p.value}`; if (!wordMemo.has(key)) wordMemo.set(key, make()); return wordMemo.get(key); };
+  const memo = (p, make) => { const key = `${p.is} ${p.value} ${meaning(p)}`; if (!wordMemo.has(key)) wordMemo.set(key, make()); return wordMemo.get(key); };
   let outside = null;
   const ctx = {
     ...k, footage, daysWith, night: pieces.some((p) => p.is === 'time' && hoursOf(p.value)[1] > 24),
-    wordsOf: (p) => memo(p, () => foundFor(footage, p.value, { only: p.is === 'heard' ? 'heard' : null })),
+    wordsOf: (p) => memo(p, () => foundFor(footage, p.value, { only: p.is === 'heard' ? 'heard' : null, as: p.as })),
     saidOf: (p) => memo(p, () => saidIn(footage, p.value)),
     // The words a measure was asked with that say something, as roots.
     saidWith: (p) => memo({ is: 'said with', value: `${p.is} ${p.value} ${p.said}` }, () => (/^[a-z_]+: /.test(p.said ?? '') ? [] : [...new Set(wordsIn(p.said).filter((w) => !saysLittle(w) || w === 'crowded').map(rootOf))])),
@@ -519,7 +534,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
   };
   // A word macOS has a name for in a sound and none in a picture, such as rain, in footage of which some is not described: where
   // no clip surely has it, one may show it all the same.
-  const onlyHeard = (p) => p.is === 'words' && !p.not && !mishapIn(p) && p.value.split('/').map(looksForIt).every((x) => !x.seen) && ctx.lookable(p) && [...k.prof.clips.values()].some((c) => !k.descriptionsOf(c).some((x) => x.whole));
+  const onlyHeard = (p) => p.is === 'words' && !p.not && !mishapIn(p) && !doneBy(p) && p.value.split('/').map(looksForIt).every((x) => !x.seen) && ctx.lookable(p) && [...k.prof.clips.values()].some((c) => !k.descriptionsOf(c).some((x) => x.whole));
   const maySound = (p) => [...ctx.wordsOf(p)].map(([id, x]) => [id, Math.max(0, ...x.perhaps.filter(({ e, way }) => e.kind === 'heard' && !way.perhaps).map((y) => y.s))]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => id);
   // A piece nothing in the film could answer. What macOS would have named and did not is not there; of another word nobody can say.
   const useless = new Map();
@@ -530,6 +545,8 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
     if (p.is === 'said' && !k.speechAllowed) useless.set(p, k.speechBecause ?? 'what people say is not shared with agents');
     else if (p.is === 'person' && !k.prof.facesEnabled) useless.set(p, 'faces are not looked for in this film');
     else if (mishapIn(p) && !p.not) { if (![...ctx.wordsOf(p).values()].some((x) => x.sure.length)) nowhere.set(p, `of no clip here is it written that ${MISHAPS[mishapIn(p)].none}`); }
+    // That somebody falls is asked for, and not let go where nobody wrote it: then a clip of anything else in the question would fit. No single picture shows it either.
+    else if (doneBy(p) && !p.not) { if (![...ctx.wordsOf(p).values()].some((x) => x.sure.length)) nowhere.set(p, `of no clip here is it written that ${whoDoes(p)}`); }
     else if (['words', 'heard'].includes(p.is) && !p.not && ![...ctx.wordsOf(p).values()].some((x) => x.sure.length)) {
       const near = [...ctx.wordsOf(p).values()].some((x) => x.perhaps.length);
       // The pictures themselves are what is left to go by (picture-words.mjs).
@@ -555,7 +572,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
   const typed = readings.map((r, i) => {
     const gone = new Set(r.filter((p) => GATES.includes(p.is) || p.not || (p.is === 'speech' && p.value === false)).flatMap((p) => wordsIn(p.said)));
     const took = new Set(r.filter((p) => !['words', 'heard', 'said'].includes(p.is)).flatMap((p) => wordsIn(p.said)));
-    const words = (typedOf[i] ?? []).filter((w) => !gone.has(w)).map((w) => ({ w, half: took.has(w) }));
+    const words = (typedOf[i] ?? []).filter(({ w }) => !gone.has(w)).map((x) => ({ ...x, half: took.has(x.w) }));
     const plainOnes = words.filter((x) => !x.half);
     const t = plainOnes.length ? typedIn(footage, words) : null;
     // All of it in one description is what was looked for, whatever the measures say; not of one word, and not where something must not be so.
@@ -593,7 +610,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
     // Of one thing said in several ways a shot may lack some of the words; of one sentence it may not.
     const words = sum(isWord, (i) => weights[i]);
     const share = words ? sum((p, i) => isWord(p) && found[i].is === 'yes', (i) => weights[i]) / words : 1;
-    const fits = several ? lacking.every(({ p }) => isWord(p) && !nowhere.has(p)) && share >= MUCH : !lacking.length;
+    const fits = several ? lacking.every(({ p }) => isWord(p) && !nowhere.has(p) && !doneBy(p)) && share >= MUCH : !lacking.length;
     if (literal.length) return { fits: true, score: Math.max(score, 1) + CLOSE * often(literal), near: 1 + CLOSE, part: 1, first: [literal[0].e.from_s, literal[0].e.to_s], spans: shotsOf(literal.map((x) => x.e)), list, found, lacking: [], share: 1, literal: literal[0].words };
     // Of the stretches where all of it holds, those of the shots with most of what was typed.
     const within = own.filter((x) => intersectSpanLists(spans, [[x.e.from_s, x.e.to_s]]).length);
@@ -659,7 +676,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
       const score = r.score + (several ? 0.15 * all.reduce((n, x) => n + (x === r ? 0 : x.share * x.score), 0) : 0);
       const shots = r.found.flatMap((f) => (f.is === 'yes' && !f.apart ? f.list ?? [] : [])).sort((a, b) => b.s - a.s).map(({ e }) => e);
       const only = r.lacking.length && r.lacking.every(({ f }) => f.is !== 'no' && f.what) ? r.lacking[0].f.what : null;
-      const words = r.list.flatMap((p, i) => (['words', 'said', 'heard'].includes(p.is) && !p.not && r.found[i].is === 'yes' ? [mishapIn(p) ? asWritten(best(r.found[i].list)) : plain(p.value)] : []));
+      const words = r.list.flatMap((p, i) => (['words', 'said', 'heard'].includes(p.is) && !p.not && r.found[i].is === 'yes' ? [mishapIn(p) || doneBy(p) ? asWritten(best(r.found[i].list)) : plain(p.value)] : []));
       // What only has the right day, or is only as quiet, does not come near a question about a lake.
       const things = r.list.filter((p) => ABOUT.includes(p.is) && !p.not);
       const some = r.list.some((p, i) => ['yes', 'perhaps'].includes(r.found[i].is) && !p.not && (things.length ? things.includes(p) || (p.is === 'speech' && things.some((x) => x.is === 'said') && things.some((x) => x.is !== 'said')) : !['used', 'type', 'time', 'day'].includes(p.is)));
@@ -718,14 +735,15 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
 
   const relative = { sound: ['sound', 'LUFS'] };
   const line = (p) => { const u = understood(p, known); const m = relative[p.is]; const cut = m && footage.spreads.sound.some ? footage.spreads.sound.value(p.value === 'quiet' ? 1 - MOST : MOST) : null; return cut === null ? u : `${u}, ${p.value === 'quiet' ? 'under' : 'over'} ${Math.round(cut)} ${m[1]}`; };
-  const words = pieces.filter((p) => ['words', 'heard'].includes(p.is) && !p.not); const mishaps = words.filter(mishapIn);
+  const words = pieces.filter((p) => ['words', 'heard'].includes(p.is) && !p.not); const mishaps = words.filter(mishapIn); const done = words.filter(doneBy); const things = words.filter(isThing);
   const why = (map) => [...map].map(([p, because]) => ({ said: plain(p.is === 'said' ? p.value : p.said || p.value), because, ...(likes.get(p)?.size ? { pictures: likes.get(p).size } : {}) }));
   // What of each sentence says what happens, for the lines of those who looked (happenings/search.mjs): without who, where and
   // when, and without what is measured where nothing else is asked for.
-  const saying = readings.map((r, i) => {
+  const saying = (() => { const from = own.filter((p) => p.is === 'words' && !p.not); return readings.map((r, i) => {
     const gone = new Set(r.filter((p) => GATES.includes(p.is) || ['type', 'shape', 'length', 'said', 'most'].includes(p.is) || p.not).flatMap((p) => wordsIn(p.said))); const took = new Set(r.filter((p) => !['words', 'heard'].includes(p.is)).flatMap((p) => wordsIn(p.said)));
-    const left = (typedOf[i] ?? []).filter((w) => !gone.has(w)); return left.some((w) => !took.has(w)) || r.some((p) => p.is === 'words' && !p.not) ? left.join(' ') : '';
-  }).filter(Boolean);
+    const left = (typedOf[i] ?? []).filter(({ w }) => !gone.has(w)); const said = [...left.map(({ w }) => w), ...from.map((p) => plain(p.value))]; if (!said.length || !(left.some(({ w }) => !took.has(w)) || r.some((p) => p.is === 'words' && !p.not))) return null;
+    return { text: said.join(' '), as: Object.assign(Object.create(null), ...from.map((p) => p.as), ...left.map((x) => (x.as ? { [x.w]: x.as } : {}))) };
+  }).filter(Boolean); })();
   // How far a clip may answer for its line, 0 to 1: nothing where it was filmed on another day, less where it is measured
   // not to be what was asked for beside it. named: whom its line names.
   const allows = (clip, named = []) => {
@@ -737,12 +755,12 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
     }, 1)));
   };
   return {
-    pieces, of, most, several, top, emptied, saying, allows,
+    pieces, of, most, several, top, emptied, saying, allows, quick: pieces.some(isQuick), as: Object.assign(Object.create(null), ...pieces.map((p) => p.as)),
     asks: pieces.length > 0,
     empty: !usable.length,
     // What the answer says of how the question was read.
     told: {
-      read_as: [...pieces.filter((p) => !['words', 'heard'].includes(p.is) && !useless.has(p) && !(p.is === 'speech' && p.value === true && pieces.some((x) => x.is === 'said'))).map(line), ...mishaps.map((p) => `${plain(p.said || p.value)}: ${MISHAPS[mishapIn(p)].read}`), ...[[words.filter((p) => p.is === 'words' && !mishapIn(p)), 'by what is seen, heard and described'], [words.filter((p) => p.is === 'heard'), 'by what is heard']].filter(([l]) => l.length).map(([l, how]) => `${l.map((p) => plain(p.value)).join(', ')}, ${how}`), ...pieces.filter((p) => p.not && p.is === 'words').map((p) => `no ${plain(p.value)}`), ...(little.length ? [`${little.join(', ')}, for the order alone`] : [])],
+      read_as: [...pieces.filter((p) => !['words', 'heard'].includes(p.is) && !useless.has(p) && !(p.is === 'speech' && p.value === true && pieces.some((x) => x.is === 'said'))).map(line), ...mishaps.map((p) => `${plain(p.said || p.value)}: ${MISHAPS[mishapIn(p)].read}`), ...(done.length ? [`${done.map((p) => plain(p.value)).join(', ')}: that somebody or something does it, by what is written of the clip`] : []), ...(things.length ? [`${things.map((p) => plain(p.value)).join(', ')}: the thing of that name, by what is seen and described`] : []), ...[[words.filter((p) => p.is === 'words' && !mishapIn(p) && !done.includes(p) && !things.includes(p)), 'by what is seen, heard and described'], [words.filter((p) => p.is === 'heard'), 'by what is heard']].filter(([l]) => l.length).map(([l, how]) => `${l.map((p) => plain(p.value)).join(', ')}, ${how}`), ...pieces.filter((p) => p.not && p.is === 'words').map((p) => `no ${plain(p.value)}`), ...(little.length ? [`${little.join(', ')}, for the order alone`] : [])],
       ...(fixed.length ? { typed: Object.fromEntries(fixed) } : {}),
       ...(nowhere.size ? { not_there: why(nowhere) } : {}),
       ...(useless.size || aside.size ? { could_not_use: [...why(useless), ...[...aside].map((said) => ({ said, because: 'nothing measures what a shot is good for, so that is for you to judge' }))] } : {}),
