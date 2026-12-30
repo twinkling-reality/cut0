@@ -11,7 +11,9 @@ import {
 } from './ingest/common.mjs';
 import { memoryPressure, createScheduler } from './ingest/scheduler.mjs';
 import { HANDLED, handledBy, createBackfills } from './ingest/backfill.mjs';
-import { explain, problemSaid } from './ingest/why.mjs';
+import { problemSaid } from './ingest/why.mjs';
+import { createSecondLook } from './ingest/second-look.mjs';
+import { countHere } from './ingest/count-here.mjs';
 import { createNeeds } from './ingest/needs.mjs';
 import { createTryAgain, problemsOf, waitsOnTool } from './ingest/again.mjs';
 import { createCopyHandlers } from './ingest/handlers/copy.mjs';
@@ -35,8 +37,10 @@ export {
   isLivePhotoClip, heardShares, speechSpans, topLabels, moments, holdTag,
 };
 
-// How often it is looked whether a step may be tried again whose pictures this Mac could not decode or make.
+// How often it is looked whether a step may be tried again that this Mac could not do then.
 const AGAIN_EVERY_MS = 60 * 1000;
+// How often it is counted how much footage lies in the folders of the films (ingest/count-here.mjs).
+const COUNT_EVERY_MS = 15 * 60 * 1000;
 
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit, pollMs = 5000, cores, loadOf,
@@ -53,7 +57,8 @@ export function createIngest({
   // The agent program cut0 was started with, or why there is none (agent-program.mjs), for a step that asks Claude.
   ctx.agent = agent;
   // Why a step failed, with the file it read looked at.
-  ctx.explain = (e, job) => explain(e, { needs, file: job?.file ?? ctx.fileOf(job) });
+  const lookTwice = createSecondLook({ store });
+  ctx.explain = (e, job) => lookTwice(e, job, { needs, file: job?.file ?? ctx.fileOf(job) });
   const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: ctx.sourceOf, log, check, heavy });
   const changedWhileMeasured = new Set();
 
@@ -74,7 +79,8 @@ export function createIngest({
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
   const handlers = {
-    scan: mediaH.scan,
+    // Counted at the next minute, when the scan is kept as done.
+    scan: async (job) => { const out = await mediaH.scan(job); toCount.add(job.project); return out; },
     twin: copyH.twin,
     proxy: mediaH.proxy,
     loudness: audioH.loudness,
@@ -136,9 +142,10 @@ export function createIngest({
     trackLayerRun: scheduler.trackLayerRun,
   });
 
+  // still: files that are being copied into it are left for later.
   // from: the film the folder comes from, whose work on the clips comes with it (moved.mjs).
-  const folder = (project, at, { reference = false, skip = [], derived = false, from = null } = {}) => {
-    const job = store.enqueueJob({ project, ref: at, kind: 'scan', data: { folder: at, reference, skip, derived, ...(from ? { from } : {}) } });
+  const folder = (project, at, { reference = false, skip = [], derived = false, from = null, still = false } = {}) => {
+    const job = store.enqueueJob({ project, ref: at, kind: 'scan', data: { folder: at, reference, skip, derived, ...(from ? { from } : {}), ...(still ? { still } : {}) } });
     wakeAll();
     return job;
   };
@@ -177,10 +184,33 @@ export function createIngest({
   };
 
   let lookingAgain = null;
-  const takeUpUndecoded = (opts = {}) => {
-    const n = backfills.takeUpUndecoded({ now: again.now?.() ?? Date.now(), ...opts });
-    if (n) log(`queued ${n} step${n === 1 ? '' : 's'} again whose pictures this Mac could not decode or make`);
+  const takeUpStopped = (opts = {}) => {
+    const n = backfills.takeUpStopped({ now: again.now?.() ?? Date.now(), ...opts });
+    if (n) log(`queued ${n} step${n === 1 ? '' : 's'} again that this Mac could not do then`);
   };
+
+  // How much footage lies in the folders of the films and how much of it is new: one count at a time, and also while the
+  // Mac is loaded: it reads names and sizes, a hundred thousand in less than a second, and nobody would hear of new files on a Mac that is never idle. It goes
+  // again after a minute where a file was still being copied.
+  let counting = null;
+  let countsOver = null;
+  let ended = false;
+  const toCount = new Set();
+  const sizes = new Map();
+  const allToCount = () => { for (const { project } of store.db.prepare('SELECT DISTINCT project FROM folders').all()) toCount.add(project); };
+  function countFootage() {
+    if (!toCount.size) return counting;
+    counting ??= (async () => {
+      for (const project of [...toCount]) {
+        if (ended) break;
+        toCount.delete(project);
+        await countHere(store, project, { keep: [dataDir, keyDir].filter(Boolean), stop: () => ended, sizes })
+          .then((waits) => { if (waits) toCount.add(project); })
+          .catch((e) => log(`how much footage lies in the folders could not be counted: ${e.message}`));
+      }
+    })().finally(() => { counting = null; });
+    return counting;
+  }
 
   const api = {
     dirs,
@@ -204,9 +234,14 @@ export function createIngest({
       if (u) log(`queued ${u} steps again that an older cut0 did not know, behind all other work`);
       const late = backfills.takeUpLate();
       if (late) log(`queued ${late} files again that a busy Mac had no time to look at`);
-      takeUpUndecoded({ start: true });
-      lookingAgain ??= setInterval(() => { try { takeUpUndecoded(); } catch (e) { log(`what can be tried again could not be looked up: ${e.message}`); } }, again.everyMs ?? AGAIN_EVERY_MS);
+      takeUpStopped({ start: true });
+      lookingAgain ??= setInterval(() => { try { takeUpStopped(); } catch (e) { log(`what can be tried again could not be looked up: ${e.message}`); } countFootage(); }, again.everyMs ?? AGAIN_EVERY_MS);
       lookingAgain.unref();
+      ended = false;
+      countsOver ??= setInterval(allToCount, again.countMs ?? COUNT_EVERY_MS);
+      countsOver.unref();
+      allToCount();
+      countFootage();
       const un = backfills.backfillUndecoded();
       if (un) log(`queued a new look at ${un} video${un === 1 ? '' : 's'} of which no picture could be decoded, behind all other work`);
       const m = backfills.backfillMeta();
@@ -238,7 +273,7 @@ export function createIngest({
     running: scheduler.running,
     stopHidden: scheduler.stopHidden,
     idle: scheduler.idle,
-    stop() { clearInterval(lookingAgain); lookingAgain = null; return scheduler.stop(); },
+    async stop() { ended = true; clearInterval(lookingAgain); clearInterval(countsOver); lookingAgain = countsOver = null; await scheduler.stop(); await counting; },
     folder,
     queuePostMedia(post) {
       for (const m of post.media) {

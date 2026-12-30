@@ -34,6 +34,7 @@ import { lastRuns } from './fcp/connector.mjs';
 import { seconds } from './time.mjs';
 import { ASSET_ID, round6, rangeUri, toRange } from './records.mjs';
 import { agentMayRead } from './scan-rules.mjs';
+import { imageTypeOf } from './image-type.mjs';
 import { openGate } from './heavy/gate.mjs';
 
 export const CANON = 299;
@@ -58,18 +59,9 @@ const INTRA = new Set(['prores', 'dnxhd', 'mjpeg', 'dvvideo', 'rawvideo', 'v210'
 const AV_READS = new Set(['.mov', '.mp4', '.m4v']);
 // A transcoded proxy is read instead of a source over 2560 pixels, as for Vision.
 const PROXY_ABOVE = 2560;
-const IMAGE_TYPES = [
-  ['png', (b) => b.length >= 8 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG'],
-  ['jpg', (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
-  ['heic', (b) => b.length > 12 && b.toString('latin1', 4, 8) === 'ftyp' && /^(heic|heix|hevc|mif1|msf1|heim|heis)$/.test(b.toString('latin1', 8, 12))],
-  ['webp', (b) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP'],
-  ['tiff', (b) => b.length > 4 && (b.toString('latin1', 0, 4) === 'II*\u0000' || b.toString('latin1', 0, 4) === 'MM\u0000*')],
-  ['gif', (b) => b.length > 6 && b.toString('latin1', 0, 4) === 'GIF8'],
-];
 
 export const printsFile = (dataDir, id) => path.join(dataDir, 'prints', `${id}.fp`);
 const noteFile = (dataDir, id) => path.join(dataDir, 'prints', `${id}.json`);
-export const imageTypeOf = (buf) => IMAGE_TYPES.find(([, test]) => test(buf))?.[0] ?? null;
 const kindOf = (file) => { const e = path.extname(file).toLowerCase(); return VIDEO_EXT.has(e) ? 'video' : STILL_EXT.has(e) ? 'image' : null; };
 const r3 = (x) => (x === null || x === undefined ? null : Math.round(x * 1000) / 1000);
 const fpsOf = (a) => (a?.rate ? seconds(a.rate).toNumber() : a?.fps ?? null);

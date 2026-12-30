@@ -18,6 +18,7 @@ import { firstAssets, projectForAgent } from '../read-budget.mjs';
 import { CEILING, asItGoes, firstOf, fitAnswer, restOf, splitMore } from '../read-parts.mjs';
 import { pageOf } from '../footage/short.mjs';
 import { plainLabels } from '../footage/common.mjs';
+import { notLookedIn } from '../not-looked.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from '../footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from '../batches/schema.mjs';
 import { batchMetricsOf, taskCountsOf, elapsedSecondsOf } from '../batches/digest.mjs';
@@ -88,11 +89,12 @@ export function createUriReader({
       const project = film ?? store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
       const copy = hold === true ? null : copyOf(store, project, a.id);
+      const lost = project ? notLookedIn(store, project, a.id) : null;
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}),
+        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),

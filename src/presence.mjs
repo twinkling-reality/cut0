@@ -14,6 +14,7 @@ import { createProjectContext, filmForReader, filmParts, resolveRef } from './co
 import { sampleOf } from './faces.mjs';
 import { onScreen, onScreenOfList, seenIn, withPieces } from './on-screen.mjs';
 import { clipsToRead, howMany, namesFor, openNames, peopleOf, shownFace, toReadSaid } from './people.mjs';
+import { NOBODY, WHO, notLooked, notLookedLine } from './not-looked.mjs';
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
 import { SUBJECT_LABELS, cleanLabel, labelKey } from './footage/common.mjs';
@@ -670,7 +671,8 @@ export function presenceOfProject(store, project, { version = null, scene = null
   // How many clips are still to be read changes also while nothing is written: said as it is now.
   const told = (out) => {
     const n = clipsToRead(store, project);
-    return n ? { ...out, clips_to_read: n, line: `${out.line} ${toReadSaid(n)}.` } : out;
+    const lost = notLooked(store, project, WHO);
+    return n || lost.size ? { ...out, ...(n ? { clips_to_read: n } : {}), ...(lost.size ? { clips_not_looked_at: lost.size } : {}), line: [out.line, n ? `${toReadSaid(n)}.` : null, notLookedLine(lost, { what: NOBODY })].filter(Boolean).join(' ') } : out;
   };
   if (cache.byKey.has(key)) return told(cache.byKey.get(key));
 

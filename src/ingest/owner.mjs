@@ -140,6 +140,7 @@ const percent = (done, total) => `${Math.min(99, Math.floor((done / total) * 100
 //   files     while finding: how many files were looked at, of how many
 //   steps     the jobs on its clips: finished (done or skipped), total, failed
 //   unreadable  files the scan could not read, when there are any
+//   fresh     files put into the folder since, which are read in when the owner says so; growing: those still being copied
 //   job       the scan's id
 export function folderProgress(store, project, folder, { wait = null, needs = null, names = false, shut } = {}) {
   const scan = store.jobFor('scan', folder, project);
@@ -175,7 +176,7 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
   const brought = scan.status === 'done' ? broughtBy(store, project, folder, unreadable) : null;
   const more = {
     ...(brought?.files ? { brought: filesSaid(brought) } : {}),
-    ...(unreadable ? { unreadable } : {}), ...(problems.length ? { problems } : {}), ...(said.length ? { wrong: said.map(problemSaid).join(' ') } : {}),
+    ...(unreadable ? { unreadable } : {}), ...(scan.data?.here?.fresh ? { fresh: scan.data.here.fresh } : {}), ...(scan.data?.here?.growing ? { growing: scan.data.here.growing } : {}), ...(problems.length ? { problems } : {}), ...(said.length ? { wrong: said.map(problemSaid).join(' ') } : {}),
   };
   if (scan.status !== 'done') return out('failed', wrong[0]?.row ?? 'Could not be read', more);
   if (open) return out('reading', `Reading in, ${percent(steps.finished, total)}`, { ...held, ...more });
@@ -187,12 +188,12 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
 export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
   const wait = () => ingest.waitNote?.() ?? null;
-  // A folder the project has already is refused, unless it was never looked at or its last scan left
-  // something out.
+  // A folder the project has already is refused, unless it was never looked at, its last scan left
+  // something out or files were put into it since (count-here.mjs).
   const again = (project, folder) => {
     if (!store.getProject(project) || !store.folders(project).some((f) => f.path === folder)) return;
     const scan = store.jobFor('scan', folder, project);
-    if (!scan || scanSaid(scan).length) return;
+    if (!scan || scanSaid(scan).length || (scan.status === 'done' && scan.data?.here?.fresh)) return;
     throw new Refusal({ field: 'folder', code: 'in-film', fix: LIVE.has(scan.status) ? FIX.reading : FIX.added }, 409);
   };
 
@@ -288,7 +289,9 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
           // A folder looked at again leaves out what it left out before.
           const { skip: left, derived } = store.jobFor('scan', p.folder, p.from ?? ev.project)?.data ?? {};
           const skip = p.skip ?? left;
-          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}), ...(p.from ? { from: p.from, reference: asReference(p), derived: derived === true } : {}) }, { ownerEvent: p.owner_event ?? w.id });
+          // One that is in the film already stays what it was, and what is still being copied into it waits.
+          const had = p.from ? null : store.folders(ev.project).find((f) => f.path === p.folder);
+          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}), ...(p.from ? { from: p.from, reference: asReference(p), derived: derived === true } : {}), ...(had ? { reference: had.reference, derived: derived === true, still: !!store.jobFor('scan', p.folder, ev.project)?.data?.here?.fresh } : {}) }, { ownerEvent: p.owner_event ?? w.id });
           const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({
             project: ev.project, created: !!r.created, job: r.job, progress,

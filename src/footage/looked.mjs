@@ -21,13 +21,15 @@ export const NEAR = 5;
 
 // clips: as the film's profiles give them, so a clip that is held back is in no count. described: whether a
 // clip is described in words. layers: what had to be read of a clip for it to be looked through. hasFile:
-// whether a clip has a file on this Mac; one known from a library alone is never going to be read.
-export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => true } = {}) {
-  const out = { read: 0, read_s: 0, described: 0, unread: 0, unread_s: 0, fileless: 0 };
+// whether a clip has a file on this Mac; one known from a library alone is never going to be read. lost: whether what is seen in
+// it could not be looked at (not-looked.mjs), whatever else was read of it.
+export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => true, lost = () => false } = {}) {
+  const out = { read: 0, read_s: 0, described: 0, unread: 0, unread_s: 0, fileless: 0, lost: 0 };
   for (const c of clips) {
     const s = c.asset.type === 'image' ? 0 : Number(c.asset.duration) || 0;
     const told = described(c);
-    if (told || layers.some((l) => c.analyzers[l])) { out.read += 1; out.read_s += s; if (told) out.described += 1; } else if (!hasFile(c)) out.fileless += 1; else { out.unread += 1; out.unread_s += s; }
+    if (!told && lost(c)) out.lost += 1;
+    else if (told || layers.some((l) => c.analyzers[l])) { out.read += 1; out.read_s += s; if (told) out.described += 1; } else if (!hasFile(c)) out.fileless += 1; else { out.unread += 1; out.unread_s += s; }
   }
   return out;
 }
@@ -37,24 +39,26 @@ export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => 
 // and one with clips more. strange: the clip that was asked for is not in the film.
 export const MORE_COME = 'cut0 is still finding clips in a folder of this film, so more may come.';
 const FINDING = 'Nothing was looked through: cut0 is still finding the clips in the folder of this film.';
-export function lookedLine(c, { off = [], because = null, finding = false, strange = false } = {}) {
+// lost: the line that says how many could not be looked at, and why.
+export function lookedLine(c, { off = [], because = null, finding = false, strange = false, lost = null } = {}) {
   const only = c.read - c.described;
   const how = !c.described ? ', by what was recognised in them alone: none is described in words'
     : only ? `: ${c.described} described in words, ${only} only by what was recognised in ${only === 1 ? 'it' : 'them'}` : c.read === 1 ? ', described in words' : ', each described in words';
   const read = c.read ? `Looked through ${clipsOf(c.read)}${lasting(c.read_s)}${how}.`
-    : c.unread || c.fileless ? 'Nothing was looked through.' : strange ? 'That clip is not in this film.' : finding ? FINDING : 'This film has no clips yet.';
+    : c.unread || c.fileless || c.lost ? 'Nothing was looked through.' : strange ? 'That clip is not in this film.' : finding ? FINDING : 'This film has no clips yet.';
   const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'}${lasting(c.unread_s)} ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
   const apart = c.fileless ? `${c.read || c.unread ? `${c.fileless} more` : c.fileless} ${c.fileless === 1 ? 'is' : 'are'} known from a library only and cannot be read.` : null;
   const more = finding && read !== FINDING ? MORE_COME : null;
-  return [read, left, apart, more, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
+  return [read, left, lost, apart, more, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
 }
 
 // Where the pictures themselves can be searched: the clips that cannot be found that way, and why. soon: how
-// many nobody looked at yet; fileless: how many have no file on this Mac.
-export function picturesLine({ soon, fileless }) {
-  if (!soon && !fileless) return null;
-  const why = [[soon, 'not done yet'], [fileless, `known from a library only, with no file of ${fileless === 1 ? 'its' : 'their'} own`]].filter(([n]) => n);
-  return `${clipsOf(soon + fileless)} cannot be searched by picture: ${why.map(([n, said]) => (why.length > 1 ? `${n} ${said}` : said)).join(', ')}.`;
+// many nobody looked at yet; lost: how many could not be looked at, with why; fileless: how many have no file on this Mac.
+export function picturesLine({ soon, fileless, lost = [] }) {
+  const failed = lost.reduce((n, [k]) => n + k, 0);
+  if (!soon && !fileless && !failed) return null;
+  const why = [[soon, 'not done yet'], ...lost.map(([n, said]) => [n, `could not be looked at (${said})`]), [fileless, `known from a library only, with no file of ${fileless === 1 ? 'its' : 'their'} own`]].filter(([n]) => n);
+  return `${clipsOf(soon + fileless + failed)} cannot be searched by picture: ${why.map(([n, said]) => (why.length > 1 ? `${n} ${said}` : said)).join(', ')}.`;
 }
 // And how many can, for a search of the pictures. begun: of how many of them only the first pictures were looked at.
 // coming: whether cut0 is going to look at more, so that what is not found now may be found later.

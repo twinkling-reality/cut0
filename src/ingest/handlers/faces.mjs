@@ -13,7 +13,7 @@ export const finerFacesHere = (dataDir) => !!dataDir && ['glintr100.onnx', 'scrf
 export const NO_FINER_FACES = 'no AuraFace v1 models in the data folder';
 
 export function createFaceHandlers(ctx) {
-  const { store, extractor, dataDir, actor, progress, sourceFile } = ctx;
+  const { store, extractor, dataDir, actor, progress, sourceFile, stillFile } = ctx;
   let reidMeta = null;
 
   // Opt-in local unnamed face prints: only runs when the owner turned on vision.faces for this
@@ -63,8 +63,9 @@ export function createFaceHandlers(ctx) {
     const src = sourceFile(job.project, asset.id);
     const served = asset.media?.serve;
     const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
-    const file = asset.type === 'image' ? src : (proxied && fs.existsSync(served) ? served : src);
-    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
+    if (asset.type === 'image') await checkInput(src, 'image');
+    const file = asset.type === 'image' ? await stillFile(asset, src) : (proxied && fs.existsSync(served) ? served : src);
+    if (asset.type !== 'image' && file === src) await checkInput(src, 'video');
 
     let timestamps = null;
     if (asset.type === 'video') {

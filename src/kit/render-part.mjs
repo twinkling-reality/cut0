@@ -17,7 +17,7 @@ export async function probeMedia(filePath) {
   return JSON.parse(res.stdout || '{}');
 }
 
-const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.heic']);
+const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.heic', '.heif', '.avif', '.dng']);
 
 export function parsePiecesTsv(text) {
   const out = [];
@@ -264,7 +264,7 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
   try {
     const known = new Map();
     const probed = async (f) => {
-      if (!known.has(f)) known.set(f, JSON.parse(fs.readFileSync(await kept.of(['probe', 2], [f], 'json', async (to) => fs.writeFileSync(to, JSON.stringify(await probeFile(f)))), 'utf8')));
+      if (!known.has(f)) known.set(f, JSON.parse(fs.readFileSync(await kept.of(['probe', 3], [f], 'json', async (to) => fs.writeFileSync(to, JSON.stringify(await probeFile(f)))), 'utf8')));
       return known.get(f);
     };
     const looks = looksAs(color, codec);

@@ -12,12 +12,13 @@ import { tmpDir, startTestDaemon, request, board, tool, mint, bearer, ownerPost,
 import { makeClips, makeCopies, makeQuery, CLIPS } from './frame-media.mjs';
 import { makeLibrary } from './fcp-library.mjs';
 import { contentId } from '../src/media.mjs';
+import { imageTypeOf } from '../src/image-type.mjs';
 import { sequenceAssetId } from '../src/fcp/connector.mjs';
 import { extractorActor } from '../src/store.mjs';
 import { lineFor } from '../src/activity-lines.mjs';
 import { IDS } from './fcp-library.mjs';
 import {
-  readPrints, printsFile, printPlan, confidenceOf, marginOf, filmTimesOf, argsForLog, imageTypeOf, CANON, FAR,
+  readPrints, printsFile, printPlan, confidenceOf, marginOf, filmTimesOf, argsForLog, CANON, FAR,
 } from '../src/frame-lookup.mjs';
 
 const P = 'frames';

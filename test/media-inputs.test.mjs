@@ -213,7 +213,7 @@ test('sips reads a copy cut0 made from the file it opened, never the file by its
   const bin = path.join(dir, 'sips', 'bin');
   fs.mkdirSync(bin);
   const said = path.join(dir, 'sips', 'said.txt');
-  fs.writeFileSync(path.join(bin, 'sips'), `#!/bin/zsh\nprint -r -- "$4" >> ${JSON.stringify(said)}\nexit 1\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'sips'), `#!/bin/zsh\nwhile [ "$2" != --out ]; do shift; done\nprint -r -- "$1" >> ${JSON.stringify(said)}\nexit 1\n`, { mode: 0o755 });
   const PATH = process.env.PATH;
   process.env.PATH = `${bin}:${PATH}`;
   t.after(() => { process.env.PATH = PATH; });

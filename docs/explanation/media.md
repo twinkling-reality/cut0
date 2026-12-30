@@ -39,6 +39,17 @@ Ingest runs as background jobs, in this order:
    writes no make tag, DJI cameras are named from their encoder tag and stream handlers. A date in an
    XMP file beside the clip goes before the clip's own ([how](../how-to/ingest-footage.md#correct-when-clips-were-filmed)).
 
+Every reader is given a still whole, the way up it says it has and in its own colours. A HEIC or AVIF is stored as a grid of
+tiles, of which ffmpeg takes one, and the readers in Python open no HEIC at all: those are given a JPEG that macOS makes of it,
+the one cut0 keeps to show it where there is one.
+
+A step that fails is looked at a second time before its clip is called damaged. What the decoder and the neural engine say when
+other programs have them is what they say of a broken file, so ffmpeg, which decodes in software, is asked for one picture or
+one second of sound. Where that reads, or another step read the clip before, the step is tried again later
+([what failed](../how-to/ingest-footage.md#try-again-what-failed)). A frame the neural engine failed on is never kept as one with nobody in it.
+What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
+`cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
+
 Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
 picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with
 `sound_status` `"no decoder"`, while its sound and loudness jobs are skipped. File details jobs are

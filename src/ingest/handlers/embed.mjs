@@ -23,7 +23,7 @@ const milli = (t) => Math.round(Number(t) * 1000);
 
 // stepBack(job): why a job should make room now, or null (ingest/scheduler.mjs).
 export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutMs } = {}) {
-  const { store, dataDir, sourceFile, progress } = ctx;
+  const { store, dataDir, sourceFile, stillFile, progress } = ctx;
 
   // Local SigLIP 2 keyframe visual embedding job: embeds unheld keyframes aligned to vision.frames
   // timestamps into SQLite visual_embeddings (resumable, 100% local).
@@ -40,8 +40,9 @@ export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutM
     if (store.holdOf(asset.id, src) === true) return HELD;
     const served = asset.media?.serve;
     const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
-    const file = asset.type === 'image' ? src : (proxied && fs.existsSync(served) ? served : src);
-    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
+    if (asset.type === 'image') await checkInput(src, 'image');
+    const file = asset.type === 'image' ? await stillFile(asset, src) : (proxied && fs.existsSync(served) ? served : src);
+    if (asset.type !== 'image' && file === src) await checkInput(src, 'video');
 
     let timestamps = null;
     if (asset.type === 'video') {
