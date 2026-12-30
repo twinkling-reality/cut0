@@ -5,9 +5,12 @@ watches each cut in cut0 and leaves comments on it. Your part is everything betw
 `node <the cut0 folder>/bin/cut0.mjs`.
 
 1. **Begin.** `cut0 use`, then the command it names: `cut0 kit begin . --asked <their message>`. Its answer is all a first cut
-   needs. Look at the pages of pictures it made, all in one go. Ask the person what it says to ask, at once, and go on.
+   needs. Look at the pages of pictures it made, all in one go. Ask the person what it says to ask, at once, and go on: what the
+   film is about, its parts and its song are asked for as long as they have not said them. What they say goes on their Film page
+   with `propose` (`story_plan`), and `Use this story` makes it theirs.
 2. **Lay the story**, one line for each shot: the clip, what of it, and why it is there. The page of `begin` has the command to
-   copy, with a song and clips of this film in it.
+   copy, with clips of this film in it, the parts they agreed to and the song they want. A song nobody named is not in it: do not
+   pick one for them in silence.
 
    ```
    cut0 run cut0 kit lay . - --make --name cut-1 <<'STORY'

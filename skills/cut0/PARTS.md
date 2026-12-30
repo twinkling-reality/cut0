@@ -31,6 +31,7 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 - Read `cut0://story-plan/<project>` (and the top of `session_brief` / `cut0://story/<project>`).
 - Propose a draft plan via `propose` with `story_plan: { premise, parts: [{ name, role, feel }], songs: [{ asset, title, part }] }` (song maps come from cut0's local audio analysis: BPM, real starts, phrase ends, vocal entries; never put song lyrics in any field).
 - With more than a handful of clips the order comes before the parts. `cut0 kit stories <dir>` (`cut0://stories/<project>/how` without a shell) gives what they kept, turned down and ruled, what happened, and the questions that find an order of this film; `propose` `stories` puts two or three of them side by side on their Story page. What they change or choose there you hear by yourself, and `cut0 kit lay <dir> --story` lays the one they chose: the parts, their order and why each is there come from it.
+- What the film is about, its parts and its song are theirs to say: `cut0 kit begin` asks for what is missing, in one question, and fills in no song they did not name.
 - A song of your own choice is a guess until they say yes to it: name it when you show the cut, and pass on what they say with `relay`, with its name. Every cut with a song they never said yes to says so.
 - Only the owner confirms the Story and Songs Plan on their Film page. If you propose cuts before a plan is confirmed, cut0 returns a soft advisory rather than blocking unless the owner sets a standing rule.
 

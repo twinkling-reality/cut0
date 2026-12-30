@@ -83,12 +83,15 @@ function songsOf(store, project, tl, labelOf) {
   return [...out.values()];
 }
 
-function songSays(store, project, tl, { reader, root, files }) {
-  const labelOf = songNames(store, project); const canon = copyIndexOf(store, project).canonicalOf; const songs = songsOf(store, project, tl, labelOf).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })); if (!songs.length) return [];
-  const plan = plannedStory(store, project); const theirs = plan?.agreed ? plan.songs.map((s) => ({ ...s, names: [s.title, s.asset ? labelOf(s.asset) : null].flatMap(called) })) : [];
-  // A plan they keep to themselves holds, and nobody hears of it. Through the door a song goes by the title the plan has for it, or by its id.
-  const open = !!plannedStory(store, project, { reader }); const title = (s) => (open && s.asset && plan.songs.find((x) => x.asset === s.asset && x.title)?.title) || null; const naming = (s) => plain(files ? s.name : title(s) ?? s.asset ?? 'one that cut0 does not know');
-  const inPlan = (s) => theirs.some((x) => (x.asset && s.asset && (canon.get(x.asset) ?? x.asset) === (canon.get(s.asset) ?? s.asset)) || x.names.some((n) => s.names.some((m) => ` ${m} `.includes(` ${n} `) || ` ${n} `.includes(` ${m} `))));
+// The songs of the plan they agreed to; and whether two songs are one: the same file, or a copy of it, or a name of the one within one of the other.
+const planSongs = (plan, labelOf) => (plan?.agreed ? plan.songs.map((s) => ({ ...s, names: [s.title, s.asset ? labelOf(s.asset) : null].flatMap(called) })) : []);
+const sameSong = (canon) => (a, b) => !!(a.asset && b.asset && (canon.get(a.asset) ?? a.asset) === (canon.get(b.asset) ?? b.asset)) || a.names.some((n) => b.names.some((m) => ` ${m} `.includes(` ${n} `) || ` ${n} `.includes(` ${m} `)));
+
+// What stands of what they said of a song { asset, names }, as a function that gives { is, by }. is: 'for', 'against', 'other' where the
+// plan they agreed to has other songs, or null where they said nothing; by: the word it is from, null where it is from the plan.
+// said: what they said, the newest first (saidIn); plan: the plan that counts; songs: those that a word may be on instead.
+function wordsOn(store, project, { said, plan, songs, root, labelOf }) {
+  const theirs = planSongs(plan, labelOf); const one = sameSong(copyIndexOf(store, project).canonicalOf);
   const all = [...store.listAssets(project).filter((a) => a.type === 'audio').map((a) => called(labelOf(a.id))), ...songs.map((s) => s.names), ...theirs.map((s) => s.names)];
   const cuts = new Map(); const ofCut = (name) => { if (!cuts.has(name)) { const was = readSentFilmTimeline(store, project, { name, root, lists: true }); cuts.set(name, was.sent ? songsOf(store, project, was, labelOf) : []); } return cuts.get(name); };
   // What one thing they said says of a song, as saidOf. Said of a cut with one song, "the song" is that one.
@@ -99,22 +102,41 @@ function songSays(store, project, tl, { reader, root, files }) {
     if (saidOf(s.names, x.asked)) return x.yes ? 'for' : 'against'; const its = x.cut && ofCut(x.cut); if (!its?.some((y) => y.names[0] === s.names[0])) return null;
     return (its.length === 1 && saidOf(ANY_SONG, x.text, x)) || (x.whole && x.yes ? 'for' : null);
   };
-  const said = saidIn(store, project); const none = []; const other = []; const out = [];
-  for (const s of songs) {
+  return (s) => {
     // Where it only came up in what they said, an older word on it holds; and where there is none, it is no guess that they never heard of.
-    let is = null; let by = null; let named = false; const planned = theirs.length ? plan.event : 0;
-    for (const x of said) { if (x.event < planned) break; const w = wordOn(s, x); if (w === 'named') named = true; else if (w) { is = w; by = x; break; } }
-    is ??= planned ? (inPlan(s) ? 'for' : open ? 'other' : null) : named ? 'for' : null;
-    if (is === 'for') continue;
+    let named = null; const planned = theirs.length ? plan.event : 0;
+    for (const x of said) { if (x.event < planned) break; const is = wordOn(s, x); if (is === 'named') named ??= x; else if (is) return { is, by: x }; }
+    return planned ? { is: theirs.some((x) => one(x, s)) ? 'for' : 'other', by: null } : { is: named ? 'for' : null, by: named };
+  };
+}
+
+function songSays(store, project, tl, { reader, root, files }) {
+  const labelOf = songNames(store, project); const songs = songsOf(store, project, tl, labelOf).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })); if (!songs.length) return [];
+  // A plan they keep to themselves holds, and nobody hears of it. Through the door a song goes by the title the plan has for it, or by its id.
+  const plan = plannedStory(store, project); const open = !!plannedStory(store, project, { reader }); const title = (s) => (open && s.asset && plan.songs.find((x) => x.asset === s.asset && x.title)?.title) || null; const naming = (s) => plain(files ? s.name : title(s) ?? s.asset ?? 'one that cut0 does not know');
+  const word = wordsOn(store, project, { said: saidIn(store, project), plan, songs, root, labelOf }); const none = []; const other = []; const out = [];
+  for (const s of songs) {
+    const { is, by } = word(s); if (is === 'for') continue;
     if (is === 'against' && !by.kept) out.push({ check: 'song_turned_down', ...at(s), says: `Of its song, ${naming(s)}, they said ${quoted(by.text || by.asked, 160)} (${by.id}). Take another one, or ask them again.` });
-    else (is === 'other' ? other : none).push(s);
+    else (is === 'other' && open ? other : none).push(s);
   }
-  const agreed = theirs.filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })).map((s) => (s.title ? plain(s.title) : naming({ asset: s.asset, name: labelOf(s.asset) ?? s.asset })));
+  const agreed = (plan?.agreed ? plan.songs : []).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })).map((s) => (s.title ? plain(s.title) : naming({ asset: s.asset, name: labelOf(s.asset) ?? s.asset })));
   if (other.length) out.push({ check: 'song_not_agreed', ...at(...other), says: `${few(other.map(naming))} ${other.length === 1 ? 'is' : 'are'} in it, and they agreed to ${few(agreed) || 'another one'}. Put theirs in, or say so when you show it and pass on what they say with relay, with the song's name in it.` });
   if (none.length) out.push({ check: 'song_not_agreed', ...at(...none), says: `They have not said yes to its song${none.length === 1 ? '' : 's'}, ${few(none.map(naming))}. Ask them when you show it, and pass on what they say with relay, with the song's name in it.` });
   return out;
 }
 const at = (...songs) => ({ at_s: Math.min(...songs.map((s) => s.at_s)), clips: songs.map((s) => s.asset).filter(Boolean) });
+
+// The song that is theirs among those of a folder, for whoever lays the first cut (kit/begin.mjs): { song, missing }. song: the one of the
+// newest word, or null; missing: what their plan calls one that is none of these. songs: [{ media, name, held_back? }]; message: what they
+// wrote just now. Nothing that they keep to themselves leads to it.
+export function theirSong(store, project, songs, { reader, root = null, message = null }) {
+  const labelOf = songNames(store, project); const plan = plannedStory(store, project, { reader }); const all = songs.map((s) => ({ of: s, name: s.name, asset: s.media, names: called(s.name) })); const list = all.filter((s) => !s.of.held_back);
+  const said = [...(message ? [{ event: Infinity, text: message, asked: '', turned: [] }] : []), ...saidIn(store, project).filter((x) => !x.kept)]; const word = wordsOn(store, project, { said, plan, songs: list, root, labelOf });
+  const mine = list.map((s) => ({ s, ...word(s) })).filter((x) => x.is === 'for').sort((a, b) => (b.by?.event ?? 0) - (a.by?.event ?? 0)); const same = mine.filter((x) => x.by === mine[0].by).map((x) => x.s);
+  const one = sameSong(copyIndexOf(store, project).canonicalOf); const missing = planSongs(plan, labelOf).find((x) => x.title && !all.some((s) => one(x, s)));
+  return { song: (songNamed(same, mine[0]?.by?.text) ?? same[0])?.of ?? null, missing: missing?.title ?? null };
+}
 
 // ---------- its story, and its parts ----------
 

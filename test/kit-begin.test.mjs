@@ -11,13 +11,15 @@ import { CLIPS, P, harbourFilm, idOf } from './footage-told-made.mjs';
 import { boardGet, makeMedia, ownerPost, startTestDaemon, tmpDir, tool } from './helpers.mjs';
 import { runKit } from './kit-film.mjs';
 import { cut0, freePort, ok } from './loop-made.mjs';
-import { beginIn, songNamed, enough } from '../src/kit/begin.mjs';
+import { beginIn, enough } from '../src/kit/begin.mjs';
+import { songNamed } from '../src/as-agreed.mjs';
 import { layStory } from '../src/kit/lay.mjs';
 import { memoryShort } from '../src/kit/pace.mjs';
 import { wishesIn, MOST_WISH, MOST_WISHES } from '../src/kit/asked.mjs';
 import { MOST, pageOf } from '../src/kit/begin-page.mjs';
 import { choose, layPages, secondsOf } from '../src/kit/pages.mjs';
 import { DAEMON, extractorActor, openStore } from '../src/store.mjs';
+import { OWNER } from '../src/refusal.mjs';
 
 const begin = (f, ...args) => { const r = runKit(['begin', f.dir, '--data', f.data, '--keys', path.join(f.root, 'keys'), ...args]); assert.equal(r.code, 0, r.err); return r.out; };
 const SAID = Object.values(CLIPS).flatMap((c) => (c.says ?? []).map(([, , text]) => text));
@@ -45,9 +47,12 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   assert.match(page, /^asks 11:20 6s \| ASKS TO STAY OUT \| /m);
   assert.match(page, /^partly 6s \| HELD BACK 2-4: no shot may show it \| /m);
   assert.match(page, /^song 48s \| 96 bpm, a bar is 2\.5 s from 0 \| BIG 10-30 \| parts at 0 \(-28 dB\), 10 \(-14 dB\), 30 \(-20 dB\) \| stops 29-30 \| drops 10 \| lifts 20\? \| fades from 40, over at 44\.9$/m);
-  // The next command as it is typed, with this film's song and clips in it, and no clip that asks to stay out.
+  // What the film is, is theirs to say: it is asked for in one line, and a song that nobody named is in no command.
+  assert.match(page, /^- "What is the film about, in a sentence\? Which parts does it have, in which order\? Which song do you want\?", unless they said it\. Put it on their Film page for their yes: cut0 call propose '\{"project":"harbour","story_plan":\{/m);
+  assert.match(page, /^cut0 knows of no song they want, so none is in it\. With one, the first line is: song <its name>, <how long the film is> s, big at <when in the film> s$/m);
+  // The next command as it is typed, with this film's clips in it, and no clip that asks to stay out.
   const story = /run cut0 kit lay \. - --make --name cut-1 <<'STORY'\n([^]*?)\nSTORY$/m.exec(page)[1].split('\n');
-  assert.deepEqual([story[0].slice(0, 10), story[2]], ['song song,', 'jetty, 3-6 | <why it is here>']);
+  assert.deepEqual(story.slice(0, 3), ['film <how long it is> s', '# <the name of the first part>', 'jetty, 3-6 | <why it is here>']);
   assert.ok(!story.some((l) => /^(asks|partly|held)/.test(l)), story.join());
   // With the words turned on, they are on it, and nothing is asked for but the clip that asks to stay out.
   const shared = begin(harbourFilm({ share: ['share.speech', 'share.frames'] }));
@@ -99,6 +104,27 @@ test('a folder of which nothing is there yet: where the memory is short, that is
   // As the line for all heavy work asks it: the level the system gives, or less free than is kept free here.
   const mac = { cores: 8, memory_gb: 16 }; const keys = path.join(root, 'keys'); const short = (read) => memoryShort(keys, { mac, read: async () => read });
   assert.deepEqual([await short({ level: 60, pressure: 1 }), await short({ level: 60, pressure: 2 }), await short({ level: 1, pressure: 1 }), await short({ level: null, pressure: null })], [false, true, true, false]);
+});
+
+test('what they agreed to is on the page and in the command, and only the rest is asked for', async () => {
+  const nice = (more) => harbourFilm({ share: ['share.speech', 'share.frames'], more: ({ store }) => more(store) }); const told = async (more) => { const page = await pageOn(nice(more)); return { page, asks: /^- "((?:What|Which)[^"]*)"/m.exec(page)?.[1] ?? null, story: /<<'STORY'\n([^]*?)\nSTORY$/m.exec(page)[1].split('\n').slice(0, 2) }; };
+  const plan = (store, who, x) => store.setStoryPlan(who, P, { premise: 'A boat that comes home.', parts: [], songs: [], ...x }); const chat = { actor: 'chat-1', type: 'agent' }; const whole = { parts: [{ name: 'Out', order: 1 }, { name: 'Home', order: 2 }], songs: [{ title: 'Song' }] };
+  // All of it is agreed to: nothing is asked, and the command begins with their song and their first part.
+  const all = await told((store) => plan(store, OWNER, whole)); assert.equal(all.asks, null); assert.deepEqual(all.story, ['song song, <how long the film is> s, big at <when in the film> s', '# Out']);
+  assert.match(all.page, /^WHAT THEY ASKED FOR\nStory & songs plan \(agreed by owner\): "A boat that comes home\."\. Parts \(2\): Out, Home\. Songs \(1\): Song\.$/m); assert.doesNotMatch(all.page, /so none is in it/);
+  // Only what it is about: the rest is asked for. A song they named in the chat is theirs too, one they do not want is not.
+  assert.equal((await told((store) => plan(store, OWNER, {}))).asks, 'Which parts does it have, in which order? Which song do you want?');
+  const say = (text) => (store) => { store.addPrecedent({ actor: 'relayed', type: 'agent', relayed_by: 'chat-1' }, P, { kind: 'note', scope: 'item', text, words_kind: 'verbatim' }); };
+  const named = await told(say('with the song "song", please')); assert.equal(named.asks, 'What is the film about, in a sentence? Which parts does it have, in which order?'); assert.match(named.story[0], /^song song, /);
+  const not = await told(say('do not use song')); assert.match(not.asks, /Which song do you want\?$/); assert.equal(not.story[0], 'film <how long it is> s');
+  // One that an agent wrote waits for them: they are asked to look at it, and it is no word of theirs.
+  const waits = await told((store) => plan(store, chat, whole)); assert.equal(waits.asks, null); assert.deepEqual(waits.story, ['film <how long it is> s', '# <the name of the first part>']); assert.match(waits.page, /^- "A story is proposed on your Film page\. Is it yours\?" They agree to it there, with Use this story\.$/m);
+  assert.match(waits.page, /^Story & songs plan \(proposed, not yet confirmed\): /m);
+  // One they agreed to that is not in the folder is asked for by its name, and no other one stands in for it.
+  const away = await told((store) => plan(store, OWNER, { ...whole, songs: [{ title: 'Low Tide' }] })); assert.equal(away.asks, null); assert.equal(away.story[0], 'film <how long it is> s');
+  assert.match(away.page, /^- "Where is the song Low Tide\?" They agreed to it, and it is not in this folder\.$/m); assert.match(away.page, /^Their song is not here yet, so none is in it\. With it, the first line is: song /m);
+  // What they keep to themselves is told to no agent, and the song it names is not named by the page.
+  const own = await told((store) => store.addPrecedent(OWNER, P, { kind: 'note', scope: 'item', text: 'with the song song', class: 'P' })); assert.match(own.asks, /Which song do you want\?$/); assert.equal(own.story[0], 'film <how long it is> s');
 });
 
 test('what is still being read, and whether to wait for it', async () => {

@@ -3,15 +3,21 @@
 // answers with one page (begin-page.mjs): what to ask them, what they asked for, each clip on a line, the songs, what is still
 // being read and whether to wait for it, and the exact command that comes next.
 //
+// What the film is about, its parts and its song are theirs to say. What they agreed to is in that command; what nobody has said yet is
+// asked for in one line, and is not made up: a song that nobody named is in no command.
+//
 // It allows nothing and asks nobody: what an agent may read is what it may read anywhere else. Where the words are not shared,
 // it says so at once, who can turn them on and where, and how to go on without them.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Said } from '../cli-said.mjs';
+import { plain, quoted } from '../agent-loop/words.mjs';
 import { callLine, CUT0_LINE } from '../agent-loop/lines.mjs';
+import { theirSong } from '../as-agreed.mjs';
 import { candidates, readClip } from '../clip-seconds.mjs';
 import { happens } from '../clip-seconds-told.mjs';
+import { resolveFilmPremise } from '../explain.mjs';
 import { FRAMES } from '../frames.mjs';
 import { CLONE } from '../key-folder.mjs';
 import { permissionsAt } from '../links.mjs';
@@ -19,6 +25,8 @@ import { realFolder } from '../ingest/place.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 import { chatOf } from '../setup/call.mjs';
 import { SPEECH_SWITCH } from '../speech-switch.mjs';
+import { chosenOf } from '../stories.mjs';
+import { plannedStory, storyPlanBriefLine } from '../story-plan.mjs';
 import { asChat } from './as-chat.mjs';
 import { wishesIn } from './asked.mjs';
 import { MOST, nameOf, pageOf } from './begin-page.mjs';
@@ -74,7 +82,7 @@ async function opened({ open, dir, until, keyDir }) {
 
 // ---------- what they asked for ----------
 
-// Nothing of what they keep to themselves: an agent would hear from "kept before", or from the song that is named to it, that it is there.
+// Nothing of what they keep to themselves: an agent would hear from "kept before" that it is there.
 const saidAlready = (store, project) => new Set(store.db.prepare("SELECT json_extract(data, '$.text') AS text FROM precedents WHERE project = ? AND author IN ('relayed', 'owner') AND class <> 'P' AND superseded_by IS NULL").all(project).map((r) => r.text));
 
 async function keepWishes(store, project, message, at) {
@@ -161,10 +169,25 @@ function heardLine(clips) {
   return best ? `"${best.name}, ${s1(best.from)}-${s1(best.to)}, hear"` : '"<clip>, 12-20, hear"';
 }
 
-// The song they named in what they asked for, the first of them where they named more: the example of the next command is for that one.
-export function songNamed(songs, said) {
-  const plain = (t) => ` ${String(t).normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''} `; const text = plain(said);
-  return songs.filter((s) => !s.held_back).map((s) => ({ s, at: text.indexOf(plain(s.name)) })).filter((x) => x.at >= 0 && plain(x.s.name).trim()).sort((a, b) => a.at - b.at)[0]?.s ?? null;
+// ---------- what the film is ----------
+
+// What it is about, its parts and its song, as far as they said so. asks: what they are asked, in lines; said: what stands, in lines;
+// parts: those they agreed to, in order; song: theirs, one of these songs, or null; missing: how they call one that is not here.
+// made: whether there is a cut already, as the page on which they agree to a story with one press is the one before the first.
+function filmIs(store, project, { reader, songs, root, message, made }) {
+  const plan = plannedStory(store, project, { reader }); const waits = plan && !plan.agreed; const { song, missing } = theirSong(store, project, songs, { reader, root, message });
+  const about = plan?.premise ? null : resolveFilmPremise(store, project, { reader, sentence: (text, by, time, { actorType }) => ({ text, theirs: actorType === 'owner' }) });
+  const open = [plan?.premise || about ? null : 'What is the film about, in a sentence?', plan?.parts.length || chosenOf(store, project, reader) ? null : 'Which parts does it have, in which order?', song || missing || (waits && plan.songs.length) ? null : 'Which song do you want?'].filter(Boolean);
+  const write = `cut0 call propose '${JSON.stringify({ project, story_plan: { premise: '...', parts: [{ name: '...' }], songs: [{ title: '...' }] } })}'`;
+  return {
+    parts: plan?.agreed ? plan.parts.map((p) => plain(p.name)) : [], song, missing,
+    said: [plan ? storyPlanBriefLine(store, project, { reader, plain, quoted }) : about ? `What it is about${about.theirs ? '' : ' (proposed, not yet confirmed)'}: ${quoted(about.text, 240)}` : null].filter(Boolean),
+    asks: [
+      ...(waits && !made ? ['- "A story is proposed on your Film page. Is it yours?" They agree to it there, with Use this story.'] : []),
+      ...(open.length ? [`- "${open.join(' ')}", unless they said it.${plan?.agreed ? '' : ` Put it on their Film page for their yes: ${write}`}`] : []),
+      ...(missing ? [`- "Where is the song ${plain(missing)}?" They agreed to it, and it is not in this folder.`] : []),
+    ],
+  };
 }
 
 // ---------- the pictures ----------
@@ -207,7 +230,9 @@ export async function beginIn(dir, { open, keyDir = null, port = null, message =
     const begin = 'cut0 kit begin .';
     const { films } = readSentLedger(store, project); const newest = films.find((f) => f.current)?.name ?? films[0]?.name ?? null;
     const stills = store.settingOf(project, FRAMES) === true; const origin = port ? `http://localhost:${port}` : null; const talks = clips.some((c) => c.talk || c.type !== 'image' && !c.sound?.none);
+    const film = filmIs(store, project, { reader: g.reader, songs, root: path.resolve(dir), message, made: films.length > 0 }); const { song } = film;
     const asks = [
+      ...film.asks,
       ...(!g.shared && talks ? [`- "May I read what people say in your footage? The words leave this Mac." It is off, also where they wrote that you may: only they can turn it on, ${origin ? `here: ${permissionsAt(origin, project)}` : `in cut0: ${SPEECH_SWITCH}`}`] : []),
       ...(stills ? [] : ['- "May I look at still pictures of your footage?", unless they wrote that you may.']),
       ...(g.asks.line ? [`- ${g.asks.line.replaceAll('\n', ' ')}`] : []),
@@ -215,13 +240,16 @@ export async function beginIn(dir, { open, keyDir = null, port = null, message =
     if (asks.length) asks.push(`Say it in the next thing you write to them, all at once, and go on: nothing below waits for it. ${!g.shared && talks ? `Without the words you have the seconds in which people talk, and such a stretch is heard whole in the film with ${heardLine(clips)} as its line. When they turn it on, run this again.` : ''} Where you can only write to them by ending your turn, ask beside the first cut.`.replace(/ {2,}/g, ' '));
     const now = await short(); const { lines: reading, settled } = readingOf(store, project, { reading: g.reading, songs, short: now });
     const made = await pictures(g, clips, { folder: sheetFolder(store, path.join(dir, 'frames')), name: day ? day.replace(/[ :]/g, '-') : 'all', until: Date.now() + PAGES_MS, short: now });
-    const song = songNamed(songs, [message ?? '', ...saidAlready(store, project)].join('\n')) ?? songs.find((s) => s.bpm) ?? songs[0]; const some = clips.filter((c) => c.type === 'video' && !c.same_footage_as && !c.asks_out && !c.held_back); const eg = (c, i) => { const b = c?.best?.[0]; return c ? `${c.name}, ${b ? `${s1(b.from_s)}-${s1(b.to_s)}` : `0-${Math.min(4, Math.floor(c.seconds ?? 4))}`}${i ? ', 2 bars' : ''} | <why it is here>` : '<clip>, 3-9 | <why it is here>'; };
+    const some = clips.filter((c) => c.type === 'video' && !c.same_footage_as && !c.asks_out && !c.held_back); const eg = (c, i) => { const b = c?.best?.[0]; return c ? `${c.name}, ${b ? `${s1(b.from_s)}-${s1(b.to_s)}` : `0-${Math.min(4, Math.floor(c.seconds ?? 4))}`}${i ? `, ${song ? '2 bars' : '2 s'}` : ''} | <why it is here>` : '<clip>, 3-9 | <why it is here>'; };
+    // The parts as they agreed to them, a shot for each; else one part, with a line of each kind in it.
+    const egs = [eg(some[0], 0), eg(some[Math.floor(some.length / 2)], 1)]; const parts = film.parts.length > 1 ? film.parts.flatMap((p, i) => [`# ${p}`, egs[i] ?? eg(null)]) : [`# ${film.parts[0] ?? '<the name of the first part>'}`, ...egs];
     const next = [
       ...(newest ? [`${newest} is the newest of ${plural(films.length, 'cut')}. What they said of it and what is still to do: cut0 call read '{"uri":"cut0://so-far/${project}"}'`] : []),
-      `${newest ? 'A new' : 'The first'} cut is one command, which lays the story below and makes it. One line for each shot: clip, which seconds, how | why. cut0 sets every cut on a beat and keeps each sentence whole.`,
+      `${newest ? 'A new' : 'The first'} cut is one command, which lays the story below and makes it. One line for each shot: clip, which seconds, how | why. cut0 ${song ? 'sets every cut on a beat and ' : ''}keeps each sentence whole.`,
       `${own(keyDir)} run cut0 kit lay . - --make --name ${nameFor(films)} <<'STORY'`,
-      ...(song ? [`song ${song.name}, <how long the film is> s${song.biggest ? ', big at <when in the film> s' : ''}`] : ['film <how long it is> s']), '# <the name of the first part>', eg(some[0], 0), eg(some[Math.floor(some.length / 2)], 1), 'STORY',
-      `After the clip, with commas between: 3-9 (good seconds), "first words" ... "last words" or 12-20, hear (its own sound); 2 bars, 3 s, long, short; 5 on big, starts on stop; fade 2 s, dissolve, speed 50, closer 120. "? <what is missing>, 3 s" holds a place open. On the song's line: how long the film is, "big at 52 s", and "ends with the song", which joins it so that it is over on its own last chord.`,
+      song ? `song ${song.name}, <how long the film is> s${song.biggest ? ', big at <when in the film> s' : ''}` : 'film <how long it is> s', ...parts, 'STORY',
+      ...(song ? [] : [`${film.missing ? 'Their song is not here yet' : 'cut0 knows of no song they want'}, so none is in it. With ${film.missing ? 'it' : 'one'}, the first line is: song <its name>, <how long the film is> s, big at <when in the film> s`]),
+      `After the clip, with commas between: 3-9 (good seconds), "first words" ... "last words" or 12-20, hear (its own sound); ${song ? '2 bars, 3 s, long, short; 5 on big, starts on stop' : '3 s, long, short'}; fade 2 s, dissolve, speed 50, closer 120. "? <what is missing>, 3 s" holds a place open.${song ? ' On the song\'s line: how long the film is, "big at 52 s", and "ends with the song", which joins it so that it is over on its own last chord.' : ''}`,
       `The answer names what could not be had, and a page of pictures of the cut: look at that, then change it with a line, cut0 run cut0 kit lay . --say "V5: 4-7" --make --name ${nameFor(films)}. All that a line can say: cut0 kit lay --help`,
     ];
     const lane = keyDir ? chatOf(keyDir, path.resolve(dir)) : null;
@@ -230,7 +258,7 @@ export async function beginIn(dir, { open, keyDir = null, port = null, message =
       `Their page plays a cut after cut0 kit send . --name ${nameFor(films)} --told "<what it is, in a sentence>" --happens "<part>=<what happens in it, in a sentence>", that once for each part. From their comments to the finished file: ${path.join(CLONE, 'docs', 'how-to', 'make-a-film.md')}. A shot you still look for: cut0 call read '{"uri":"cut0://footage/${project}?q=<what is seen in it>"}'. All of a clip: cut0 kit footage . --day <day>`,
     ];
     const o = {
-      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, asks, wishes: wishes ?? await wishesKept(project, { keyDir, dir }, how), reading, next, working,
+      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, asks, wishes: [...film.said, ...(wishes ?? await wishesKept(project, { keyDir, dir }, how))], reading, next, working,
       pictures: picturesSaid(made, { ask: stills ? null : 'Look only when they allow it.', again: begin }), more: (d) => `${begin} --day "${d}"`,
     };
     // What was filmed in one go, and what of it nobody looked at yet: of a day that is asked for, only that.
