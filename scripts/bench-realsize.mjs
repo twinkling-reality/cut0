@@ -1753,8 +1753,10 @@ async function runUnattendedBench(workDir, { port }) {
 async function runScale10kBench(workDir, { quick, port }) {
   const root = path.join(workDir, 'scale10k');
   const dataDir = path.join(root, 'data');
+  const keyDir = path.join(root, 'keys');
   const srcDir = path.join(root, 'sources');
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(srcDir, { recursive: true, mode: 0o700 });
 
   const PROJECT = 'scale10k';
@@ -1790,7 +1792,7 @@ async function runScale10kBench(workDir, { quick, port }) {
   // Open store directly for fast bulk seeding of baseClips (9,900 clips in full mode),
   // then measure incremental ingest of 100 new clips individually to capture real per-clip p50/p95.
   const dbFile = path.join(dataDir, 'cut0.db');
-  const seedStore = openStore(dbFile);
+  const seedStore = openStore(dbFile, { keyDir });
   seedStore.createProject(DAEMON, { id: PROJECT, title: 'Scale 10k Stress Film' });
   const baseIds = [];
   const tSeed0 = performance.now();
@@ -1923,6 +1925,7 @@ async function runScale10kBench(workDir, { quick, port }) {
   try {
     d = await startDaemon({
       dataDir,
+      keyDir,
       port,
       footage: [srcDir],
       quiet: true,
