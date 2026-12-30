@@ -240,6 +240,8 @@ export function createIngest({
       countFootage();
       const un = backfills.backfillUndecoded();
       if (un) log(`queued a new look at ${un} video${un === 1 ? '' : 's'} of which no picture could be decoded, behind all other work`);
+      const rp = backfills.backfillRefusedPrints();
+      if (rp) log(`queued the frame prints of ${rp} files again: the neural engine had refused their pictures, behind all other work`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before, behind all other work`);
       const fp = backfills.backfillPrints();

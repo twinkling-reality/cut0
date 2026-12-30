@@ -140,6 +140,26 @@ test('a clip that an older cut0 kept as looked at, with none of its pictures, is
   store.close();
 });
 
+test('prints an older cut0 kept as done though most pictures were refused are made again once, behind all other work', async () => {
+  const f = film('looks-refused', 4);
+  const { store } = f;
+  const printed = (n, note) => store.finishJob(store.enqueueJob({ project: 'film', ref: id(n), kind: 'prints' }).id, 'done', { note });
+  printed(1, '0 prints of 9 frames (key frames, about one a second), 0 ms each; 9 could not be made');
+  printed(2, '5 prints of 38 frames (key frames, about one a second), 277 ms each; 36 could not be made');
+  // One picture that could not be decoded is no refusal, and nothing is wrong with the last.
+  printed(3, '20 prints of 20 frames (key frames, about one a second), 7 ms each; 1 could not be made');
+  printed(4, '6 prints of 6 frames (key frames, about one a second), 7 ms each');
+  const said = await f.starts();
+  assert.deepEqual(queued(store, 'prints').sort(), [id(1), id(2)].sort());
+  assert.equal(store.jobFor('prints', id(1), 'film').tier, LATER_TIER);
+  assert.equal(store.jobFor('prints', id(1), 'film').data.force, true);
+  assert.ok(said.includes('queued the frame prints of 2 files again: the neural engine had refused their pictures, behind all other work'), said.join('\n'));
+  for (const n of [1, 2]) store.finishJob(store.jobFor('prints', id(n), 'film').id, 'done', { note: '9 prints of 9 frames (key frames, about one a second), 7 ms each' });
+  await f.starts();
+  assert.deepEqual(queued(store, 'prints'), []);
+  store.close();
+});
+
 test('a step that is tried again after it failed has all its time again, and one that ran out of time holds up nobody', () => {
   const f = film('looks-late', 3);
   const { store } = f;

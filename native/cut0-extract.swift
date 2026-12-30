@@ -555,7 +555,7 @@ func speech(_ args: [String]) async {
 /// taken a short time apart.
 func shift(from a: CGImage, to b: CGImage) -> (x: Double, y: Double, grow: Double)? {
     let req = VNHomographicImageRegistrationRequest(targetedCGImage: b, options: [:])
-    try? VNImageRequestHandler(cgImage: a, options: [:]).perform([req])
+    try? see([req], VNImageRequestHandler(cgImage: a, options: [:]))
     guard let o = req.results?.first as? VNImageHomographicAlignmentObservation else { return nil }
     let m = o.warpTransform
     let w = Float(a.width), h = Float(a.height)
@@ -643,6 +643,41 @@ func imageQualityMetrics(_ img: CGImage) -> [String: Any]? {
     ]
 }
 
+/// The neural engine is shared by every program, and holds only so many models: while macOS goes through a photo library it can turn
+/// cut0's away for hours. What it turns away is done on the processor, which takes about twice as long and sees nearly the
+/// same (a label up to 0.06 surer or less sure). The prints of a frame come out up to 0.06 apart, where two
+/// other pictures are far more. For a
+/// minute after that it is not asked again, as each no takes time too.
+let engineLock = NSLock()
+var engineFullUntil = Date.distantPast
+func onProcessor(_ requests: [VNRequest]) -> Bool {
+    guard #available(macOS 14.0, *) else { return false }
+    for r in requests {
+        guard let stages = try? r.supportedComputeStageDevices else { return false }
+        for (stage, devices) in stages {
+            guard let cpu = devices.first(where: { if case .cpu = $0 { return true } else { return false } }) else { return false }
+            r.setComputeDevice(cpu, for: stage)
+        }
+    }
+    return true
+}
+func engineTurnedAway(_ error: Error) -> Bool {
+    let said = "\(error) \(error.localizedDescription)".lowercased()
+    return ["espresso", "anecf", "ane model", "inference plan", "unable to setup request", "neural"].contains { said.contains($0) }
+}
+/// processor: not asked at all. Returns whether the processor did it.
+@discardableResult
+func see(_ requests: [VNRequest], _ handler: VNImageRequestHandler, processor: Bool = false) throws -> Bool {
+    engineLock.lock(); let full = processor || engineFullUntil > Date(); engineLock.unlock()
+    if full && onProcessor(requests) { try handler.perform(requests); return true }
+    do { try handler.perform(requests); return false } catch {
+        guard engineTurnedAway(error), onProcessor(requests) else { throw error }
+        engineLock.lock(); engineFullUntil = Date().addingTimeInterval(60); engineLock.unlock()
+        try handler.perform(requests)
+        return true
+    }
+}
+
 /// Labels, aesthetics, people and faces (counts + normalized boxes + pose angles, never who),
 /// attention saliency, objective pixel quality, and a feature print for one frame.
 func look(_ img: CGImage) -> ([String: Any], VNFeaturePrintObservation?) {
@@ -654,7 +689,7 @@ func look(_ img: CGImage) -> ([String: Any], VNFeaturePrintObservation?) {
     let aesthetics = VNCalculateImageAestheticsScoresRequest()
     let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
     do {
-        try VNImageRequestHandler(cgImage: img, options: [:]).perform([classify, print, faces, people, aesthetics, saliency])
+        try see([classify, print, faces, people, aesthetics, saliency], VNImageRequestHandler(cgImage: img, options: [:]))
     } catch {
         out["error"] = error.localizedDescription
         return (out, nil)
@@ -1023,7 +1058,7 @@ func followCommand(_ args: [String]) async throws {
             }
             if taken % each == 0 {
                 let handler = VNImageRequestHandler(cvPixelBuffer: buf, orientation: turned.exif, options: [:])
-                try handler.perform([humans, faces, pose])
+                try see([humans, faces, pose], handler)
                 let as1 = { (b: CGRect) in CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height) }
                 let bodies = (humans.results ?? []).map { as1($0.boundingBox) }.sorted { $0.height > $1.height }.prefix(6)
                 let heads = (faces.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }.prefix(6)
@@ -1060,7 +1095,7 @@ func wordsIn(_ img: CGImage) throws -> [[String: Any]] {
     read.usesLanguageCorrection = false
     read.automaticallyDetectsLanguage = true
     read.minimumTextHeight = 0.018
-    try handler.perform([read])
+    try see([read], handler)
     return (read.results ?? []).compactMap { line in
         guard let best = line.topCandidates(1).first else { return nil }
         let b = line.boundingBox
@@ -1098,11 +1133,11 @@ func wordsCommand(_ args: [String]) throws {
 func facePrintsInFrame(_ img: CGImage) throws -> [[String: Any]] {
     let req = VNDetectFaceRectanglesRequest()
     let handler = VNImageRequestHandler(cgImage: img, options: [:])
-    try handler.perform([req])
+    try see([req], handler)
     guard let obs = req.results, !obs.isEmpty else { return [] }
     let qualReq = VNDetectFaceCaptureQualityRequest()
     qualReq.inputFaceObservations = obs
-    try? handler.perform([qualReq])
+    try? see([qualReq], handler)
     let scored = qualReq.results ?? obs
     let iw = Double(img.width)
     let ih = Double(img.height)
@@ -1200,7 +1235,7 @@ func facesCommand(_ args: [String]) async throws {
 
 func mouthsInFrame(_ img: CGImage) throws -> [[String: Any]] {
     let req = VNDetectFaceLandmarksRequest()
-    try VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+    try see([req], VNImageRequestHandler(cgImage: img, options: [:]))
     return (req.results ?? []).compactMap { f -> [String: Any]? in
         let bb = f.boundingBox
         guard bb.height >= 0.05, let marks = f.landmarks, let lips = marks.innerLips?.normalizedPoints, lips.count >= 4 else { return nil }
@@ -1314,12 +1349,15 @@ func resized(_ img: CGImage, long: Int) -> CGImage? {
     return c.makeImage()
 }
 
-func framePrint(_ img: CGImage) -> [Float]? {
+/// processor: how the prints of this clip are made, and what it became with this one.
+func framePrint(_ img: CGImage) -> [Float]? { var processor = false; return framePrint(img, &processor) }
+func framePrint(_ img: CGImage, _ processor: inout Bool) -> [Float]? {
     guard let small = max(img.width, img.height) == PRINT_CANON ? img : resized(img, long: PRINT_CANON) else { return nil }
     let req = VNGenerateImageFeaturePrintRequest()
     req.revision = PRINT_REVISION
     req.imageCropAndScaleOption = .scaleFill
-    guard (try? VNImageRequestHandler(cgImage: small, options: [:]).perform([req])) != nil, let o = req.results?.first else { return nil }
+    guard let how = try? see([req], VNImageRequestHandler(cgImage: small, options: [:]), processor: processor), let o = req.results?.first else { return nil }
+    processor = how
     let n = o.elementCount
     if o.elementType == .float { return o.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self).prefix(n)) } }
     return o.data.withUnsafeBytes { $0.bindMemory(to: Double.self).prefix(n).map { Float($0) } }
@@ -1383,17 +1421,29 @@ func printsCommand(_ args: [String]) async throws {
     var entries: [(Float, UInt32, [Float])] = []
     var frames = 0
     var failed = 0
+    var refused = 0
+    // The two ways differ by more than two frames of a clip that look the same: all prints of one clip are made in one way.
+    var processor = false
+    var mixed = false
+    func made(_ img: CGImage) -> [Float]? {
+        let before = processor
+        let p = framePrint(img, &processor)
+        if processor && !before && !entries.isEmpty { mixed = true }
+        return p
+    }
     func add(_ t: Double, _ img: CGImage) {
         autoreleasepool {
             frames += 1
-            if let p = framePrint(img) { entries.append((Float(t), 0, p)) } else { failed += 1 }
-            if bands && isPortrait(img), let b = variantOf(img, 1), let p = framePrint(b) { entries.append((Float(t), 1, p)) }
+            if let p = made(img) { entries.append((Float(t), 0, p)) } else { failed += 1; refused += 1 }
+            if bands && isPortrait(img), let b = variantOf(img, 1), let p = made(b) { entries.append((Float(t), 1, p)) }
         }
     }
+    func anew() { entries = []; frames = 0; failed = 0; refused = 0; mixed = false }
     var seconds = 0.0
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
         guard let img = stillImage(path, size: 1024) else { try failThrow("not a picture this Mac can read") }
         add(0, img)
+        if mixed { anew(); add(0, img) }
     } else {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else {
@@ -1411,23 +1461,28 @@ func printsCommand(_ args: [String]) async throws {
         var n = 0
         var why: Error? = nil
         // Asked for no picture, the list of them never ends.
-        if !times.isEmpty {
+        while !times.isEmpty {
             for await r in gen.images(for: times.map { CMTime(seconds: $0, preferredTimescale: 60000) }) {
                 n += 1
                 switch r {
                 case .success(requestedTime: _, image: let img, actualTime: let at):
                     let t = at.seconds
                     let key = Int((t * 1000).rounded())
-                    if t.isFinite && !within(t, skip) && !seen.contains(key) { seen.insert(key); add(t, img) }
+                    if !mixed && t.isFinite && !within(t, skip) && !seen.contains(key) { seen.insert(key); add(t, img) }
                 case .failure(requestedTime: _, error: let error):
                     failed += 1
                     why = error
                 }
                 if n % 10 == 0 { emit(["progress": round3(Double(n) / Double(times.count))]) }
             }
+            // The engine turned it away half way: once more from the start, all on the processor.
+            if mixed { anew(); seen = []; n = 0; continue }
             if frames == 0 { try noFrame(why) }
+            break
         }
     }
+    // A clip without its prints is found by no picture: said as a failure, so that it is tried again, never kept as done.
+    if refused * 10 > frames { try failThrow("the neural engine gave no print of \(refused) of \(frames) pictures") }
     do { try writePrints(out, entries: entries) } catch { try failThrow("cannot write the prints: \(error.localizedDescription)") }
     let wall = Date().timeIntervalSince(t0)
     emit(["done": true, "entries": entries.count, "frames": frames, "failed": failed, "dims": entries.first?.2.count ?? PRINT_DIMS,
@@ -1548,7 +1603,7 @@ func rectWindows(_ img: CGImage) -> [CGImage] {
     req.maximumObservations = 8
     req.quadratureTolerance = 20
     req.minimumConfidence = 0.3
-    try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+    try? see([req], VNImageRequestHandler(cgImage: img, options: [:]))
     let W = CGFloat(img.width), H = CGFloat(img.height)
     let ci = CIImage(cgImage: img)
     var out: [CGImage] = []

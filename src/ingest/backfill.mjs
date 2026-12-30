@@ -290,6 +290,16 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return rows.length;
   }
 
+  // Prints an older cut0 kept as done though the neural engine had refused most pictures ("0 prints of 9 frames"): made again, once,
+  // behind all other work. Now such a step fails and is tried again.
+  function backfillRefusedPrints() {
+    const rows = store.db.prepare(`SELECT j.project, j.ref, j.note FROM jobs j WHERE j.kind = 'prints' AND j.status = 'done' AND j.note LIKE '%could not be made'
+      AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = 'prints' AND x.ref = j.ref AND x.project = j.project AND x.id > j.id) ORDER BY j.id DESC`).all()
+      .filter((r) => { const [, made, of] = /^(\d+) prints of (\d+) frames/.exec(r.note) ?? []; return made * 10 < of * 9 && store.heldOf(r.ref) !== true; });
+    store.atomic(() => { for (const { project, ref } of rows) store.enqueueJob({ project, ref, kind: 'prints', data: { force: true }, later: true }); });
+    return rows.length;
+  }
+
   // Clips in which somebody talks and no word was heard, because this Mac named no model of speech just then: none was there yet, or
   // nobody was logged in. Where it names one now they are heard, the newest first. Who asks in them to stay out of the video is
   // found only so. The Mac is asked once, and only where such a clip is there.
@@ -572,6 +582,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     takeUpLate,
     takeUpStopped,
     backfillUndecoded,
+    backfillRefusedPrints,
     backfillFaces,
     backfillFinerFaces,
     retryFailed,

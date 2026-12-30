@@ -344,7 +344,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return !(began > last && run.time >= began);
   }
   // The prints lie in one file for every film: they are those of the run while that file is.
-  const printsStand = (ref, rows) => { try { return fs.statSync(printsFile(dataDir, ref)).size === JSON.parse(rows[0].value).bytes; } catch { return false; } };
+  const printsStand = (ref, rows) => { try { const v = JSON.parse(rows[0].value); return !(v.entries * 10 < v.frames * 9) && fs.statSync(printsFile(dataDir, ref)).size === v.bytes; } catch { return false; } };
   // The pictures that were made searchable: those of the moments this film looked at. The step does what is left.
   function picturesBefore(project, asset, films) {
     const looked = measured.newest(project, asset.id, 'vision.frames')[0];
