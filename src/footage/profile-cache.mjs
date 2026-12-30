@@ -1,4 +1,5 @@
 // Incremental per-asset footage profile cache with fine-grained SQLite event watermarks.
+import { zonesOf } from './zones.mjs';
 import { round6, rangeUri } from '../records.mjs';
 import { laughWindows } from './laughs.mjs';
 import { facesSeen } from './retakes.mjs';
@@ -972,10 +973,13 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const laughs = new Map();
   const faces = new Map();
   const allMeasuredFacts = [];
+  // A camera that writes its time in UTC is told in the zone of the clips around it (zones.mjs).
+  const home = zonesOf(assets.map((a) => pc.perAsset.get(a.id)?.clip).filter((c) => c?.taken_source === 'meta.taken').map((c) => c.taken_time));
   for (const a of assets) {
     const entry = pc.perAsset.get(a.id);
     if (!entry) continue;
-    clips.set(a.id, entry.clip);
+    const local = ['meta.taken', 'asset.taken'].includes(entry.clip.taken_source) ? home(entry.clip.taken_time) : null;
+    clips.set(a.id, local ? { ...entry.clip, taken_time: local, day: dayOf(local), zone_from: 'clips near it' } : entry.clip);
     if (entry.audioEnv) audioEnvs.set(a.id, entry.audioEnv);
     if (entry.counted) counted.set(a.id, entry.counted);
     if (entry.laughs) laughs.set(a.id, entry.laughs);

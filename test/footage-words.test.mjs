@@ -17,7 +17,7 @@ const CLIPS = {
   far: { i: 4, people: [0, 0, 0, 0], text: 'Two hikers stand far off above the sea waves.', taken: '2026-02-01T13:10:00+05:30' },
   unlooked: { i: 5, people: null, text: 'Sea waves at sunset.', taken: '2026-02-01T18:40:00+05:30' },
   unsaid: { i: 6, people: [0, 0, 0, 0], text: null, taken: '2026-02-01T08:40:00+05:30' },
-  walksIn: { i: 7, people: [0, 0, 0, 1, 1, 0, 0, 0], text: 'Sea waves roll in at a harbour.', taken: '2026-02-02T08:10:00Z' },
+  walksIn: { i: 7, people: [0, 0, 0, 1, 1, 0, 0, 0], text: 'Sea waves roll in at a harbour.', taken: '2026-02-20T08:10:00Z' }, // in UTC, with no clip near it that names its zone
   untimed: { i: 8, people: [0, 0, 0], text: 'A wide sea under cloud.', taken: null },
   crowd: { i: 9, people: [2, 2, 3, 4], text: 'A market hall with many stalls.', taken: '2026-02-01T10:00:00+05:30' },
   held: { i: 10, people: [0, 0, 0, 0], text: 'Sea waves nobody may know of.', taken: '2026-02-01T08:20:00+05:30' },

@@ -183,7 +183,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
         const rows = await p.ev("return document.querySelectorAll('.pg-groups .grp-row:not(.grp-more)').length;");
         assert.ok(rows <= 6, `${size}: ${g} shows ${rows} rows`);
       }
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-more')].map((e) => e.textContent);"), ['and 4 more'], `${size}: ten days, six of them`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-more')].map((e) => e.textContent);"), ['and 5 more'], `${size}: ten days and No date, six of them`);
       await p.shot(`${sz}-2-group-open`);
       if (w === 1380) {
         // Narrowing: Used shows the used clips, each with the film's colour at its left.

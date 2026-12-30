@@ -53,7 +53,8 @@ import { fileLinks, found, keptTurn } from './newest.mjs';
 import { toldApart } from './board/clip-name.js';
 import { likeOf } from './held-copies.mjs';
 import { underHold } from './holds.mjs';
-import { dayOfClip } from './footage/common.mjs';
+import { dayOf, dayOfClip } from './footage/common.mjs';
+import { byFilmed, zonesOf } from './footage/zones.mjs';
 import { peopleOf } from './people.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
@@ -297,6 +298,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       if (!details.has(r.asset)) details.set(r.asset, {});
       details.get(r.asset)[r.name.slice(5)] = JSON.parse(r.value);
     }
+    const home = zonesOf([...details.values()].map((x) => x.taken?.time)); // a time in UTC, told where it was filmed
     const names = new Map([...found(store, project).names].map(([asset, list]) => [asset, [...list]]));
     // Derive "music.timing" in `has` whenever the newest music.beats run has beats, or marks/sections exist without an empty newer beats run.
     const latestBeats = new Map();
@@ -360,6 +362,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         // taken of what was found.
         const away = heldWhole(hold, fileId);
         const said = details.get(a.id) ?? (fileId ? details.get(fileId) ?? {} : {});
+        const local = home(said.taken?.time ?? a.taken); const when = Date.parse(said.taken?.time ?? a.taken ?? '');
         const d = away ? { taken: said.taken } : said;
         const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
         const u = uses.get(a.id) ?? { n: 0, sequences: [] };
@@ -372,7 +375,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         return [{
           asset: a, library, file: fileId, name,
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
-          day: dayOfClip(d.taken, a), device,
+          day: local ? dayOf(local) : dayOfClip(d.taken, a), at: Number.isFinite(when) ? when : null, device,
           place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open', like: hold ? likeOf(store, a.id) : null,
           used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: (names.get(a.id) ?? []).filter((n) => !away || n === 'meta.taken'), away,
           film: filmUse, filmState: filmUse ? 'in' : 'out',
@@ -406,6 +409,13 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
                         : [row[f] ?? 'unknown']
   );
 
+  // What a clip says of when it was taken, with a time in UTC told where it was filmed, as the list has it.
+  function filmedAt(project, taken) {
+    if (!taken?.time) return taken;
+    const local = zonesOf(db.prepare("SELECT json_extract(value, '$.time') AS t FROM observations WHERE project = ? AND name = 'meta.taken'").all(project).map((r) => r.t))(taken.time);
+    return local ? { ...taken, time: local, day: dayOf(local) } : taken;
+  }
+
   function mediaData(project, sources) {
     const key = `${project}\0${sources}`;
     const prev = mediaCache.get(key);
@@ -424,7 +434,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       if (k.startsWith(prefix)) mediaRespCache.delete(k);
     }
     const { folderList, rows, people, faceClustering } = mediaRows(project, sources);
-    rows.sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
+    rows.sort(byFilmed);
     const folderById = new Map(folderList.map((f) => [f.id, f]));
     const folderByPath = new Map(folderList.map((f) => [f.path, f]));
     const peopleById = new Map((people ?? []).map((p) => [p.id, p]));
@@ -496,7 +506,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const hasFilters = filterEntries.length > 0;
     const keep = (row, except) => filterEntries.every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
     const only = idsOf(q);
-    // `rows` is pre-sorted by (day, asset.id) inside mediaData().
+    // `rows` is pre-sorted as it was filmed (byFilmed) inside mediaData().
     const hits = !hasFilters && !only ? rows : rows.filter((row) => keep(row, null) && (!only || only.has(row.asset.id)));
     const kept = (body) => {
       if (mediaRespCache.size >= 32) mediaRespCache.delete(mediaRespCache.keys().next().value);
@@ -610,7 +620,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
-      camera: detail('camera'), taken: detail('taken'), place: detail('place'), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
+      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,

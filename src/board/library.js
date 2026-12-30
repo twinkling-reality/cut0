@@ -376,7 +376,11 @@ function sections() {
   // otherwise the day it was copied).
   const days = new Map();
   for (const c of others('taken')) if (c.day && has(c, 'meta.taken')) days.set(c.day, (days.get(c.day) ?? 0) + 1);
-  const taken = heading('taken', 'Taken', [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => row('taken', d, dayName(d) ?? d, { test: (c) => c.day === d && has(c, 'meta.taken') }, k)),
+  // Those that say no day stand last, so that none is missed by going through the days.
+  const dated = (c) => !!c.day && has(c, 'meta.taken');
+  const undated = days.size || n.taken?.key === 'none' ? others('taken').filter((c) => !dated(c)).length : 0;
+  const taken = heading('taken', 'Taken', [...[...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => row('taken', d, dayName(d) ?? d, { test: (c) => c.day === d && has(c, 'meta.taken') }, k)),
+    ...(undated || n.taken?.key === 'none' ? [row('taken', 'none', 'No date', { test: (c) => !dated(c) }, undated)] : [])],
     { fold: DAYS, empty: L.clips.length && !days.size && !n.taken ? NOT_YET : null });
   return [clips, said, ...sound, taken];
 }

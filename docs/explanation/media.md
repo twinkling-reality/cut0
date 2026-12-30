@@ -36,7 +36,8 @@ Ingest runs as background jobs, in this order:
    - what was put on it before: words, a logo, bars (see [What was put on a clip](#what-was-put-on-a-clip)).
 3. **File details**: what each file says about itself, such as the camera's make and model, when it
    was taken, and where. The place is class N: only the owner's own views show it. When a camera
-   writes no make tag, DJI cameras are named from their encoder tag and stream handlers.
+   writes no make tag, DJI cameras are named from their encoder tag and stream handlers. A date in an
+   XMP file beside the clip goes before the clip's own ([how](../how-to/ingest-footage.md#correct-when-clips-were-filmed)).
 
 Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
 picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with
