@@ -263,7 +263,7 @@ it, revoke it first (`token revoke --lane editor`), then mint again.
 Options:
 
 - `--scopes read,propose,post,export` sets what the lane may do. These four are the default:
-  with them a lane cannot ingest, relay the owner's words or mint tokens. The lead's token adds
+  with them a lane cannot ingest (but for what the owner turns on: `agent.moments`, `vlm.start_chat`), relay the owner's words or mint tokens. The lead's token adds
   `ingest`, `relay` and `tokens`. No token writes anything as the owner. A token grants only
   scopes the token that mints it has.
 - `--model <name>` records the model the lane runs on, for the lane's profile in the activity log.

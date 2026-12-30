@@ -38,7 +38,7 @@ const folderName = (n) => n.replace(/^-Users-[^-]+-/, '').replace(/^-/, '');
 const LAYERS = [['speech', 'Speech', '850 of 910 files'], ['sound', 'Sound', '880 of 910 files'], ['vision', 'Pictures', '800 of 900 clips'], ['faces', 'Faces', '850 of 900 clips'], ['motion', 'Motion', '895 of 900 clips'],
   ['loudness', 'Loudness', '905 of 910 files'], ['music', 'Beats', '10 of 910 files'], ['segment', 'Moments', '895 of 910 files'], ['meta', 'Camera and date', '910 of 910 files'], ['prints', 'Frame lookup', '900 of 900 clips']];
 const PERMISSIONS = [['share.speech', 'Spoken Words', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
-  ['share.frames', 'Send still pictures to agents', 'Off'], ['chat.pictures', 'Play footage in chats', 'Off'], ['vlm.cloud', 'Let Claude describe clips from stills', 'Off'], ['presence.say', 'Tell agents who and what is in a version', 'On']];
+  ['share.frames', 'Send still pictures to agents', 'Off'], ['chat.pictures', 'Play footage in chats', 'Off'], ['vlm.cloud', 'Let Claude describe clips from stills', 'Off'], ['agent.moments', 'Find Moments', 'Off'], ['presence.say', 'Tell agents who and what is in a version', 'On']];
 const RUNS = [['run.provider', 'Providers a run may use', 'Any provider'], ['run.cost_max_usd', 'Most a run may cost', '$5'], ['run.versions_max', 'Most versions a run makes', '4'], ['run.start_after_s', 'A planned run starts', 'When you say go'],
   ['run.critic', 'Check versions before showing them', 'Off'], ['run.keep_awake', 'Keep the Mac awake during runs', 'Off'], ['run.model_routing', 'Models by phase', 'Same model'], ['reasons.before_pick', 'Show agents\' reasons before I pick', 'On']];
 const WAITS = ['When you say go', 'After 30 s', 'After 1 min', 'After 2 min', 'After 5 min', 'After 10 min', 'After 15 min', 'After 30 min', 'After 1 h'];
@@ -291,6 +291,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       const turned = async (on) => { await p.ev(`document.querySelector('${sw}').click()`); await p.wait(`return document.querySelector('${sw}').getAttribute('aria-checked') === '${on}'`); };
       await turned(true);
       await turned(false);
+      for (let i = 0; i < 50 && d.acts.length < 3; i++) await pause(100); // it turns at once, and is sent right after
       assert.deepEqual(d.acts.splice(1).map((a) => [a.name, a.value]), [['vision.faces', true], ['vision.faces', false]], `${size}: each press sends the change once`);
       // With Find faces off, R on Faces says so and queues nothing.
       await toPart(p, 'analysed');

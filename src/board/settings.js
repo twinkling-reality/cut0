@@ -53,14 +53,14 @@ import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
-  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'agent.moments': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.cloud_model': ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   'vlm.stills_max': { min: 1, max: 20 }, 'vlm.start_chat': 'string', 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
-  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false,
+  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false, 'agent.moments': false,
   'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'vlm.start_chat': '', 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
@@ -145,6 +145,7 @@ const SETTING = {
   'share.frames_call': { label: 'Most in one go', value: (v) => plural(v, 'picture') },
   'share.frames_day': { label: 'Most in a day', value: (v) => plural(v, 'picture') },
   'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
+  'agent.moments': { label: 'Find Moments', value: SWITCH },
   'look.here': { label: 'Describe clips by itself', value: SWITCH },
   'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
   'vlm.cloud_model': { label: 'Model', value: modelOf },
@@ -833,6 +834,7 @@ function groupsOf() {
     framesRow(permScope),
     { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
     stillsRow(permScope),
+    { ...settingRow('agent.moments', [['Who', permScope === 'all' ? 'The chats connected to each film' : 'The chats connected to this film'], ['Where', 'On this Mac alone']], permOpts), sentence: 'When you ask for it, a chat has this Mac look at clips in motion for what turns a scene.' },
     settingRow('presence.say', [], permOpts),
   ];
   const savedProfiles = S.d.profiles?.profiles ?? [];
@@ -1155,10 +1157,12 @@ function drawRows(lay, part, cur) {
     : null;
   const n = part.rows.length;
   const c = part.rows.indexOf(cur);
-  if (n <= WHOLE) S.from = 0;
+  // What agents may do stands there whole: no permission is behind a "more".
+  const whole = part.key === 'permissions' ? n : WHOLE;
+  if (n <= whole) S.from = 0;
   else if (c >= 0) S.from = clamp(S.from, c - WINDOW + 1, c);
-  const from = clamp(S.from, 0, Math.max(0, n - WINDOW));
-  const to = n > WHOLE ? from + WINDOW : n;
+  const from = n <= whole ? 0 : clamp(S.from, 0, Math.max(0, n - WINDOW));
+  const to = n > whole ? from + WINDOW : n;
   keepFocus(box, () => {
     fill(box, [
       scopeBar,

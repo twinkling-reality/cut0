@@ -36,6 +36,13 @@ export function createBoardLaneTools({
 }) {
   const { checkModel, resolveModel } = views;
 
+  // Moments, for the chats of a film the owner lets look for them (agent.moments): which clips, and the stop, and nothing else.
+  function mayLookForMoments(ctx, a) {
+    need(ctx, 'propose'); store.needProject(a.project);
+    if (store.settingOf(a.project, 'agent.moments') !== true) throw new Refusal({ field: 'agent.moments', fix: 'the owner has not turned this on for this film. Only they can, in cut0: Settings, Permissions, "Find Moments".' }, 403);
+    const bad = unknownFields(a, ['project', 'layer', 'assets', 'stop'], { what: 'looking for moments' }); if (bad.length) throw new Refusal(bad);
+  }
+
   // Describe Clips, for the one chat the owner lets start it (vlm.start_chat): as his own press does, only the clips no cloud
   // model described, under his limits as they stand; with cap_usd it may stop sooner. And its stop.
   function describeClips(a) {
@@ -263,7 +270,8 @@ export function createBoardLaneTools({
     async ingest(ctx, a = {}) {
       const described = a.layer === 'vlm' && a.backend === 'cloud' && !ctx.scopes.includes('ingest') && typeof a.project === 'string' && mayStart(store, a.project, ctx);
       if (described) return describeClips(a);
-      need(ctx, 'ingest');
+      const moments = a.layer === 'moments' && !ctx.scopes.includes('ingest') && typeof a.project === 'string' && /^chat-\d+$/.test(ctx.lane ?? '');
+      if (moments) mayLookForMoments(ctx, a); else need(ctx, 'ingest');
       const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items', 'stop'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
