@@ -497,6 +497,24 @@ describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissi
 - **What went:** every call is written down before its stills leave, so one that fails, or that cut0 does
   not live to see the end of, is counted too. A cost that is not known counts toward the stop as the most
   it could have been, and Settings says that it is not known.
+- **Which model:** one of those below, Sonnet 5.6 until you choose another (`vlm.cloud_model`). cut0 asks no
+  model whose price it does not know. A clip is asked about once with each model, so a pass that is started
+  again pays for nothing it has. A description that was cut off is thrown away, and its clip is asked about
+  again the next time. A clip that a model declined to describe is not sent to that model again.
+
+| Model | Dollars for a million tokens in | and out | How long Anthropic keeps it |
+| --- | --- | --- | --- |
+| Haiku 5.5 (`claude-haiku-5-5`) | 0.10 | 0.50 | up to 30 days |
+| Sonnet 5.6 (`claude-sonnet-5-6`) | 2 | 10 | up to 30 days |
+| Opus 5.6 (`claude-opus-5-6`) | 4 | 20 | at least 30 days |
+| Fable 5.2 (`claude-fable-5-2`) | 8 | 40 | at least 30 days |
+
+The prices are those Anthropic published on 29 December 2026 for its API. A still of 768 by 432 pixels is 448
+tokens. Sonnet 4.6 and Haiku 4.5, which older films may be set to, are still asked where they were chosen.
+How long it is kept is said there of the API with a key: what its safety systems flag is kept for up to two
+years, whichever the model. Through Claude Code the terms of your own account apply: 30 days with Team,
+Enterprise and an API account, and with Free, Pro, Max and Ultra 30 days, or five years while you allow your
+chats to be used to improve Claude, which you set in your account at Anthropic.
 
 The same pass can run on this Mac instead, with a model in the data folder, and then nothing leaves. An
 agent whose key may add footage may name a program on this Mac that runs the model (`local_server_url`),

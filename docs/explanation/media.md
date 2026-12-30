@@ -126,7 +126,7 @@ last, and `looked_at: false` says that nobody saw what it was about. Where nobod
 to be looked at first.
 
 **Who saw it** stands beside what is seen in every answer that hands out clips or seconds of them: `by` names a model
-(`claude-sonnet-4-6, from stills`; `the model on this Mac`) or the person, no `by` is an agent who looked, and `looked_at: false` says that neither
+(`claude-sonnet-5-6, from stills`; `the model on this Mac`) or the person, no `by` is an agent who looked, and `looked_at: false` says that neither
 an agent nor the person did.
 
 A clip fits when every piece is there, and its seconds are those at which they are there together. `why` says

@@ -20,6 +20,7 @@ import { heldSince, holdsNow, leftOpen } from '../../held-copies.mjs';
 import { seconds } from '../../time.mjs';
 import { extractorActor, VERSION } from '../../store.mjs';
 import { gridOf, round6, snap, toRange } from '../../records.mjs';
+import { cloudModelOf, sameQuestion } from '../../stills-sent.mjs';
 
 const TOOL = 'cut0 copy look';
 // The steps whose work is carried over. Each is one run of the extractor cut0.<step>.
@@ -183,11 +184,13 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
   }
 
   // The runs of a step on the first clip that may be read for this one: the newest, made from the whole
-  // clip with nothing silenced. A description is one for each way it was asked for.
+  // clip with nothing silenced. A description is one for each way it was asked for, and for each cloud model.
   function runsOf(project, source, kind, data) {
     const rows = store.db.prepare('SELECT id, params, tool, version FROM runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY event DESC').all(project, source.id, `cut0.${kind}`)
       .map((r) => ({ ...r, params: JSON.parse(r.params || '{}') }));
-    const fits = (r) => kind !== 'vlm' || ((r.params.backend ?? 'local') === (data.backend === 'cloud' ? 'cloud' : 'local') && (r.params.pass ?? 'clip') === (data.pass === 'moment' ? 'moment' : 'clip') && !r.params.moment_range);
+    const cloud = data.backend === 'cloud';
+    const asked = kind === 'vlm' ? { pass: data.pass === 'moment' ? 'moment' : 'clip', model: cloud ? cloudModelOf(store, project) : null } : null;
+    const fits = (r) => !asked || ((r.params.backend ?? 'local') === (cloud ? 'cloud' : 'local') && !r.params.moment_range && sameQuestion(r.params, asked));
     const newest = rows.find(fits);
     return newest && !newest.params.held?.length && !newest.params.muted?.length ? newest : null;
   }

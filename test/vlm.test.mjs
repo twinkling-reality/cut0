@@ -14,7 +14,6 @@ import {
   callAnthropicVision,
   selectUnheldTimestamps,
   parseVlmJson,
-  vlmPriceOf,
   VLM_MAX_PX,
   VLM_SYSTEM_CLIP,
 } from '../src/vlm.mjs';
@@ -399,9 +398,7 @@ test('cloud VLM uses ephemeral prompt caching, respects vlm.cloud_model pricing,
     assert.equal(received.length, 1);
     assert.equal(received[0].model, 'claude-haiku-4-5');
     assert.deepEqual(received[0].system, [{ type: 'text', text: VLM_SYSTEM_CLIP, cache_control: { type: 'ephemeral' } }]);
-    const haiku = vlmPriceOf('claude-haiku-4-5');
-    const expectedCost = Math.round(((1000 * haiku.input + 100 * haiku.output + 800 * haiku.cache_read) / 1e6) * 1e6) / 1e6;
-    assert.equal(out.cost_usd, expectedCost);
+    assert.equal(out.cost_usd, 0.00158, '1,000 in at $1, 100 out at $5 and 800 from the cache at $0.10 for a million');
   } finally {
     server.close();
     store.close();

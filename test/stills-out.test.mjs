@@ -64,7 +64,7 @@ async function answerAs(req, res, where) {
   if (how === 'cut') return res.destroy();
   if (how === 'sends on') return json(307, {}, { location: `${W.second.url}/v1/messages` });
   if (typeof how === 'number') return json(how, { error: { message: `made-up error ${how}` } });
-  return json(200, { model: 'claude-sonnet-4-6', content: [{ type: 'text', text: how === 'not json' ? 'I cannot say.' : ANSWER }], ...(how === 'no usage' ? {} : { usage: { input_tokens: 4000, output_tokens: 400 } }) });
+  return json(200, { model: body.model, stop_reason: 'end_turn', content: [{ type: 'text', text: how === 'not json' ? 'I cannot say.' : ANSWER }], ...(how === 'no usage' ? {} : { usage: { input_tokens: 4000, output_tokens: 400 } }) });
 }
 
 // A stand-in for Claude Code: it passes each thing it is told to the first server, then says what its
@@ -90,11 +90,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     say({ type: 'control_response', response: mode === 'too old' || !of ? { subtype: 'error', request_id: asked.request_id, error: 'Unsupported control request subtype' } : { subtype: 'success', request_id: asked.request_id, response: of } });
     continue;
   }
-  say({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-6', served_by_anthropic: mode !== 'other later' });
+  say({ type: 'system', subtype: 'init', model: process.argv[process.argv.indexOf('--model') + 1], served_by_anthropic: mode !== 'other later' });
   if (mode === 'at its limit') { say({ type: 'result', is_error: true, result: 'weekly limit reached', total_cost_usd: 0 }); process.exit(1); }
   if (mode === 'dies') { process.stderr.write('made-up crash on port 42901'); process.exit(3); }
   if (mode === 'fails and says its cost') { say({ type: 'result', is_error: true, result: 'a made-up refusal', total_cost_usd: 0.031 }); process.exit(1); }
-  say({ type: 'result', is_error: false, result: ${JSON.stringify(ANSWER)}, total_cost_usd: 0.022, usage: { input_tokens: 3000, output_tokens: 300 } });
+  if (mode === 'cut off') say({ type: 'result', is_error: false, stop_reason: 'max_tokens', result: ${JSON.stringify(ANSWER.slice(0, -12))}, total_cost_usd: 0.09 });
+  if (mode === 'declines') say({ type: 'result', is_error: true, stop_reason: 'refusal', result: 'a made-up refusal', total_cost_usd: 0.004 });
+  say({ type: 'result', is_error: false, stop_reason: 'end_turn', result: ${JSON.stringify(ANSWER)}, total_cost_usd: 0.022, usage: { input_tokens: 3000, output_tokens: 300 } });
 }
 `;
 const claude = (mode) => fs.writeFileSync(path.join(W.bin, 'claude.mjs'), CLAUDE(W.first.port, mode));
@@ -409,7 +411,7 @@ test('what the owner holds back never leaves, and nothing but the stills, their 
 test('a call that fails after its stills left is counted, with its cost or the most it could have been', { timeout: 120000 }, async () => {
   await film(async ({ store, ask, sent }) => {
     // Over the API, each counted once: [what it does, how many times the stills go, its cost if known].
-    const most = (n) => Math.round(((n * 1600 + 2000) * 3 + 900 * 15) / 1e6 * 1e6) / 1e6;
+    const most = (n) => ((n * 784 + 2000) * 2 + 8000 * 10) / 1e6;
     let at = sent();
     const step = async (how, { sends = 1, unknown = 0, cost = null }, fails) => {
       W.api.push(...how);
@@ -419,11 +421,11 @@ test('a call that fails after its stills left is counted, with its cost or the m
       assert.deepEqual([now.stills - at.stills, now.unknown_costs - at.unknown_costs, arrived().length], [4 * sends, unknown, 4 * sends], how.join());
       const spent = Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6;
       if (cost !== null) assert.equal(spent, cost, how.join());
-      else assert.ok(spent > 0.018 * sends && spent < (most(4) + 0.02) * sends, `${how.join()}: ${spent} is the most ${sends} could have cost`);
+      else assert.ok(spent > 0.012 * sends && spent < (most(4) + 0.02) * sends, `${how.join()}: ${spent} is the most ${sends} could have cost`);
       at = now;
     };
-    await step(['answers'], { cost: 0.018 });
-    await step(['not json'], { cost: 0.018 }, /./);
+    await step(['answers'], { cost: 0.012 });
+    await step(['not json'], { cost: 0.012 }, /./);
     await step([400], { unknown: 1 }, /made-up error 400/);
     await step(['cut'], { unknown: 1 }, /could not be asked/);
     await step(['sends on'], { unknown: 1 }, /could not be asked/);
@@ -448,6 +450,17 @@ test('a call that fails after its stills left is counted, with its cost or the m
     await assert.rejects(() => ask(GREEN), /weekly limit reached/);
     now = sent();
     assert.deepEqual([now.stills - at.stills, now.unknown_costs - at.unknown_costs, now.cost_usd - at.cost_usd], [4, 0, 0]);
+    at = now;
+    // It says why the model stopped, as the API does: what was cut off is no answer, and one that declines is not asked again.
+    claude('cut off');
+    await assert.rejects(() => ask(GREEN), /cut off/);
+    now = sent();
+    assert.deepEqual([now.stills - at.stills, Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6], [4, 0.09]);
+    at = now;
+    claude('declines');
+    const no = await ask(GREEN);
+    now = sent();
+    assert.deepEqual([no.status, no.reason, now.stills - at.stills, now.unknown_costs - at.unknown_costs, Math.round((now.cost_usd - at.cost_usd) * 1e6) / 1e6], ['skipped', 'declined', 4, 0, 0.004]);
     at = now;
     claude('dies');
     await assert.rejects(() => ask(GREEN), /ended \(3\) before it had answered/);

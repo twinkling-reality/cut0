@@ -91,6 +91,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     let done = 0;
     let skipped = 0;
     let alreadyDone = 0;
+    let declined = 0;
     let failed = 0;
     let consecutiveFailures = 0;
     let budgetStopped = false;
@@ -182,6 +183,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
               if (r.status === 'done') { done++; consecutiveFailures = 0; }
               else if (r.status === 'budget_stopped') budgetStopped = true;
               else if (r.reason === 'already_done') { skipped++; alreadyDone++; consecutiveFailures = 0; }
+              else if (r.reason === 'declined') { skipped++; declined++; consecutiveFailures = 0; }
               else {
                 skipped++;
                 if (r.reason === 'not_served_by_anthropic') refused ??= REFUSED_BEFORE;
@@ -218,9 +220,9 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
 
     const spentUsd = backend === 'cloud' ? stillsSpentUsd(store, job.project) : 0;
     return {
-      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}${refused ? ` [stopped: ${refused}]` : ''}`,
+      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done${declined ? `, ${declined} declined` : ''}), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}${refused ? ` [stopped: ${refused}]` : ''}`,
       data: {
-        backend, pass, total: items.length, done, skipped, already_done: alreadyDone, failed,
+        backend, pass, total: items.length, done, skipped, already_done: alreadyDone, declined, failed,
         budget_stopped: budgetStopped, quota_stopped: quotaStopped, spent_usd: spentUsd,
         used_local_server: !!localServerUrl, errors,
       },
