@@ -49,7 +49,7 @@ test('a lead says what was said, what was measured, why, what is not known and w
 });
 
 test('words that are not read yet are counted, and an empty answer does not say there is none', async () => {
-  await share('half', true); const r = await read('cut0://pairs/half'); assert.equal(r.total, 0); assert.match(r.looked, /What is said in 1 more .*is not written down yet/); assert.match(r.line, /not that there is nothing/);
+  await share('half', true); const r = await read('cut0://pairs/half'); assert.equal(r.total, 0); assert.match(r.looked, /What is said in 1 more .*is not read yet/); assert.match(r.line, /not that there is nothing/);
 });
 
 test('what is held back is in no pair, and taking the words back takes the pairs back', async () => {

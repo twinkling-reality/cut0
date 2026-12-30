@@ -194,7 +194,8 @@ test('a shot liked in a version is said to be of it until a cut has had it, and 
   for (const origin of ['made:b999999:1', 'watch:cut-9:1.00', 'there']) assert.throws(() => f.owner({ ...like, origin }), Refusal);
   f.owner({ ...like, origin: `made:${version}:2.50` });
   const [{ id }] = keptShots(f.store, 'made');
-  assert.deepEqual(lake().kept, [{ id, shot: 2 }]);
+  const notForAll = { id: null, words: 0, how: null, file: false };
+  assert.deepEqual(lake().kept, [{ id, shot: 2, for_all: notForAll }]);
   const of = (agent) => keptInFilm(f.store, 'made', readSentFilmTimeline(f.store, 'made'), { agent });
   const here = { version, shot: 2, label: 'A slow lake', part: 'Lake' };
   const line = `Liked, and not in this cut: shot 2 of A slow lake (${version}), a version of Lake.`;
@@ -205,7 +206,7 @@ test('a shot liked in a version is said to be of it until a cut has had it, and 
   assert.equal(of(true).not_yet[0].line, `Liked, and 0.5 s shorter in this cut: shot 2 of A slow lake (${version}), a version of Lake.`);
   assert.deepEqual(f.read('').cut.lost, []);
   f.send('cut-3', { Day, Lake: [['c', 1, 3]] });
-  assert.deepEqual([f.read('').cut.kept, of(true).not_yet], [[{ id, shot: 2 }], []]);
+  assert.deepEqual([f.read('').cut.kept, of(true).not_yet], [[{ id, shot: 2, for_all: notForAll }], []]);
   f.send('cut-4', { Day, Lake: [['b', 0, 3]] });
   assert.deepEqual([f.read('').cut.lost.map((x) => [x.id, x.state, x.was.cut]), of(true).not_yet], [[[id, 'gone', 'cut-3']], []]);
   f.owner({ op: 'keep', let_go: id });
