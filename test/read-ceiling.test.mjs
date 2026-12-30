@@ -39,7 +39,7 @@ async function addresses() {
   }
   for (const x of ['shots', 'edit-table', 'precedents', 'taste', 'readback', 'presence', 'explain']) out.add(`cut0://${x}/film`);
   for (const view of ['clips', 'takes', 'people', 'beats', 'concepts']) out.add(`cut0://footage/film?view=${view}`);
-  for (const view of ['unused', 'duplicates', 'version', 'claims']) out.add(`cut0://ledger/film?view=${view}`);
+  for (const view of ['unused', 'around', 'duplicates', 'version', 'claims']) out.add(`cut0://ledger/film?view=${view}`);
   for (const view of ['brief', 'precedents', 'decisions', 'bible', 'glossary']) out.add(`cut0://md/film/${view}`);
   for (const o of d.store.listObservations({ asset: long, project: 'film', full: true })) out.add(`cut0://observation/${o.id}`);
   return [...out];

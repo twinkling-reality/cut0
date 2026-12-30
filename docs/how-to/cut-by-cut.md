@@ -13,6 +13,8 @@ and every command that makes a movie goes behind `cut0 run`, which keeps this Ma
   the file and the id that your lists take, then the bars, the sections and the places of each song. In `frames/` is a sheet of
   stills for each clip, up to 24 of them: the number on a still is its second. `--day 2026-07-04` is one day of it.
 - One shot, later on: `cut0://footage/<film>?q=<a sentence>` ("two people by the water, quiet, not used yet").
+- What the film leaves of the clips it uses, for bloopers, or where a shot is to be longer: `cut0://ledger/<film>?view=around`
+  gives of each clip what is played and which seconds are left, without those they said no to.
 
 ## The shots, in words
 
