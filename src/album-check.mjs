@@ -81,8 +81,9 @@ export function albumCheck(store, project, input, { hidden = () => false } = {})
 
 function folderCalled(dirs, name) {
   const want = same(name.trim().normalize('NFC').replace(/^\/+|\/+$/g, ''));
-  const fits = [...dirs.keys()].filter((d) => `/${same(d.normalize('NFC'))}`.endsWith(`/${want}`));
+  const some = [...dirs.keys()].filter((d) => dirs.get(d).length); // a folder with nothing one may know of is not named
+  const fits = some.filter((d) => `/${same(d.normalize('NFC'))}`.endsWith(`/${want}`));
   if (fits.length === 1) return fits[0];
-  const some = [...new Set([...dirs.keys()].map((d) => path.basename(d)))].slice(0, 20).join(', ');
-  return bad('.folder', fits.length ? `${fits.length} folders of this film are called that: put the folder over it before it, e.g. "Trip/${path.basename(fits[0])}".` : `no folder of this film is called that. It has ${some || 'none'}.`);
+  const names = [...new Set(some.map((d) => path.basename(d)))].slice(0, 20).join(', ');
+  return bad('.folder', fits.length ? `${fits.length} folders of this film are called that: put the folder over it before it, e.g. "Trip/${path.basename(fits[0])}".` : `no folder of this film with files in it is called that. It has ${names || 'none'}.`);
 }
