@@ -177,7 +177,7 @@ function heardLine(clips) {
 function filmIs(store, project, { reader, songs, root, message, made }) {
   const plan = plannedStory(store, project, { reader }); const waits = plan && !plan.agreed; const { song, missing } = theirSong(store, project, songs, { reader, root, message });
   const about = plan?.premise ? null : resolveFilmPremise(store, project, { reader, sentence: (text, by, time, { actorType }) => ({ text, theirs: actorType === 'owner' }) });
-  const open = [plan?.premise || about ? null : 'What is the film about, in a sentence?', plan?.parts.length || chosenOf(store, project, reader) ? null : 'Which parts does it have, in which order?', song || missing || (waits && plan.songs.length) ? null : 'Which song do you want?'].filter(Boolean);
+  const open = [plan?.premise || about ? null : 'What is the film about, in a sentence?', plan?.parts.length || chosenOf(store, project, reader) ? null : 'Which parts, in which order?', song || missing || (waits && plan.songs.length) ? null : 'Which song?'].filter(Boolean);
   const write = `cut0 call propose '${JSON.stringify({ project, story_plan: { premise: '...', parts: [{ name: '...' }], songs: [{ title: '...' }] } })}'`;
   return {
     parts: plan?.agreed ? plan.parts.map((p) => plain(p.name)) : [], song, missing,
