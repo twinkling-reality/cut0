@@ -104,6 +104,10 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
 - Everything that is wrong with a cut stands in one list at `cut0://problems/<film>/<cut>`, and the answer gives you that
   address: what goes against a rule of theirs, a shot they keep that is lost, footage that is seen twice, where a shot runs
   into another, and what they said and nobody answered. Read it before you tell them that the cut is ready.
+- The answer says where the cut is made of something else than they agreed to: a song they never said yes to, other parts than
+  those of the plan they confirmed, a story they did not choose. It goes out all the same. Say so when you show it, and pass on
+  what they say with `relay`, with the song's name in it: then it is not said again. It also names their rules that cut0 can
+  not measure. Hold the cut against those yourself.
 - The answer has three lines about the whole film: the longest stretch with nothing new in it, what is set up and
   not paid off, and where it is at its highest against the song. They are measured, or your own words given back, and they
   are not faults. Read them against what the film is for, and change what you did not mean.

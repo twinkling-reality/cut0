@@ -31,6 +31,7 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 - Read `cut0://story-plan/<project>` (and the top of `session_brief` / `cut0://story/<project>`).
 - Propose a draft plan via `propose` with `story_plan: { premise, parts: [{ name, role, feel }], songs: [{ asset, title, part }] }` (song maps come from cut0's local audio analysis: BPM, real starts, phrase ends, vocal entries; never put song lyrics in any field).
 - With more than a handful of clips the order comes before the parts. `cut0 kit stories <dir>` (`cut0://stories/<project>/how` without a shell) gives what they kept, turned down and ruled, what happened, and the questions that find an order of this film; `propose` `stories` puts two or three of them side by side on their Story page. What they change or choose there you hear by yourself, and `cut0 kit lay <dir> --story` lays the one they chose: the parts, their order and why each is there come from it.
+- A song of your own choice is a guess until they say yes to it: name it when you show the cut, and pass on what they say with `relay`, with its name. Every cut with a song they never said yes to says so.
 - Only the owner confirms the Story and Songs Plan on their Film page. If you propose cuts before a plan is confirmed, cut0 returns a soft advisory rather than blocking unless the owner sets a standing rule.
 
 ## Start of a session
@@ -81,7 +82,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   so long, each with why and with what only it has, and what happens in the clip when. Read it before you guess an in and an out, and look at each
   piece before you take one: the first is not known to be the best.
 - **Check a version or a cut**: `cut0://problems/<project>/<version>` is everything wrong with it in one list, what
-  blocks first: a version of one part, such as `b12`, or a whole cut you sent, by its name, such as `cut-2`.
+  blocks first: a version of one part, such as `b12`, or a whole cut you sent, by its name, such as `cut-2`. Of a cut it also
+  says which song, parts or story in it they never agreed to (`agreed`), and which rules of theirs nothing measures.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`
   for the notes on the film.
 

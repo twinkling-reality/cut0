@@ -251,13 +251,13 @@ export function readStoryPlan(store, project, { reader = OWNER_READER, includeAv
   };
 }
 
-// What the plan says as it was written, with nothing measured beside it: { agreed, premise, parts, songs, by, by_type, time }, or
+// What the plan says as it was written, with nothing measured beside it: { agreed, premise, parts, songs, by, by_type, time, event }, or
 // null where there is none this reader may have.
 export function plannedStory(store, project, { reader = OWNER_READER } = {}) {
   const row = rawPlanRow(store, project);
   if (!isRowVisible(store, project, row, reader)) return null;
   const list = (text) => { try { return JSON.parse(text); } catch { return []; } };
-  return { agreed: row.status === 'confirmed', premise: row.premise || null, parts: list(row.parts_json), songs: list(row.songs_json), by: row.author, by_type: row.actor_type, time: row.time };
+  return { agreed: row.status === 'confirmed', premise: row.premise || null, parts: list(row.parts_json), songs: list(row.songs_json), by: row.author, by_type: row.actor_type, time: row.time, event: row.event };
 }
 
 // Compact plan summary for storyOf() (returns null when no visible plan exists).

@@ -35,7 +35,8 @@ export { EDIT_TABLE_COLUMNS, parseEditTableTsv };
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const editTableCache = forgettable();
 
-function isMusicRow(row) {
+// A row of a list that plays a song.
+export function isMusicRow(row) {
   return row.kind === 'snd' && (row.role === 'music' || String(row.file ?? '').includes('/music/'));
 }
 

@@ -18,10 +18,11 @@ import { compareSentFilms } from '../sent-compare.mjs';
 import { refusal, saidTooMuch } from './declared-words.mjs';
 import { clipOfRow, inferProjectRoot, readSentFilmTimeline } from '../sent-films.mjs';
 import { keptInFilm } from '../kept-in-film.mjs';
+import { asAgreed, unmeasured } from '../as-agreed.mjs';
 import { shotEndsInFilm } from '../continuity/shot-ends.mjs';
 import { askedOutInFilm } from '../asks-out.mjs';
 import { answered, stopAt, stretchLine, stretchesOf, withoutPrivate } from '../stretches.mjs';
-import { notYetLine, stopAtUndone, undoneIn } from '../undone.mjs';
+import { AGENT, notYetLine, stopAtUndone, undoneIn } from '../undone.mjs';
 import { listKey } from '../work-folders/version-file.mjs';
 import { notesOfProject } from '../notes.mjs';
 import { parseTimecode } from '../resolve.mjs';
@@ -453,8 +454,11 @@ async function previewIn(rootDir, {
   const uses = loadFilmTableUses({ dir: partsDir, fps });
   const repeats = findRepeats({ ...uses, store, project });
   // The shots the owner keeps, and those they liked in a version that no cut has had: said, never a reason to stop.
-  const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot }), name: cutName } : null;
+  const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }), name: cutName } : null;
   const kept = timeline ? keptInFilm(store, project, timeline, { agent: true, root: absRoot }) : null;
+  // Its song, parts and story, held against what they agreed to, and their rules that nothing here measures.
+  const others = timeline ? asAgreed(store, project, timeline, { reader: AGENT, root: absRoot, files: true }) : [];
+  const words = timeline ? unmeasured(store, project, AGENT) : null;
   // Pieces that run into another shot of the clip they are of: said too, with the times to use instead.
   const ends = timeline ? shotEndsInFilm(store, project, timeline) : null;
   // A clip in which somebody asks that it stays out: the person is asked, and nothing is stopped.
@@ -566,6 +570,7 @@ async function previewIn(rootDir, {
     ...(held ? { as_before: held } : {}),
     ...(kept ? { kept_shots: kept } : {}),
     ...(askedOut?.found.length ? { asks_to_stay_out: askedOut.found } : {}),
+    ...(others.length ? { not_agreed: others } : {}),
     ...(ends ? { shot_ends: ends } : {}),
     ...(stays.length ? { not_to_touch: withoutPrivate(stays) } : {}),
     ...(undone?.undone.length ? { undone: undone.undone } : {}),
@@ -599,6 +604,8 @@ async function previewIn(rootDir, {
       kept?.lost.length ? ` It loses ${kept.lost.length === 1 ? 'a shot' : `${kept.lost.length} shots`} the owner keeps. ${kept.lost.map((x) => x.line).join(' ')} Put ${kept.lost.length === 1 ? 'it' : 'them'} back, or tell the owner: only they let a shot go.` : '',
       kept?.not_yet.length ? ` ${kept.not_yet.map((x) => x.line).join(' ')} They want ${kept.not_yet.length === 1 ? 'it' : 'them'} in a coming cut.` : '',
       open.length ? ` ${open.length} ${open.length === 1 ? 'comment' : 'comments'} on ${open[0].cut} ${open.length === 1 ? 'has' : 'have'} no reply: ${open.map((n) => n.note).join(', ')}. Send it again with --replies to say what became of ${open.length === 1 ? 'it' : 'them'}.` : '',
+      others.map((x) => `\n${x.says}`).join(''),
+      words ? `\n${words}: look at that yourself.` : '',
       without.length ? `\n${askFirst(without, cutName)}` : '',
       [!sent || undone?.back ? undone?.line : null, undone && notYetLine(undone)].filter(Boolean).map((x) => `\n${x}`).join(''),
       unlooked ? `\n${unlooked.agentLine}` : '',

@@ -66,13 +66,25 @@ const shared = (a, b) => [...a].filter((w) => b.has(w)).length;
 // Whether they said something beside what is read of it: "too long, and the colours are off".
 const saysMore = (text) => String(text ?? '').split(/[.!?;,:\n]+|\s[-\u2013]\s|\b(?:and|but|because|though)\b/i).some((x) => themes(x).size > 0 && !leaningsOf(x).length);
 
+const ASKED = "FROM posts WHERE project = ? AND kind = 'decision' AND superseded_by IS NULL ORDER BY event DESC";
+// What they were asked on the board and answered, the newest question first: { id, event, time, question, option, yes, text }. option: the
+// label of the one they took; yes: true or false where that was the question.
+export function answersOn(db, project) {
+  const last = db.prepare("SELECT event, time, data FROM answers WHERE post = ? AND author IN ('owner', 'relayed') ORDER BY event DESC LIMIT 1");
+  return db.prepare(`SELECT id, title, data ${ASKED}`).all(project).flatMap((p) => {
+    const a = last.get(p.id); if (!a) return [];
+    const [d, v] = [JSON.parse(p.data).detail ?? {}, JSON.parse(a.data)];
+    return [{ id: p.id, event: a.event, time: a.time, question: d.question ?? p.title, option: v.option === undefined ? null : d.options?.find((o) => o.id === v.option)?.label ?? null, yes: typeof v.yes === 'boolean' ? v.yes : null, text: v.text ?? null }];
+  });
+}
+
 export function createStands({ store, graph, carries, aside }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const q = {
     said: db.prepare(`SELECT p.id, p.event, p.time, p.author, p.kind, p.scene, p.scope, p.status, p.superseded_by, p.class, p.data, d.data AS decided FROM precedents p LEFT JOIN decisions d ON d.id = p.decision
       WHERE p.project = ? AND p.author IN ('owner', 'relayed') ORDER BY p.event`),
-    posts: db.prepare("SELECT id, event, time, lane, title, data FROM posts WHERE project = ? AND kind = 'decision' AND superseded_by IS NULL ORDER BY event DESC"),
+    posts: db.prepare(`SELECT id, event, time, lane, title, data ${ASKED}`),
     answer: db.prepare("SELECT event, time, author, data FROM answers WHERE post = ? AND author IN ('owner', 'relayed') ORDER BY event DESC LIMIT 1"),
     steps: db.prepare("SELECT lane, time, via, tool, args, status FROM calls WHERE project = ? AND time > ? AND via <> 'claude-code' AND class = 'D' AND status BETWEEN 200 AND 399 AND tool NOT IN ('turn_news', 'version_faults', 'session_brief', 'lane_resume', 'board_inbox') ORDER BY id DESC LIMIT 8"),
     planned: db.prepare("SELECT lane, class FROM calls WHERE project = ? AND time > ? AND (tool = 'TodoWrite' OR tool LIKE '%update_plan') ORDER BY id DESC LIMIT 1"),
@@ -173,13 +185,9 @@ export function createStands({ store, graph, carries, aside }) {
     return lists.length && root ? path.relative(root, path.dirname(lists[0])).split(path.sep).join('/') : null;
   }
 
-  const answered = (project) => q.posts.all(project).flatMap((p) => {
-    const a = q.answer.get(p.id);
-    if (!a) return [];
-    const [d, v] = [JSON.parse(p.data).detail ?? {}, JSON.parse(a.data)];
-    const label = v.option !== undefined ? d.options?.find((o) => o.id === v.option)?.label ?? null : typeof v.yes === 'boolean' ? (v.yes ? 'Yes' : 'No') : null;
-    const text = [label, v.text].filter(Boolean);
-    return text.length ? [{ id: p.id, event: a.event, time: a.time, question: d.question ?? p.title, text: [...new Set(text)].join(': ') }] : [];
+  const answered = (project) => answersOn(db, project).flatMap(({ option, yes, text: words, ...a }) => {
+    const text = [option ?? (yes === null ? null : yes ? 'Yes' : 'No'), words].filter(Boolean);
+    return text.length ? [{ ...a, text: [...new Set(text)].join(': ') }] : [];
   });
 
   // The list of steps a chat kept for itself (TodoWrite, update_plan), as it stood when it was last changed since the newest cut:

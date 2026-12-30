@@ -14,6 +14,7 @@ import { continuityOf } from './continuity.mjs';
 import { hearsWords } from './word-cuts.mjs';
 import { lineCutSays } from './continuity/lines-cut.mjs';
 import { SPEECH_SWITCH } from './speech-switch.mjs';
+import { unmeasured } from './as-agreed.mjs';
 
 const round2 = (x) => Math.round(Number(x) * 100) / 100;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -33,7 +34,10 @@ function wordsChecked(spoken) {
 
 export const problemsAt = (project, version) => `cut0://problems/${project}/${version}`;
 
-export function problemsOf(store, project, version, { reader, limit = null } = {}) {
+// A source that ran in part, for the line of an answer: '' where it ran for all.
+export const inPart = (checked, names) => names.filter((k) => checked[k]?.startsWith('in part: ')).map((k) => `. In part: ${k} (${checked[k].slice(9)})`).join('');
+// inWords: with the rules that nothing measures; of a whole cut they are said once and not for each of its parts (problems-cut.mjs).
+export function problemsOf(store, project, version, { reader, limit = null, inWords = true } = {}) {
   const found = [];
   const checked = {};
   const told = new Map();
@@ -89,7 +93,7 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     const list = versionResultsOf(store).warnings(project, version, reader);
     if (!list) return 'not checked yet';
     for (const w of list.filter((x) => !x.taste)) add({ blocking: true, source: w.kept ? 'kept shot' : w.locked ? 'locked part' : 'owner rule', check: w.measure ?? w.check, says: w.line, id: w.check });
-    const left = versionResultsOf(store).inPartOf(project, version, reader);
+    const left = [...versionResultsOf(store).inPartOf(project, version, reader), inWords && unmeasured(store, project, reader)].filter(Boolean);
     return left.length ? `in part: ${left.join('; ')}` : null;
   });
   ask('taste', () => {
@@ -107,7 +111,7 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
   const out = {
     uri: problemsAt(project, version), project, version, blocking, advisory: found.length - blocking, by_check, checked,
     problems: limit ? found.slice(0, limit) : found,
-    line: `${version}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}${checked['spoken words'].startsWith('in part: ') ? `. In part: spoken words (${checked['spoken words'].slice(9)})` : ''}. Nothing here stops you: the owner decides.`,
+    line: `${version}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}${inPart(checked, ['spoken words', ...(inWords ? ['owner rules'] : [])])}. Nothing here stops you: the owner decides.`,
   };
   return out;
 }
