@@ -84,6 +84,14 @@ test('the pictures: each second that may be seen on one page, one that is held b
   assert.ok(!fs.readFileSync(path.join(f.dir, 'frames', '.pages.json'), 'utf8').includes(idOf(CLIPS.cut.n)));
 });
 
+test('what is measured for the owner alone is not on the page an agent gets, not even as something that happens', () => {
+  const f = harbourFilm(); const store = openStore(path.join(f.data, 'cut0.db')); const asset = idOf(CLIPS.jetty.n);
+  const heard = (cls, at) => store.observe(store.startRun(extractorActor('sound', 'made', cls), P, { asset }), [{ about: { asset }, name: 'sound.windows', class: cls, value: { windows: Array.from({ length: 6 }, (_, t) => ({ t, d: 1, speech: 0, top: t === at ? [['laughter', 0.9]] : [['water', 0.8]] })) } }]);
+  heard('D', 4); assert.match(begin(f), /^jetty .*laughs 4/m, 'what they may know is there');
+  heard('N', 4); assert.doesNotMatch(begin(f), /^jetty .*laughs/m);
+  store.close();
+});
+
 test('no second of a still falls into what is held back, also where it is rounded', () => {
   for (const hold of [[[2, 4]], [[0, 5.04]], [[5.96, 6]], [[0.02, 5.98]], [[1, 2], [3, 4.44]]]) for (const n of [1, 2, 5, 8]) for (const t of secondsOf({ seconds: 6, hold }, n)) assert.ok(t >= 0 && t <= 6 && !hold.some(([a, b]) => t >= a && t < b), `${t} of ${JSON.stringify(hold)}`);
   assert.deepEqual(secondsOf({ seconds: 6, hold: [[0, 6]] }, 3), []);
