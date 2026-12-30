@@ -76,6 +76,10 @@ videos", "I hate zoom transitions". What you say of one shot, one clip or one pa
 "never cut this". When no agent asked you, or you did not answer, what you said waits under Suggested in your words, the five
 newest at most. A chat that starts is told how many wait there, and not what they say.
 
+A chat can also forget to pass on what you type. After five messages of yours with nothing passed on it is told so, once,
+and to pass on what you want, like or do not want. cut0 counts the messages for this and does not read them. It needs a
+program that tells cut0 of each message: Claude Code, Codex and Gemini do.
+
 ## When you say the same again and again
 
 "Too short" of a face at the lake, "longer please" of one in the car, "stay on this" at the end: from the third or

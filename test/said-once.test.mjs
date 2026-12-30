@@ -12,6 +12,8 @@ import { ruleWords } from '../src/board/rules.js';
 import { DAEMON } from '../src/store.mjs';
 import { farOf } from '../src/learned.mjs';
 import { wideIn } from '../src/learned-once.mjs';
+import { askFor } from '../src/claude-code/hooks.mjs';
+import { askMore } from '../src/setup/program-hooks.mjs';
 
 const P = 'made';
 const ok = (r) => { assert.ok(r.status < 300, `${r.status} ${r.text}`); return r.json; };
@@ -164,4 +166,30 @@ test('what waits for them is told to a chat as a number alone, and no more once 
   const text = ok(await tool(d, await chat('later'), 'session_brief', { session: 'n' })).text;
   assert.match(text, /\n2 suggested rules wait for their yes or no in cut0/);
   assert.doesNotMatch(text, /slow motion|captions|made up/i);
+});
+
+test('several messages with nothing passed on: one line says so, and again only after something was', async (t) => {
+  const { d, token, own, relay, brief } = await running(t, 'once-typed');
+  const hear = async (more = { typed: true }, what = 'turn_news') => { const r = ok(await tool(d, token, what, { session: 's', ...more })); if (r.heard) ok(await tool(d, token, 'turn_news', { heard: r.heard })); return r.text; };
+  await hear({}, 'session_brief');
+  const NOTHING = /^(\d) messages came in here and nothing of them was passed on\. Where they said what they want/;
+  // A program that asks at each step it takes, and a session that goes on, are no message of theirs.
+  for (let i = 0; i < 7; i++) assert.equal(await hear({}), '');
+  assert.equal(await hear({ again: true }, 'session_brief'), '');
+  const told = [];
+  for (let i = 0; i < 9; i++) told.push(NOTHING.exec(await hear())?.[1] ?? null);
+  assert.deepEqual(told, [null, null, null, null, '5', null, null, null, null], 'once');
+  await relay({ text: 'the lake is calm', verdict: 'note' });
+  for (let i = 0; i < 4; i++) assert.equal(await hear(), '');
+  // What they decided in cut0 is told alone, and this waits for a turn with nothing else to say.
+  await own('precedent', { kind: 'note', text: 'softer music' });
+  assert.match(await hear(), /^From cut0, on the film made\. Decided since this chat last heard:\n- t\d+.*softer music.*$/);
+  assert.equal(NOTHING.exec(await hear())?.[1], '6');
+  // A helper of the chat hears what is decided, and nothing of this.
+  await hear({ helper: 'h', typed: true });
+  for (let i = 0; i < 7; i++) assert.equal(await hear({ helper: 'h', typed: true }), '');
+  // The hook of a program says so where a message is sent, and at no other moment.
+  const at = (hook_event_name, more = {}) => askFor({ session_id: 's', hook_event_name, ...more })?.args.typed;
+  assert.deepEqual([at('UserPromptSubmit'), at('UserPromptSubmit', { agent_id: 'h' }), at('SessionStart'), at('Stop')], [true, undefined, undefined, undefined]);
+  assert.ok(askMore({ session_id: 's', hook_event_name: 'PreInvocation' }).every((x) => !x.args.typed));
 });

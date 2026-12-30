@@ -48,6 +48,8 @@ const MOST_HELD = 500;
 const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const SEEN = 'seen';
+// After so many messages to a session, of which its chat passed on nothing, it is told so.
+const MANY_TYPED = 5;
 // How a version's file says where the sound of a shot starts and ends: told to a chat once, beside what
 // cut0 says of a version it saved whose file says neither; a table has rows of their own for it. SOUND: the name it is kept by as told.
 const SOUND = 'sound';
@@ -373,6 +375,27 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     for (const b of branches) { writers.delete(b); writers.set(b, keyOf(w)); }
     while (writers.size > MOST_HELD) writers.delete(writers.keys().next().value);
   }
+  // How many messages came into a session since its chat last passed anything of theirs on: counted, and never read. The chat is told
+  // once, and again only after it did.
+  const typed = new Map(); // a session: { lane, n, told }
+  function oneMore(w) {
+    if (!w.session || w.helper) return;
+    const k = keyOf(w);
+    const at = typed.get(k) ?? { lane: w.lane, n: 0, told: false };
+    at.n++;
+    typed.delete(k);
+    typed.set(k, at);
+    if (typed.size > MOST_HELD) typed.delete(typed.keys().next().value);
+  }
+  function unpassed(w) {
+    const at = typed.get(keyOf(w));
+    if (!at || w.helper || at.told || at.n < MANY_TYPED) return null;
+    return {
+      text: `${at.n} messages came in here and nothing of them was passed on. Where they said what they want, like or do not want, pass it on with relay, letter for letter: the next chat knows only that. Else there is nothing to do.`,
+      heard() { at.told = true; },
+    };
+  }
+  const passedOn = (lane) => { for (const [k, x] of typed) if (x.lane === lane) typed.delete(k); };
   const beside = (w, cwd) => [...seen].some(([k, x]) => k !== keyOf(w) && x.project === w.project && now() - x.time < BESIDE_MS && (!cwd || !x.cwd || x.cwd === cwd));
   // Without those another session saved.
   const mine = (w, list) => (w.session ? list.filter((v) => (writers.get(v.branch) ?? keyOf(w)) === keyOf(w)
@@ -389,10 +412,12 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
 
   const tools = {
     // What was decided since this agent last heard. heard: the id of an answer that was printed. wait:
-    // hold the line until the owner decides something, for a chat that has finished its turn.
+    // hold the line until the owner decides something, for a chat that has finished its turn. typed: a message was sent to it,
+    // which its program says, as some ask at every step they take.
     turn_news(ctx, a = {}) {
-      const bad = unknownFields(a, ['session', 'helper', 'heard', 'wait'], { what: 'turn_news' });
+      const bad = unknownFields(a, ['session', 'helper', 'heard', 'wait', 'typed'], { what: 'turn_news' });
       if (bad.length) throw new Refusal(bad);
+      if (a.typed !== undefined && typeof a.typed !== 'boolean') throw new Refusal({ field: 'typed', fix: 'typed is true where a message was sent to the chat, or left out.' });
       need(ctx, 'read');
       if (a.heard !== undefined) return settle(ctx.lane, a.heard);
       ran(ctx, a);
@@ -402,11 +427,13 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (!w) return QUIET;
       wakes.began(w.lane, w.session);
       askedAtEnd.delete(keyOf(w));
+      if (a.typed) oneMore(w);
       if (w.session && !w.briefed) return briefFor(w);
       const n = decided(w, w.session ? 'turn' : 'asked');
-      if (!n) return QUIET;
-      if (!n.text) { move(w, { upto: n.upto }); return QUIET; }
-      return answer(w, n.text, () => { move(w, { upto: n.upto }); n.said(); }, n.gave);
+      if (n?.text) return answer(w, n.text, () => { move(w, { upto: n.upto }); n.said(); }, n.gave);
+      if (n) move(w, { upto: n.upto });
+      const left = a.typed ? unpassed(w) : null;
+      return left ? answer(w, left.text, left.heard) : QUIET;
     },
 
     // What is wrong with a version. With files (and at left out), each as it stands now; at "step",
@@ -579,6 +606,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     // Which of these things the owner said a chat has been told, by their ids.
     heard: (project, ids) => ids.filter((id) => { const e = eventOf.get(project, id)?.id; return !!e && told.heardBy(e).length > 0; }),
     tools, view, offer, moved: wakes.moved,
+    // A chat passed on something they said (door.mjs, relay).
+    passedOn,
     // What they answered already to a question a chat puts to them now.
     saidBefore: (project, question) => stands.saidBefore(project, question),
     // Where a film stands, for a chat that asks: the page a chat starts with, or all of one kind of it (stands.mjs).

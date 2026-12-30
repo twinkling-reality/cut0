@@ -89,7 +89,7 @@ export function askFor(h, { wait = false, again = false } = {}) {
   switch (h.hook_event_name) {
     case 'SessionStart': return { tool: 'session_brief', args: { ...who, ...(again ? { again: true } : {}) }, limit: 'start' };
     case 'SubagentStart': return who.helper ? { tool: 'session_brief', args: who, limit: 'turn' } : null;
-    case 'UserPromptSubmit': return { tool: 'turn_news', args: who, limit: 'turn' };
+    case 'UserPromptSubmit': return { tool: 'turn_news', args: { ...who, ...(who.helper ? {} : { typed: true }) }, limit: 'turn' };
     case 'PostToolUse': {
       const name = String(h.tool_name ?? '');
       if (HELPERS.split('|').includes(name)) return { tool: 'version_faults', args: { ...here, at: 'helper' }, limit: 'step' };

@@ -605,6 +605,7 @@ export function createDoor({
           if (FIELDS[name]) { const bad = unknownFields(args, FIELDS[name], { what: name, skip: ['lane', 'part', ...(TOOL_KINDS[name] === 'write' ? ['scene'] : [])] }); if (bad.length) throw new Refusal(bad); }
           const run = () => tools[name](ctx, args ?? {});
           const out = await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run());
+          if (name === 'relay') loop.passedOn(ctx.lane);
           return guard(swapped?.size ? shownAgain(out, swapped) : out);
         } catch (e) {
           throw redact(asAsked(tellMore(e, name, args), swapped));
