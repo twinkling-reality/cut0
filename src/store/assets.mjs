@@ -93,10 +93,11 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
         own_settings: ownSettingsOf(id),
       };
     },
-    // undone: also the films the owner took back as cut0 had made them by itself (setup/offers.mjs).
+    // undone: also the films the owner took back as cut0 had made them by itself (setup/offers.mjs), or took off the
+    // list (setup/film-changes.mjs). The last that was said of one holds: it may be on the list again.
     listProjects({ undone = false } = {}) {
-      const gone = new Set(undone ? [] : db.prepare(`SELECT project FROM events INDEXED BY events_owner WHERE actor_type = 'owner' AND kind = 'connector'
-        AND json_extract(payload, '$.source') = 'setup' AND json_extract(payload, '$.undo') = 'film'`).all().map((r) => r.project));
+      const gone = new Set();
+      if (!undone) for (const r of q.listed.all()) if (r.list === 'on') gone.delete(r.project); else gone.add(r.project);
       return db.prepare('SELECT id FROM projects ORDER BY event').all().filter((r) => !gone.has(r.id)).map((r) => store.getProject(r.id));
     },
     getProjectPremise(id) {

@@ -43,14 +43,14 @@ export function createFilms({ store, reads, runs = () => [], listens = () => [],
     const had = kept.get(project);
     if (had?.key === key) return had.card;
     const holds = !!(q.made.get(project) ?? q.footage.get(project));
-    const card = { holds, length_s: 0, picture: null, waits: false };
+    const card = { holds, length_s: 0, picture: null, waits: 0 };
     if (holds) {
       const r = reads(project);
       const film = normalize(r.story);
       plansMade(film, r.asks);
       const parts = storyParts(film, beatsOf(film), (it) => !!it.preview?.id, waitingParts(film));
       const all = waitingOf({ film, parts, runs: [], posts: r.posts.map(postOf).filter(Boolean), keeps: r.keeps, read: r.story, asks: r.asks });
-      Object.assign(card, { length_s: filmLength(film), picture: newestPicture(film), waits: all.some((x) => !x.stale) });
+      Object.assign(card, { length_s: filmLength(film), picture: newestPicture(film), waits: all.filter((x) => !x.stale).length });
       card.picture ??= clipOf(project);
     }
     kept.set(project, { key, card });
@@ -74,7 +74,7 @@ export function createFilms({ store, reads, runs = () => [], listens = () => [],
     const asked = new Set([...runs(), ...listens()].map((x) => x.project));
     const films = store.listProjects().map(({ id, title, last_worked, time }) => {
       const { holds, length_s, picture, waits } = cardOf(id);
-      return { id, title, last_worked: last_worked ?? time, holds, length_s, picture, working: at.get(id) ?? 0, waits: waits || asked.has(id) };
+      return { id, title, last_worked: last_worked ?? time, holds, length_s, picture, working: at.get(id) ?? 0, waits: waits > 0 || asked.has(id) };
     });
     const gone = new Set(kept.keys());
     for (const f of films) gone.delete(f.id);
@@ -82,5 +82,13 @@ export function createFilms({ store, reads, runs = () => [], listens = () => [],
     return { films: films.sort((a, b) => String(b.last_worked ?? '').localeCompare(String(a.last_worked ?? ''))) };
   }
 
-  return { route: (p) => (p === '/api/board/films' ? all() : undefined) };
+  // How many things wait for him in each film that has any: Map of film to a number, for an agent (setup/films-overview.mjs).
+  async function waiting() {
+    await ready();
+    const n = new Map(store.listProjects().map(({ id }) => [id, cardOf(id).waits]));
+    for (const { project } of [...runs(), ...listens()]) if (n.has(project)) n.set(project, n.get(project) + 1);
+    return new Map([...n].filter(([, k]) => k > 0));
+  }
+
+  return { waiting, route: (p) => (p === '/api/board/films' ? all() : undefined) };
 }

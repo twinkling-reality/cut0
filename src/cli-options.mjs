@@ -35,6 +35,8 @@ export const COMMANDS = {
   token: takes({ sub: { mint: asks({ values: MINT }), revoke: asks({ values: 'lane' }) } }),
   // Turning cut0 on in a folder with one yes of the person's, and a tool of cut0's as the chat there.
   use: asks({ values: 'project title for', lists: 'footage', flags: 'wait again show', count: 1 }),
+  // All films, and changes over any of them put to the person as one question.
+  films: asks({ values: 'file', flags: 'again wait', count: 2 }),
   call: takes({ values: 'lane keys data file', flags: 'about', count: 2 }),
   mcp: takes({ values: 'lane keys' }),
   connect: asks({ values: MINT }),

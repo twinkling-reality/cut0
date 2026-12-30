@@ -897,6 +897,7 @@ test('every tool and every route of the agents\' API is a read or a write, and a
     'POST /api/import/fcp/watch': () => ({ project: 'film', on: false }),
     'POST /api/backup': () => ({}),
     'POST /api/setup': () => ({ folder: path.join(ROOT, 'test') }),
+    'POST /api/films': () => ({ changes: [{ do: 'take_off', film: 'film' }], from: path.join(ROOT, 'test') }),
   };
   // Every write in the tables has a write here: a tool or a route added later fails until it has.
   const writeKeys = [...Object.keys(TOOL_KINDS).filter((t) => TOOL_KINDS[t] === 'write'), ...Object.keys(ROUTE_KINDS).filter((r) => ROUTE_KINDS[r] === 'write')];

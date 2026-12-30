@@ -48,12 +48,14 @@ import { skipIn } from '../ingest/folder.mjs';
 import { MOST_SKIPPED } from '../scan-rules.mjs';
 import { SPEECH } from '../speech-switch.mjs';
 import { createBusy } from './busy.mjs';
+import { ensureOffers, refusedIn } from './offers-kept.mjs';
 
 export const SOURCE = 'setup';
 const MOST_FOLDERS = 60;
 const MOST_ITEMS = 6;
 // How long one that was said no to still stands beside the film's chats.
 const NO_MS = 7 * 24 * 3600 * 1000;
+const DONE_MS = 24 * 3600 * 1000;
 // A place of mostly pictures is not ticked from the start when reading it in takes this long, or when it holds
 // this many: a shoot leaves hundreds on a card, thousands are an archive or something a program made.
 const LONG_S = 3600;
@@ -72,15 +74,6 @@ const whichIs = (p) => { try { return String(fs.statSync(p, { bigint: true }).in
 const ofEverything = (p, home = os.homedir()) => { try { return path.dirname(p) === fs.realpathSync(home) && USUAL.has(path.basename(p)); } catch { return true; } };
 const inside = (dir, root) => dir === root || dir.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
-const ready = new WeakSet();
-function ensure(db) {
-  if (ready.has(db)) return;
-  db.exec(`
-CREATE TABLE IF NOT EXISTS setup_offers (n INTEGER PRIMARY KEY, state TEXT NOT NULL, project TEXT NOT NULL, title TEXT, folder TEXT NOT NULL, offer TEXT NOT NULL, time TEXT NOT NULL, answered TEXT, answer TEXT);
-CREATE INDEX IF NOT EXISTS setup_offers_folder ON setup_offers (folder);`);
-  ready.add(db);
-}
-
 const size = (bytes) => (bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : bytes >= 1e9 ? `${Math.round(bytes / 1e8) / 10} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const length = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
@@ -88,13 +81,14 @@ const length = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `
 // every: whether the person pressed Connect Claude. caller(port): the chat at the other end of a connection, or
 // null. showThere(project): shows a film on a page of cut0 that is open, or says false; forward(url): opens cut0
 // on the person's screen where none is. free(dir): the bytes free on its disk. ready(): footage is asked for, so cut0 may make
-// its own program for looking at footage while the question is read; it looks at none of theirs for it.
+// its own program for looking at footage while the question is read; it looks at none of theirs for it. films: the
+// questions about the films themselves, which have an address and a page of the same kind.
 export function createOffers({
-  store, signedIn = () => true, origin, dataDir, keyDir, connect, chatKeys, ingest, workFolders, log = () => {}, now = () => Date.now(),
+  store, films = null, signedIn = () => true, origin, dataDir, keyDir, connect, chatKeys, ingest, workFolders, log = () => {}, now = () => Date.now(),
   every = null, home = os.homedir(), caller = async () => null, forward = () => {}, showThere = () => false, free = (dir) => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; }, ready = () => {},
 }) {
   const { db } = store;
-  store.atomic(() => ensure(db));
+  store.atomic(() => ensureOffers(db));
   const q = {
     add: db.prepare("INSERT INTO setup_offers (state, project, title, folder, offer, time) VALUES ('waiting', ?, ?, ?, ?, ?)"),
     put: db.prepare('UPDATE setup_offers SET project = ?, title = ?, offer = ?, time = ? WHERE n = ?'),
@@ -102,9 +96,9 @@ export function createOffers({
     one: db.prepare('SELECT * FROM setup_offers WHERE n = ?'),
     waits: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ? ORDER BY n DESC LIMIT 1"),
     last: db.prepare('SELECT * FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1'),
-    answers: db.prepare("SELECT * FROM setup_offers WHERE state <> 'waiting' ORDER BY answered DESC LIMIT 500"),
-    // What stands unanswered, and what was said no to in the last days and not asked again since.
-    stands: db.prepare("SELECT * FROM setup_offers o WHERE state = 'waiting' OR (state = 'no' AND answered >= ? AND NOT EXISTS (SELECT 1 FROM setup_offers n WHERE n.folder = o.folder AND n.n > o.n)) ORDER BY state DESC, n DESC LIMIT 12"),
+    // What stands unanswered, what was said no to in the last days and not asked again since, and what was done to the
+    // films themselves today, which one press undoes.
+    stands: db.prepare("SELECT * FROM setup_offers o WHERE state = 'waiting' OR (state = 'no' AND answered >= ? AND NOT EXISTS (SELECT 1 FROM setup_offers n WHERE n.folder = o.folder AND n.n > o.n)) OR (state = 'yes' AND folder LIKE 'films:%' AND answered >= ?) ORDER BY state = 'waiting' DESC, n DESC LIMIT 12"),
     heard: db.prepare("SELECT offer, answer FROM setup_offers WHERE state = 'yes' AND project = ?"),
     here: db.prepare("SELECT project, offer, answer FROM setup_offers WHERE state = 'yes' AND folder = ? ORDER BY n DESC"),
     open: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ?"),
@@ -118,7 +112,8 @@ export function createOffers({
   const keep = [dataDir, keyDir];
   const iso = () => new Date(now()).toISOString();
   const open = (row) => (row ? { ...row, id: `s${row.n}`, offer: JSON.parse(row.offer), answer: row.answer ? JSON.parse(row.answer) : null } : null);
-  const get = (id) => (OFFER.test(id ?? '') ? open(q.one.get(Number(id.slice(1)))) : null);
+  // A question about a folder by its id; one about the films themselves is `films`' (film-changes.mjs).
+  const get = (id) => { const o = OFFER.test(id ?? '') ? open(q.one.get(Number(id.slice(1)))) : null; return o?.offer.changes ? null : o; };
   const followed = () => readSwitches(db, { folders: new Map(), last: 0 }).folders;
 
   // ---------- what is on already ----------
@@ -189,15 +184,7 @@ export function createOffers({
   const canAskWords = (project) => !saidTo(project);
   // When the person took a folder out of the film, or the one it is in; null while it is in or never was.
   const tookOut = (project, folder) => (readIn(project, folder) ? null : q.out.all(project).find((x) => inside(folder, x.path))?.time ?? null);
-  // When the person said no to a thing, and to nothing of it yes since; null when they did not.
-  function refusedAt(name) {
-    for (const row of q.answers.all()) {
-      const a = JSON.parse(row.answer ?? '{}');
-      if (a.took?.includes(name)) return null;
-      if (a.left?.includes(name)) return row.answered;
-    }
-    return null;
-  }
+  const refusedAt = (name) => refusedIn(db, name);
 
   // ---------- the question ----------
 
@@ -407,6 +394,8 @@ export function createOffers({
   function state(ctx, id) {
     if (ctx?.lane !== 'lead') throw new Refusal({ field: 'token', fix: 'how a setup question stands is read with cut0 use.' }, 403);
     const o = get(id);
+    const about = o ? null : films?.state(ctx, id);
+    if (about) return about;
     if (!o) throw new Refusal({ field: 'id', fix: 'cut0 asked no such thing.' }, 404);
     return { state: o.state, id: o.id, url: linkTo(origin, [o.id]), project: o.project, chat: o.answer?.chat ?? null };
   }
@@ -478,6 +467,8 @@ export function createOffers({
   }
   function view(id) {
     const o = get(id);
+    const about = o ? null : films?.view(id);
+    if (about) return about;
     if (!o) return { id, state: 'gone', line: 'cut0 asked no such thing, or the question is gone. Ask your agent for a new link.' };
     const made = !store.getProject(o.project);
     const film = o.title ?? store.getProject(o.project)?.title ?? o.project;
@@ -650,7 +641,7 @@ export function createOffers({
   return {
     propose, ask, state, view, signedIn, called, making,
     // What an address's id names (links.mjs), or null.
-    get: (id) => { const o = get(id); return o && { id: o.id, state: o.state, project: store.getProject(o.project) ? o.project : null, time: o.time, ...(o.state === 'yes' && o.answer?.alone ? { alone: true } : {}) }; },
+    get: (id) => { const o = get(id); return !o ? films?.get(id) ?? null : { id: o.id, state: o.state, project: store.getProject(o.project) ? o.project : null, time: o.time, ...(o.state === 'yes' && o.answer?.alone ? { alone: true } : {}) }; },
     // A folder an agent saved versions in and cut0 does not follow, asked about once, by the loop as the
     // agent's turn ends: the new question, or null when it was asked, answered or is followed.
     unfollowed({ project, folder, versions }) {
@@ -663,7 +654,7 @@ export function createOffers({
     },
     written(list, out) {
       const a = answerIn(list);
-      if (!a?.o) return {};
+      if (!a?.o) return films?.written(list, out) ?? {};
       const { o } = a;
       if (a.undo) { undone(o); return { setup: { id: o.id, state: 'undone', project: o.project } }; }
       settle(o, a.take, out);
@@ -671,12 +662,12 @@ export function createOffers({
       return { setup: view(o.id), ...(out.connect ? { connect: { lane: out.connect.lane, project: out.connect.project } } : {}) };
     },
     // One question by its id; with no id, all that stand: those that wait for the person, the newest first,
-    // then those they said no to in the last days, which can still be a yes.
+    // then those they said no to in the last days, which can still be a yes, and what was done to the films today.
     route(p, params) {
       if (p !== '/api/board/setup') return undefined;
       for (const k of params.keys()) if (k !== 'id' && k !== 'project') throw new Refusal({ field: k, fix: 'the setup read takes id, or project for what was taken in without a press.' });
       if (params.has('project')) { checkProjectId(params.get('project'), 'project'); return { taken: taken(params.get('project')) }; }
-      if (!params.has('id')) return { offers: q.stands.all(new Date(now() - NO_MS).toISOString()).map((row) => view(`s${row.n}`)) };
+      if (!params.has('id')) return { offers: q.stands.all(...[NO_MS, DONE_MS].map((ms) => new Date(now() - ms).toISOString())).map((row) => view(`s${row.n}`)) };
       return view(params.get('id'));
     },
   };

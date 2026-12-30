@@ -17,9 +17,9 @@ import { beginLine, callLine, closeLine, CUT0_LINE, endLine, kitLine, mcpAdd, ne
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { PROGRAMS, foundHere, isProgram, planProgram, programName, whoAsks } from './programs.mjs';
 
-const EVERY_MS = 2000;
-const MOST_WAIT_MS = 12 * 3600000;
-const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
+export const EVERY_MS = 2000;
+export const MOST_WAIT_MS = 12 * 3600000;
+export const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
 // What an agent says once its chat was connected with no press: where the film is, and what still waits there.
 const openLines = (r) => [
   SAY,
@@ -54,12 +54,22 @@ export const howLines = ({ project, folder = null, chat, hooks, follows, words =
   ...(chat && permissions ? [`When you ask them for a permission, give them the address where it is turned on: ${permissions}`] : []),
 ];
 // What the agent says when cut0 cannot be asked.
-const offLines = (start) => [
+export const offLines = (start) => [
   'cut0 is not running on this Mac, so nothing was asked and nothing is on.',
   `Start it, then run this again: ${start}`,
   'If you may not start it yourself, say this to the person, in the language you speak with them:',
   `  cut0 is not running. Open Terminal, paste this line and press Return: ${start}`,
 ];
+
+// One call to cut0 for a command an agent runs: its answer, { off: true } when cut0 is not there, or why not.
+export const asking = (a, { ask, notSent }) => async (method, route, body) => {
+  let r;
+  try { r = await ask(a, method, route, body); } catch (e) { if (!(e instanceof Said)) throw e; return { off: true }; }
+  if (r.why === 'none') return { off: true };
+  if (r.why) throw new Said(notSent(r, a).line);
+  if (r.status === 401 || r.status === 403 || r.status > 299) throw new Said(r.out?.line ?? 'cut0 did not take the question.');
+  return r.out;
+};
 
 // at: { ask, keysOf, dataOf, notSent }: how the command line reaches cut0 (bin/cut0.mjs). adds: for cut0
 // ingest with nobody at a terminal, the one folder of footage it names is asked about; null comes back when
@@ -69,14 +79,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   let folder = given === undefined ? here() : projectFolder(given);
   const keyDir = await keysOf(a);
   const start = () => startLine(keyDir, { data: dataOf(a), ...(Number(a.port) ? { port: Number(a.port) } : {}) });
-  const asked = async (method, route, body) => {
-    let r;
-    try { r = await ask(a, method, route, body); } catch (e) { if (!(e instanceof Said)) throw e; return { off: true }; }
-    if (r.why === 'none') return { off: true };
-    if (r.why) throw new Said(notSent(r, a).line);
-    if (r.status === 401 || r.status === 403 || r.status > 299) throw new Said(r.out?.line ?? 'cut0 did not take the question.');
-    return r.out;
-  };
+  const asked = asking(a, { ask, notSent });
   const also = [];
   for (const f of a.footage) {
     const p = path.resolve(f);
