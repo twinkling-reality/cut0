@@ -3,6 +3,7 @@
 // A clip that is held back is in no count, as it is in no answer. No file is named, and no answer of a tool is given.
 import { isNeed, whyOf } from './ingest/why.mjs';
 import { stoppedByMac } from './ingest/second-look.mjs';
+import { betterFor } from './ingest/backfill.mjs';
 
 // What of a clip each step gives: where it is there from before, a later failure takes nothing away.
 const GIVES = { vision: 'vision.frames', faces: 'vision.faces', 'faces-reid': 'vision.faces_reid' };
@@ -11,12 +12,13 @@ export const WHO = ['faces', 'faces-reid'];
 export const BY_PICTURE = ['visual-embed'];
 
 const BUSY = 'this Mac had too much to do';
+const OLDER = 'an older cut0 could not open the picture';
 const WHY = {
   damaged: 'the file is damaged', gone: 'the file is not where it was', link: 'a link is where the file was',
   denied: 'macOS did not let cut0 open the file', closed: 'the permissions do not let cut0 read the file', kind: 'cut0 does not read this kind of file',
   disk: 'the disk was almost full', other: 'the step that looks at it failed',
 };
-const whySaid = (r) => (stoppedByMac(r) ? BUSY : WHY[r.why] ?? (isNeed(r.why) ? 'a tool it needs is missing on this Mac' : r.why === 'other' ? WHY.other : 'it took more than a job may'));
+const whySaid = (r) => (stoppedByMac(r) ? BUSY : r.better?.id === 'stills' ? OLDER : WHY[r.why] ?? (isNeed(r.why) ? 'a tool it needs is missing on this Mac' : r.why === 'other' ? WHY.other : 'it took more than a job may'));
 
 // Of the steps kinds: Map(asset, { why, again }). again: cut0 tries it again by itself.
 export function notLooked(store, project, kinds) {
@@ -29,9 +31,9 @@ export function notLooked(store, project, kinds) {
   for (const r of rows) {
     if (out.has(r.ref) || store.heldOf(r.ref) === true) continue;
     if (GIVES[r.kind] ? has.get(project, r.ref, GIVES[r.kind]) : pictures?.get(project, r.ref)) continue;
-    const why = whyOf({ data: JSON.parse(r.data || '{}') });
-    const x = { ...r, why };
-    out.set(r.ref, { why: whySaid(x), again: stoppedByMac(x) });
+    const data = JSON.parse(r.data || '{}');
+    const x = { ...r, why: whyOf({ data }), better: betterFor({ ...r, better: data.better }) };
+    out.set(r.ref, { why: whySaid(x), again: stoppedByMac(x) || !!x.better });
   }
   return out;
 }

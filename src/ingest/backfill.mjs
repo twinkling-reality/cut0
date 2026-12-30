@@ -24,7 +24,7 @@ export const HANDLED = [
 
 export const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
 
-const betterFor = (r) => HANDLED.find((h) => h.alone && h.id !== r.better && h.kinds.includes(r.kind) && h.re.test(r.error ?? '')) ?? null;
+export const betterFor = (r) => HANDLED.find((h) => h.alone && h.id !== r.better && h.kinds.includes(r.kind) && h.re.test(r.error ?? '')) ?? null;
 
 // Steps the Mac could not do just then: after how long they are tried again, four times as long each time, how often at
 // most, and how many of a kind are queued at once.

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir } from './helpers.mjs';
-import { NOBODY, SEEN, WHO, notLooked, notLookedIn, notLookedLine } from '../src/not-looked.mjs';
+import { BY_PICTURE, NOBODY, SEEN, WHO, notLooked, notLookedIn, notLookedLine } from '../src/not-looked.mjs';
 import { whereElse } from '../src/where-else.mjs';
 import { footageLooked, parseFootageQuery, queryFootage } from '../src/footage-analysis.mjs';
 import { facesOfProject } from '../src/faces.mjs';
@@ -43,6 +43,15 @@ test('it is said how many could not be looked at, why, and what cut0 does about 
   store.hold(DAEMON, { asset: id(5), hold: true, project: 'film' });
   store.retryJob(store.jobFor('vision', id(4), 'film').id, 'again');
   assert.deepEqual([...notLooked(store, 'film', SEEN).keys()], [id(1), id(2)]);
+  store.close();
+});
+
+test('a photo an older cut0 could not open is told so until this one has tried it', () => {
+  const { store, fails } = film('not-looked-older');
+  fails('visual-embed', 1, 'other', 'cannot identify image file');
+  assert.equal(notLookedLine(notLooked(store, 'film', BY_PICTURE)), '1 clip could not be looked at, which does not say that nothing is in it: an older cut0 could not open the picture. cut0 tries it again by itself.');
+  store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.better', 'stills') WHERE kind = 'visual-embed'").run();
+  assert.equal(notLookedLine(notLooked(store, 'film', BY_PICTURE)), '1 clip could not be looked at, which does not say that nothing is in it: the step that looks at it failed.');
   store.close();
 });
 
