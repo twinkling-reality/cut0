@@ -14,7 +14,8 @@ import { HELD } from './graph.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { sceneKey } from './scenes.mjs';
 import { versionShotsOf } from './version-shots.mjs';
-import { clipNumbered, noNumber, readNumber } from './clip-numbers.mjs';
+import { clipNumbered, noNumber } from './clip-numbers.mjs';
+import { readNumber } from './number-log.mjs';
 import { SOURCE } from './work-folders/settings.mjs';
 
 // Where a clip may stand in what propose takes. * is each item of a list.

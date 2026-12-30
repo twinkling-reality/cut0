@@ -78,7 +78,7 @@
 .settings .st-done { z-index: 1; left: 10px; right: 10px; bottom: 56px; padding: 6px 8px; border-radius: 10px; background: var(--page); }
 .settings .st-saved.compact { justify-content: space-between; margin: 0; }
 /* The way to another film's settings, beside the film's name. */
-.st-film-pick { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.st-film-pick { flex: none; height: 24px; margin-block: -1px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
 .st-film-pick:hover { background: var(--hair); }
 .st-film-pick:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-saved-text, .settings .st-own-text { color: var(--ink-2); }

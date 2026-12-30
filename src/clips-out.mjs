@@ -14,8 +14,8 @@
 // stays connected, and brings a clip back by using it in a timeline, not by having it. It is worked out from the tables alone, so it is the same after each event
 // as when all of the log is read again.
 import path from 'node:path';
-import { fileAt, readNumber } from './clip-numbers.mjs';
 import { byRun } from './newest.mjs';
+import { fileAt, readNumber } from './number-log.mjs';
 
 // The source of the owner's event, of the kind "connector": a cut0 from before it reads past it, and
 // has the folder as it was.

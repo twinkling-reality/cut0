@@ -23,7 +23,7 @@ import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
-import { SLUG, topicOf } from './graph/schema.mjs';
+import { SLUG, TURNED_DOWN, topicOf } from './graph/schema.mjs';
 import { threadChange } from './threads.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
 import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
@@ -128,8 +128,6 @@ export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
 // The most of what they kept for all their films that one search names.
 const MOST_LOVED = 8;
-// The verdict words that turn a version down.
-export const TURNED_DOWN = new Set(['reject', 'cut']);
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
 // Words that say nothing of what is looked for.

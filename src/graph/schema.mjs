@@ -214,3 +214,6 @@ export function conceptsFromGlossary(doc, { feelsLike = true } = {}) {
     };
   });
 }
+
+// The verdict words that turn a version down.
+export const TURNED_DOWN = new Set(['reject', 'cut']);

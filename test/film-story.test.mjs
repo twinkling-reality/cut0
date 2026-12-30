@@ -154,7 +154,7 @@ test('a version read from a folder gives its shots at their places when it plays
   const plays = async () => (await f.board(`/api/board/film-cut/versions?project=${P}&name=cut-1&plays=made:${id}`)).parts.find((p) => p.name === 'Morning').others.find((o) => o.made.includes(id));
   assert.deepEqual((await plays()).list.map((s) => [s.index, s.asset, s.src_in_s, s.src_out_s, s.in_s, s.out_s]), [[1, CLIPS.net, 1, 7, 0, 6], [2, CLIPS.gull, 5, 8, 6, 9], [3, CLIPS.lamp, 2, 4, 9, 11]]);
   const { ref } = await f.owned('keep', { asset: CLIPS.lamp, in: 2, out: 4, origin: `made:${id}:9.05` });
-  assert.deepEqual((await plays()).kept, [{ id: ref, shot: 3 }]);
+  assert.deepEqual((await plays()).kept.map((k) => [k.id, k.shot, k.for_all.id]), [[ref, 3, null]]);
   assert.deepEqual((await f.board(`/api/board/keeps?project=${P}`)).kept_shots.find((k) => k.id === ref).liked_in, { version: id, shot: 3, part: 'Morning', label: 'Morning v3' });
 });
 

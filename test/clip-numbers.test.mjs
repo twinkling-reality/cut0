@@ -8,7 +8,8 @@ import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
 import { createOwnerIngest } from '../src/ingest/owner.mjs';
 import { compareKept, forgetAll } from '../src/newest.mjs';
 import { readStory } from '../src/kit/lay-read.mjs';
-import { broughtBy, clipNumbers, filesSaid, numbersOf, ownNumber, ownNumbers, readNumber } from '../src/clip-numbers.mjs';
+import { broughtBy, clipNumbers, filesSaid, numbersOf, ownNumbers } from '../src/clip-numbers.mjs';
+import { ownNumber, readNumber } from '../src/number-log.mjs';
 
 const E = extractorActor('probe', 'made', '1');
 const idOf = (n) => `a${n.toString(16).padStart(16, '0')}`;

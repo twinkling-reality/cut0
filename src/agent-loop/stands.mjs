@@ -34,7 +34,7 @@ import { followedFor } from '../kit/film-here.mjs';
 import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
 import { realFolder } from '../ingest/place.mjs';
 import { FILM } from '../scenes.mjs';
-import { TURNED_DOWN } from '../door-graph.mjs';
+import { TURNED_DOWN } from '../graph/schema.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { cutsRead, thingsIn, stretchWords, undoneIn, wantWords, wishesOf } from '../undone.mjs';

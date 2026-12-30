@@ -35,7 +35,8 @@ let n = 0;
 async function footage(names = ['clip30.mp4']) {
   const f = { project: `film-${++n}`, folder: path.join(dir, `footage-${n}`) };
   fs.mkdirSync(f.folder);
-  for (const x of names) fs.copyFileSync(clips[x], path.join(f.folder, x));
+  // A few bytes behind the end make each its own file: what was measured in the very same one for another film is not measured again.
+  for (const x of names) { fs.copyFileSync(clips[x], path.join(f.folder, x)); fs.appendFileSync(path.join(f.folder, x), Buffer.from([0, 0, 0, 12, 0x66, 0x72, 0x65, 0x65, 0, 0, 0, n])); }
   f.add = async () => { const r = ok(await ownerPost(d, 'ingest', { project: f.project, folder: f.folder, title: 'Made-up film' })); await d.ingest.idle(); return r; };
   f.row = async () => ok(await boardGet(d, `/api/board/folders?project=${f.project}`), 200).folders.find((x) => x.path === f.folder).ingest;
   f.again = async (more = {}) => request(`http://127.0.0.1:${d.port}/api/owner/try-again`, { method: 'POST', body: { project: f.project, folder: f.folder, ...more }, headers: board(d) });

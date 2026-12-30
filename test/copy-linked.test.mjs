@@ -70,14 +70,16 @@ async function film(name, more = {}) {
 const still = (more) => record({ camera: 'stand', people: 0, seconds: 6, ...more });
 const small = ['-vf', 'scale=256:144', '-r', '25', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k'];
 
-test('another file of a clip is linked before its analysis, and takes over what was found', async () => {
+// What is heard and said in a clip is read at once, before anybody knows whether it is another file of one (copy.mjs): the looks, which
+// take long, wait for that and are not done again.
+test('another file of a clip is linked before its looks, and takes over what was found', async () => {
   const at = path.join(dir, 'one');
   const first = await write(`${at}/camera/boat.mp4`, record({ scene: 3, take: 31, seconds: 8 }));
   fs.mkdirSync(`${at}/edit`, { recursive: true });
   const second = await remake(first, `${at}/edit/opening.mov`, small);
   const m = await film('one-data');
   assert.deepEqual(await m.takeIn(`${at}/camera`), ['sound boat', 'speech boat', 'vision boat']);
-  assert.deepEqual(await m.takeIn(`${at}/edit`), [], 'nothing dear is done a second time');
+  assert.deepEqual(await m.takeIn(`${at}/edit`), ['sound opening', 'speech opening'], 'no look is done a second time');
 
   const [a, b] = [await m.idOf(first), await m.idOf(second)];
   assert.notEqual(a, b);
@@ -88,13 +90,14 @@ test('another file of a clip is linked before its analysis, and takes over what 
   assert.ok(later >= 0 && later <= 0.08, `${later}`);
   assert.equal(link.value.sound_offset_s, 0);
   assert.deepEqual(copyIndexOf(m.store, 'film').siblingsOf.get(b)?.toSorted(), [a, b].toSorted(), 'what is used of one is used of both');
-  // The look came before every step of the analysis.
+  // Whether it is another file of one was known before every look at it.
   const jobs = m.store.listJobs({ project: 'film', ref: b });
   const started = (kind) => jobs.find((j) => j.kind === kind).started;
-  for (const kind of ['loudness', 'sound', 'speech', 'motion', 'vision', 'segment']) assert.ok(started('twin') <= started(kind), kind);
+  for (const kind of ['loudness', 'motion', 'vision', 'segment']) assert.ok(started('twin') <= started(kind), kind);
 
-  for (const name of ['sound.windows', 'sound.speech', 'speech.text', 'vision.frames', 'vision.labels', 'segment.moment']) {
-    const by = /^(sound|speech)/.test(name) ? 0 : later;
+  for (const name of ['sound.windows', 'speech.text']) assert.ok(m.of(b, name).length && m.of(b, name).every((o) => o.about.asset === b), `${name} is its own`);
+  for (const name of ['vision.frames', 'vision.labels', 'segment.moment']) {
+    const by = later;
     const [was, is] = [m.of(a, name), m.of(b, name)];
     assert.ok(was.length, name);
     assert.equal(is.length, was.length, name);
@@ -132,13 +135,13 @@ test('where a voice sounds in a file that sounds a little later is as much later
   assert.deepEqual(value({ lines: [[1, 3, 'the harbour']], perhaps: [[5, 6, 'a harbour']] }), { lines: [[1.12, 3.12, 'the harbour']], perhaps: [[5.12, 6.12, 'a harbour']] });
 });
 
-test('both files in one folder: one is analysed', async () => {
+test('both files in one folder: one is looked at', async () => {
   const at = path.join(dir, 'both');
   const first = await write(`${at}/a.mp4`, record({ scene: 4, take: 41, seconds: 6 }));
   await remake(first, `${at}/b.mov`, small);
   const m = await film('both-data');
   const read = await m.takeIn(at);
-  assert.equal(read.length, 3, read.join());
+  assert.deepEqual(read.map((x) => x.split(' ')[0]), ['sound', 'sound', 'speech', 'speech', 'vision'], read.join());
   assert.equal(copyIndexOf(m.store, 'film').group_count, 1);
   await m.close();
 });
@@ -151,7 +154,7 @@ test('among many clips of one length, the one it is another file of is found, ho
   const second = await remake(first, `${at}/edit/copy.mov`, small);
   const m = await film('many-data');
   assert.equal((await m.takeIn(`${at}/camera/`)).length, 45);
-  assert.deepEqual(await m.takeIn(`${at}/edit`), []);
+  assert.deepEqual(await m.takeIn(`${at}/edit`), ['sound copy', 'speech copy']);
   assert.equal(m.of(await m.idOf(second), 'copy.of')[0].value.of, await m.idOf(first));
   await m.close();
 });
