@@ -105,7 +105,8 @@ const USAGE = `usage: cut0 <command> [options]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
              [--phrasing <text>]... [--scene <scene>] [--topics song,pace]
   brief      --project <id> [--scene <scene>] [--topics song,pace]
-             [--session <id>] [--helper <id>] [--lane <chat>]   (without a project: the short one a chat starts with)
+             [--session <id>] [--helper <id>] [--lane <chat>] [--wait]   (without a project: the short one a chat starts with;
+                                             --wait gives a busy cut0 up to a minute)
   check      <version file | version id> [--lane <chat>]   (what is wrong with a version)
              --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
   run        [--keys <dir>] [--data <dir>] <command> [its arguments]
