@@ -4,6 +4,7 @@
 // is answered with those there are, by name and id.
 import fs from 'node:fs';
 import { parseEditTableTsv } from './edit-table-parse.mjs';
+import { asTyped } from './own-film.mjs';
 import { Refusal } from './refusal.mjs';
 import { readSentFilmTimeline, readSentLedger } from './sent-films.mjs';
 import { ZERO } from './scene-tree.mjs';
@@ -16,7 +17,9 @@ const plain = (s) => { const t = String(s).trim(); return (/^cut0:/i.test(t) ? t
 const listed = (xs) => `${xs.slice(-MOST).join(', ')}${xs.length > MOST ? ` and ${xs.length - MOST} before` : ''}`;
 
 // { cut: its name } or { ref: an id } of what is called so, as far as this reader is told of it. What it needs of timeline-expand.mjs is handed to it.
-export function versionNamed(ctx, said, field, scope, { exportScopeAtWrite }) {
+export function versionNamed(ctx, given, field, scope, { exportScopeAtWrite }) {
+  // A name that reads like the id of something in another film is a name here still (own-film.mjs).
+  const said = asTyped(given);
   const { store, project, reader } = ctx; const want = plain(said); const inScope = (x) => { if (!scope) return true; const own = exportScopeAtWrite(store, x.id, x.author); return !!own && own.project === project && own.scenes.size > 0 && [...own.scenes].every((s) => scope.scenes.has(s)); };
   const cuts = readSentLedger(store, project, { words: false }).films.map((f) => f.name); const of = (names) => names.filter((n) => plain(n) === want); const cut = cuts.includes(said) ? [said] : of(cuts).length ? of(cuts) : want.endsWith('-phone') ? cuts.filter((n) => `${plain(n)}-phone` === want) : [];
   if (cut.length === 1) { if (scope) throw new Refusal({ field, fix: `${cut[0]} is a whole cut, and outside your scene scope.` }, 403); return { cut: cut[0] }; }

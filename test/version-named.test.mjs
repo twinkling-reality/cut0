@@ -11,6 +11,7 @@ import { createGraphDoor } from '../src/door-graph.mjs';
 import { shotsOfVersion } from '../src/shots.mjs';
 import { planFilmPatch } from '../src/film-parts.mjs';
 import { agentActor } from '../src/refusal.mjs';
+import { hide, within } from '../src/own-film.mjs';
 
 function sent(at, name, day) { const dir = path.join(at, 'film/v1/sent', name); fs.mkdirSync(dir, { recursive: true }); let starts = 0; const parts = Object.keys(PARTS).map((p) => { fs.copyFileSync(tableOf(at, p), path.join(dir, path.basename(tableOf(at, p)))); starts += 192; return { name: p, frames: 192, starts: starts - 192 }; }); fs.writeFileSync(path.join(dir, 'SENT.json'), JSON.stringify({ date: `2026-06-0${day}T10:00:00Z`, parts })); fs.writeFileSync(path.join(at, 'film/v1/LAST-SENT.txt'), `renders/${name}.mp4\n`); }
 let made; const film = () => { if (made) return made; const at = movingFilm(); const store = knownOf(at); sent(at, 'cut-1', 1); row(at, 'Back', 'V2', () => ({ file: 'Footage/c1.mp4', src_in: 5, src_out: 7 })); sent(at, 'cut-2', 2); return (made = { at, store, agent: createGraphDoor({ store }).reader() }); };
@@ -35,6 +36,14 @@ test('a version labelled with an address of cut0 is found by all of it, and neve
   store.addBranch(agentActor('writer'), P, { scene: 'film', label: 'cut0://decision/d7', rationale: 'it answers a question', ranges: [`cut0://range/${idOf(2)}/0-1`] });
   assert.equal(find('cut0://decision/d7'), 1);
   assert.throws(() => find('d7'), (e) => /^"d7" is no version in made\./.test(e.problems[0].fix));
+});
+
+test('a version called like a record of a film its chat does not hear of is found by that name, as it would be if there were no such film', () => {
+  const { store, agent } = film();
+  store.addBranch(agentActor('writer'), P, { scene: 'film', label: 'rt7', rationale: 'it was made on the seventh try', ranges: [`cut0://range/${idOf(2)}/0-1`] });
+  const find = (elsewhere) => within([P], () => presenceOfProject(store, P, { version: hide({ version: 'rt7' }, elsewhere).args.version, reader: agent }).version.duration_s);
+  assert.equal(find(() => false), 1);
+  assert.equal(find((id) => id === 'rt7'), 1);
 });
 
 test('whom one sees least is said with who is nearly level and what it rests on, and as not known where it is not', () => {
