@@ -185,7 +185,7 @@ export function jobStore(db, { tx, now }) {
         const late = onTime ? "AND json_extract(data, '$.late') IS NULL" : '';
         const first = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)) ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER, kinds);
         return jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND (tier <= ? OR ${song}) AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ${late} ORDER BY tier, coalesce((SELECT type FROM assets WHERE assets.id = jobs.ref), '') <> 'audio', id LIMIT 1`)
-          .get(first ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds));
+          .get(first && !resources.every((r) => UNGATED.has(r)) ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds)); // what is ungated waits for no small copy here either
       }
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
       const most = LATER_TIER - 1;
