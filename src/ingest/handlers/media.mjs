@@ -12,6 +12,7 @@ import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
 import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
+import { sidecarTaken } from '../sidecar.mjs';
 import { finerFacesHere } from './faces.mjs';
 import { LOOK_HERE } from '../../happenings/by-mac.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
@@ -268,6 +269,7 @@ export function createMediaHandlers(ctx) {
   // where (class N: never through the door; the owner's own views show it). A still is read with
   // ImageIO, a movie or sound file from ffprobe's format tags. One that says no time at all has only the one
   // it was written at, which is kept apart: it is no day anybody filmed on until something else says so.
+  // A date put beside the file goes before its own (sidecar.mjs).
   async function meta(job) {
     const asset = store.getAsset(job.ref);
     const file = asset && localFile(job.project, asset.id);
@@ -279,6 +281,7 @@ export function createMediaHandlers(ctx) {
     let m;
     let env;
     let written = null;
+    const beside = await sidecarTaken(file);
     if (IMAGEIO_STILLS.has(path.extname(file).toLowerCase())) {
       const s = await extractor.meta(file);
       m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
@@ -289,13 +292,14 @@ export function createMediaHandlers(ctx) {
       const probed = JSON.parse(stdout);
       m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
       env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${await toolVersion()}`);
-      if (!m.taken && !asset.taken && !asset.created) written = writtenAt([...new Set([file, ...store.assetPaths(asset.id, job.project).map((p) => p.path).filter((p) => p.startsWith('/'))])]);
+      if (!beside && !m.taken && !asset.taken && !asset.created) written = writtenAt([...new Set([file, ...store.assetPaths(asset.id, job.project).map((p) => p.path).filter((p) => p.startsWith('/'))])]);
     }
+    if (beside) m.taken = beside;
     const run1 = store.startRun(env, job.project, { asset: asset.id, params: { reader: META_READER } });
     const day = typeof m.taken === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.taken) ? m.taken.slice(0, 10) : null;
     store.observe(run1, [
       { name: 'meta.camera', value: m.camera },
-      ...(m.taken ? [{ name: 'meta.taken', value: { time: m.taken, day } }] : []),
+      ...(m.taken ? [{ name: 'meta.taken', value: { time: m.taken, day, ...(beside ? { from: 'sidecar' } : {}) } }] : []),
       ...(m.place ? [{ name: 'meta.place', value: m.place, class: 'N' }] : []),
       ...(written ? [{ name: 'meta.file', value: { written } }] : []),
     ]);

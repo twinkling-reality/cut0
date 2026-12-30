@@ -103,6 +103,24 @@ first a proxy for every file a browser cannot play as it is, then the analysis. 
 
 cut0 will not ingest a folder that holds its data folder or its key folder.
 
+## Correct when clips were filmed
+
+A clip that was downloaded, sent or converted may say no time any more, and some cameras write another time zone.
+Put an XMP file beside it with the right one, as photo programs do. It is named after the clip, `clip.mov.xmp` or
+`clip.xmp`, and the clip itself is not changed:
+
+```xml
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    exif:DateTimeOriginal="2026-03-14T09:30:00+01:00"/>
+</rdf:RDF></x:xmpmeta>
+```
+
+cut0 reads `exif:DateTimeOriginal`, else `photoshop:DateCreated`, else `xmp:CreateDate`, and takes it before what the
+clip says. Write the time as it was where the clip was filmed, with that place's distance from UTC, so that the clip
+stands on the right day. The dates are read as the clips come in, so put the files there before you add the folder. For
+clips that are in already, the lead reads the details again: `cut0 call ingest '{"project": "demo", "layer": "meta"}'`.
+
 ## Follow progress
 
 ```sh
