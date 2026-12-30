@@ -147,7 +147,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
   const rolesOf = (file) => { const out = new Map(); try { if (/\.tsv$/i.test(file)) for (const r of parseEditTableTsv(readText(file) ?? '', path.basename(file)).rows) if (r.kind === 'snd' && r.file) out.set(baseOfPiece(r.file), r.role); } catch { /* another kind of list */ } return out; };
 
   async function look(project) {
-    let left = 0; const done = new Set(); const names = new Map();
+    let left = 0; const done = new Set(); const names = new Map(); const open = []; // what they say of a piece by hand is taken first: looking inside one waits for a Mac that is not busy
     for (const branch of filmVersions(store, project)) {
       if (closed) return left; let of = plays.madeOf(branch); if (!of?.state.folder || !of.state.file) continue; const { folder, file: list } = of.state; if (!fs.existsSync(path.join(folder, list))) continue;
       keepLaid(project, folder, list); of = plays.madeOf(branch); const roles = rolesOf(path.join(folder, list)); const fps = of.state.fps ?? plays.rateFor(project, null, null)?.fps ?? null;
@@ -159,17 +159,20 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
           if (was?.by !== 'said' || JSON.stringify(was.parts) !== JSON.stringify(parts)) observe(project, INSIDE, { folder, media, kind, by: 'said', parts }); continue;
         }
         if (kind === 'sound' && nobodyIn(roles.get(baseOfPiece(media)), media)) { if (!was?.song) observe(project, INSIDE, { folder, media, kind, by: 'found', song: true, parts: [] }); continue; }
-        const file = fileOf(folder, list, media, () => { if (!names.has(folder)) names.set(folder, named(folder)); return names.get(folder); }); const mark = file && markOf(file); if (!mark) continue;
-        if (Date.now() - mark.time < settledMs) { left++; continue; } // it is still being written
-        const known = was?.by === 'found' && !was.song && was.finder === FINDER && sameFile(was.file, mark);
-        if (known && (was.long || was.parts.some((p) => p.sure) || Date.now() - was.looked < AGAIN_MS || clipsOf(project, kind).length <= was.of)) continue;
-        try {
-          const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film' }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
-          if (closed) return left; if (!got.clips && !got.long) { left++; continue; } // nothing is printed yet
-          // A clip that was held meanwhile is not named.
-          observe(project, INSIDE, { folder, media, kind, by: 'found', finder: FINDER, file: mark, looked: Date.now(), of: of_, clips: got.clips, ...(got.long ? { long: true } : {}), parts: got.parts.filter((p) => { const h = holdNow(p.asset); return h !== true && !holdsOf(h).some(([a, b]) => a < p.out && b > p.in); }) });
-        } catch (e) { if (closed || e?.name === 'AbortError') return left; left++; log(`a made piece of ${project} could not be looked into: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); }
+        open.push({ folder, list, media, kind, was });
       }
+    }
+    for (const { folder, list, media, kind, was } of open) {
+      if (closed) return left; const file = fileOf(folder, list, media, () => { if (!names.has(folder)) names.set(folder, named(folder)); return names.get(folder); }); const mark = file && markOf(file); if (!mark) continue;
+      if (Date.now() - mark.time < settledMs) { left++; continue; } // it is still being written
+      const known = was?.by === 'found' && !was.song && was.finder === FINDER && sameFile(was.file, mark);
+      if (known && (was.long || was.parts.some((p) => p.sure) || Date.now() - was.looked < AGAIN_MS || clipsOf(project, kind).length <= was.of)) continue;
+      try {
+        const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film' }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
+        if (closed) return left; if (!got.clips && !got.long) { left++; continue; } // nothing is printed yet
+        // A clip that was held meanwhile is not named.
+        observe(project, INSIDE, { folder, media, kind, by: 'found', finder: FINDER, file: mark, looked: Date.now(), of: of_, clips: got.clips, ...(got.long ? { long: true } : {}), parts: got.parts.filter((p) => { const h = holdNow(p.asset); return h !== true && !holdsOf(h).some(([a, b]) => a < p.out && b > p.in); }) });
+      } catch (e) { if (closed || e?.name === 'AbortError') return left; left++; log(`a made piece of ${project} could not be looked into: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); }
     }
     return left;
   }

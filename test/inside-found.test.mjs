@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import { INSIDE } from '../src/made-pieces.mjs';
 import { filmUsesByAsset, openLine, playedIn } from '../src/moments.mjs';
 import { projectClipProfiles } from '../src/footage/profile-cache.mjs';
+import { createMadeWork } from '../src/made-work.mjs';
 import { versionShotsOf } from '../src/version-shots.mjs';
 import { record, write } from './copy-made.mjs';
 import { saver, wide } from './edit-lists-made.mjs';
@@ -64,4 +65,12 @@ test('a hand-written list goes before what was found', async () => {
   d.madeWork.ahead(1); await waitFor(() => latest('render/market-fx-v1.mov').by === 'said'); await waitFor(() => latest('render/card-v1.mov').by === 'said');
   const uses = filmUsesByAsset(d.store, 'film'); assert.ok(uses.get(id['market-again'])); assert.equal(uses.has(id.market), false); assert.ok(uses.get(id.lake).ranges.some(([a, b]) => a <= 6.01 && b >= 6.95));
   assert.equal(playedIn(d.store, 'film', null).open.length, 0); assert.ok(versionShotsOf(d.store));
+});
+
+test('a hand-written list is taken in while the look inside another piece waits for a quiet Mac', async () => {
+  await d.madeWork.close(); let waits = 0;
+  // The market has no rows any more, so it is to be looked into, before the card, and that never comes to its turn.
+  fs.writeFileSync(path.join(work, 'film-v1/INSIDE.tsv'), 'file\tmedia\tin\tout\tfrom\tto\twhat\ncard-v1\tlake\t7\t8\t0\t24\tso they say now\n');
+  const other = createMadeWork({ store: d.store, extractor: d.extractor, dataDir: d.dataDir, sourceOf: d.ingest.sourceOf, heavy: { run: () => { waits++; return new Promise(() => {}); } }, log: () => {}, settledMs: 0 });
+  other.go(); await waitFor(() => waits === 1); assert.equal(latest('render/card-v1.mov').parts[0].in, 7);
 });

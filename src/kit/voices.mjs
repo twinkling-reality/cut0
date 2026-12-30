@@ -3,16 +3,19 @@
 // nothing has to be made first. A measure and no fault: whether a voice is to be heard is the film's to say.
 //
 // The words are here where they are shared, and else only when somebody talks, as in `cut0 kit footage`.
+import fs from 'node:fs';
 import path from 'node:path';
 import { Said } from '../cli-said.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { hearing } from '../film-sound.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { marksMoved } from '../loudness-marks.mjs';
+import { nobodyIn, parseInsideTsv, partsIn, saidOfPiece } from '../made-pieces.mjs';
 import { ffmpeg } from '../media.mjs';
 import { clipOfRow, readSentFilmTimeline } from '../sent-films.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
+import { versionShotsOf } from '../version-shots.mjs';
 import { wordsByClip } from '../words-read.mjs';
 import { laughsInLists, partsHeard } from './cut-sounds.mjs';
 import { mixArgs } from './render-part.mjs';
@@ -72,6 +75,17 @@ function saidIn(heard, linesFor, fps) {
   return out.sort((x, y) => x.from - y.from);
 }
 
+// What is inside a finished piece that a list plays: the INSIDE.tsv beside the list or in a folder over it, else what cut0 found
+// (made-pieces.mjs). Gives of(file, list) -> [{ asset | media, in, out, from_s, to_s }] in seconds of the piece, or null where nothing is known.
+function insideOf(store, project, root, fps) {
+  const made = versionShotsOf(store).madeNamed(project); const read = new Map();
+  const tableIn = (dir) => { if (!read.has(dir)) { const f = path.join(dir, 'INSIDE.tsv'); read.set(dir, fs.existsSync(f) ? parseInsideTsv(fs.readFileSync(f, 'utf8')) : null); } return read.get(dir); };
+  return (file, list) => {
+    for (let d = path.dirname(list); !path.relative(root, d).startsWith('..'); d = path.dirname(d)) { const said = saidOfPiece(tableIn(d), file); if (said) return said.map((x) => ({ media: x.media, in: x.in, out: x.out, from_s: x.from / fps, to_s: x.to / fps })); if (d === path.dirname(d)) break; }
+    const parts = made.of(file)?.parts?.filter((p) => p.sure !== false) ?? []; return parts.length ? parts : null;
+  };
+}
+
 // spans: [[from_s, to_s]] of the film, where only what is said there is asked for; since: the cut that was sent of which they are what is another.
 export async function voicesIn(store, project, dir, { spans = null, since = null } = {}) {
   const root = path.resolve(dir);
@@ -83,6 +97,8 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
   const found = []; const states = wordsByClip(store, project); const failed = new Map(); // clips whose words could not be read, and why
   const listened = (id) => { const x = states.get(id); return !x || !['not_read', 'no_file'].includes(x.state); }; const unheard = new Set(); // clips that are heard in it, and that nobody listened to yet
   const wanted = new Map(); // each sound that has to be measured, and what is found of it
+  const insideAt = insideOf(store, project, root, tl.fps); const inside = []; const closed = new Set(); // the lines that lie in finished pieces, and the pieces nothing is known of
+  const asked = (a, b) => !spans || spans.some(([x, y]) => a < y - 0.02 && b > x + 0.02);
   const parts = await partsHeard(tl, root);
   for (const { part, begins, heard } of parts) {
     // A song is no voice over itself.
@@ -92,6 +108,21 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
       const id = h.row.role === 'music' ? null : clipOf(h.row.file, h.row.media);
       if (!id || (spans && !spans.some(([a, b]) => begins + h.rec_in / tl.fps < b - 0.02 && begins + h.rec_out / tl.fps > a + 0.02))) continue;
       const file = path.basename(h.file); if (!listened(id)) unheard.add(file); if (states.get(id)?.state === 'failed') failed.set(file, states.get(id).why);
+    }
+    const list = tl.parts.find((p) => p.name === part).list;
+    for (const h of heard) {
+      const [a, b] = [begins + h.rec_in / tl.fps, begins + h.rec_out / tl.fps]; if (nobodyIn(h.row.role, h.row.file ?? h.row.media) || clipOf(h.row.file, h.row.media) || !asked(a, b)) continue;
+      const file = path.basename(h.file); const known = insideAt(h.row.file ?? h.row.media, list); if (!known) { closed.add(file); continue; }
+      for (const p of partsIn({ in_s: h.src_in, from_s: a, to_s: b, speed: 1 }, known)) {
+        const id = p.asset ?? clipOf(null, p.media); if (!id) continue; if (!listened(id)) unheard.add(p.media ? path.basename(p.media) : file);
+        const k = (p.to_s - p.from_s) / (p.out - p.in);
+        for (const line of lines.get(id) ?? []) {
+          const [from, to] = [Math.max(line.in_s, p.in), Math.min(line.out_s, p.out)]; if (to - from < LEAST_S) continue;
+          const [from_s, to_s] = [from, to].map((x) => p.from_s + (x - p.in) * k); if (!asked(from_s, to_s)) continue;
+          const was = inside.find((x) => x.line === line && from_s <= x.to_s + 1.5 / tl.fps && to_s >= x.from_s - 1.5 / tl.fps); if (was) { was.from_s = Math.min(was.from_s, from_s); was.to_s = Math.max(was.to_s, to_s); continue; }
+          inside.push({ line, part, from_s, to_s, piece: file, ...(p.media ? { clip: path.basename(p.media) } : {}) });
+        }
+      }
     }
     for (const x of saidIn(heard, linesFor, tl.fps)) {
       if (spans && !spans.some(([a, b]) => begins + x.from / tl.fps < b - 0.02 && begins + x.to / tl.fps > a + 0.02)) continue;
@@ -120,8 +151,9 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
     };
   });
   const shared = reader.speechSeen(project, 'P');
+  const within = inside.sort((a, b) => a.from_s - b.from_s).map(({ line, ...x }) => ({ ...x, from_s: s1(x.from_s), to_s: s1(x.to_s), ...(line.text ? { text: line.text } : {}) }));
   const laughs = laughsInLists(store, project, parts, { fps: tl.fps, clipOf, reader, spans });
-  return { project, words_shared: shared, ...(!shared && told.length ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(unheard.size ? { not_listened_to: [...unheard] } : {}), ...(failed.size ? { could_not_be_read: Object.fromEntries(failed) } : {}), ...(laughs.found.length ? { laughs_cut: laughs.found } : {}), line: [page(told, shared, since, [...unheard], [...failed]), laughs.line].filter(Boolean).join('\n') };
+  return { project, words_shared: shared, ...(!shared && (told.length || within.length) ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(within.length ? { inside: within } : {}), ...(closed.size ? { not_known_inside: [...closed] } : {}), ...(unheard.size ? { not_listened_to: [...unheard] } : {}), ...(failed.size ? { could_not_be_read: Object.fromEntries(failed) } : {}), ...(laughs.found.length ? { laughs_cut: laughs.found } : {}), line: [page(told, shared, since, [...unheard], [...failed], within, [...closed]), laughs.line].filter(Boolean).join('\n') };
 }
 
 const overSaid = (x) => {
@@ -131,9 +163,12 @@ const overSaid = (x) => {
   return `${n === 0 ? 'as loud as' : `${n} dB ${x.over_db > 0 ? 'over' : 'under'}`} ${x.with[0]}${x.with.length > 1 ? ` and ${x.with.length - 1} more` : ''}`;
 };
 // Where a clip was not listened to yet, somebody may well talk: that is said, and not that nobody does.
-function page(told, shared, since, unheard, failed) {
+function page(told, shared, since, unheard, failed, inside, closed) {
   const shut = failed.length ? `What is said could not be read in ${failed.slice(0, 4).map(([file, why]) => `${file} (${why})`).join(', ')}${failed.length > 4 ? ` and ${failed.length - 4} more` : ''}: somebody may talk there too.` : null;
   const open = [unheard.length ? `${unheard.length === 1 ? 'One clip' : `${unheard.length} clips`} whose sound is in it ${unheard.length === 1 ? 'was' : 'were'} not listened to for words yet (${unheard.slice(0, 4).join(', ')}${unheard.length > 4 ? ` and ${unheard.length - 4} more` : ''}), so somebody may talk there too. cut0 does that while it runs: ask again then.` : null, shut].filter(Boolean).join(' ');
+  const shutIn = closed.length ? `What is inside ${closed.slice(0, 4).join(', ')}${closed.length > 4 ? ` and ${closed.length - 4} more` : ''} is not known, so somebody may talk there. An INSIDE.tsv beside the lists says it (file, media, in, out, from, to).` : null;
+  const pieces = inside.length ? [`${inside.length === 1 ? 'One line lies' : `${inside.length} lines lie`} in clips that a finished piece is made of. Whether each is heard in the piece, and how far over the music, is not measured: listen to it.`, ...inside.map((x) => [`${clock(x.from_s)} to ${clock(x.to_s)}`, `inside ${x.piece}`, x.clip ?? null, x.text ?? null].filter(Boolean).join('  '))] : [];
+  if (!told.length && (pieces.length || shutIn)) return [...pieces, shutIn, open || null, pieces.length && !shared ? `What people say is not shared with you, so here is only when somebody talks. ${SPEECH_ASK}` : null].filter(Boolean).join('\n');
   if (!told.length) return `Nobody talks in ${since ? `what is another than in ${since}` : 'the cut'}, as far as cut0 knows.${open ? ` ${open}` : ''}`;
   const low = told.filter((x) => x.over_db !== null).sort((a, b) => a.over_db - b.over_db)[0];
   return [
@@ -144,5 +179,6 @@ function page(told, shared, since, unheard, failed) {
       const cut = [x.missing_before_s ? `its first ${x.missing_before_s} s cut off` : null, x.missing_after_s ? `its last ${x.missing_after_s} s cut off` : null].filter(Boolean).join(', ');
       return [`${clock(x.from_s)} to ${clock(x.to_s)}`, overSaid(x), x.clip, x.text ?? null, cut || null].filter(Boolean).join('  ');
     }),
+    ...pieces, ...(shutIn ? [shutIn] : []),
   ].join('\n');
 }

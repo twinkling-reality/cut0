@@ -99,3 +99,17 @@ test('a line that goes on over the border of two parts is one, as loud over the 
   // One that begins anew in the next part is another.
   f.cut('TWO', [pic('V2', 'silent', 0, 0, 48), under('A1', 1, 0, 24)]); assert.deepEqual(f.json().map((x) => [x.from_s, x.to_s, x.missing_after_s]), [[1, 2, 1], [2, 3, 1]]);
 });
+
+test('in a finished piece the lines of the clips inside are said, by its INSIDE.tsv, and one nothing is known of is no silence', (t) => {
+  const f = film(t, { share: true }); fs.copyFileSync(path.join(f.dir, 'other.mp4'), path.join(f.dir, 'joined.mp4'));
+  // The two parts play one file: the first second to 2.5 s of it in one, and on from there in the other.
+  f.cut('ONE', [pic('V1', 'joined', 0, 0, 60)]); f.cut('TWO', [pic('V1', 'joined', 2.5, 0, 60)]);
+  assert.equal(f.page(), 'What is inside joined.mp4 is not known, so somebody may talk there. An INSIDE.tsv beside the lists says it (file, media, in, out, from, to).');
+  // From second 1 of the piece on it is the clip from 0.5 s: the line of 1 to 3 s of it lies at 1.5 to 3.5 s, over the border of the parts.
+  const said = path.join(f.dir, 'film/v1/INSIDE.tsv'); fs.writeFileSync(said, 'file\tmedia\tin\tout\tfrom\tto\njoined.mp4\tother.mp4\t0\t1\t0\t24\njoined.mp4\ttalk.mp4\t0.5\t4.5\t24\t120\n');
+  assert.deepEqual(f.json(), []);
+  assert.deepEqual(f.page().split('\n'), ['One line lies in clips that a finished piece is made of. Whether each is heard in the piece, and how far over the music, is not measured: listen to it.', `0:01.5 to 0:03.5  inside joined.mp4  talk.mp4  ${WORDS}`]);
+  // Where another shot has a voice of its own, both are said, and a piece that is a song is none.
+  f.cut('TWO', [pic('V1', 'talk', 0.5, 0, 72), song(0, 72)]);
+  const both = f.page().split('\n'); assert.match(both[0], /^One line is said in the cut/); assert.match(both[1], /talk\.mp4/); assert.match(both.at(-1), /^0:01\.5 to 0:02\.5  inside joined\.mp4  talk\.mp4/);
+});
