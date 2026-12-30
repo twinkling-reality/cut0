@@ -129,7 +129,8 @@ hears, on one page:
   too. A chat that starts before any cut was sent hears this as well, and so does a helper;
 - what has to stay, and where that is in the newest cut;
 - what was tried and what you said to it, and what you answered and turned down, so that it is not asked or made again;
-- what to do next.
+- what to do next. After your no to two cuts in a row that is not another cut: the chat shows you single moments, for a yes or a no
+  to each, and asks you one question.
 
 What does not fit is counted, with one address for all of it:
 

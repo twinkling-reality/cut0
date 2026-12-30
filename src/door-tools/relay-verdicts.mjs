@@ -218,6 +218,8 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const ask = mine.size ? learnt('What they ask for again and again', () => suggestionsIn(store, project, hears.reader ?? OWNER_READER, { ...how, newly: mine }))[0] : null;
   for (const x of mine.size ? learnt('What they did against a rule since', () => outgrown(store, project, hears.reader ?? OWNER_READER, { ...how, who: 'they' })) : []) if (x.on.some((o) => mine.has(o.id))) pulls.push(`Their rule ${x.rule}, ${(how.quoted ?? ((s) => `"${s}"`))(x.text)}. ${x.line} Ask them whether it still holds.`);
   const back = items.filter((x) => x.said_back);
+  // A no to a cut, and not the first in a row: the chat hears now what comes next, as it makes the next one before a new chat would read it.
+  const noes = items.some((x) => x.kind === 'rejection' && !x.duplicate && !x.at && !x.clip && !x.suggestion) ? hears.afterNoes?.(project) ?? null : null;
   // Where a cut falls in the second they named, another shot may be the one they mean.
   const either = items.find((x, i) => x.said_back && x.at?.or && x.at.film === newest && !locks[i]);
   return {
@@ -228,6 +230,6 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     ...(back.length ? { say_back: back.map((x) => x.said_back) } : {}),
     ...(pulls.length ? { against: pulls } : {}),
     ...(ask ? { ask: askLine(ask, how) } : {}),
-    line: `${items.filter((x) => x.suggestion).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}`,
+    line: `${items.filter((x) => x.suggestion).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}`,
   };
 }

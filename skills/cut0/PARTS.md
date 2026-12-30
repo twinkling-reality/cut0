@@ -230,6 +230,8 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 "Keep this shot" is a yes: the shot stays, anywhere. "Don't touch it" is `verdict: "lock"`: the stretch stays whole, as it is
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
+After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
+A no to one thing in a cut takes `t`, or `topics` or `part` where it has no time, so that it is not counted as one to the cut.
 `against` in the answer is for you alone: what they said before that a new note goes against, with what was done between.
 Go between the two, never back to what they turned down.
 Pass their words on as they said them, a file they name in them included. Where `at` has `or`, a cut falls in the second

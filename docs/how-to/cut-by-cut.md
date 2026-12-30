@@ -128,6 +128,9 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
 - Their comments are in your next turn's news, and in `board_inbox`, each with its time, its shot and the clip.
   A heart keeps that shot: it stays in every later cut, whole.
 - Change what a comment means, and nothing else. A comment that can be read two ways is asked about.
+- They said no to two cuts in a row, and yes to neither: do not send a third. Show them a few single moments with `show_footage`,
+  for a yes or a no to each, and ask one question, the one that decides most. `relay` says so with the second no, and the page a
+  chat starts with says it as what comes next. A no to one thing in a cut ("the credits are ugly", "too loud", a time) is none to the cut.
 - What they say here in the chat you pass on with `relay` in the same turn ([how](notes-from-chat.md)). "Keep this shot" is
   the verdict `yes`. "Don't touch it" is `lock`: that stretch stays as it is, and `cut0 kit send` stops with the rows to put
   back when a cut changes it.

@@ -9,3 +9,9 @@ export function parseNoteOrigin(origin) {
 }
 // The same for what was said of a cut as a whole.
 export const ofCut = (name) => `cut:${name}`;
+// And for a moment of a clip, whether a cut has it or not: a yes or a no to those seconds. { clip, in_s, out_s }, or null.
+export const ofMoment = (clip, in_s, out_s) => `keep:${clip}:${in_s}-${out_s}`;
+export function parseMoment(origin) {
+  const m = typeof origin === 'string' ? /^keep:([^:]+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(origin) : null;
+  return m ? { clip: m[1], in_s: Number(m[2]), out_s: Number(m[3]) } : null;
+}

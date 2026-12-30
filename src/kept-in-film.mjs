@@ -11,6 +11,7 @@ import { KEPT } from './learning.mjs';
 import { holdingOf, keepsOf } from './keeps.mjs';
 import { formatClock } from './clock.mjs';
 import { shotOfNote } from './film-notes.mjs';
+import { parseMoment } from './note-origin.mjs';
 import { readSentFilmTimeline, readSentLedger } from './sent-films.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -23,7 +24,6 @@ function clipNamed(store, project, name) {
     .filter((r) => r.asset === name || [path.basename(r.path).toLowerCase(), path.parse(r.path).name.toLowerCase()].includes(want)).map((r) => r.asset));
   return found.size === 1 ? [...found][0] : null;
 }
-const NAMED = /^keep:([^:]+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/;
 
 // What they said to keep in the chat, as kept shots: by the clock of a film they were sent (film-notes.mjs),
 // or by a clip and its range ("keep:<clip>:2-5"). One whose shot cannot be found is left out.
@@ -33,10 +33,10 @@ function saidKeeps(store, project) {
   return store.listPrecedents({ project, classes: ['D', 'P'] })
     .filter((p) => p.voice === 'relayed' && p.kind === 'pick' && p.status === 'standing' && !p.superseded_by && p.origin)
     .flatMap((p) => {
-      const m = NAMED.exec(p.origin);
-      const asset = m && clipNamed(store, project, m[1]);
+      const m = parseMoment(p.origin);
+      const asset = m && clipNamed(store, project, m.clip);
       const at = m ? null : shotOfNote(store, project, p.origin, { read });
-      const ranges = m ? (asset ? [{ asset, in_s: Number(m[2]), out_s: Number(m[3]) }] : []) : (at?.shots ?? [at]).map((x) => x?.range).filter(Boolean);
+      const ranges = m ? (asset ? [{ asset, in_s: m.in_s, out_s: m.out_s }] : []) : (at?.shots ?? [at]).map((x) => x?.range).filter(Boolean);
       return ranges.map((range) => ({ id: p.id, measure: KEPT, ...range, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', said: [p.id], ...(p.as_is ? { as_is: true } : {}), ...(ranges.length > 1 ? { of: ranges.length } : {}) }));
     });
 }

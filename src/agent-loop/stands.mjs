@@ -28,10 +28,11 @@ import { leaningsOf, pullOf } from '../leaning.mjs';
 import { KEPT } from '../learning.mjs';
 import { mixAgainst, mixOf } from '../list-differs.mjs';
 import { notesOfProject } from '../notes.mjs';
-import { parseNoteOrigin } from '../note-origin.mjs';
+import { parseMoment, parseNoteOrigin } from '../note-origin.mjs';
 import { followedFor } from '../kit/film-here.mjs';
 import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
 import { realFolder } from '../ingest/place.mjs';
+import { FILM } from '../scenes.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { cutsRead, thingsIn, stretchWords, undoneIn, wantWords, wishesOf } from '../undone.mjs';
 import { begunIn } from '../work-folders/begun.mjs';
@@ -65,6 +66,25 @@ export const themes = (text) => new Set((lower(text).match(/[\p{L}\p{N}]{3,}/gu)
 const shared = (a, b) => [...a].filter((w) => b.has(w)).length;
 // Whether they said something beside what is read of it: "too long, and the colours are off".
 const saysMore = (text) => String(text ?? '').split(/[.!?;,:\n]+|\s[-\u2013]\s|\b(?:and|but|because|though)\b/i).some((x) => themes(x).size > 0 && !leaningsOf(x).length);
+
+// ---------- cuts turned down one after another ----------
+
+// A question that asks what they think of a cut: a no to it is one to the cut.
+const OF_CUT = /\b(?:what do you (?:think|say)|how (?:is|was|do you)|(?:do|did) you like|is (?:it|this|that) (?:\w+ ){0,3}(?:it|yours|good|right|better|fine|done|ok(?:ay)?))\b/i;
+// Said of a cut, and not of one thing in it: a moment, a part, what the words are filed under, or something there is too much or too little of.
+const ofWhole = (r) => !r.on && (!r.scene || r.scene === FILM) && !r.topics.length && !(leaningsOf(r.text).length && !saysMore(r.text)) && (!r.question || OF_CUT.test(r.question));
+const NOES = 2; const MOST_NOES = 4; // after so many, one more cut is no way to find out what they want; and so many of them are named
+// The cuts they said no to one after another, up to the last one, the newest first; [] where these are fewer than NOES, or where they said since what
+// they want: with a yes or a no to a single moment, or with an answer to a question. films: the oldest first; rows: what they said (rowsOf).
+export function turnedDown(films, rows, answers = []) {
+  const names = []; let last = 0;
+  for (const f of films.toReversed()) {
+    const said = rows.filter((r) => r.stands && r.cut === f.name && !['rule', 'reversal'].includes(r.kind)); const whole = said.filter(ofWhole); const no = whole.findLast((r) => r.kind === 'rejection');
+    if (no && !whole.some((r) => r.kind === 'pick')) { names.push(f.name); last ||= no.event; } else if (said.length || !names.length) break;
+  }
+  const since = rows.some((r) => r.stands && r.event > last && (r.moment || (r.question && !OF_CUT.test(r.question)))) || answers.some((a) => a.event > last);
+  return names.length < NOES || since ? [] : names;
+}
 
 const ASKED = "FROM posts WHERE project = ? AND kind = 'decision' AND superseded_by IS NULL ORDER BY event DESC";
 // What they were asked on the board and answered, the newest question first: { id, event, time, question, option, yes, text }. option: the
@@ -106,7 +126,7 @@ export function createStands({ store, graph, carries, aside }) {
         id: r.id, event: r.event, time: r.time, kind: r.kind, scene: r.scene, scope: r.scope, text: typeof d.text === 'string' ? d.text : null, on, as_is: d.as_is === true,
         stands: ['standing', 'open'].includes(r.status) && !r.superseded_by, superseded_by: r.superseded_by, supersedes: d.supersedes ?? [], context, option,
         cut: on?.film ?? (/^cut:/.test(d.origin ?? '') ? d.origin.slice(4) : null), clip: /^clip:/.test(d.origin ?? '') ? d.origin.slice(5) : null,
-        question: decision?.question ?? d.question ?? (asks(context) && !on ? context : null), asked: on && asks(context) ? context : null, named: [d.pick, ...(d.rejected ?? []).map((x) => x.option)].filter((x) => typeof x === 'string'), sequence: d.sequence ?? null, branches: d.branches ?? [],
+        moment: parseMoment(d.origin), topics: d.topics ?? [], question: decision?.question ?? d.question ?? (asks(context) && !on ? context : null), asked: on && asks(context) ? context : null, named: [d.pick, ...(d.rejected ?? []).map((x) => x.option)].filter((x) => typeof x === 'string'), sequence: d.sequence ?? null, branches: d.branches ?? [],
       };
     });
   }
@@ -334,8 +354,16 @@ export function createStands({ store, graph, carries, aside }) {
     return out;
   }
 
+  // What comes after two cuts or more that they turned down, or null: one more of the same kind would be one more guess.
+  function afterNoes(project, films, rows) {
+    const names = turnedDown(films, rows, answersOn(db, project)); const more = names.length - MOST_NOES;
+    return names.length ? `they said no to the last ${names.length} cuts, ${listed([...names.slice(0, MOST_NOES).map((n) => plain(n)), ...(more > 0 ? [`${more} more`] : [])])}, and yes to ${names.length === 2 ? 'neither' : 'none of them'}: send no other one yet. Show them a few single moments with show_footage, for a yes or a no to each, and ask one question, the one that decides most.` : null;
+  }
+  const noesSaid = (project, reader) => afterNoes(project, readSentLedger(store, project, { words: false }).films, rowsOf(project, reader));
+
   // What to do now, in one line: what is begun first, then what they said of the newest cut, then what is open.
   function nextLine(film, asksOpen = 0) {
+    const noes = afterNoes(film.project, film.films, film.rows); if (noes) return `Next: ${asksOpen ? 'answer what they ask. Then: ' : ''}${noes}`;
     const name = plain(film.newest.name);
     const steps = [];
     if (film.left.length || film.tries.some((t) => t.since_cut && !t.said.length)) steps.push('go on from what was begun, not from the start');
@@ -523,5 +551,5 @@ export function createStands({ store, graph, carries, aside }) {
     return things.some((y) => saidNo(y) && y.clip.asset === (canonicalOf.get(clip) ?? clip) && Math.min(y.clip.out_s, out_s) - Math.max(y.clip.in_s, in_s) > 0.3 && said.every((id) => Number(y.wishes[0].id.slice(1)) > Number(id.slice(1))));
   };
   const hasDecided = (project, reader) => (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).length > 0;
-  return { hasDecided, wantsOf, gather, sections, nextLine, stretchNow, playsAt, noSince, topic, saidBefore };
+  return { hasDecided, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
 }
