@@ -68,3 +68,12 @@ test('said once: a verdict stays with its version, a rule with his rules, and th
   assert.deepEqual([lamp.how, lamp.part, lamp.version], ['pick', f.S.Opening, two]);
   assert.equal((await of('No music yet.')).text, 'No music yet.', 'what stood before stands');
 });
+
+test('what he says of a single moment is about that clip and the part that plays it, never about the whole film', async () => {
+  const [rope, boat] = [[CLIPS.rope, 2, 4], [CLIPS.boat, 1, 3]].map(([asset, a, z]) => ({ keep: `keep:${asset}:${a}-${z}`, unsure: `unsure:${asset}:${a}-${z}`, shot: { clip: asset, in_s: a, out_s: z } }));
+  const say = (kind, origin, text) => f.owned('precedent', { kind, scope: 'item', origin, text, ...(kind === 'rejection' ? { rejected: [{ option: 'those seconds' }] } : {}) });
+  await say('note', rope.keep, 'It could be shorter.'); await say('rejection', rope.keep, 'His hand hides the knot.'); await say('note', rope.unsure, 'Is the knot too long?'); await say('note', boat.keep, 'The boat looks small here.');
+  const rows = [];
+  for (const t of ['It could be shorter.', 'His hand hides the knot.', 'Is the knot too long?', 'The boat looks small here.']) { const x = await of(t); rows.push([x.how, x.part, x.shot]); }
+  assert.deepEqual(rows, [['note', null, rope.shot], ['note', null, rope.shot], ['note', null, rope.shot], ['note', f.S.Opening, boat.shot]]);
+});

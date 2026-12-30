@@ -457,7 +457,7 @@ async function previewIn(rootDir, {
   // The shots the owner keeps, and those they liked in a version that no cut has had: said, never a reason to stop.
   const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }), name: cutName } : null;
   const kept = timeline ? keptInFilm(store, project, timeline, { agent: true, root: absRoot }) : null;
-  // The single moments they said no to that it plays, and those they said yes to that no cut had.
+  // The single moments they said no to or are not sure about that it plays, and those they said yes to that no cut had.
   const moments = kept ? momentsIn(store, project, timeline, { kept }) : null;
   // Its song, parts and story, held against what they agreed to, and their rules that nothing here measures.
   const others = timeline ? asAgreed(store, project, timeline, { reader: AGENT, root: absRoot, files: true }) : [];
@@ -572,7 +572,7 @@ async function previewIn(rootDir, {
     rule_failures: ruleFailures,
     ...(held ? { as_before: held } : {}),
     ...(kept ? { kept_shots: { kept: kept.kept, lost: kept.lost, not_yet: kept.not_yet } } : {}),
-    ...(moments?.used.length || moments?.missed.length ? { moments } : {}),
+    ...(moments && Object.values(moments).some((x) => x.length) ? { moments } : {}),
     ...(askedOut?.found.length ? { asks_to_stay_out: askedOut.found } : {}),
     ...(others.length ? { not_agreed: others } : {}),
     ...(ends ? { shot_ends: ends } : {}),

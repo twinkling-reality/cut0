@@ -24,6 +24,7 @@ const KIND_MAP = Object.freeze({
   correction: 'correction',
   reversal: 'reversal',
   note: 'note',
+  unsure: 'note', // of a single moment (moments-said.mjs)
 });
 
 // "Don't touch it": the stretch stays as it is, whole (stretches.mjs). "Keep it": its shots, anywhere (kept-in-film.mjs).
@@ -73,14 +74,16 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     if (!v || typeof v !== 'object') return null;
     const given = (k) => v[k] !== undefined && v[k] !== null;
     const moment = ['in', 'out'].find(given);
+    const unsure = String(v.verdict ?? '').toLowerCase() === 'unsure';
     if (v.clip === undefined) {
       if (moment) throw new Refusal({ field: `verdicts[${i}].${moment}`, fix: 'in and out go with clip, the clip they are seconds of. A time in a cut they were sent is t.' });
+      if (unsure) throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'unsure is what they say of a single moment you showed them: give its clip, in and out. Of anything else, pass their words on as a note.' });
       return null;
     }
     const also = ['t', 'origin'].find(given);
     if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out where clip is given: the answer is of ${moment ? 'those seconds of the clip' : 'the whole clip'}.` });
     const kind = KIND_MAP[String(v.verdict ?? '').toLowerCase()];
-    const x = moment ? answerTo(store, project, v, kind) : answerOf(store, project, v.clip, kind, hears.reader ?? OWNER_READER);
+    const x = moment || unsure ? answerTo(store, project, v, kind) : answerOf(store, project, v.clip, kind, hears.reader ?? OWNER_READER);
     if (x.fix) throw new Refusal({ field: `verdicts[${i}].${x.field ?? 'clip'}`, fix: x.fix });
     return x;
   });
@@ -138,7 +141,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   for (let i = 0; i < verdicts.length; i++) {
     const v = verdicts[i];
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
-      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
+      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
     }
     const vBad = unknownFields(v, [
       'text', 'verdict', 'version', 'scene', 'part', 'scope', 'kind_of', 'topics',
@@ -147,7 +150,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     if (vBad.length) throw new Refusal(vBad);
     const kind = sounds[i] ? 'note' : KIND_MAP[String(v.verdict || 'note').toLowerCase()];
     if (!kind) {
-      throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'verdict is one of yes, lock, no, note, rule, correction, reversal.' });
+      throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'verdict is one of yes, lock, no, unsure, note, rule, correction, reversal.' });
     }
     // Their yes or no to what cut0 suggested as a rule (learned.mjs).
     // A bare "yes" says nothing by itself: as a rule it would be told to every agent, and the question asked again.

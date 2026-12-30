@@ -7,7 +7,8 @@
 // Each once, newest first: { id, how, text, time, part, version?, shot?, question?, post? }
 //   how       ask (to the agents), note, answer (to a question), comment (on a post), words (kept as words),
 //             pick (what he said as he picked the version)
-//   part      the part's id, "film" for the whole film; a post says its own place (`post`), so null there
+//   part      the part's id, "film" for the whole film; a post says its own place (`post`), so null there, and so it is where the
+//             words are of a clip that no part plays
 //   version   the version he said it of
 //   shot      { clip, in_s, out_s }: the shot that played where the version stood as he said it, or the
 //             one the note or the words name
@@ -20,6 +21,7 @@
 import { checkProjectId, Refusal } from './refusal.mjs';
 import { FILM } from './scenes.mjs';
 import { notesOfProject } from './notes.mjs';
+import { parseMoment } from './note-origin.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { movieAhead } from './version-techniques.mjs';
@@ -87,7 +89,7 @@ function gather(store, project) {
     const version = BRANCH.test(n.sequence ?? '') ? n.sequence : null;
     const clip = n.pin?.clip;
     const shot = clip ? { clip: clip.asset, in_s: clip.in_s, out_s: clip.out_s } : version && n.t !== null ? shotAt(version, n.t, r.event) : null;
-    put({ id: n.id, how: 'note', text: n.text, time: n.at, part: n.scene ?? sceneOf(version) ?? FILM, version, shot });
+    put({ id: n.id, how: 'note', text: n.text, time: n.at, part: parseMoment(r.data?.origin) ? partWith(shot) : n.scene ?? sceneOf(version) ?? FILM, version, shot });
   }
 
   // ---------- what he ruled, in words ----------
@@ -95,7 +97,8 @@ function gather(store, project) {
   const decision = db.prepare('SELECT scene, data FROM decisions WHERE id = ?');
   for (const r of rulings.values()) {
     const p = r.data;
-    if (!WORDS.has(r.kind) || ruled.has(r.id) || !said(r, p)) continue;
+    const on = parseMoment(p?.origin); // the moment of a clip they answered (moments-said.mjs)
+    if (!(WORDS.has(r.kind) || on?.unsure) || ruled.has(r.id) || !said(r, p)) continue;
     const d = r.decision ? decision.get(r.decision) : null;
     const of = d ? parse(d.data) : null;
     const option = of?.options?.find((o) => o.id === p.pick) ?? null;
@@ -107,7 +110,8 @@ function gather(store, project) {
       continue;
     }
     const question = of?.question ?? p.question ?? null;
-    put({ id: r.id, how: question ? 'answer' : 'note', text: p.text ?? (question ? option?.label ?? p.pick : null), time: r.time, part: r.scene ?? d?.scene ?? FILM, question });
+    const shot = on && { clip: on.clip, in_s: on.in_s, out_s: on.out_s };
+    put({ id: r.id, how: question ? 'answer' : 'note', text: p.text ?? (question ? option?.label ?? p.pick : null), time: r.time, part: shot ? partWith(shot) : r.scene ?? d?.scene ?? FILM, question, shot });
   }
 
   // ---------- his answers and comments on what an agent put on the board ----------

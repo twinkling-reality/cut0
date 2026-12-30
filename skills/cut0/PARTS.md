@@ -231,8 +231,10 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
 After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
-Their yes or no to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, each clip by itself:
-a yes is kept for the film and may be trimmed, a no is left out. `cut0 kit send` names a no you used and a yes no cut has had.
+Their answer to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, with the reason in their
+words, and one for each clip where they answer several at once. `yes` is kept for the film and may be trimmed, `no` is left out, and
+`unsure` is an answer too: ask again before a cut plays it. What they say of one beside that is a `note`. `cut0 kit send` names a no and
+an unsure one that you used, and a yes no cut has had.
 A no to one thing in a cut takes `t`, or `topics` or `part` where it has no time, so that it is not counted as one to the cut.
 `against` in the answer is for you alone: what they said before that a new note goes against, with what was done between.
 Go between the two, never back to what they turned down.

@@ -1044,9 +1044,9 @@ export const FULL_TOOLS = [
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'Record the owner\'s words from chat, verbatim: verdicts from the lead and from a chat the owner connected, all else from the lead only. '
-      + 'Fast batch mode: pass verdicts ([{text, verdict: yes | lock | no | note | rule | correction | reversal, t?, clip?, in?, out?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
+      + 'Fast batch mode: pass verdicts ([{text, verdict: yes | lock | no | unsure | note | rule | correction | reversal, t?, clip?, in?, out?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
       + 'Where they name a time in the film ("3:12 too long") or a stretch ("0:20 to 0:27"), give it as t, one verdict for each: cut0 finds the shots and answers say_back; tell them in your own words what is kept and noted, by the time and what is seen there, never by a shot\'s number. A yes keeps a shot, wherever it goes; lock is for "don\'t touch it": that stretch stays whole, as it is. '
-      + 'Their yes or no to a single clip you showed them is {verdict: yes | no, clip, in, out, text}, also before there is any cut: a yes is kept for the film, a no left out of it. '
+      + 'What they answer to a single clip you showed them is {verdict: yes | no | unsure, clip, in, out, text: their words, with the reason they gave}, also before there is any cut, and one for each where they answer several at once: a yes is kept for the film, a no left out of it, unsure asked again. '
       + 'When cut0 gave you a question to ask them, their answer is {verdict: rule | no, suggestion: its id, text: what they said}. '
       + 'With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
       + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, scene, source: [{file, quote}], said_at}}): '
@@ -1069,10 +1069,10 @@ export const FULL_TOOLS = [
             properties: {
               text: { type: 'string', description: 'owner words, verbatim' },
               t: { type: 'string', maxLength: 40, description: 'the time they named on the clock of the film they were sent, as they said it: "3:12", or a stretch: "0:20 to 0:27". cut0 finds the shot in version, or in the film sent last, and answers which it is.' },
-              clip: { type: 'string', maxLength: 17, description: 'with in and out, the clip they said yes or no to those seconds of; alone, the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
+              clip: { type: 'string', maxLength: 17, description: 'with in and out, the clip whose seconds they answered to (yes, no, unsure) or said something else of (note); alone, the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
               in: { type: ['number', 'string'], description: 'with clip: where the moment they mean begins, in seconds of the clip, as you showed it' },
               out: { type: ['number', 'string'], description: 'and where it ends' },
-              verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'note', 'rule', 'correction', 'reversal'] },
+              verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'unsure', 'note', 'rule', 'correction', 'reversal'] },
               lets_go: { type: 'string', enum: ['sound', 'all'], description: 'with a reversal at t of a stretch they said not to touch: "sound" where they want it to sound otherwise there and the pictures as they are; left out, it is taken from their words.' },
               suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
               version: { type: 'string' },

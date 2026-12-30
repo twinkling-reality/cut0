@@ -63,15 +63,20 @@ passes each on by itself, with the clip and its seconds in place of a time:
 { "text": "no, he looks away", "verdict": "no", "clip": "a0123456789abcdef", "in": 3, "out": 9 }
 ```
 
-A yes is kept for the film, a no left out of it, and every chat reads both before it cuts. A cut that plays a no, or that
+One answer to several, "the other four are all good", goes as one for each of them, with the same words. "I am not sure about the last
+one" is an answer of its own, `"unsure"`, and what you say of one beside that is a `"note"`. The reason you give is kept with the
+moment, in your words.
+
+A yes is kept for the film, a no left out of it, and what you are not sure about is asked again before a cut plays it. Every chat reads
+all three before it cuts. A cut that plays a no, or that
 leaves out a yes no cut has had yet, goes out all the same, and `cut0 kit send` names both to the agent by the clip and the
 seconds: it puts that right in a coming cut, or tells you why. A yes may be trimmed: half of the moment, or half a second of
 it, is enough. "Keep this shot" of a cut you saw still means the whole of it.
 
 Your newest word on a moment holds, and one on a bit of it leaves the rest as it was. "Forget the second one" is a
-verdict `"reversal"` with the same clip and seconds. Where the clips are shown in cut0, `K` keeps the one in hand and `X`
-leaves it out ([there](keep-and-lock.md#a-clip-before-there-is-a-cut)). An agent can take back a yes you said in the chat,
-never what you pressed.
+verdict `"reversal"` with the same clip and seconds. Where the clips are shown in cut0 you press `Y`, `N` or `U`, for one or for
+several ([there](keep-and-lock.md#a-clip-before-there-is-a-cut)). An agent can take back a yes you said in the chat, never what you
+pressed. Where you pressed Not Sure, a yes or a no you say in the chat later settles it.
 
 ## When you say the same again and again
 

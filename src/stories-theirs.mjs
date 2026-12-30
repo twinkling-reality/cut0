@@ -7,6 +7,7 @@ import { placeOfNote } from './film-notes.mjs';
 import { keptShots, momentsTurnedDown } from './kept-in-film.mjs';
 import { leaningsOf } from './leaning.mjs';
 import { placementOf } from './levels.mjs';
+import { parseMoment } from './note-origin.mjs';
 import { byPerson, chosenOf, happenings, standsAs, storyRows } from './stories-rows.mjs';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -75,7 +76,8 @@ export function homesOf(store, project, all) {
 
 // The happening that what they said was said of, by the clip it names or the moment of a cut it was said at: { happening, clip }, or null.
 const placesIn = (store, project, { shown, home }) => (origin) => {
-  const clip = /^clip:/.test(origin ?? '') ? { asset: origin.slice(5) } : origin ? placeOfNote(store, project, origin, { shown })?.clip ?? null : null;
+  const m = parseMoment(origin); const own = m && { asset: m.clip, in_s: m.in_s, out_s: m.out_s };
+  const clip = /^clip:/.test(origin ?? '') ? { asset: origin.slice(5) } : own ? (shown(own) ? own : null) : origin ? placeOfNote(store, project, origin, { shown })?.clip ?? null : null;
   const h = clip && home(clip.asset);
   return h ? { happening: h.id, clip: { asset: clip.asset, in_s: clip.in_s ?? null, out_s: clip.out_s ?? null } } : null;
 };
@@ -96,6 +98,7 @@ export function keptAndTurnedDown(store, project, { reader, all = happenings(sto
   for (const r of store.db.prepare("SELECT id, class, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') AND kind = 'rejection' AND scope = 'item' AND status IN ('standing', 'open') AND superseded_by IS NULL ORDER BY event").all(project)) {
     if (!reader.owner && !reader.seen(project, r.class)) continue;
     const d = parse(r.data) ?? {};
+    if (parseMoment(d.origin)) continue; // told above, where it still holds
     // Too long, too loud, too dark: that is said of how it was cut, and what happened there is still wanted. "Leave that one out" is
     // not, also where they say why: "leave that one out, it is too dark".
     const asked = leaningsOf(d.text ?? ''); const out = asked.some((x) => x.axis === 'in' && x.dir < 0);

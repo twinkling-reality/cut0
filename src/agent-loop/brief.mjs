@@ -21,20 +21,20 @@ import { listKey } from '../work-folders/version-file.mjs';
 import { leaningsOf, pullOf } from '../leaning.mjs';
 import { RUN_LINE } from './ask.mjs';
 import { outgrown, toldBefore } from '../learned.mjs';
-import { WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
+import { OF_MOMENTS, WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most words a brief holds, and what each kind of line may take of them. A helper's is the part that
 // holds for whatever it makes.
 export const MOST_BRIEF = 320;
-const SHARE = { rules: 112, leans: 50, stays: 60, asks: 45, news: 60 };
-const HELPER = { rules: 90, leans: 50, stays: 45, asks: 0, news: 0 };
+const SHARE = { rules: 112, leans: 50, stays: 60, moments: 45, asks: 45, news: 60 };
+const HELPER = { rules: 90, leans: 50, stays: 45, moments: 30, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
-const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, asks: 35, news: 30 };
+const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, moments: 35, asks: 35, news: 30 };
 // Of a film they were sent: the most letters of the whole, under 1,200 tokens, and what each kind of line has of them at the
 // least. What is over goes to those that have more to say, in this order.
 export const MOST_PAGE = 4780;
-const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 420, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200 };
+const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 420, wants: 460, stays: 420, moments: 260, tried: 260, decided: 420, leans: 200, news: 200 };
 const RULING = 150;
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
@@ -215,6 +215,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const s = stays(project, on, say, reader, film);
     const every = s.whole + s.kept + s.locked;
     block('stays', `What has to stay (${[s.whole ? plural(s.whole, 'stretch', 'stretches') : null, s.kept ? plural(s.kept, 'shot') : null, s.locked ? plural(s.locked, 'part') : null].filter(Boolean).join(', ')}):`, s.lines.map(lineOf), (_, shown) => `${every - shown} more ${every - shown === 1 ? 'is' : 'are'} at ${everything}.`);
+    // What they said of single moments that is neither yes nor no: before anything is cut, as after it.
+    if (page) put('moments'); else block('moments', OF_MOMENTS, stands.openOf(project, film, reader), (n) => `${n} more: cut0://so-far/${project}/decided`);
     put('tried', 'decided');
 
     // What the owner keeps to themselves is said to be kept, never what it is or whether there is any.

@@ -1,6 +1,7 @@
-// A yes or a no to a single moment, a clip and seconds of it, before there is any cut (relay, a verdict with clip, in and out): both are
-// kept, the newest word on a moment holds, what the person pressed in cut0 no agent takes back, and a cut that leaves out a yes or plays
-// a no is told both by clip and seconds. The films are made up: lists alone here, and at the end one that is sent by an agent.
+// A yes, a no or "not sure" to a single moment, a clip and seconds of it, before there is any cut (relay, a verdict with clip, in and out):
+// each is kept with the words they gave with it, the newest word on a moment holds, what the person pressed in cut0 no agent takes back,
+// and a cut that leaves out a yes, or plays a no or what they were not sure about, is told so by clip and seconds. The films are made up:
+// lists alone here, and at the end one that is sent by an agent.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,14 +10,16 @@ import { boardGet, mint, ownerPost, startTestDaemon, tmpDir, tool, waitFor } fro
 import { kitFilmFolder } from './kit-film.mjs';
 import { madeTrip } from './happenings-made.mjs';
 import { clipId, listFilm } from './list-film.mjs';
-import { keptInFilm, keptShots, momentsTurnedDown } from '../src/kept-in-film.mjs';
+import { keptInFilm, keptShots, momentsTurnedDown, momentsUnsure } from '../src/kept-in-film.mjs';
 import { buildKitPreview } from '../src/kit/preview.mjs';
 import { withQos } from '../src/media.mjs';
-import { momentLines, momentsIn } from '../src/moments-said.mjs';
-import { ofMoment } from '../src/note-origin.mjs';
+import { answersOf, momentLines, momentsIn, notesOn } from '../src/moments-said.mjs';
+import { ofMoment, ofUnsure } from '../src/note-origin.mjs';
+import { notesOfProject } from '../src/notes.mjs';
 import { DAEMON } from '../src/refusal.mjs';
 import { readSentFilmTimeline } from '../src/sent-films.mjs';
 import { goesAgainst, keptAndTurnedDown } from '../src/stories-theirs.mjs';
+import { wishesOf } from '../src/undone.mjs';
 import { saveProjectFormat } from '../src/work-folders/project-format.mjs';
 
 const P = 'made';
@@ -28,7 +31,7 @@ const film = (t) => {
   const range = (k) => [k.asset, k.in_s, k.out_s];
   const cut = () => ({ ...readSentFilmTimeline(f.store, P, { working: true, root: f.root, lists: true }), name: null });
   return {
-    ...f, press, yes: () => keptShots(f.store, P).map(range), no: () => momentsTurnedDown(f.store, P).map(range),
+    ...f, press, yes: () => keptShots(f.store, P).map(range), no: () => momentsTurnedDown(f.store, P).map(range), unsure: () => momentsUnsure(f.store, P).map(range),
     // What the lists as they are do to it: [the noes they play, each with its shot, the yeses no cut had].
     does: () => { const { used, missed } = momentsIn(f.store, P, cut()); return [used.map((x) => [x.clip, x.in_s, x.out_s, x.shot]), missed.map((x) => [x.clip, x.in_s, x.out_s])]; }, cut,
   };
@@ -56,7 +59,8 @@ test('what is no moment is said to be none, by its field', (t) => {
   assert.match(fix(f, of('a', 'soon', 3, 'yes'), 'in'), /seconds from the start of the clip/);
   assert.match(fix(f, of('b', 3, 14, 'no'), 'out'), /10 s long/);
   assert.match(fix(f, { ...of('a', 3, 9, 'yes'), clip: 'a00000000000000ff' }, 'clip'), /no clip of this film/);
-  for (const verdict of ['note', 'rule', 'lock']) assert.match(fix(f, of('a', 3, 9, verdict, 'words'), 'verdict'), /"yes".*"no"/);
+  for (const verdict of ['correction', 'rule', 'lock']) assert.match(fix(f, of('a', 3, 9, verdict, 'words'), 'verdict'), /"yes".*"no".*"unsure".*"note"/);
+  assert.match(fix(f, { verdict: 'unsure', text: 'not sure about it' }, 'verdict'), /clip, in and out/);
   assert.match(fix(f, of('a', 3, 9, 'yes', 'yes', { t: '0:04' }), 't'), /leave t out/);
   assert.match(fix(f, of('a', 3, 9, 'reversal', 'forget that one'), 'verdict'), /said nothing/);
   assert.deepEqual([f.yes(), f.no()], [[], []]);
@@ -81,16 +85,49 @@ test('the newest word on a moment holds, and one on a bit of it leaves the rest'
 test('what they pressed in cut0 itself no agent takes back', (t) => {
   const f = film(t);
   const [keep] = f.press({ op: 'keep', asset: A, in: 3, out: 9, moment: true });
-  assert.match(fix(f, of('a', 3, 9, 'no'), 'clip'), new RegExp(`they pressed Keep on 3 to 9 s of ${A} in cut0 \\(${keep}\\), so only they`));
+  assert.match(fix(f, of('a', 3, 9, 'no'), 'clip'), new RegExp(`they said yes to 3 to 9 s of ${A} in cut0 itself \\(${keep}\\), so only they`));
   assert.match(fix(f, of('a', 3, 9, 'reversal', 'forget it'), 'clip'), /so only they/);
   const [no] = f.press({ op: 'precedent', kind: 'rejection', scope: 'item', text: 'Leave this out.', origin: ofMoment(C, 1, 4) });
-  assert.match(fix(f, of('c', 1, 4, 'yes'), 'clip'), new RegExp(`they left 1 to 4 s of ${C} out in cut0 \\(${no}\\), so only they`));
+  assert.match(fix(f, of('c', 1, 4, 'yes'), 'clip'), new RegExp(`they said no to 1 to 4 s of ${C} in cut0 itself \\(${no}\\), so only they`));
   assert.deepEqual([f.yes(), f.no()], [[[A, 3, 9]], [[C, 1, 4]]]);
   // They do.
   f.press({ op: 'precedent', kind: 'reversal', scope: 'item', supersedes: [no], text: 'Not left out any more.' }); assert.deepEqual(f.no(), []);
   f.relay(of('c', 1, 4, 'yes'));
   // And a no to one moment that they took back is no word on another.
   f.relay(of('b', 1, 4, 'no')); assert.deepEqual(f.no(), [[B, 1, 4]]);
+});
+
+test('not sure is an answer of its own, and the newest word on a moment holds there too', (t) => {
+  const f = film(t); const all = () => [f.yes(), f.no(), f.unsure()]; const after = (...v) => { f.relay(...v); return all(); }; const [none, one] = [[], [[A, 3, 9]]];
+  const r = f.relay(of('a', 3, 9, 'unsure', 'I am not sure about that one')); assert.deepEqual(all(), [none, none, one]);
+  assert.deepEqual([r.items.map((x) => [x.kind, x.scope, x.clip]), r.say_back], [[['note', 'item', A]], [`3 to 9 s of ${A}: they are not sure, so ask again before a cut plays it`]]);
+  assert.equal(f.relay(of('a', 3, 9, 'unsure', 'I am not sure about that one')).duplicates, 1);
+  assert.deepEqual(after(of('a', 3, 9, 'yes')), [one, none, none]);
+  assert.match(f.relay(of('a', 3, 9, 'unsure', 'hm, maybe not')).say_back[0], /a cut plays it, and their yes to it before \(t\d+\) holds no longer$/); assert.deepEqual(all(), [none, none, one]);
+  assert.deepEqual(after(of('a', 3, 9, 'no')), [none, one, none]);
+  // Over a no that was passed on, which they alone take back, it holds as the newer word; and taken back itself, nothing is settled.
+  assert.deepEqual(after(of('a', 3, 9, 'unsure', 'or is it')), [none, none, one]);
+  assert.deepEqual(after(of('a', 3, 9, 'reversal', 'forget that one')), [none, none, none]);
+  // Over what they pressed it is no word of an agent; and what they were not sure about in cut0, they can settle in the chat.
+  f.press({ op: 'keep', asset: A, in: 3, out: 9, moment: true }); assert.match(fix(f, of('a', 3, 9, 'unsure', 'hm'), 'clip'), /so only they/);
+  const [id] = f.press({ op: 'precedent', kind: 'note', scope: 'item', origin: ofUnsure(C, 1, 4) }); assert.deepEqual(f.unsure(), [[C, 1, 4]]);
+  assert.match(fix(f, of('c', 1, 4, 'reversal', 'forget it'), 'clip'), new RegExp(`they said in cut0 itself that they are not sure about 1 to 4 s of ${C} \\(${id}\\), so only they`));
+  f.relay(of('c', 1, 4, 'yes', 'yes, take it')); assert.deepEqual([f.yes(), f.unsure()], [[[A, 3, 9], [C, 1, 4]], []]);
+});
+
+test('the words they give with an answer stay with the moment, and words alone are a note on it that settles nothing', (t) => {
+  const f = film(t); f.send('cut-1', { Day: { shots: [['c', 0, 5]] } });
+  f.relay(of('a', 3, 9, 'no', 'no, the first one is enough'), of('b', 1, 4, 'note', 'two seconds of it at most'), of('c', 0, 2, 'yes', 'yes'));
+  const [said, notes] = [answersOf(f.store, P), notesOn(f.store, P)]; const at = [[A, 3, 9], [B, 1, 4], [C, 0, 2]].map(([asset, in_s, out_s]) => ({ asset, in_s, out_s }));
+  assert.deepEqual(at.map((x) => said(x) && [said(x).says, said(x).text]), [['no', 'no, the first one is enough'], null, ['yes', null]]);
+  assert.deepEqual(at.map((x) => notes(x).map((n) => n.text)), [[], ['two seconds of it at most'], []]);
+  // As every note it waits for an answer, by its clip and its seconds; and it is of that moment, and no word on how long the film may be.
+  assert.deepEqual(notesOfProject(f.store, P, { status: 'open' }).notes.map((n) => [n.text, n.pin.clip.asset, n.pin.clip.in_s, n.pin.clip.out_s]), [['two seconds of it at most', B, 1, 4]]);
+  assert.deepEqual(wishesOf(f.store, P, { root: f.root }).filter((w) => w.of === 'film'), []);
+  // That they are not sure is an answer, and no note that waits for one.
+  f.relay(of('e', 1, 4, 'unsure', 'not sure about that one')); assert.deepEqual([notesOfProject(f.store, P).notes.length, answersOf(f.store, P)({ asset: clipId('e'), in_s: 1, out_s: 4 }).text], [1, 'not sure about that one']);
+  // A note takes nothing from a yes.
+  f.relay(of('c', 0, 2, 'note', 'the light is nice there')); assert.deepEqual([f.yes(), notes(at[2]).length, notesOn(f.store, P)(at[2]).length], [[[C, 0, 2]], 0, 1]);
 });
 
 test('a cut that plays a no and leaves out a yes is told both, by clip and seconds, and a trimmed one is there', (t) => {
@@ -104,9 +141,13 @@ test('a cut that plays a no and leaves out a yes is told both, by clip and secon
   // One that a cut had and this one has not is told as the other shots they keep are, and not here as well.
   f.send('cut-1', { Day: { shots: [['c', 10, 14], ['a', 3, 9]] } }); f.write({ Day: { shots: [['a', 3, 9]] } });
   assert.deepEqual(f.does(), [[], []]); assert.equal(keptInFilm(f.store, P, f.cut(), { agent: true, root: f.root }).lost.length, 1);
+  // What they were not sure about is said where a cut plays it, and nowhere else.
+  f.relay(of('e', 0, 3, 'unsure', 'not sure about that one')); assert.deepEqual(momentsIn(f.store, P, f.cut()).unsure, []);
+  f.write({ Day: { shots: [['a', 3, 9]] }, Night: { shots: [['e', 1, 3]] } }); const { unsure } = momentsIn(f.store, P, f.cut()); assert.deepEqual(unsure.map((x) => [x.clip, x.in_s, x.out_s, x.shot, x.part, x.text]), [[clipId('e'), 0, 3, 2, 'Night', 'not sure about that one']]);
+  assert.deepEqual(momentLines({ used: [], missed: [], unsure }), [`It uses a moment they were not sure about: 0 to 3 s of ${clipId('e')}, shot 2 in Night. Ask them about it as you show the cut.`]);
   // Many are named a few at a time.
   f.relay(...[20, 24, 28, 32, 36, 40].map((s) => of('f', s, s + 2, 'yes')));
-  assert.match(momentLines(momentsIn(f.store, P, f.cut()))[0], /^Not in it, though they said yes: 20 to 22 s of a\S+, .* and 2 more\. Put them in a coming cut, or tell them why not\.$/);
+  assert.match(momentLines(momentsIn(f.store, P, f.cut())).at(-1), /^Not in it, though they said yes: 20 to 22 s of a\S+, .* and 2 more\. Put them in a coming cut, or tell them why not\.$/);
 });
 
 // ---------- as an agent reads it ----------
@@ -136,6 +177,19 @@ test('the page a chat starts with, before a cut and after one, and the problems 
   assert.doesNotMatch(await page(), new RegExp(`${no}\\b.*no to`)); assert.doesNotMatch((await ask('read', { uri: `cut0://so-far/${p}/decided` })).text, new RegExp(`- ${no}:`));
 });
 
+test('the page a chat starts with names what they are not sure about and what else they said of a moment, and so do the problems of a cut that plays it', async () => {
+  const p = `film-${++n}`; const f = listFilm({ after: (x) => ends.push(x) }, { store: d.store, project: p, root: path.join(root, p) });
+  const token = /Bearer (\S+?)"/.exec((await ownerPost(d, 'connect', { project: p })).json.connect.line)[1];
+  const ask = async (what, args) => { const r = await tool(d, token, what, args); assert.ok(r.status < 300, r.text); return r.json; };
+  const [unsure, note] = (await ask('relay', { project: p, verdicts: [of('a', 3, 9, 'unsure', 'not sure about that one'), of('b', 1, 4, 'note', 'the light is nice there')] })).items.map((x) => x.id);
+  const names = async () => { const { text } = await ask('session_brief', { session: `chat-${++n}` }); assert.match(text, new RegExp(`- ${unsure}: not sure about 3 to 9 s of ${A}, "not sure about that one"`)); assert.match(text, new RegExp(`- ${note}: of 1 to 4 s of ${B}, "the light is nice there"`)); return text; };
+  assert.doesNotMatch(await names(), /What they asked for of the film/, 'a word on one moment is no wish for the whole film');
+  f.send('cut-1', { Day: { shots: [['c', 0, 5], ['a', 3, 8]] } }); await names();
+  const [wrong] = (await ask('read', { uri: `cut0://problems/${p}/cut-1` })).problems.filter((x) => x.source === 'moment');
+  assert.deepEqual([wrong.check, wrong.blocking, wrong.part, wrong.clips, wrong.id, wrong.says], ['unsure_used', false, 'Day', [A], unsure, `It uses 3 to 9 s of ${A}, and they were not sure about that moment: "not sure about that one"`]);
+  assert.match((await ask('read', { uri: `cut0://so-far/${p}/decided` })).text, new RegExp(`- ${unsure}: not sure about 3 to 9 s of ${A}, "not sure about that one"`));
+});
+
 test('a chat at work hears what they press, and is told as it saves a list with a no in it; of a clip they hold back it hears no seconds', async () => {
   const p = `film-${++n}`; const f = listFilm({ after: (x) => ends.push(x) }, { store: d.store, project: p, root: path.join(root, p) });
   const own = async (what, body = {}) => { const r = await ownerPost(d, what, { project: p, ...body }); assert.ok(r.status < 300, r.text); return r.json; };
@@ -145,7 +199,9 @@ test('a chat at work hears what they press, and is told as it saves a list with 
   const hear = async (what, args) => { const r = await tool(d, token, what, args); assert.ok(r.status < 300, r.text); if (r.json.heard) await tool(d, token, 'turn_news', { heard: r.json.heard }); return r.text; };
   await hear('session_brief', { session: 's1' });
   await own('keep', { asset: A, in: 3, out: 9, moment: true }); await own('precedent', { kind: 'rejection', scope: 'item', origin: ofMoment(B, 1, 4) });
+  await own('precedent', { kind: 'note', scope: 'item', origin: ofUnsure(C, 6, 8) }); await own('precedent', { kind: 'note', scope: 'item', origin: ofMoment(C, 9, 11), text: 'the light is nice there' });
   const news = await hear('turn_news', { session: 's1' });
+  assert.match(news, new RegExp(`is not sure about 6 to 8 s of ${C}\\.`)); assert.match(news, new RegExp(`left a note on 9 to 11 s of ${C}\\. In their words: \\\\"the light is nice there`));
   assert.match(news, new RegExp(`keeps a moment: 3 to 9 s of ${A}, at least 0\\.5 s of it, anywhere in the film`)); assert.match(news, new RegExp(`said no to 1 to 4 s of ${B}\\.`));
   const save = async (...shots) => { f.write({ Day: { shots } }); await look(); return hear('version_faults', { session: 's1', files: [f.list('Day')], cwd: f.root, at: 'step' }); };
   assert.match(await save(['c', 0, 5], ['b', 2, 6]), new RegExp(`- t\\d+: It plays 1 to 4 s of ${B}, and they said no to that moment\\.`));

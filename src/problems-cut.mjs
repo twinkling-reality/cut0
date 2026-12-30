@@ -101,10 +101,11 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     add({ blocking: true, source: 'not to touch', check: 'stretch_changed', says: stretchLine(x, { shown: (r) => reader.shown(r) }), id: x.id });
   }
 
-  // What they said of single moments before there was a cut: a no that it plays, a yes that no cut had.
-  const { used, missed } = momentsIn(store, project, tl, { kept: keeps });
+  // What they said of single moments before there was a cut: a no that it plays, or what they are not sure about, and a yes that no cut had.
+  const { used, unsure, missed } = momentsIn(store, project, tl, { kept: keeps });
   const moment = (x, more) => { if (reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })) add({ source: 'moment', clips: [x.clip], id: x.id, ...more, says: `${more.says}${x.text ? `: "${x.text}"` : '.'}` }); };
   for (const x of used) moment(x, { check: 'no_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they said no to that moment` });
+  for (const x of unsure) moment(x, { check: 'unsure_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they were not sure about that moment` });
   for (const x of missed) moment(x, { check: 'yes_left_out', says: `They said yes to ${momentWords(x)}, and no cut has had it` });
 
   // Its song, its parts and its story, where they are others than they agreed to: said, and for them to decide.

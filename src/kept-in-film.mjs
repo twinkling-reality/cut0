@@ -7,8 +7,8 @@
 // chat (a pick their agent passed on). Said is enough: nothing waits to be confirmed. What was said in the
 // chat is let go in the chat; what they pressed themselves an agent cannot undo.
 //
-// A yes to a single moment, a clip and seconds of it before any cut had it, is kept here too, and may be trimmed; and so is
-// a no to one (moments-said.mjs says what a cut does to both). The newest word on a moment holds.
+// A yes to a single moment, a clip and seconds of it before any cut had it, is kept here too, and may be trimmed; and so are
+// a no to one and one they are not sure about (moments-said.mjs says what a cut does to them). The newest word on a moment holds.
 import path from 'node:path';
 import { KEPT } from './learning.mjs';
 import { enoughOf, holdingOf, keepsOf } from './keeps.mjs';
@@ -38,19 +38,25 @@ function saidKeeps(store, project, { ever = false } = {}) {
   return store.listPrecedents({ project, classes: ['D', 'P'], kind: 'pick', ...(ever ? {} : { status: 'standing' }) })
     .filter((p) => p.voice === 'relayed' && (ever || !p.superseded_by) && p.origin)
     .flatMap((p) => {
-      const m = parseMoment(p.origin);
+      const m = parseMoment(p.origin); if (m?.unsure) return [];
       const asset = m && clipNamed(store, project, m.clip);
       const at = m ? null : shotOfNote(store, project, p.origin, { read });
       const ranges = m ? (asset ? [{ asset, in_s: m.in_s, out_s: m.out_s, least_s: enoughOf({ from_s: m.in_s, to_s: m.out_s }) }] : []) : (at?.shots ?? [at]).map((x) => x?.range).filter(Boolean);
       return ranges.map((range) => ({ id: p.id, measure: KEPT, ...range, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', said: [p.id], ...(p.as_is ? { as_is: true } : {}), ...(ranges.length > 1 ? { of: ranges.length } : {}) }));
     });
 }
-// The moments they said no to, in the chat or by a press in cut0 (pressed): { id, asset, in_s, out_s, text, private, pressed }.
-function saidNoes(store, project) {
-  return store.listPrecedents({ project, classes: ['D', 'P'], kind: 'rejection', status: ['standing', 'open'] }).flatMap((p) => {
-    const m = p.superseded_by ? null : parseMoment(p.origin);
+// What else they said of single moments, in the chat or by a press in cut0 (pressed), the oldest first: { id, asset, in_s, out_s, time, text,
+// private, pressed }. what: 'no'; 'unsure', where they are not sure about it; or 'note', words with neither. ever: those they took back
+// since are among them.
+const SAID = { no: ['rejection', 'keep'], unsure: ['note', 'unsure'], note: ['note', 'keep'] };
+export function saidOfMoments(store, project, what, { ever = false } = {}) {
+  const [kind, origin] = SAID[what];
+  return store.db.prepare(`SELECT id FROM precedents WHERE project = ? AND kind = ? AND author IN ('owner', 'relayed') AND class IN ('D', 'P') AND json_extract(data, '$.origin') LIKE ?
+    ${ever ? '' : "AND status IN ('standing', 'open') AND superseded_by IS NULL"} ORDER BY event`).all(project, kind, `${origin}:%`).flatMap(({ id }) => {
+    const p = store.getPrecedent(id);
+    const m = parseMoment(p.origin);
     const asset = m && clipNamed(store, project, m.clip);
-    return asset ? [{ id: p.id, asset, in_s: m.in_s, out_s: m.out_s, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', pressed: p.voice === 'owner' }] : [];
+    return asset ? [{ id, asset, in_s: m.in_s, out_s: m.out_s, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', pressed: p.voice === 'owner' }] : [];
   });
 }
 
@@ -69,27 +75,29 @@ const sameRange = (canon, a, b) => canon(a.asset) === canon(b.asset) && Math.abs
 // they said of it in the chat, so that letting go takes them all back. least_s: of a moment that may be trimmed, how much is enough.
 export function keptShots(store, project) {
   const canon = keepsOf(store).canonOf(project);
-  const noes = saidNoes(store, project);
+  const since = ['no', 'unsure'].flatMap((what) => saidOfMoments(store, project, what));
   const out = [];
   for (const c of [...pressedKeeps(store, project), ...saidKeeps(store, project)]) {
-    if (noes.length && !c.as_is && !leftOf(c, noes, canon)) continue;
+    if (since.length && !c.as_is && !leftOf(c, since, canon)) continue;
     const same = c.said && out.find((x) => sameRange(canon, x, c));
     if (same) same.said = [...(same.said ?? []), ...c.said]; else out.push(c);
   }
   return out;
 }
 
-// Every moment they said no to, once each, as far as it still is one: { id, asset, in_s, out_s, left, text, private, said, pressed }.
-// left: the seconds of it they did not say yes to since; a yes they took back again leaves nothing settled. said: the ids of all their
-// noes to it. pressed: that of one they pressed.
-export function momentsTurnedDown(store, project) {
-  const noes = saidNoes(store, project);
-  if (!noes.length) return [];
+// Every moment they said no to, and every one they are not sure about, once each, as far as that still holds: { id, asset, in_s, out_s,
+// left, text, private, said, pressed }. left: the seconds of it they said nothing else of since; another word that they took back again
+// leaves nothing settled. said: the ids of all their words of the kind on it. pressed: that of one they pressed.
+export const momentsTurnedDown = (store, project) => stillSaid(store, project, 'no', 'unsure');
+export const momentsUnsure = (store, project) => stillSaid(store, project, 'unsure', 'no');
+function stillSaid(store, project, what, other) {
+  const words = saidOfMoments(store, project, what);
+  if (!words.length) return [];
   const canon = keepsOf(store).canonOf(project);
-  const yes = [...pressedKeeps(store, project), ...saidKeeps(store, project, { ever: true })];
+  const since = [...pressedKeeps(store, project), ...saidKeeps(store, project, { ever: true }), ...saidOfMoments(store, project, other, { ever: true })];
   const out = [];
-  for (const c of noes.reverse()) {
-    const left = leftOf(c, yes, canon);
+  for (const c of words.reverse()) {
+    const left = leftOf(c, since, canon);
     if (!left) continue;
     const same = out.find((x) => sameRange(canon, x, c));
     if (same) { same.said.push(c.id); if (c.pressed) same.pressed ??= c.id; } else out.push({ ...c, left, said: [c.id], pressed: c.pressed ? c.id : null });

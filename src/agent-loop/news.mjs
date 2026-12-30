@@ -91,7 +91,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       if (p.version) return ` at ${p.at} of ${version(p.version)}`;
       return ` at ${p.at} of ${plain(p.cut)}${p.shot ? `, on shot ${p.shot} of ${quoted(p.part, MOST_TITLE)}${p.clip ? `, which plays ${clip(p.clip)}` : ''}` : ''}`;
     };
-    // The moment of a clip a no is of, where it is of one.
+    // The moment of a clip that a no or a note is of, where it is of one.
     const moment = (origin) => { const m = parseMoment(origin); return m && (clip({ ...m, asset: m.clip }) ?? 'a moment of a clip they hold back from agents'); };
     // The way to tell the film, and the happening in it, they said it at; '' else.
     const told = (ask) => askedAtWords(askedAt(store, project, Number(String(ask.id).slice(1)), reader), (t) => quoted(t, MOST_TITLE));
@@ -117,7 +117,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       case 'reversal': return ['rule', `took back ${listed(p.supersedes) || 'an earlier ruling'}`];
       case 'question': return ['ask', `asked a question${on}${where}`];
       case 'ask': return ['ask', `asked for something${on}${where}`];
-      default: return isChoice(p) ? ['pick', versionChosen(p) ? `chose ${say.version(versionChosen(p))} for the next cut` : 'chose which version of a part goes in the next cut'] : ['other', `left a note${on}${where}${say.placed(p.origin)}`];
+      default: if (parseMoment(p.origin)?.unsure) return ['no', `is not sure about ${say.moment(p.origin)}`]; return isChoice(p) ? ['pick', versionChosen(p) ? `chose ${say.version(versionChosen(p))} for the next cut` : 'chose which version of a part goes in the next cut'] : ['other', `left a note${say.moment(p.origin) ? ` on ${say.moment(p.origin)}` : ''}${on}${where}${say.placed(p.origin)}`];
     }
   }
   const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
