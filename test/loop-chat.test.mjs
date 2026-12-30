@@ -222,7 +222,7 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   // 8. Another chat, that was never told, has it from its first word, and its version is checked too.
   const two = await chat('66666666-a');
   const brief = await two.cc.start();
-  assert.match(brief, new RegExp(`- ${rule} \\(a rule\\): "drop the slow pan"`));
+  assert.match(brief, new RegExp(`- ${rule} \\(a rule, for every film of theirs\\): "drop the slow pan"`));
   assert.match(brief, /"Shots 2 s or shorter"/);
   assert.equal(await two.cc.wrote(write('meadow-v3', 'only the turn, without the wide one before it', [[long, 1, 3, 'the turn alone']])), '');
   for (const n of ['meadow-v1', 'meadow-v2', 'meadow-v3']) assert.ok(d.workFolders.status().versions.find((v) => v.file === `${n}.json`)?.branch, n);
