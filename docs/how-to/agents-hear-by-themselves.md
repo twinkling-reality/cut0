@@ -183,6 +183,10 @@ chat is not told what is wrong with any of it by itself. A version saved after y
 or sounds another way. A no to one thing in a cut ("the music is too loud", or a no at a time in it) turns down no cut. Where
 a chat asks about such a version with `cut0 check <version>`, it hears first that you said no, and in which words.
 
+As its turn ends a chat also hears of finished films in the renders folder that were never sent to you: the newest three by name
+and time, and how many more there are, once for each chat. That is for folders you have turned on for this film. The movie of one
+part or one version is not among them, and neither is a try or a film that is still being written.
+
 What you do there comes back as the answer to it, before anything else the chat hears at its next turn:
 
 ```

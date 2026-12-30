@@ -50,6 +50,7 @@ const MOST_ENDS = 8;
 const UNRULED = new Set(['asked_out', 'laughs_cut', 'lines_cut', 'same_words', 'shot_ends', 'put_on']);
 // Things that were put on the footage before it came here, each told once with the clip it is on.
 const MOST_PUT_ON = 4;
+const MOST_UNSENT = 3;
 // What the checks of the film find is a thing to know, by these names: with nothing else left, what was
 // wrong is put right.
 export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words', 'stands', 'hole', 'ends', 'ends yet', 'put on', 'asks out', 'line', 'laugh']);
@@ -310,5 +311,8 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     return out.join('\n');
   }
 
-  return { of, seen, unplaced, apart, unread };
+  // Finished films nobody was sent: named, the newest first, and no more than a few.
+  const unsent = (films) => (films.length ? `Finished films in the renders folder that were never sent to the person: ${listed([...films.slice(0, MOST_UNSENT).map((x) => `${quoted(x.name, 40)} (${clock(x.time)})`), ...(films.length > MOST_UNSENT ? [`${films.length - MOST_UNSENT} more`] : [])])}. cut0 has none of them. Tell the person which of them still counts, if one does.` : '');
+
+  return { of, seen, unplaced, apart, unread, unsent };
 }

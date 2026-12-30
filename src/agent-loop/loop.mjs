@@ -25,6 +25,7 @@ import { moreLine } from './ask.mjs';
 import { hearsByItself, toldBeside } from './connection.mjs';
 import { idsOf } from '../links.mjs';
 import { SIGN_IN_LINE } from './lines.mjs';
+import { readSentLedger } from '../sent-films.mjs';
 
 // The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
 const MOST_NEWS = 1800;
@@ -505,13 +506,15 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const own = apart(w, files.map((v) => v.branch));
         const lost = (follows?.waitingSince?.(w.project, w.began, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, x.state).anyone);
         const lists = w.helper ? [] : (follows?.unreadLists?.(w.project, a.cwd) ?? []).filter((x) => !told.ignored(w.project, x.id) && !told.ignored(w.project, x.name) && !told.toldOf(w.lane, w.agent, x.id, 1).anyone);
-        const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '');
+        // Once for each chat: one that comes back hears of it, and no film is told of again each time it is made anew.
+        const unsent = a.at === 'end' ? (aside(w.project, 'What was never sent', () => follows?.unsentFilms?.(w.project, a.cwd, readSentLedger(store, w.project).films.map((x) => x.name))) ?? []).map((x) => ({ ...x, id: `unsent:${x.name}`, state: 1 })).filter((x) => !told.toldOf(w.lane, w.agent, x.id, 1).chat) : [];
+        const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '', faults.unsent(unsent));
         const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), film: /(?:^|-)film$/.test(a.said ?? ''), after: !!(c.text || waits) }) : null;
         const text = join(own.text, c.text, waits, given?.text);
         // Nobody is signed in: the one thing to do is added on the chat's side (ask.mjs), where cut0 is known.
-        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 }))]); given?.heard(); }) : QUIET;
+        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 })), ...unsent]); given?.heard(); }) : QUIET;
         return given && offers?.signedIn() === false ? { ...out, sign_in: true } : out;
       }
       works(w, a.cwd, named);

@@ -2,6 +2,8 @@
 // is older; a cut that was left behind. Over a made-up film of lists alone, in a folder cut0 follows.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { madeFilm, P } from './loop-made.mjs';
 import { listFilm } from './list-film.mjs';
 
@@ -80,4 +82,28 @@ test('a no to one version reaches what was made of its part before it, and no ot
   assert.match(told, new RegExp(`A new version of Night is ready to look at: \\S+/#/see/${other}$`));
   const newer = await save('day-v3', 5);
   assert.match(await f.end(), new RegExp(`A new version of Day is ready to look at: \\S+/#/see/${newer}$`));
+});
+
+test('finished films in the renders folder that were never sent are named once for each chat, the newest first, and no more than three', async () => {
+  const f = await film();
+  await f.page('one');
+  f.send('cut-1', parts([A, B], [C]), null, { date: f.now() });
+  const put = (name, ago = 60, text = 'made up') => {
+    const file = path.join(f.root, 'renders', name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    const at = new Date(Date.now() - ago * 1000); fs.utimesSync(file, at, at);
+  };
+  // What was sent, in each of its sizes, the movie of a part, a try, and one that is being written or holds nothing.
+  for (const name of ['cut-1.mp4', 'cut-1-phone.mp4', 'cut-1-play.mp4', 'Day-preview.mp4', 'night-v2.mp4', 'tries/other.mp4', '.made/x.mp4', 'notes.txt']) put(name);
+  put('coming.mp4', 0); put('empty.mp4', 60, '');
+  assert.doesNotMatch(await f.end(), /never sent/);
+  put('short film.mp4', 300); put('short film-phone.mp4', 200); put('bloopers.mp4', 100);
+  const first = await f.end();
+  assert.match(first, /^Finished films in the renders folder that were never sent to the person: "bloopers" \([^)]+\) and "short film" \([^)]+\)\. cut0 has none of them\. Tell the person which of them still counts, if one does\.$/m);
+  assert.ok(!first.includes(f.root), first);
+  assert.doesNotMatch(await f.end(), /never sent/, 'once');
+  put('third.mp4', 50); put('fourth.mp4', 40);
+  await f.page('two');
+  assert.match(await f.end('two'), /never sent to the person: "fourth" \([^)]+\), "third" \([^)]+\), "bloopers" \([^)]+\) and 1 more\. /);
 });
