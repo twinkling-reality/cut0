@@ -235,7 +235,7 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
     assert.deepEqual(d.acts.at(-1), { op: 'setting', project: PROJECT, name: 'share.speech', value: true });
     assert.equal(m.settings['share.private'] ?? false, false);
     assert.equal(await p.ev("return document.querySelector('.st-switch[data-turn=\"share.private\"]').getAttribute('aria-checked')"), 'false');
-    assert.match(await p.ev("return document.querySelector('.st-own-bar')?.textContent ?? ''"), /Set for A made-up reel\./);
+    assert.match(await p.wait("return document.querySelector('.st-own-bar')?.textContent"), /Set for A made-up reel\./);
 
     // Click Undo: takes it right back via inherit: true (since it had no prior own override!).
     await p.ev("document.querySelector('[data-undo=\"share.speech\"]').click()");

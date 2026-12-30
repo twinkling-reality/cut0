@@ -139,7 +139,7 @@ test('until cut0 says what is set, a switch is neither on nor off and takes no p
   await p.wait("return document.querySelector('.st-done .st-saved-text')?.textContent === 'On for film'");
   assert.equal((await at(p, 'presence.say')).y, y);
   await shot(p, 'permissions-phone-saved');
-  await p.ev("window.f1 = window.fetch; window.fetch = (u, o) => (String(u).startsWith('/api/board/state') ? new Promise((go) => { window.come = () => go(window.f1(u, o)); }) : window.f1(u, o)); location.hash = '#/at/film/settings/permissions';");
+  await p.ev("window.f1 = window.fetch; window.fetch = (u, o) => (String(u).startsWith('/api/board/state') && !window.came ? new Promise((go) => { (window.held ??= []).push(() => go(window.f1(u, o))); }) : window.f1(u, o)); window.come = () => { window.came = true; for (const go of window.held) go(); }; location.hash = '#/at/film/settings/permissions';");
   await p.wait(`return ${sw('share.speech')}?.disabled === true`);
   assert.equal((await at(p, 'share.speech')).says, 'Reading');
   await p.ev(`${sw('share.speech')}.click(); window.come();`);

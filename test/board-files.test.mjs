@@ -35,7 +35,9 @@ test('the page and its files are served from src/board, each with its type and t
     assert.equal(r.status, 200, p);
     assert.match(r.headers['content-type'], /^text\/html/);
     assert.match(r.headers['content-security-policy'], /default-src 'self'/);
-    assert.equal(r.text, fs.readFileSync(path.join(ROOT, 'src', 'board', 'index.html'), 'utf8'));
+    // The file itself, and nothing more than the names of the modules it needs (board-ahead.mjs).
+    assert.match(r.text, /<link rel="modulepreload" href="\/live-sync\.js">\n/);
+    assert.equal(r.text.replace(/<link rel="modulepreload" href="\/[\w./-]+">\n/g, ''), fs.readFileSync(path.join(ROOT, 'src', 'board', 'index.html'), 'utf8'));
   }
   for (const [p, type] of [['/app.js', /^text\/javascript/], ['/board.css', /^text\/css/], ['/style.html', /^text\/html/], ['/style.css', /^text\/css/], ['/style.js', /^text\/javascript/]]) {
     const r = await boardGet(d, p);
