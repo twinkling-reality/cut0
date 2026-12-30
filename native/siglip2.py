@@ -14,6 +14,7 @@ Modes:
 """
 import argparse
 import base64
+import io
 import json
 import os
 import sys
@@ -23,7 +24,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 import sentencepiece as spm
-from PIL import Image
+from PIL import Image, ImageCms, ImageOps
 
 MODEL_NAME = "siglip2-so400m-patch14-384"
 IMG_SIZE = 384
@@ -88,10 +89,22 @@ def preprocess_rgb(rgb: np.ndarray) -> np.ndarray:
     return np.transpose(arr, (2, 0, 1))
 
 
+def upright_srgb(im):
+    # As a person sees it: the way up it says it has, and its own colours as sRGB.
+    icc = im.info.get("icc_profile")
+    im = ImageOps.exif_transpose(im)
+    if icc and im.mode in ("RGB", "L", "CMYK"):
+        try:
+            return ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except ImageCms.PyCMSError:
+            pass  # a profile that does not fit its picture: the colours as they are written
+    return im.convert("RGB")
+
+
 def decode_frames(media_path: str, timestamps, is_image: bool):
     if is_image:
         with Image.open(media_path) as im:
-            rgb = np.asarray(im.convert("RGB"))
+            rgb = np.asarray(upright_srgb(im))
         return [(0.0, preprocess_rgb(rgb))]
 
     cap = cv2.VideoCapture(media_path)

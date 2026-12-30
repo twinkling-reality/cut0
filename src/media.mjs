@@ -14,6 +14,7 @@ import { needSaid } from './needs.mjs';
 import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { adopt } from './heavy/job.mjs';
+import { HEAD_BYTES, imageTypeOf } from './image-type.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -172,13 +173,21 @@ async function unnamed(text) {
 // The inputs of a command opened, one open per input (opening /dev/fd/N shares the offset of N, so
 // two inputs never share one): the arguments with /dev/fd/N in their place, the descriptors for
 // the child's stdio from 3 on, and close() for after.
-async function withInputs(args) {
+// whole: a still that ffmpeg would show one tile of is given as a JPEG of all of it (wholeStill).
+async function withInputs(args, { whole = false } = {}) {
   const handles = [];
   const given = [];
+  const made = [];
   const at = (h) => `/dev/fd/${3 + handles.push(h) - 1}`;
   try {
-    for (const a of args) {
-      if (a instanceof Input) given.push(at(await openToRead(a.file)));
+    for (const [i, a] of args.entries()) {
+      if (a instanceof Input) given.push(at(whole ? await wholeStill(a.file) : await openToRead(a.file)));
+      else if (whole && args[i - 1] === '-i' && typeof a === 'string' && await inTiles(a)) {
+        const jpeg = stillName();
+        made.push(jpeg);
+        await jpegOf(await fsp.realpath(a), jpeg);
+        given.push(jpeg);
+      }
       else if (a instanceof Listed) {
         const text = ['ffconcat version 1.0'];
         for (const x of a.items) text.push(`file ${at(await openToRead(x.file))}`, `option format_whitelist ${FORMATS}`, ...x.lines);
@@ -186,14 +195,60 @@ async function withInputs(args) {
       } else given.push(a);
     }
   } catch (e) {
-    await Promise.all(handles.map((h) => h.close().catch(() => {})));
+    await Promise.all([...handles.map((h) => h.close().catch(() => {})), ...made.map((f) => fsp.rm(f, { force: true }))]);
     throw e;
   }
   return {
     args: given,
     fds: handles.map((h) => h.fd),
-    close: () => Promise.all(handles.map((h) => h.close().catch(() => {}))),
+    close: () => Promise.all([...handles.map((h) => h.close().catch(() => {})), ...made.map((f) => fsp.rm(f, { force: true }))]),
   };
+}
+
+// A HEIC or AVIF is stored as a grid of tiles of 512 pixels, and ffmpeg takes one tile for the picture (-map 0:v:0) or does not
+// take it at all; of a DNG it takes the small preview. macOS (ImageIO, by sips) puts the picture together. It keeps the way up the
+// picture says it has, which readers of a JPEG go by, and its colours are made sRGB, which every reader takes them for.
+const TILED_EXT = new Set(['.heic', '.heif', '.avif', '.dng']);
+const SRGB = '/System/Library/ColorSync/Profiles/sRGB Profile.icc';
+const stillName = () => path.join(os.tmpdir(), `cut0-still-${process.pid}-${crypto.randomBytes(8).toString('hex')}.jpg`);
+async function headOf(file) {
+  const fh = await openToRead(file);
+  try { const b = Buffer.alloc(HEAD_BYTES); const { bytesRead } = await fh.read(b, 0, HEAD_BYTES, 0); return b.subarray(0, bytesRead); } finally { await fh.close(); }
+}
+// Whatever its name says: a phone's pictures are often sent on as .jpg.
+async function inTiles(file) {
+  const ext = path.extname(file).toLowerCase();
+  if (TILED_EXT.has(ext)) return true;
+  return STILL_EXT.has(ext) && fs.existsSync(file) && (await headOf(await fsp.realpath(file))).toString('latin1', 4, 8) === 'ftyp';
+}
+// sips reads by name, so it reads a copy made from the file cut0 opened, beside the JPEG.
+async function jpegOf(file, out) {
+  const copy = `${out}.source${path.extname(file).toLowerCase()}`;
+  try {
+    const fh = await openToRead(file);
+    try { await pipelineP(fh.createReadStream({ autoClose: false }), fs.createWriteStream(copy, { flags: 'wx', mode: 0o600 })); } finally { await fh.close(); }
+    // Where the file itself lies was asked when it was opened.
+    await reading.run(undefined, () => checkInput(copy, 'image'));
+    await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', '--matchTo', SRGB, copy, '--out', out]));
+    // sips may say what is wrong and end well.
+    if (!(await fsp.stat(out).catch(() => null))?.size) throw new Error('macOS made no JPEG of this picture');
+  } finally { await fsp.rm(copy, { force: true }); }
+}
+// A file opened to read; of a still in tiles a JPEG of all of it, with no name left on the disk.
+async function wholeStill(file) {
+  if (!STILL_EXT.has(path.extname(file).toLowerCase()) || !(await inTiles(file))) return openToRead(file);
+  const jpeg = stillName();
+  try { await jpegOf(file, jpeg); return await fsp.open(jpeg, READ); } finally { await fsp.rm(jpeg, { force: true }); }
+}
+// What a still is by its first bytes ('jpg', 'png', 'heic'), or null.
+export const stillKind = async (file) => imageTypeOf(await headOf(file));
+// How large a still in tiles is as a whole: { width, height }, or null where macOS does not say.
+async function stillSize(file) {
+  try {
+    const { stdout } = await run('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file], { timeoutMs: 30000 });
+    const [width, height] = ['pixelWidth', 'pixelHeight'].map((k) => Number(new RegExp(`${k}: (\\d+)`).exec(stdout)?.[1]));
+    return width > 0 && height > 0 ? { width, height } : null;
+  } catch (e) { if (e?.name === 'AbortError') throw e; return null; }
 }
 
 // An ffmpeg expression that is not 0 while t is in any of the [t, t_end] ranges, each begun
@@ -428,7 +483,7 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr
 export async function ffmpeg(args, opts = {}) {
   const sig = opts.signal ?? jobSignalNow();
   if (sig?.aborted) throw Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError' });
-  const io = await withInputs(args);
+  const io = await withInputs(args, { whole: true });
   try {
     return await ffmpegRun(io, { ...opts, signal: sig });
   } finally {
@@ -893,10 +948,14 @@ export async function inspect(file, field = 'path', { id } = {}) {
   const sound = a ? { codec: a.codec_name, channels: a.channels ?? null, rate: Number(a.sample_rate) || null, stream: soundAt } : null;
 
   if (isImage && v) {
-    const proxy = !IMAGE_OK.has(ext);
+    // ffprobe names the tiles and the small pictures beside them, and not the whole.
+    const tiled = TILED_EXT.has(ext) || /\bmov\b/.test(fmt.format_name || '');
+    const size = tiled ? await stillSize(file) : null;
+    // A browser shows an AVIF, and no HEIC whatever its name is.
+    const proxy = !IMAGE_OK.has(ext) || (tiled && ext !== '.avif');
     return {
-      ...base, type: 'image', width: v.width ?? null, height: v.height ?? null, duration: null, fps: null,
-      codec: v.codec_name, proxy, reasons: proxy ? [`${ext.slice(1)} still, made into JPEG`] : [],
+      ...base, type: 'image', width: size?.width ?? v.width ?? null, height: size?.height ?? v.height ?? null, duration: null, fps: null,
+      codec: v.codec_name, proxy, reasons: proxy ? [`${IMAGE_OK.has(ext) ? 'heic' : ext.slice(1)} still, made into JPEG`] : [],
       status: proxy ? 'pending' : 'ready', poster_status: 'pending',
     };
   }
@@ -1138,14 +1197,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxy
   let noDecoder = hadNoDecoder;
   try {
     if (m.type === 'image') {
-      // sips reads by name, so it reads a copy made from the file cut0 opened, beside the proxy.
-      const copy = `${tmp}.source${path.extname(m.path).toLowerCase()}`;
-      try {
-        const fh = await openToRead(m.path);
-        try { await pipelineP(fh.createReadStream({ autoClose: false }), fs.createWriteStream(copy, { flags: 'wx', mode: 0o600 })); } finally { await fh.close(); }
-        await checkInput(copy, 'image');
-        await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', copy, '--out', tmp]));
-      } finally { await fsp.rm(copy, { force: true }); }
+      await jpegOf(m.path, tmp);
     } else if (m.type === 'audio') {
       const k = await streamOf(m);
       if (k === null) throw new Error('no sound stream ffmpeg can decode: each audio stream lacks a codec');

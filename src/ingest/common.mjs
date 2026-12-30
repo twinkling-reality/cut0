@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
-  VIDEO_EXT, STILL_EXT, AUDIO_EXT, soundInfoOf, probeOf, resolveAsset, holdTag, toolVersion,
+  VIDEO_EXT, STILL_EXT, AUDIO_EXT, soundInfoOf, probeOf, resolveAsset, holdTag, toolVersion, stillKind, makeProxy,
 } from '../media.mjs';
 import { underHold } from '../holds.mjs';
 import { at30 } from '../motion-rate.mjs';
@@ -25,7 +25,7 @@ export const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFound
 // written, for a movie or a sound that says no time itself).
 export const META_READER = 3;
 // The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
-export const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
+export const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
 export const META_TYPES = new Set(['video', 'image', 'audio']);
 export const HEARD_KINDS = new Set(['music', 'speech']);
 export const HELD = Object.freeze({ status: 'skipped', note: 'held by the owner: not analysed' });
@@ -266,6 +266,14 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
     const f = sourceOf(project, id, seen);
     return f && f.startsWith('/') && fs.existsSync(f) ? f : null;
   };
+  // The file of a still for a reader that opens a plain JPEG, PNG or WebP and no more, as the Python ones do: the still itself, or the
+  // JPEG macOS made of it (proxy), which is made now where it is not there yet.
+  const stillFile = async (asset, src) => {
+    if (['jpg', 'png', 'webp'].includes(await stillKind(src))) return src;
+    const served = asset.media?.serve;
+    if (asset.media?.proxy && typeof served === 'string' && served !== src && fs.existsSync(served)) return served;
+    return (await makeProxy({ type: 'image', hash: asset.id, path: src, reasons: [] }, { proxyDir: dirs.proxies, log })).out;
+  };
   const canMeta = (project, asset, seen) => {
     if (!asset || !META_TYPES.has(asset.type)) return false;
     const file = localFile(project, asset.id, seen);
@@ -288,7 +296,7 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
 
   return {
     store, extractor, dataDir, keyDir, dirs, log, remuxHevc, fcpWait, reads,
-    actor, progress, servedRoots, ownFile, sourceOf, sourceFile, fileOf, failedBefore, localFile, canMeta,
+    actor, progress, servedRoots, ownFile, sourceOf, sourceFile, fileOf, failedBefore, localFile, stillFile, canMeta,
     soundFor, markNoDecoder, clip, queueSpeechWithSegment,
   };
 }

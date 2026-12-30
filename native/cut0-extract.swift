@@ -706,7 +706,7 @@ func stillImage(_ path: String, size: Int) -> CGImage? {
     return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
 }
 
-let stillTypes: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "dng", "webp"]
+let stillTypes: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "dng", "webp", "gif", "avif"]
 
 func vision(_ args: [String]) async throws {
     guard let path = args.last, args.count >= 3 else { try failThrow("usage: cut0-extract vision [--every s] [--size px] [--pair s] <file>") }
