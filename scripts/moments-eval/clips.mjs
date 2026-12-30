@@ -58,3 +58,11 @@ export const OTHERS = [
     k.room(true); const b = Math.sin(t * 13) > 0; const [p, q] = [t > 0.8 && t < 5.2, t > 6.8 && t < 10.5]; k.man(230, 320, { shirt: '#c4a', hair: '#eb5', long: true, mouth: p && b ? 'open' : 'smile' }); k.man(410, 320, { shirt: '#26a', hair: '#111', mouth: q && b ? 'open' : 'smile' });` },
   { id: 'follow', dur: 11, turn: null, draw: `k.hills(t * 60); k.man(320, 340, { shirt: '#e90', hair: '#321', arms: [0.5 * Math.sin(t * 6), -0.5 * Math.sin(t * 6)], step: Math.sin(t * 6) }); k.man(230, 340, { shirt: '#26a', hair: '#111', arms: [-0.5 * Math.sin(t * 6), 0.5 * Math.sin(t * 6)], step: -Math.sin(t * 6) });` },
 ];
+
+// One line said clearly, and the same under wind. Of the second cut0 has to say that it is unsure (src/footage/doubt.mjs), whether or not it got the words.
+const SAID = [{ at: 1.5, voice: 'Moira', text: 'I think your brother forgot his shoes on the boat again.' }];
+const TALKS = `k.beach(0, t); k.man(320, 310, { big: 1.2, mouth: t > 1.5 && t < 5.5 && Math.sin(t * 13) > 0 ? 'open' : 'smile' });`;
+export const LINES = [
+  { id: 'clear', dur: 9, turn: null, clearly: true, says: SAID, draw: TALKS },
+  { id: 'wind', dur: 9, turn: null, clearly: false, noise: 0.3, says: SAID, draw: TALKS },
+];

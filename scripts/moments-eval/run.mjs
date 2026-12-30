@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import '../../src/daemon.mjs'; // first: what the others import goes round in a circle otherwise
 import { startTestDaemon, waitFor } from '../../test/helpers.mjs';
 import { DAEMON } from '../../src/store.mjs';
 import { OWNER_READER } from '../../src/footage/common.mjs';

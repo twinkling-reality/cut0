@@ -727,7 +727,8 @@ more over all else. Any other line says why not beside itself, in `unsure`, wher
 words`, `only 3 dB louder than the noise around it`, that hardly any speech is heard under it, or `not measured` where one of these was not.
 
 Heard clearly does not say that the words are right. Of 36 made-up lines under noise, 21 were heard clearly by this and 3 of them still
-had a wrong word, while 12 whose words were right were unsure. The agreement alone let 35 through, 5 of them wrong.
+had a wrong word, while 12 whose words were right were unsure. The agreement alone let 35 through, 5 of them wrong. `node scripts/moments-eval/lines.mjs` takes in one line clean and the same under
+wind, and holds what is told of each against that.
 
 ## How well footage is known
 
