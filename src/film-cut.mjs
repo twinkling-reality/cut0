@@ -470,9 +470,22 @@ export function createFilmCut({ store, followed = null }) {
     return { name, parent: film.parent && film.parent !== name ? film.parent : null, root: from.root, parts: parts.map(({ now, own }) => ({ name: now.name, from_s: now.from_s, to_s: now.to_s, made: own.made })) };
   }
 
+  // The cuts that play each of these versions as one of their parts: Map(id -> [{ cut, sure }]). sure: they sound alike too, by both lists.
+  function cutsWith(project, ids) {
+    const from = reader(project);
+    const parts = from.films.flatMap((f) => partsOf(from, project, f).map((p) => ({ ...p, cut: f.name })));
+    return new Map(ids.map((id) => {
+      const file = followed?.versionOf(project, id) ?? null;
+      const { shots } = madeOf(project, { id }, from.kept, file);
+      const same = shots.length ? parts.filter((p) => alike(p.shots, shots)) : [];
+      const mix = same.length ? listFacts(file?.list, file?.frame > 0 ? 1 / file.frame : same[0].fps)?.mix ?? null : null;
+      return [id, same.flatMap((p) => { const its = mix && listFacts(p.list, p.fps)?.mix; return its && !sameMix(mix, its) ? [] : [{ cut: p.cut, sure: !!its }]; })];
+    }));
+  }
+
   return {
     pictureOf: (id) => pictures.get(id) ?? null,
-    versionAt, playing,
+    versionAt, playing, cutsWith,
     // For the story of a cut (film-story.mjs).
     reader, partsOf, madeIn, whyAt,
     route(p, q) {

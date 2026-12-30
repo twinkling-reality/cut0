@@ -72,6 +72,53 @@ test('after a no to two cuts in a row the next step is single moments and one qu
   on('cut-6'); await g.say('cut-6', { text: 'yes, more like this', verdict: 'yes' }); on('cut-7'); await g.say('cut-7', { text: 'no', verdict: 'no' }); assert.doesNotMatch(await after(), /send no other/);
 });
 
+const HOURS = 3600000; const ago = (h) => new Date(Date.now() - h * HOURS).toISOString();
+test('a cut nobody said a word of, while they went on with something else, is asked about and not worked on', async () => {
+  const f = await film(); const next = async () => /\n(Next: .*)/.exec(await f.page())[1];
+  f.send('cut-1', day([A, B, C]), null, { date: ago(5) });
+  assert.match(await next(), /^Next: cut-1 waits for their word\./, 'silence alone says nothing');
+  await f.say(undefined, { text: 'yes, this one', verdict: 'yes', clip: clipId('b'), in: 1, out: 3 });
+  const page = await f.page();
+  assert.match(page, /\nNothing was said of cut-1, sent [^\n]*, and they went on with other things: it is probably dropped\.\n/);
+  assert.match(page, /\nNext: ask them whether they still want cut-1, and what they want now\. It is probably dropped\. Until they answer, change nothing in it and send no new cut of it\.\n/);
+  // What they ask for of the film since, or a word of the cut, says that it goes on.
+  await f.say(undefined, { text: 'begin with the empty beach' });
+  assert.doesNotMatch(await next(), /probably dropped/);
+  // So soon after it was sent they may not have seen it.
+  const g = await film();
+  g.send('cut-1', day([A, B, C]), null, { date: ago(1) });
+  await g.say(undefined, { text: 'yes, this one', verdict: 'yes', clip: clipId('b'), in: 1, out: 3 });
+  assert.match(/\n(Next: .*)/.exec(await g.page())[1], /^Next: cut-1 waits/);
+});
+
+test('words said in anger do not stand as a task: the rule behind them is told, or asked for', async () => {
+  const f = await film();
+  f.send('cut-1', day([A, B, C]));
+  const [first, second, curse, plain] = await f.say(undefined, { text: 'what the hell is this' }, { text: 'how many times do I have to say it, no drone shots of the harbour' }, { text: 'the fucking title is misspelled, TAKE THE DOG OUT!!!' }, { text: 'begin with the empty beach' });
+  let page = await f.page();
+  const line = (id) => page.split('\n').find((l) => l.startsWith(`- ${id}`));
+  assert.ok(line(first).endsWith(' Said in anger. Ask what should hold from now on, and pass their answer on as a rule.'), page);
+  assert.ok(line(plain).endsWith(' Nobody answered it.') && line(curse).endsWith(' Nobody answered it.'), page);
+  const [rule] = await f.say(undefined, { text: 'never a drone shot over the harbour', verdict: 'rule' });
+  page = await f.page();
+  assert.ok(line(second).endsWith(` Said in anger. The rule behind it: "never a drone shot over the harbour" (${rule}).`), page);
+});
+
+test('a plan of the story says when it was made, and after the newest cut where nothing was made of it since', async () => {
+  const f = await film();
+  const plan = async (names) => assert.ok((await ownerPost(d, 'story_plan', { project: f.P, premise: 'A boat that comes home.', parts: names.map((name) => ({ name })) })).status < 300);
+  f.send('cut-1', day([A, B, C]), null, { date: ago(50) });
+  await plan(['Out', 'Home']);
+  const head = async () => (await f.page()).split('\n').slice(1, 3);
+  assert.match((await head())[0], /^Story & songs plan \(agreed by owner\), \d\d:\d\d: "A boat that comes home\."/, 'one of today stands first');
+  d.store.db.prepare('UPDATE story_plans SET time = ? WHERE project = ?').run(ago(40), f.P);
+  const [cut, old] = await head();
+  assert.match(cut, /^The newest cut the person was sent is cut-1, /);
+  assert.match(old, /^Story & songs plan \(agreed by owner\), \d+ \w+(?: \d{4})?, \d\d:\d\d: .* Nothing was made of it since: ask whether it still holds before you build on it\.$/);
+  f.send('cut-2', { Out: { shots: [A] }, Home: { shots: [B] } }, null, { date: ago(1) });
+  assert.match((await head())[0], /^Story & songs plan (?!.*Nothing was made)/);
+});
+
 test('an answer is told again to a question like the one they answered, as that and no more', async () => {
   const f = await film();
   f.send('cut-1', day([A, B, C]));

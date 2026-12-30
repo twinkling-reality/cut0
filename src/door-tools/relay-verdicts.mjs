@@ -35,6 +35,10 @@ const LEAVE_IT = new RegExp(`\\b(?:(?:don'?t|do not|never) (?:ever )?(?:touch|ch
 const SAVE_FOR = /\b(?:but|except|only|apart from|other than|besides)\b/i;
 const saysLeaveIt = (text) => { const s = String(text ?? '').replace(/[\u2018\u2019\u02bc]/g, "'"); return LEAVE_IT.test(s) && !SAVE_FOR.test(s); };
 
+// "Yes, that one": which one stood in the chat, and is in none of what is passed on.
+const WHICH = 'one approved approve pick picked take go it version cut file first second third last latest newest new other';
+const namesNothing = (text) => !isStr(text) || plainYes(`yes ${text}`, WHICH);
+
 // A time somebody reads off a clock is good to a second or two: where nothing is kept at it, what is kept right beside it is meant.
 const EDGE_S = 2;
 // "The music is too loud there" is of the sound alone: the pictures they said not to touch stay as they are.
@@ -168,6 +172,10 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     // The id of what these words take the place of, or a list of such. Left out without a word, the one before would stand.
     const instead = isStr(v.supersedes) ? [v.supersedes] : v.supersedes ?? [];
     if (!Array.isArray(instead) || !instead.every(isStr)) throw new Refusal({ field: `verdicts[${i}].supersedes`, fix: 'supersedes is a list of the ids these words take the place of, such as ["t12"].' });
+    if (kind === 'pick' && !places[i] && !clips[i] && !['origin', 'context', 'scene', 'part', 'source', 'supersedes'].some((k) => v[k]) && v.scope !== 'work' && !(v.version ?? defaultVersion) && namesNothing(v.text)) {
+      const newest = hears.newestPieces?.(project) ?? [];
+      throw new Refusal({ field: `verdicts[${i}].version`, fix: `this yes does not say to what. Where this chat does not know it, ask the person which piece they mean, then give it as version, or as t its time in a cut they were sent.${newest.length ? ` The newest here: ${newest.join(', ')}.` : ''}` });
+    }
     const wordsKind = v.words_kind ?? 'verbatim';
     const at = places[i];
     const ver = at?.film ?? v.version ?? defaultVersion ?? null;

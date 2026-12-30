@@ -560,16 +560,17 @@ test('batch MCP tools read_many and propose_many enforce atomicity, byte bounds,
     assert.equal(d.store.listClaims({ project: 'proj-a' }).length, claimsBeforeHold, 'atomic rollback: zero claims committed when an item hits hold');
     assert.equal(d.store.listRangeFacts('proj-a').length, factsBeforeHold);
 
-    // 3. propose_many atomic rollback on validation error in item #2 (unknown asset -> 0 claims/range_facts written!).
+    // 3. A label of an unknown clip is given back with its reason, and the claim beside it is written.
     const badProp = await tool(d, laneTok, 'propose_many', {
       project: 'proj-a',
       items: [
-        { subject: `cut0://asset/${clip1}`, predicate: 'roll.check2', value: 'should-rollback' },
+        { subject: `cut0://asset/${clip1}`, predicate: 'roll.check2', value: 'stays' },
         { asset: 'a000000000000000', from_s: 0, to_s: 1, label: 'missing asset' },
       ],
     });
-    assert.equal(badProp.status, 404, badProp.text);
-    assert.equal(d.store.listClaims({ project: 'proj-a' }).length, claimsBeforeHold, 'atomic rollback: zero claims committed when an item fails validation');
+    assert.equal(badProp.status, 201, badProp.text);
+    assert.deepEqual(badProp.json.left_out.map((x) => x.item), [1], badProp.text);
+    assert.equal(d.store.listClaims({ project: 'proj-a' }).length, claimsBeforeHold + 1);
     assert.equal(d.store.listRangeFacts('proj-a').length, factsBeforeHold);
 
     // 4. propose_many enforces scene write-scope (LANDS) and bound-token project scope!
@@ -585,7 +586,7 @@ test('batch MCP tools read_many and propose_many enforce atomicity, byte bounds,
       items: [{ subject: { scene: sc2 }, predicate: 'pacing', value: 'fast' }],
     });
     assert.equal(wrongScene.status, 403, wrongScene.text);
-    assert.equal(d.store.listClaims({ project: 'proj-a' }).length, claimsBeforeHold);
+    assert.equal(d.store.listClaims({ project: 'proj-a' }).length, claimsBeforeHold + 1);
 
     const boundProjA = d.store.mintToken(DAEMON, { lane: 'run-9002', scopes: ['read', 'propose'], budget: { project: 'proj-a' } }).token;
     const wrongProj = await tool(d, boundProjA, 'propose_many', {

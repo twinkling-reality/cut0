@@ -22,8 +22,10 @@ const DID = {
 const first = (t) => t[0].toUpperCase() + t.slice(1);
 const NOT_YET = new Set(['building', 'not built', 'superseded']);
 
+// Nothing they turned down, and nothing older than that (downAmong, stands.mjs).
+//
 // newestCut(project): the newest cut that was sent, with the versions it plays (film-cut.mjs playing), or null.
-export function createHandOver({ store, graph, follows = null, told, origin, newestCut = () => null, carries = () => false }) {
+export function createHandOver({ store, graph, follows = null, told, origin, newestCut = () => null, carries = () => false, downAmong = () => new Map() }) {
   const { plain, quoted } = safeWords(carries);
   // A version cut0 cannot play from its own clips is there to be looked at once its movie is beside its file:
   // while cut0 still reads that movie, the page says so and then plays it.
@@ -59,6 +61,12 @@ export function createHandOver({ store, graph, follows = null, told, origin, new
     return rows.every((r) => refs.includes(r.id) || before.has(r.id) || store.getBranch(r.id)?.state === 'superseded');
   }
 
+  // Of these things those they did not turn down, with a question that is of such a version.
+  function wanted(project, things) {
+    const down = downAmong(project, [...new Set(things.map((x) => x.ref).filter((id) => /^b\d/.test(id)))]);
+    return down.size ? things.filter((x) => !down.has(x.ref)) : things;
+  }
+
   // What there is to look at that this chat has not handed over: [{ ref, kind, scene, state, event }],
   // the oldest first. files: the versions its files made, [{ branch, state }], which are in nobody's name.
   function fresh({ project, lane, since: began, files = [] }) {
@@ -80,7 +88,7 @@ export function createHandOver({ store, graph, follows = null, told, origin, new
       // Another question on the same version is another thing.
       if (b && b.state !== 'superseded') add({ ref: b.id, kind: 'question', scene: b.scene, state: Date.parse(h.held_time) || 0, event: 0 });
     }
-    return out.sort((a, b) => a.event - b.event).slice(-MOST_LINKED);
+    return wanted(project, out).sort((a, b) => a.event - b.event).slice(-MOST_LINKED);
   }
 
   // "Three versions of Opening are ready to compare", "Two versions of Opening and one of Market are ready
@@ -126,10 +134,10 @@ export function createHandOver({ store, graph, follows = null, told, origin, new
     return things.some(has) ? { name: cut.name, has } : null;
   }
   // Of a turn's things those that still stand: not what its maker replaced since, or made another from.
-  function standing(things) {
+  function standing(project, things) {
     const of = new Map(things.filter((x) => x.kind === 'version').map((x) => [x.ref, store.getBranch(x.ref)]));
     const before = new Set([...of.values()].map((b) => b?.parent).filter(Boolean));
-    return things.filter((x) => !of.has(x.ref) || (!before.has(x.ref) && !notYet(of.get(x.ref)))).slice(-MOST_LINKED);
+    return wanted(project, things.filter((x) => !of.has(x.ref) || (!before.has(x.ref) && !notYet(of.get(x.ref))))).slice(-MOST_LINKED);
   }
 
   // What the person did, said as the answer to what this chat handed them: "You sent three versions of

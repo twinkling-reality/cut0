@@ -56,7 +56,7 @@ import { SOURCE, previewId, validateWorkFolder, readSwitches } from './settings.
 import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { LIST_EXT, MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { begunIn } from './begun.mjs';
-import { SENT_NOTE, filmFolder, isIgnoredPath, partNamed, readProjectFormat, readFilmManifest } from './project-format.mjs';
+import { SENT_NOTE, filmFolder, isIgnoredPath, listSentFilms, partNamed, readProjectFormat, readFilmManifest } from './project-format.mjs';
 import { sceneKey } from '../scenes.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
@@ -103,6 +103,10 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const versionId = (root, rel) => `wf${sha(`${root}\0${rel}`).slice(0, 12)}`;
 export { previewId };
+// One film in more than one size has one name, however it is written.
+const SIZES = /-(?:phone|play|full)$/i;
+const filmKey = (name) => String(name).normalize('NFC').replace(SIZES, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+const WRITTEN_MS = 10000; // a movie nothing was added to for so long is finished
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
@@ -1692,6 +1696,33 @@ export function createWorkFolders({
         }
       }
       return out;
+    },
+    // The finished films in the renders folders of a film that were never sent, by what the folder and the log (sent: the names of its cuts)
+    // say, the newest first: [{ name, time }]. Not the movie of one part or of one version, and none that is still being written.
+    unsentFilms(project, under = null, sent = []) {
+      const out = new Map();
+      for (const [root, sw] of switches.folders) {
+        if (!sw.on || sw.project !== project || !near(root, under)) continue;
+        const { at, fmt } = formatIn(root, project);
+        const dir = path.join(at, fmt.previews_dir ?? 'renders');
+        const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+        if (!real(dir)?.startsWith(real(root) + path.sep)) continue;
+        const { films, last_sent: last } = listSentFilms(at, fmt);
+        const known = new Set([...sent, ...films.map((f) => f.name), last ?? ''].map(filmKey));
+        const parts = readFilmManifest(at, fmt)?.parts ?? [];
+        const ofPart = parts.length > 1 ? parts.map((p) => filmKey(p.name)).filter(Boolean) : [];
+        const movies = new Set([...parts.map((p) => p.preview_file), ...Object.values(state.previews).map((p) => p.file)]);
+        const ignored = ignoredIn(root, project);
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const file = path.join(dir, e.name); const { name, ext } = path.parse(e.name); const key = filmKey(name);
+          if (!e.isFile() || e.name.startsWith('.') || !/^\.(?:mp4|mov|m4v)$/i.test(ext) || /-preview$/i.test(name) || !key || known.has(key)) continue;
+          if (movies.has(file) || ignored(path.relative(root, file)) || ofPart.some((p) => key === p || key.startsWith(`${p}-`))) continue;
+          const st = fs.statSync(file, { throwIfNoEntry: false });
+          if (!st?.size || Date.now() - st.mtimeMs < WRITTEN_MS || out.get(key)?.time >= st.mtimeMs) continue;
+          out.set(key, { name: name.replace(SIZES, ''), time: st.mtimeMs });
+        }
+      }
+      return [...out.values()].sort((a, b) => b.time - a.time);
     },
     // Every followed folder looked at now, for an agent whose turn is ending.
     lookAgain() { if (!stopping && !busy) tick(true); },

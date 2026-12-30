@@ -25,6 +25,7 @@ import { moreLine } from './ask.mjs';
 import { hearsByItself, toldBeside } from './connection.mjs';
 import { idsOf } from '../links.mjs';
 import { SIGN_IN_LINE } from './lines.mjs';
+import { readSentLedger } from '../sent-films.mjs';
 
 // The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
 const MOST_NEWS = 1800;
@@ -69,7 +70,7 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, newestCut, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
+export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, newestCut, cutsWith, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
@@ -78,9 +79,11 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const aside = createAside(log);
   const faults = createFaults({ store, graph, follows, news, carries, aside });
   let offers = null;
-  const stands = createStands({ store, graph, carries, aside });
+  const stands = createStands({ store, graph, carries, aside, cutsWith });
   const brief = createBrief({ store, graph, follows, news, carries, aside, stands });
-  const hands = createHandOver({ store, graph, follows, told, origin, newestCut, carries });
+  // Those of these versions that they turned down, and what is older (stands.mjs): a chat is told of none of them by itself.
+  const downAmong = (project, ids) => aside(project, 'What they turned down', () => stands.turnedDownAmong(project, ids)) ?? new Map();
+  const hands = createHandOver({ store, graph, follows, told, origin, newestCut, carries, downAmong });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
@@ -273,6 +276,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     const t = told.toldOf(w.lane, w.agent, v.branch, v.state);
     return !(w.helper ? t.anyone && !t.mine : t.anyone && !t.chat);
   });
+  // Of these versions those they did not turn down: what is wrong with the others, and with what is older, is told to who asks alone.
+  const standing = (w, branches) => { const down = downAmong(w.project, branches); return down.size ? branches.filter((id) => !down.has(id)) : branches; };
   // Those it has to answer for as its turn ends: the newest of each part.
   function newestOf(list) {
     const parts = new Map();
@@ -341,7 +346,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     turns.set(lane, turn);
     if (turns.size > MOST_HELD) turns.delete(turns.keys().next().value);
     turn.at = now();
-    turn.things = hands.standing([...turn.things.filter((x) => !fresh.some((y) => y.ref === x.ref)), ...fresh]);
+    turn.things = hands.standing(project, [...turn.things.filter((x) => !fresh.some((y) => y.ref === x.ref)), ...fresh]);
     store.atomic(() => told.show(lane, turn.hand, hands.inOrder(turn.things)));
     return { for_person: { ...hands.give(project, turn.things), say: SAY, ...(offers?.signedIn() === false ? { sign_in: SIGN_IN } : {}) } };
   }
@@ -478,6 +483,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (!a.at) {
         if (a.version) named.push(a.version);
         const c = checked(w, named, { asked: true });
+        wrong.push(...[...downAmong(w.project, named)].map(([id, x]) => stands.downLine(id, x)));
         wrong.push(apart(w, named, true).text);
         const none = !c.text && !wrong.some(Boolean);
         return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text), c.heard);
@@ -488,24 +494,27 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (w.session && !briefed) {
         const b = briefOf(w);
         const own = apart(w, named);
-        const c = checked(w, named, { gave, taken: own.text });
+        const c = checked(w, standing(w, named), { gave, taken: own.text });
         return answer(w, join(b.text, ...wrong, own.text, c.text), () => { b.heard(); toldOfThem(partless); c.heard(); own.heard(); }, [BRIEF, ...c.gave]);
       }
       if (a.at !== 'step') {
         works(w, a.cwd, named);
         outside(() => follows?.lookAgain?.());
         if (a.at === 'end') turns.delete(w.lane);
-        const files = saved(w, a.cwd);
+        const made = saved(w, a.cwd); const stand = standing(w, made.map((v) => v.branch));
+        const files = made.filter((v) => stand.includes(v.branch));
         const own = apart(w, files.map((v) => v.branch));
         const lost = (follows?.waitingSince?.(w.project, w.began, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, x.state).anyone);
         const lists = w.helper ? [] : (follows?.unreadLists?.(w.project, a.cwd) ?? []).filter((x) => !told.ignored(w.project, x.id) && !told.ignored(w.project, x.name) && !told.toldOf(w.lane, w.agent, x.id, 1).anyone);
-        const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '');
+        // Once for each chat: one that comes back hears of it, and no film is told of again each time it is made anew.
+        const unsent = a.at === 'end' ? (aside(w.project, 'What was never sent', () => follows?.unsentFilms?.(w.project, a.cwd, readSentLedger(store, w.project).films.map((x) => x.name))) ?? []).map((x) => ({ ...x, id: `unsent:${x.name}`, state: 1 })).filter((x) => !told.toldOf(w.lane, w.agent, x.id, 1).chat) : [];
+        const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '', faults.unsent(unsent));
         const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), film: /(?:^|-)film$/.test(a.said ?? ''), after: !!(c.text || waits) }) : null;
         const text = join(own.text, c.text, waits, given?.text);
         // Nobody is signed in: the one thing to do is added on the chat's side (ask.mjs), where cut0 is known.
-        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 }))]); given?.heard(); }) : QUIET;
+        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 })), ...unsent]); given?.heard(); }) : QUIET;
         return given && offers?.signedIn() === false ? { ...out, sign_in: true } : out;
       }
       works(w, a.cwd, named);
@@ -516,15 +525,15 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const others = changed.filter((v) => !named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat).map((v) => v.branch);
       // The files this step wrote come first, then the newest of what else was saved.
       const own = named.slice(-MOST_VERSIONS);
-      const looks = [...own, ...others.slice(Math.max(0, others.length - MOST_VERSIONS + own.length))];
+      const looks = standing(w, [...own, ...others.slice(Math.max(0, others.length - MOST_VERSIONS + own.length))]);
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
-      const stands = apart(w, [...named, ...others]);
-      const c = checked(w, looks, { gave, taken: stands.text });
+      const placed = apart(w, [...named, ...others]);
+      const c = checked(w, looks, { gave, taken: placed.text });
       // The brief says it all: the step that was handed it tells it.
       // With the answer of a tool it is told at once: such a chat may ask nothing more in this turn.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: a.beside !== true, gave });
-      const out = join(...wrong, stands.text, c.text, n?.text);
-      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); toldOfThem(partless); c.heard(); stands.heard(); };
+      const out = join(...wrong, placed.text, c.text, n?.text);
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); toldOfThem(partless); c.heard(); placed.heard(); };
       if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
       if (n || saves > w.saves) store.atomic(heard);
       return QUIET;
@@ -612,6 +621,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     saidBefore: (project, question) => stands.saidBefore(project, question),
     // What comes next for the chat that passes on a no to a cut, where it is not the first in a row, or null.
     afterNoes: (project) => aside(project, 'What comes after their noes', () => stands.noesSaid(project, graph.reader())),
+    // What a yes may be to where nobody said to what: the newest cut, versions and films in the renders folder, the newest first.
+    newestPieces: (project) => aside(project, 'Its newest pieces', () => stands.newestPieces(project, follows?.unsentFilms?.(project, null, readSentLedger(store, project).films.map((x) => x.name)) ?? [])) ?? [],
     // Where a film stands, for a chat that asks: the page a chat starts with, or all of one kind of it (stands.mjs).
     soFar(project, topic, query, lane) {
       if (topic !== null || query.size) return stands.topic(project, topic, query);

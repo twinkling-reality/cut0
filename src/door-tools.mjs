@@ -37,7 +37,7 @@ export function createDoorTools({
       ?? of(store.lastCheckpoint(ctx.lane)?.project) ?? of(lastPost.get(ctx.lane)?.project) ?? films?.[0] ?? onlyFilm();
   };
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
-  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, newestCut: (project) => filmCut?.playing(project) ?? null, keyDir, carries, log, timing: loopTiming });
+  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, newestCut: (project) => filmCut?.playing(project) ?? null, cutsWith: (...x) => filmCut?.cutsWith(...x) ?? new Map(), keyDir, carries, log, timing: loopTiming });
   // What a chat with no hooks gives the person of what it has just made (agent-loop/hand-over.mjs).
   const handed = (ctx, project, records) => (records.branches?.length || records.decisions?.length || records.version_states?.length ? loop.offer(ctx.lane, project) : {});
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that

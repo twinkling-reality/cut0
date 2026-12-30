@@ -20,7 +20,7 @@ const SAY = {
   },
   read_many: { what: 'Read up to 50 cut0:// addresses in one call.', fields: {} },
   propose_many: {
-    what: 'Add up to 50 claims, clip labels or bundles at once, all or none. An item is a claim {subject*, predicate*, value*, confidence}, a label {asset*, from_s*, to_s*, kind*, label*}, or a bundle of propose\'s lists.',
+    what: 'Add up to 50 claims, clip labels or bundles at once. A wrong claim or label comes back in left_out with its reason, the rest is written. An item is a claim {subject*, predicate*, value*, confidence}, a label {asset*, from_s*, to_s*, kind*, label*}, or a bundle of propose\'s lists.',
     fields: { scene: SCENE, topics: '' },
   },
   frame_lookup: {

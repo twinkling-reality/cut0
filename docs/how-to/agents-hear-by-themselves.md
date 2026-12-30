@@ -120,19 +120,25 @@ In the desktop app, a chat started in a worktree reads the settings of the main 
 A film is made over many chats, and none of them saw what the others did. So a chat that starts after a cut was sent
 hears, on one page:
 
-- what the film is about, its parts and its songs, the newest cut, how long it is and what you were told of it;
+- what the film is about, its parts and its songs, the newest cut, how long it is and what you were told of it. A plan of the
+  story says when it was made. Where a day went by and neither a version nor a cut since has a part of it, it comes after the
+  newest cut, and the chat asks you whether it still holds;
 - what you said of that cut, each with its time, its shot and the clip, and what the lists have made of it by now;
 - what the last chat left unfinished: a list that is not as the cut has it, a version of a part it tried or began, a
   question you have not answered. It writes no report for this. Where its program keeps a list of steps, and you share
   private records with agents, the step it was at is told too;
-- what you said of an earlier cut and nobody answered, with where that shot is now;
+- what you said of an earlier cut and nobody answered, with where that shot is now. Words said in anger ("what the hell is
+  this") are not told as a task: beside them stands the rule you gave in the hour after, or the one that has the same words in it,
+  and where there is none the chat asks you what should hold from now on;
 - your rules. Where two are about one thing, the newer one, with the older one behind it;
 - what you asked for of the film as a whole ("begin with the empty beach"), also after a cut had it: the next one has to have it
   too. A chat that starts before any cut was sent hears this as well, and so does a helper;
 - what has to stay, and where that is in the newest cut;
 - what was tried and what you said to it, and what you answered and turned down, so that it is not asked or made again;
 - what to do next. After your no to two cuts in a row that is not another cut: the chat shows you single moments, for a yes or a no
-  to each, and asks you one question.
+  to each, and asks you one question. A cut you said nothing of, while two hours or more after it was sent you spoke of single
+  moments of this film, is called probably dropped: the chat asks whether you still want it and changes nothing in it until then.
+  Your silence alone is never taken for a no.
 
 What does not fit is counted, with one address for all of it:
 
@@ -170,6 +176,16 @@ the address of the film (`cut-2 is ready to watch: http://localhost:4756/?projec
 [a new one](work-folders.md#what-a-file-becomes), and the line says so. A turn with nothing new to look at has no such line, and neither has a version
 that is still being made, or that the chat replaced itself before its turn was over. A helper tells the
 chat that started it, and only that chat tells you.
+
+Nothing you said no to is given to you again. Your no to a cut is one to every part and version it plays, and your no to a
+version is one to that version. What was made before that is not given to you either, unless a cut sent since plays it. The
+chat is not told what is wrong with any of it by itself. A version saved after your no counts as new once it is another cut
+or sounds another way. A no to one thing in a cut ("the music is too loud", or a no at a time in it) turns down no cut. Where
+a chat asks about such a version with `cut0 check <version>`, it hears first that you said no, and in which words.
+
+As its turn ends a chat also hears of finished films in the renders folder that were never sent to you: the newest three by name
+and time, and how many more there are, once for each chat. That is for folders you have turned on for this film. The movie of one
+part or one version is not among them, and neither is a try or a film that is still being written.
 
 What you do there comes back as the answer to it, before anything else the chat hears at its next turn:
 

@@ -194,20 +194,32 @@ export function createProposeTools({
     if (!Array.isArray(a.items) || a.items.length < 1 || a.items.length > PROPOSE_MANY_MAX) {
       throw new Refusal({ field: 'items', fix: `items must be a list of 1 to ${PROPOSE_MANY_MAX} proposal objects.` });
     }
-    const taken = a.items.map((item, i) => (item && typeof item === 'object' && !Array.isArray(item) ? clipNames.take(a.project, item, { mayAsk: graph.ofFilm(ctx.lane, a.project), item: `items[${i}]` }) : { input: item, named: [], already: new Map() }));
-    const named = taken.flatMap((t) => t.named);
-    // A version cut0 has from its file is not added once more; an item that was nothing else is done.
-    a = { ...a, items: taken.filter((t) => !(t.already.size && !Object.keys(t.input).some((k) => !['scene', 'topics'].includes(k)))).map((t) => t.input) };
-    if (!a.items.length) return { project: a.project, items_count: taken.length, committed: 0, ids: [], named, line: namedLine(named) };
-    checkShape(a.items, 'items');
     const recordListKeys = Object.keys(RECORD_LISTS);
     const bundleAllowed = ['scene', 'topics', 'claims', ...recordListKeys];
-    const allClaims = [];
-    const mergedLists = {};
-    const addListItem = (k, v) => {
-      if (!mergedLists[k]) mergedLists[k] = [];
-      mergedLists[k].push(v);
+    // A claim or a label stands by itself: one that is wrong is given back with its reason, and the others are written. The records of
+    // a bundle belong together, and what is held back or not this lane's to write is no slip of the pen: those refuse the whole call.
+    const alone = (item) => !!item && typeof item === 'object' && !Array.isArray(item) && item.claims === undefined && !recordListKeys.some((k) => item[k] !== undefined);
+    const wrong = new Map(); // the number of an item: { problems, status }
+    const giveBack = (i, e) => {
+      if (!(e instanceof Refusal) || [403, 429].includes(e.status) || !alone(a.items[i])) throw e;
+      wrong.set(i, { problems: e.problems, status: e.status });
     };
+    const taken = a.items.map((item, i) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return { i, input: item, named: [], already: new Map() };
+      try {
+        const t = { i, ...clipNames.take(a.project, item, { mayAsk: graph.ofFilm(ctx.lane, a.project), item: `items[${i}]` }) };
+        checkShape(t.input, `items[${i}]`);
+        return t;
+      } catch (e) { giveBack(i, e); return null; }
+    }).filter(Boolean);
+    // A version cut0 has from its file is not added once more; an item that was nothing else is done.
+    const items = taken.filter((t) => !(t.already.size && !Object.keys(t.input).some((k) => !['scene', 'topics'].includes(k))));
+    if (!items.length && !wrong.size) { const all = taken.flatMap((t) => t.named); return { project: a.project, items_count: taken.length, committed: 0, ids: [], named: all, line: namedLine(all) }; }
+    // What is written, and the number of the item each is of, null for one of a bundle.
+    let allClaims = []; let claimsOf = [];
+    const mergedLists = {}; const listsOf = {};
+    const addClaim = (c, i = null) => { allClaims.push(c); claimsOf.push(i); };
+    const addListItem = (k, v, i = null) => { (mergedLists[k] ??= []).push(v); (listsOf[k] ??= []).push(i); };
 
     const checkHeldRef = (assetId, inVal, outVal, field) => {
       if (typeof assetId !== 'string' || !ASSET_ID.test(assetId)) return;
@@ -247,8 +259,7 @@ export function createProposeTools({
       if (assetId) checkHeldRef(assetId, inVal, outVal, field);
     };
 
-    for (let i = 0; i < a.items.length; i++) {
-      const item = a.items[i];
+    const sort = (item, i) => {
       const pf = `items[${i}]`;
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         throw new Refusal({ field: pf, fix: `${pf} must be a claim, clip label / range fact, or proposal bundle object.` });
@@ -261,7 +272,7 @@ export function createProposeTools({
           if (!Array.isArray(item.claims) || !item.claims.length) {
             throw new Refusal({ field: `${pf}.claims`, fix: 'claims must be a non-empty list.' });
           }
-          item.claims.forEach((c, ci) => { checkClaimHold(c, `${pf}.claims[${ci}]`); allClaims.push(c); });
+          item.claims.forEach((c, ci) => { checkClaimHold(c, `${pf}.claims[${ci}]`); addClaim(c); });
         }
         for (const k of recordListKeys) {
           if (item[k] === undefined) continue;
@@ -288,20 +299,24 @@ export function createProposeTools({
           delete claim.out;
         }
         checkClaimHold(claim, pf);
-        allClaims.push(claim);
+        addClaim(claim, i);
       } else if (item.asset !== undefined || item.range !== undefined || item.label !== undefined || item.kind !== undefined) {
         const badItem = unknownFields(item, DIRECT_FACT_FIELDS, { prefix: pf, what: 'a clip label or range fact item' });
         if (badItem.length) throw new Refusal(badItem);
         const fact = { ...item, kind: item.kind ?? 'label' };
         checkFactHold(fact, pf);
-        addListItem('range_facts', fact);
+        addListItem('range_facts', fact, i);
       } else {
         throw new Refusal({ field: pf, fix: `${pf} must specify a claim (subject + predicate + value), a clip label / range fact (asset + from_s/to_s + kind/label), or a proposal bundle (claims / range_facts / branches / etc.).` });
       }
-    }
+    };
+    for (const { i, input } of items) { try { sort(input, i); } catch (e) { giveBack(i, e); } }
+    const refuseAll = () => { throw new Refusal([...wrong.values()].flatMap((x) => x.problems), [...wrong.values()][0].status); };
 
-    const listKeys = Object.keys(mergedLists);
-    const totalCount = allClaims.length + listKeys.reduce((s, k) => s + mergedLists[k].length, 0);
+    let listKeys = Object.keys(mergedLists);
+    const count = () => allClaims.length + listKeys.reduce((s, k) => s + mergedLists[k].length, 0);
+    let totalCount = count();
+    if (totalCount === 0 && wrong.size) refuseAll();
     if (totalCount === 0) throw new Refusal({ field: 'items', fix: 'items must contain at least one claim or record to propose.' });
     if (allClaims.length > 500 || totalCount > 500) {
       throw new Refusal({ field: 'items', fix: `propose_many accepts up to 500 total claims/records across up to ${PROPOSE_MANY_MAX} items (got ${totalCount}).` });
@@ -314,13 +329,39 @@ export function createProposeTools({
     const explicitModel = checkModel(a.model);
     const who = env({ ...ctx, model: explicitModel ?? ctx.model });
     const said = graph.declared(a);
-    const mergedBody = { project: a.project, ...mergedLists };
-    const { ids, records } = store.atomic(() => {
+    const write = () => store.atomic(() => {
       const outIds = allClaims.length ? store.propose(who, a.project, allClaims) : [];
-      const outRecords = listKeys.length ? graph.writeLists(who, a.project, mergedBody, listKeys) : {};
+      const outRecords = listKeys.length ? graph.writeLists(who, a.project, { project: a.project, ...mergedLists }, listKeys) : {};
       needReasons(store, a.project, mergedLists.branches);
       return { ids: outIds, records: outRecords };
     });
+    // The items a refusal is about, taken out; it goes up where it is about more than single claims and labels.
+    const takeOut = (e) => {
+      if (!(e instanceof Refusal)) throw e;
+      const of = new Map();
+      for (const p of e.problems) {
+        const [, list, n, rest] = /^(claims|range_facts)\[(\d+)\](.*)$/.exec(p.field ?? '') ?? [];
+        const i = list === 'claims' ? claimsOf[n] : listsOf.range_facts?.[n];
+        if (i === undefined || i === null) throw e;
+        of.set(i, [...of.get(i) ?? [], { ...p, field: `items[${i}]${rest}` }]);
+      }
+      if (!of.size) throw e;
+      for (const [i, problems] of of) giveBack(i, new Refusal(problems, e.status));
+      const stays = (list) => (_, n) => !of.has(list[n]);
+      allClaims = allClaims.filter(stays(claimsOf)); claimsOf = claimsOf.filter((i) => !of.has(i));
+      if (mergedLists.range_facts) {
+        mergedLists.range_facts = mergedLists.range_facts.filter(stays(listsOf.range_facts)); listsOf.range_facts = listsOf.range_facts.filter((i) => !of.has(i));
+        if (!mergedLists.range_facts.length) delete mergedLists.range_facts;
+      }
+      listKeys = Object.keys(mergedLists); totalCount = count();
+      if (!totalCount) refuseAll();
+    };
+    let written = null;
+    while (!written) { try { written = write(); } catch (e) { takeOut(e); } }
+    const { ids, records } = written;
+    const named = taken.filter((t) => !wrong.has(t.i)).flatMap((t) => t.named);
+    const leftOut = [...wrong].sort(([x], [y]) => x - y).map(([i, x]) => ({ item: i, problems: x.problems.map(({ field, fix }) => ({ field, fix })) }));
+    const tookItems = items.length - items.filter((t) => wrong.has(t.i)).length;
     const standing = graph.standing(a.project, said);
     const checked = checks.run(a.project, checks.rangesOf(ids, records));
     const measured = measuredReply(store, a.project, graph.reader(), records);
@@ -332,9 +373,10 @@ export function createProposeTools({
     ];
     return {
       project: a.project,
-      items_count: a.items.length,
+      items_count: tookItems,
       committed: totalCount,
       ids,
+      ...(leftOut.length ? { left_out: leftOut } : {}),
       ...(listKeys.length ? { records } : {}),
       ...handed(ctx, a.project, records),
       ...(named.length ? { named } : {}),
@@ -343,7 +385,7 @@ export function createProposeTools({
       ...(planAdv ? { advisories: [planAdv] } : {}),
       ...(unlookedMany ? { unlooked: { shots: unlookedMany.shots, of: unlookedMany.of, clips: unlookedMany.clips } } : {}),
       ...measured.reply,
-      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedMany ? ` ${unlookedMany.agentLine}` : ''}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
+      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${tookItems} item${tookItems === 1 ? '' : 's'} in ${a.project}.${leftOut.length ? ` Not written: ${leftOut.length} of ${a.items.length}, each with its reason in left_out. Put ${leftOut.length === 1 ? 'it' : 'them'} right and send ${leftOut.length === 1 ? 'it' : 'them'} alone.` : ''}${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedMany ? ` ${unlookedMany.agentLine}` : ''}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
     };
   }
 

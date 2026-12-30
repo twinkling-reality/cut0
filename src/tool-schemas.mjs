@@ -203,8 +203,8 @@ export const FULL_TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
-    name: 'propose_many', title: 'Propose up to 50 clip claims or labels atomically',
-    description: 'Submit up to 50 clip proposals, labels (range_facts), moment claims, or proposal bundles in one atomic transactional commit. Enforces all bound-token scopes, write-scope locks, holds, and share gates; any invalid item rolls back the whole batch.',
+    name: 'propose_many', title: 'Propose up to 50 clip claims or labels in one call',
+    description: 'Submit up to 50 clip proposals, labels (range_facts), moment claims, or proposal bundles in one call. A claim or label that is wrong is not written and comes back in left_out with its number and reason, while the others are written. An invalid bundle, held media or a scope this key does not have refuses the whole call.',
     inputSchema: {
       type: 'object',
       properties: {

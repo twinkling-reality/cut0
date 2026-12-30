@@ -23,6 +23,7 @@ import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
+import { SLUG, topicOf } from './graph/schema.mjs';
 import { threadChange } from './threads.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
 import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
@@ -126,9 +127,8 @@ export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
 // The most of what they kept for all their films that one search names.
 const MOST_LOVED = 8;
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The verdict words that turn a version down.
-const TURNED_DOWN = new Set(['reject', 'cut']);
+export const TURNED_DOWN = new Set(['reject', 'cut']);
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
 // Words that say nothing of what is looked for.
@@ -425,10 +425,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       else if (s?.name) out.scene_name = s.name;
     }
     if (a.topics !== undefined && a.topics !== null) {
-      if (!Array.isArray(a.topics) || a.topics.length > 12 || a.topics.some((t) => typeof t !== 'string' || t.length > 32 || !SLUG.test(t))) {
+      const topics = Array.isArray(a.topics) ? a.topics.map(topicOf) : null;
+      if (!topics || topics.length > 12 || topics.some((t) => typeof t !== 'string' || t.length > 32 || !SLUG.test(t))) {
         throw new Refusal({ field: 'topics', fix: 'topics are up to 12 short lowercase words or dashed words, e.g. ["song", "pace"]. Topic names: read cut0://vocabulary.' });
       }
-      out.topics = [...new Set(a.topics)];
+      out.topics = [...new Set(topics)];
     }
     return out;
   }

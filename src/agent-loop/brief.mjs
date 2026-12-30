@@ -43,6 +43,7 @@ const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, moments: 35, as
 export const MOST_PAGE = 4780;
 const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 480, wants: 460, stays: 420, moments: 220, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
 const RULING = 150;
+const PLAN_NEW_MS = 24 * 3600000; // a plan of today is not told as one nothing was made of
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
 export const wordsIn = (text) => (String(text).match(/\S+/g) ?? []).length;
@@ -78,6 +79,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
   const q = {
     pick: db.prepare("SELECT id, scene, max(event) AS event FROM precedents WHERE project = ? AND kind = 'pick' AND status = 'standing' AND author = 'owner' AND scene IS NOT NULL AND decision IS NULL GROUP BY scene ORDER BY event DESC LIMIT 20"),
     video: db.prepare("SELECT 1 FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type = 'video' LIMIT 1"),
+    since: db.prepare('SELECT DISTINCT s.name FROM branches b LEFT JOIN scenes s ON s.project = b.project AND s.id = b.scene WHERE b.project = ? AND b.time > ?'),
     waits: db.prepare("SELECT p.id FROM posts p WHERE p.lane = ? AND p.project = ? AND p.kind = 'decision' AND p.superseded_by IS NULL AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.post = p.id) ORDER BY p.event DESC LIMIT 21"),
   };
 
@@ -185,6 +187,16 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     return `The newest cut the person was sent is ${plain(cut.name)}, ${floor(cut.duration_s)} long, of ${names.length === 1 ? 'one part' : `${names.length} parts`}${same ? ', as planned' : `: ${some}`}.${gone} Every cut: cut0://sent-films/${project}.${cut.told ? ` They were told: ${quoted(cut.told, 160)}` : ''}`;
   }
 
+  // Whether nothing was made of a plan for a day: no version and no cut since has a part of it, or, where it names none, there is none since.
+  function planUnused(project, plan) {
+    if (Date.now() - Date.parse(plan.time) < PLAN_NEW_MS) return false;
+    const named = new Set((plan.parts ?? []).map((p) => listKey(p.name)));
+    const has = (name) => !named.size || named.has(listKey(name ?? ''));
+    if (q.since.all(project, plan.time).some((b) => has(b.name))) return false;
+    const cut = aside(project, 'The newest cut', () => readSentFilmTimeline(store, project));
+    return !(cut?.sent && cut.date > plan.time && cut.parts.some((p) => has(p.name)));
+  }
+
   // The page of a film they were sent, put together from blocks: { head, lines: [{ id?, event?, text }], more(n) }, each with as many of its
   // lines as there is room for. First what each has at the least (least: so many lines, whatever they take), then the rest of the room in the order of LEAST.
   function fitted(blocks, room) {
@@ -214,10 +226,11 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     let left = []; // of what was decided since, what has no room here
     const out = [`cut0 keeps the record of this film, ${project}, titled ${quoted(p?.title ?? project, MOST_TITLE)}. ${helper ? `The chat that started you is ${lane} there` : `This chat is ${lane} there`}${on ? `, on ${say.part(on)}` : scope?.thread ? `, on the thread ${scope.thread}` : ''}.`];
     const plan = aside(project, 'The plan of the story', () => readStoryPlanSummary(store, project, { reader }));
-    const planLine = storyPlanBriefLine(store, project, { reader, plain, quoted });
-    if (planLine) out.push(planLine);
-    const cut = newestCut(project, reader, planLine ? plan?.parts?.map((x) => x.name) ?? [] : []);
-    if (cut) out.push(cut);
+    const unused = !!plan && planUnused(project, plan);
+    const planLine = storyPlanBriefLine(store, project, { reader, plain, quoted, when: plan ? clock(plan.time) : null, unused });
+    const cut = newestCut(project, reader, planLine && !unused ? plan?.parts?.map((x) => x.name) ?? [] : []);
+    // A plan nothing was made of comes after the cut they have.
+    out.push(...(unused ? [cut, planLine] : [planLine, cut]).filter(Boolean));
     const everything = `cut0://md/${project}/brief`;
     const blocks = [];
     const block = (key, head, lines, more, least = 1) => { if (lines.length) blocks.push({ key, head, lines, more, least, n: page ? 0 : Math.max(least, within(lines, share[key]).length) }); };

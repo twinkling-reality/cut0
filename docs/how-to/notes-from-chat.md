@@ -32,6 +32,10 @@ every shot in it. Where a cut falls in the second you named, both shots are name
 is found in the film you were sent, as it was then, also after newer cuts were made. A time past the end
 refuses the whole message, and nothing of it is saved.
 
+A yes has to be to something. "Yes, that one", passed on with no cut, no time and no part, is not kept as it is: the agent is told to ask
+you which piece you mean, and gets the newest ones by name: the cut you were sent last, versions you did not turn down, and films in the
+renders folder that were never sent to you.
+
 Your words are kept as you said them, with a file you name in them: "Yes, that is it. Put it here as final.mp4." Two
 things are left out. Of a path, its folders, which say where things lie on your Mac. Of the name of a clip in the film, its
 ending ("IMG_4418 is too long"), because cut0 tells an agent no file name of a clip and would keep the whole
