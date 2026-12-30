@@ -127,6 +127,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);
     if (!part) {
+      out(`It is for ${r.made ? 'a new film' : 'the film'}, "${r.title}". If that is not the one they mean, run this again with --project <id>, before you say that to the person.`);
       out(`It is asked for the folder ${r.folder ?? folder}. If the film is in another one, go there and run this again, before you say that to the person.`);
       foundLines(seen.footage).forEach((l) => out(l));
     }

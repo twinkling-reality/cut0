@@ -260,8 +260,13 @@ export function createOffers({
     const fresh = adds && a.project !== undefined && !store.getProject(a.project);
     if (a.project !== undefined && !fresh) store.needProject(a.project);
     const waits = open(q.waits.get(folder));
-    const known = fresh ? null : a.project ?? filmOf(folder, footage.flatMap((f) => f.folders)) ?? null;
     const named = typeof a.title === 'string' && a.title.trim() ? a.title.replace(/\//g, ' ') : null;
+    const near = fresh ? null : a.project ?? filmOf(folder, footage.flatMap((f) => f.folders)) ?? null;
+    // A title nobody gave the film that is only near this folder asks for a film of its own. A folder with a chat
+    // stays with that chat's film, also after the person gave it another title.
+    const another = named && near && a.project === undefined && !chatIn(folder)
+      && (store.getProject(near)?.title ?? near).trim().toLowerCase() !== filmFrom(named).title.trim().toLowerCase();
+    const known = another ? null : near;
     const made = known ? null : fresh ? { id: a.project, title: named ? filmFrom(named).title : (waits?.project === a.project && waits.title) || a.project }
       : filmFrom(named ?? folder, store.listProjects({ undone: true }).map((p) => p.id));
     const project = known ?? made.id;

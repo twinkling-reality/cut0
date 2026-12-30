@@ -206,6 +206,20 @@ test('new clips later: the same page with those alone; a no is remembered until 
   assert.deepEqual(d.store.folders('harbour-film').map((x) => x.path), [path.join(film, 'Clips'), card]);
 });
 
+test('a new title in a folder inside a film asks for a film of its own, and the film\'s own title for that film', async () => {
+  const inside = path.join(film, 'Second'); const other = path.join(root, 'Card of its own');
+  for (const x of [inside, other]) fs.mkdirSync(x);
+  for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(other, n));
+  const near = await use(['--footage', other], { cwd: inside });
+  assert.match(near.out, /^It is for the film, "Harbour film"\. /m, near.err);
+  assert.match((await use(['--footage', other, '--title', 'harbour film'], { cwd: inside })).out, /^It is for the film, "Harbour film"\. /m);
+  const own = await use(['--footage', other, '--title', 'Second Film'], { cwd: inside });
+  assert.match(own.out, /^It is for a new film, "Second Film"\. If that is not the one they mean, /m);
+  assert.equal((await view(idIn(own.out))).question, 'Use cut0 for Second Film?');
+  ok(await press(idIn(own.out), []), 201);
+  assert.equal(d.store.folders('harbour-film').some((x) => x.path === other), false, 'nothing went into the film beside it');
+});
+
 test('footage the person took out again: not offered by itself, not said to be in, and back when they want it', async () => {
   const card = path.join(root, 'Card 2');
   const folders = () => d.store.folders('harbour-film').map((x) => x.path);
