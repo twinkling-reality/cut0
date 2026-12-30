@@ -35,11 +35,11 @@ const num = (n) => n.toLocaleString('en-US');
 const heard = forgettable();
 function sureness(store, project, { talk, sound }) {
   let all = heard.get(store); if (!all) heard.set(store, all = new Map()); let doubt = null;
-  const lines = store.db.prepare(`SELECT in_s, out_s, json_extract(value, '$.clear.alike') AS alike, json_extract(value, '$.clear.over_db') AS over_db FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text'
-    AND run = (SELECT run FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text' ORDER BY event DESC LIMIT 1)`);
+  const lines = store.db.prepare(`SELECT in_s, out_s, json_extract(value, '$.clear.alike') AS alike, json_extract(value, '$.clear.over_db') AS over_db FROM observations WHERE project = ? AND asset = ? AND name = 'speech.text'
+    AND run = (SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'speech.text' ORDER BY event DESC LIMIT 1)`);
   return (asset, partly) => {
     const hold = store.heldOf(asset); const mark = [talk.get(asset), sound.get(asset), partly ? 1 : 0, JSON.stringify(hold ?? null)].join(' '); const key = `${project} ${asset}`; const was = all.get(key); if (was?.mark === mark) return was.value;
-    const rows = lines.all(project, asset).filter((l) => l.in_s === null || !Array.isArray(hold) || !overlaps(...heardRange('speech.text', l.in_s, l.out_s), hold)); doubt ??= doubtsOf(store, project);
+    const rows = lines.all(project, asset, project, asset).filter((l) => l.in_s === null || !Array.isArray(hold) || !overlaps(...heardRange('speech.text', l.in_s, l.out_s), hold)); doubt ??= doubtsOf(store, project);
     const why = rows.map((l) => unsureOf(l, l.in_s === null ? null : doubt(asset, l.in_s, l.out_s))); const unsure = why.filter((w) => w && w !== NOT_MEASURED).length;
     const value = { state: partly || unsure ? 'unsure' : why.length && why.every((w) => !w) ? 'clear' : 'not_measured', lines: rows.length, unsure: why.filter(Boolean).length }; all.set(key, { mark, value }); return value;
   };

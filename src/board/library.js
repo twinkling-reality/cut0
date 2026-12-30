@@ -905,7 +905,7 @@ function recordOf(c) {
 // What was read before stays until this has come.
 async function readRecord(c) {
   const me = L;
-  const rec = await me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), fields: 'id,name,about,value,likely,unsure', without: UNSHOWN })}`).catch(() => null);
+  const rec = await me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), known: '1', fields: 'id,name,about,value,likely,unsure', without: UNSHOWN })}`).catch(() => null);
   if (L !== me) return;
   me.records.set(c.id, rec ?? false);
   drawSoon();

@@ -102,7 +102,7 @@ test('an unsure line says why beside itself, a sure one says nothing', async () 
 
 test('the person\'s pages get the same counts, the marks of a clip and why a line is unsure', async () => {
   const r = (await boardGet(d, '/api/board/story/happenings?project=lake')).json; assert.deepEqual(r.known, knownOf(store, 'lake'));
-  const rec = async (id) => (await boardGet(d, `/api/board/asset/${id}/record?project=lake`)).json;
+  const rec = async (id) => (await boardGet(d, `/api/board/asset/${id}/record?project=lake&known=1`)).json;
   const one = await rec(C.unsure); assert.deepEqual(one.known, { stills: false, motion: 'not_looked', words: 'unsure', lines: 2, unsure: 1, person: false });
   assert.deepEqual(one.observations.filter((o) => o.name === 'speech.text').map((o) => o.unsure ?? null).toSorted(), ['both recognisers agree on 40 of 100 words', null]);
   assert.equal((await rec(C.held)).known, null);

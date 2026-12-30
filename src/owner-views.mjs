@@ -645,6 +645,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const prof = away ? null : profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
     const targetAsset = file ?? id;
     // A line whose words are not sure says so beside it (footage/doubt.mjs).
+    // How well it is known goes by all happenings of the film, so it is told only to a page that shows it (known=1).
     let doubt = null; const sureness = (o) => { if (o.name !== 'speech.text') return o; doubt ??= doubtsOf(store, project); const unsure = unsureOf(o.value?.clear, o.about?.in_s == null ? null : doubt(o.about.asset ?? targetAsset, o.about.in_s, o.about.out_s)); return unsure ? { ...o, unsure } : o; };
     const runHistory = db.prepare('SELECT id, time, extractor, tool, version, params FROM runs WHERE project = ? AND (asset = ? OR id IN (SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ?)) ORDER BY event DESC').all(project, targetAsset, project, targetAsset)
       .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
@@ -652,7 +653,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       project, ...(numberOf(store, project, id) ? { number: numberOf(store, project, id) } : {}), asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
-      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), known: away ? null : clipTold(knownOfClip(store, project, targetAsset)), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
+      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), ...(q.get('known') === '1' ? { known: away ? null : clipTold(knownOfClip(store, project, targetAsset)) } : {}), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,
