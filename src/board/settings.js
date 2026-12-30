@@ -163,6 +163,13 @@ const MAC_SAYS = {
   free_memory_gb: [['Under it', 'No new job starts']],
 };
 const ON_OFF = [[true, 'On'], [false, 'Off']];
+// What each switch lets leave this Mac, said before it is turned on for every film at once.
+const LEAVES = {
+  'share.speech': 'Agents can then search what is said in the footage. The words leave this Mac.',
+  'share.private': 'Agents can then read private words, names and notes. They leave this Mac.',
+  'share.frames': 'Agents can then get small stills. They go to the company that runs their AI.',
+  'vlm.cloud': 'Claude can then describe clips. Small stills go to Anthropic.',
+};
 // The three switches of a Claude Code folder, and what is said with the second and the third.
 const CHATS = 'Read its chats';
 const TYPED = 'Keep what I type';
@@ -191,19 +198,25 @@ function plain(line, project) {
 }
 
 // `open` is the group it opens at, on its first part (film, when there is no such group), or 'chat:<lane>';
-// `newRule` writes a rule (techniques.js), from any row here; `onFaceCheck` opens the check of the strangers.
-export function settingsRoom(page, { api, project, title = null, open = null, connect = () => {}, onFaceCheck = () => {}, newRule = () => {} }) {
+// `newRule` writes a rule (techniques.js), from any row here; `onFaceCheck` opens the check of the strangers; `toFilm(id, at)` goes to another
+// film's settings, false when it could not; `notSaved(line)` says what cut0 did not take once this page is closed.
+export function settingsRoom(page, { api, project, title = null, open = null, connect = () => {}, onFaceCheck = () => {}, newRule = () => {}, notSaved = () => {}, toFilm = null }) {
   const me = S = {
     page, api, project, title, connect, onFaceCheck, newRule,
-    d: {}, failed: new Set(),
-    open: 'film', start: open, at: {}, from: 0, scope: 'film', allFilmsNote: null,
-    editing: null, field: null, said: new Map(), saved: new Map(), typed: new Map(), busy: null,
+    d: {}, came: {}, failed: new Set(),
+    open: 'film', start: open, at: {}, from: 0, scope: 'film',
+    editing: null, field: null, said: new Map(), saved: new Map(), typed: new Map(),
+    // The rows whose change is on its way, and what he pressed that the reads do not say yet (turn).
+    going: new Set(), pressed: new Map(), marks: new Map(), leaving: null, notSaved, toFilm,
     groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null,
   };
   const rows = h('div', { class: 'st-rows pg-mid scroll-fade' });
   const detail = h('div', { class: 'st-detail pg-one' });
-  me.el = h('div', { class: 'settings' }, rows, detail);
-  me.parts = { rows, detail };
+  // Over the rows, so that nothing under the pointer moves: a question before a switch turns, and on a phone what was saved.
+  const ask = h('div', { class: 'st-ask', role: 'alertdialog', hidden: true });
+  const done = h('div', { class: 'st-done', hidden: true });
+  me.el = h('div', { class: 'settings' }, rows, detail, ask, done);
+  me.parts = { rows, detail, ask, done };
   const drawIt = () => { if (S === me) page.draw(); };
   me.unfollow = followChats(me, { read: () => api.read(READS.chats(project)), on: () => page.front === me.room && groupOf(me.open)?.key === 'chats', load, draw: drawIt });
   me.room = {
@@ -213,7 +226,8 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     said: () => (page.small && page.phase !== 'one' && !S.editing && S.said.get(S.cur?.key)?.line) || '',
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field') : !!S.editing),
     leave() { S.start = null; stopEditing(); },
-    end() { clearTimeout(me.timer); me.unfollow?.(); S = null; },
+    pick: filmPick,
+    end() { clearTimeout(me.timer); clearTimeout(me.soon); me.unfollow?.(); S = null; },
   };
   return me.room;
 }
@@ -243,14 +257,17 @@ const IDENTITY_READS = {
   identities: () => '/api/board/identities',
   profiles: () => '/api/board/profiles',
 };
-async function load(only = Object.keys(READS)) {
-  const me = S;
+async function load(only = Object.keys(READS), me = S) {
+  if (S !== me) return;
   await Promise.all(only.map(async (k) => {
     const fn = READS[k] ?? IDENTITY_READS[k];
     if (!fn) return;
     try {
+      const n = me.asked = (me.asked ?? 0) + 1;
       const v = await me.api.read(fn(me.project));
-      if (S !== me) return;
+      // One asked for before a change, and answered after what was asked since, says what was.
+      if (S !== me || n < (me.came[k] ?? 0)) return;
+      me.came[k] = n;
       me.d[k] = v;
       me.failed.delete(k);
     } catch {
@@ -275,7 +292,7 @@ function follow() {
   // What was queued again is said until it has run; then the row says how it went.
   for (const x of added) if (!MOVING.has(x.ingest.state) && !S.said.get(folderKey(x))?.refused) S.said.delete(folderKey(x));
   if (!added.some((x) => MOVING.has(x.ingest.state))) return;
-  const again = () => { if (S.editing || S.busy) S.timer = setTimeout(again, FOLLOW_MS); else load(['folders']); };
+  const again = () => { if (S.editing || S.going.size) S.timer = setTimeout(again, FOLLOW_MS); else load(['folders']); };
   S.timer = setTimeout(again, FOLLOW_MS);
 }
 
@@ -378,6 +395,8 @@ function settingRow(name, facts = [], { scope = 'film', key = name, sub = null, 
     key, name: m.label, value: S.d.state ? m.value(v) : '',
     ...(sub ? { sub } : {}), ...(sentence ? { sentence } : {}),
     ...(own ? { ownChoice: own } : {}), ...(allImpact ? { allImpact } : {}),
+    // Until the read is in, or when it failed, what is set is not known: it stands as neither on nor off.
+    ...(S.d.state ? {} : { unknown: S.failed.has('state') ? 'Could not be read' : 'Reading' }),
     facts: [...facts], change,
   };
 }
@@ -448,9 +467,9 @@ const browserRow = () => (canChoose()
     key: 'browser', name: 'This browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}`,
     change: { kind: 'do', label: 'Sign out', run: async (r) => {
       const me = S;
-      me.busy = r.key;
+      me.going.add(r.key);
       draw();
-      try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return me.page.draw(); }
+      try { await me.api.post('/api/session/logout'); } catch { me.going.delete(r.key); me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return me.page.draw(); }
       forgetSince();
       location.assign('/');
     } },
@@ -677,8 +696,8 @@ function groupsOf() {
     sentence: 'Shows up to 20 faces cut0 took for strangers. You say which are.', change: { kind: 'do', label: 'Check', run: () => S.onFaceCheck() },
   });
 
-  const agents = [['Who', 'This film\'s agents, and those with no film']];
   const permScope = S.scope === 'all' ? 'all' : 'film';
+  const agents = [['Who', permScope === 'all' ? 'The agents of every film' : 'This film\'s agents, and those with no film']];
   const permOpts = { scope: permScope, showAllOrigin: true };
   // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
   // one that sends none stands between them. Last what they are told, so no other row takes more presses.
@@ -873,7 +892,7 @@ function startAt(groups) {
 // What is chosen, before the page is drawn: the open part and, in it, the row in hand.
 function ready() {
   S.page.title = projectOf()?.title ?? S.title;
-  S.groups = groupsOf();
+  S.groups = asPressed(groupsOf());
   if (S.start !== null) { startAt(S.groups); S.page.open = groupOf(S.open)?.key ?? S.page.open; }
   const parts = S.groups.flatMap((g) => g.parts);
   const part = parts.find((x) => x.key === S.open) ?? parts[0];
@@ -894,6 +913,11 @@ function ready() {
 }
 function draw(lay) {
   S.lay = lay;
+  if (S.leaving) {
+    fill(S.parts.rows, [h('p', { class: 'st-none', role: 'status', text: `Opening ${S.leaving}` })], 'leaving');
+    for (const k of ['ask', 'done']) S.parts[k].hidden = true;
+    return drawDetail(lay, null);
+  }
   drawRows(lay, S.groups.flatMap((g) => g.parts).find((x) => x.key === S.open), S.cur);
   drawDetail(lay, S.cur);
 }
@@ -907,7 +931,7 @@ function draw(lay) {
 const countOf = (x) => (x.read && !S.d[x.read] ? null : x.rows.length);
 function sections() {
   // In front they are as this drawing took them (ready), so that the row in hand is one of theirs.
-  if (S.page.front !== S.room || !S.groups.length) S.groups = groupsOf();
+  if (S.page.front !== S.room || !S.groups.length) S.groups = asPressed(groupsOf());
   return S.groups.map((g) => {
     const counts = g.parts.map(countOf);
     const strip = { key: g.key, heading: g.title, fault: g.parts.some((x) => x.word) ? 'Fault' : null };
@@ -950,13 +974,12 @@ function savedBarEl(r, compact = false) {
   if (!saved) return null;
   return h('div', { class: `st-saved${compact ? ' compact' : ''}`, 'data-saved': r.key, role: 'status', 'aria-live': 'polite' },
     h('span', { class: 'st-saved-text', text: saved.line }),
-    saved.undo ? h('button', { type: 'button', class: 'st-inline-btn', 'data-undo': r.key, disabled: S.busy === r.key, text: 'Undo', onclick: () => undoSaved(r) }) : null);
+    saved.undo ? h('button', { type: 'button', class: 'st-inline-btn', 'data-undo': r.key, text: 'Undo', onclick: () => undoSaved(r) }) : null);
 }
 
 function setScope(next) {
-  if (S.scope === next || S.busy) return;
+  if (S.scope === next) return;
   S.scope = next;
-  S.allFilmsNote = null;
   stopEditing();
   S.page.draw();
 }
@@ -969,8 +992,10 @@ function drawRows(lay, part, cur) {
   const changing = (r) => h('div', { class: `st-row chosen chosen-band${r === part.last ? ' adds' : ''}`, 'data-row': r.key },
     h('span', { class: 'st-name', text: r.name }),
     S.editing.kind === 'choice' ? choicesEl(r) : editBarEl());
+  // What stands before a switch: how far the last press of it is, else, where it is of one film or of all, which.
+  const besideEl = (r) => { const [text, state] = stateOf(r); return text ? h('span', { class: `st-own${state ? ` ${state}` : ''}`, 'data-state': r.key, role: state ? 'status' : null, text }) : null; };
   const switchRowEl = (r) => h('div', {
-    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.sub ? ' has-sub' : ''}`,
+    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${onItsWay(r) ? ' busy' : ''}${r.sub ? ' has-sub' : ''}`,
     'data-row': r.key,
     onclick: () => press(r),
   },
@@ -978,16 +1003,16 @@ function drawRows(lay, part, cur) {
     h('span', { class: 'st-row-text' },
       h('span', { class: 'st-name', text: r.name }),
       r.sub ? h('span', { class: 'st-row-sub', text: r.sub }) : null)),
-  r.ownChoice ? h('span', { class: 'st-own', text: 'This film' }) : null,
+  besideEl(r),
   h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${['On', 'Off'].includes(r.value) ? ' told' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }),
   h('button', {
     type: 'button', class: 'st-switch', role: 'switch',
-    'aria-checked': String(r.change.now), 'aria-label': r.name,
-    'data-turn': r.key, disabled: S.busy === r.key,
+    'aria-checked': String(!r.unknown && r.change.now), 'aria-label': r.change.settingName ? `${r.name}, ${whereOf(r.change.scope)}` : r.name,
+    'data-turn': r.key, 'aria-busy': onItsWay(r) ? 'true' : null, disabled: !!r.unknown,
     onclick: (ev) => { ev.stopPropagation(); flip(r); },
-  }, h('span', { class: `switch-sign${r.change.now ? ' on' : ''}` })));
+  }, h('span', { class: `switch-sign${r.unknown ? ' unread' : r.change.now ? ' on' : ''}` })));
   const plainRowEl = (r) => h('button', {
-    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`,
+    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${onItsWay(r) ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`,
     type: 'button', 'data-row': r.key, onclick: () => press(r),
   },
   h('span', { class: 'st-name', text: r.name }),
@@ -995,17 +1020,15 @@ function drawRows(lay, part, cur) {
   const rowEl = (r) => (inRow(r) ? changing(r) : turns(r) ? switchRowEl(r) : plainRowEl(r));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const filmLabel = projectOf()?.title ?? S.title ?? 'This Film';
-  const scopeNote = S.scope === 'all'
-    ? (S.allFilmsNote ?? (cur?.allImpact ?? 'Default for every film without its own choice, including new films.'))
-    : null;
+  // As long for the one as for the other, so that no row moves from one to the other.
+  const scopeNote = S.scope === 'all' ? 'For every film without its own choice, new ones too.' : `For ${filmLabel} alone. No other film changes.`;
   const scopeBar = part.key === 'permissions'
     ? h('div', { class: 'st-scope-wrap' },
       h('div', { class: 'st-scope', role: 'group', 'aria-label': 'Permissions scope' },
         h('button', { type: 'button', class: `st-scope-btn${S.scope === 'film' ? ' on' : ''}`, 'data-scope': 'film', 'aria-pressed': String(S.scope === 'film'), onclick: () => setScope('film') }, filmLabel),
         h('button', { type: 'button', class: `st-scope-btn${S.scope === 'all' ? ' on' : ''}`, 'data-scope': 'all', 'aria-pressed': String(S.scope === 'all'), onclick: () => setScope('all') }, 'All Films')),
-      scopeNote ? h('p', { class: 'st-scope-note', 'data-scope-note': 'all', text: scopeNote }) : null)
+      h('p', { class: 'st-scope-note', 'data-scope-note': S.scope, text: scopeNote }))
     : null;
-  const smallSaved = S.page.small && S.page.phase !== 'one' ? savedBarEl(cur, true) : null;
   const n = part.rows.length;
   const c = part.rows.indexOf(cur);
   if (n <= WHOLE) S.from = 0;
@@ -1015,7 +1038,6 @@ function drawRows(lay, part, cur) {
   keepFocus(box, () => {
     fill(box, [
       scopeBar,
-      smallSaved,
       from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
       ...part.rows.slice(from, to).map(rowEl),
       to < n ? rest(n - to, 'more', part.rows[to]) : null,
@@ -1027,13 +1049,40 @@ function drawRows(lay, part, cur) {
   box.style.setProperty('--w', `${lay.grid.w + 16}px`);
   Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y}px`, width: `${lay.wide}px`, maxHeight: `${lay.grid.h}px` });
   fadeHead(box);
+  drawOver(lay, cur);
+}
+// The question before a switch turns, right under its row or, with no room there, over it; and on a phone what was saved,
+// at the foot.
+function drawOver(lay, cur) {
+  const { rows, ask, done } = S.parts;
+  const row = S.editing?.kind === 'all' ? rows.querySelector('.st-row.chosen') : null;
+  ask.hidden = !row;
+  if (row) {
+    const was = ask.dataset.of;
+    ask.dataset.of = cur.key;
+    fill(ask, [
+      h('p', { class: 'st-ask-title', id: 'st-ask-title', text: `Turn on "${cur.name}" for All Films?` }),
+      h('p', { class: 'st-ask-line', text: `${LEAVES[cur.change.settingName]} ${filmsOpenedLine(cur.change.settingName)}` }),
+      h('div', { class: 'st-ask-acts' },
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-ask': 'no', text: 'Cancel', onclick: () => { stopEditing(); S.page.draw(); } }),
+        h('button', { type: 'button', class: 'st-save', 'data-ask': 'yes', text: 'Turn On', onclick: () => { stopEditing(); turn(cur, cur.change, true); } })),
+    ], cur.key);
+    ask.setAttribute('aria-labelledby', 'st-ask-title');
+    const at = row.getBoundingClientRect();
+    const h0 = ask.offsetHeight;
+    Object.assign(ask.style, { left: `${at.left}px`, width: `${at.width}px`, top: `${at.bottom + 4 + h0 > innerHeight - (lay.small ? 56 : 8) ? Math.max(8, at.top - 4 - h0) : at.bottom + 4}px` });
+    if (was !== cur.key) ask.querySelector('[data-ask=no]').focus({ preventScroll: true });
+  } else { delete ask.dataset.of; ask.replaceChildren(); }
+  const saved = S.page.small && S.page.phase === 'middle' ? savedBarEl(cur, true) : null;
+  done.hidden = !saved;
+  if (saved) fill(done, [saved], cur.key); else done.replaceChildren();
 }
 
 // What the number keys pick on a row being changed, in order: each choice of its one setting, where it
 // has one, then On and Off of each of its switches that can be switched here, then each of its numbers.
 const picksOf = (c) => [
-  ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again, undo: c.undo, scope: c.scope, settingName: c.settingName })),
-  ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => (sw.options ?? ON_OFF).map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again, of: sw.name }))),
+  ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, from: c })),
+  ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => (sw.options ?? ON_OFF).map(([v, word]) => ({ v, word, now: sw.now, from: sw, of: sw.name }))),
   ...(c.numbers ?? []).map((number) => ({ number, word: number.word })),
 ];
 // A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.
@@ -1042,7 +1091,7 @@ const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : 
 const choicesEl = (r) => h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now)));
 
 function openNumberEditor(r, num) {
-  if (S.busy) return;
+  if (onItsWay(r)) return;
   choose(r.key);
   S.said.delete(r.key);
   S.editing = { key: r.key, kind: 'number', number: num.name };
@@ -1050,13 +1099,10 @@ function openNumberEditor(r, num) {
 }
 
 function flipSub(r, sw, nextVal = !sw.now) {
-  if (S.busy || !sw.op) return;
+  if (!sw.op) return;
   choose(r.key);
   stopEditing();
-  S.said.delete(r.key);
-  const canUndo = typeof sw.now === 'boolean' || sw.now !== null;
-  const undo = canUndo ? { op: sw.op(sw.now), again: sw.again } : null;
-  send(r, sw.op(nextVal), sw.again, null, { undo });
+  turn(r, sw, nextVal);
 }
 
 // Inline controls inside the detail <dl>: boolean switches are always live real <button role="switch">,
@@ -1068,7 +1114,7 @@ function subControlEl(r, sw) {
     return h('button', {
       type: 'button', class: 'st-switch', role: 'switch',
       'aria-checked': String(sw.now), 'aria-label': sw.name,
-      'data-sub-turn': sw.name, disabled: S.busy === r.key,
+      'data-sub-turn': sw.name, 'aria-busy': S.going.has(idOf(r, sw)) ? 'true' : null,
       onclick: () => flipSub(r, sw, !sw.now),
     }, h('span', { class: `switch-sign${sw.now ? ' on' : ''}` }));
   }
@@ -1076,7 +1122,7 @@ function subControlEl(r, sw) {
     const [val, word] = opts[0];
     return h('button', {
       type: 'button', class: 'st-inline-btn',
-      'data-sub-opt': `${sw.name}:${word}`, disabled: S.busy === r.key,
+      'data-sub-opt': `${sw.name}:${word}`, 'aria-busy': S.going.has(idOf(r, sw)) ? 'true' : null,
       text: word, onclick: () => flipSub(r, sw, val),
     });
   }
@@ -1084,7 +1130,7 @@ function subControlEl(r, sw) {
     ...opts.map(([val, word]) => h('button', {
       type: 'button', class: `st-seg-btn${val === sw.now ? ' on' : ''}`,
       'aria-pressed': String(val === sw.now),
-      'data-sub-opt': `${sw.name}:${word}`, disabled: S.busy === r.key,
+      'data-sub-opt': `${sw.name}:${word}`, 'aria-busy': S.going.has(idOf(r, sw)) ? 'true' : null,
       text: word, onclick: () => { if (val !== sw.now) flipSub(r, sw, val); },
     })));
 }
@@ -1102,7 +1148,7 @@ function ownAt(r, e, label, displayValue) {
     return h('dd', {},
       h('span', { class: 'st-num-row' },
         h('span', { text: displayValue }),
-        h('button', { type: 'button', class: 'st-inline-btn', 'data-edit-num': num.name, disabled: S.busy === r.key, text: 'Change', onclick: () => openNumberEditor(r, num) })));
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-edit-num': num.name, disabled: onItsWay(r), text: 'Change', onclick: () => openNumberEditor(r, num) })));
   }
   return null;
 }
@@ -1129,18 +1175,21 @@ function drawDetail(lay, r) {
       kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }),
         h('div', { class: 'st-acts' }, doButton(TAKE_OUT, save, { 'data-out': 'yes' }), doButton('Back', () => S.page.back(), { 'data-out': 'no' })));
     } else if (S.field && !e?.number && !inRow(r)) kids.push(editBarEl());
-    else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+    else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${onItsWay(r) ? ' busy' : ''}`, text: r.value }));
     const saved = !e ? S.saved.get(r.key) : null;
-    if (saved) kids.push(savedBarEl(r));
+    // Under switches that are pressed here, not over them.
+    const under = (r.change?.switches?.length ?? 0) > 0;
+    if (saved && !under) kids.push(savedBarEl(r));
     if (r.ownChoice && !e) {
       kids.push(h('div', { class: 'st-own-bar', 'data-own': r.ownChoice.name },
         h('span', { class: 'st-own-text', text: `Set for ${r.ownChoice.film}.` }),
-        h('button', { type: 'button', class: 'st-inline-btn', 'data-inherit': r.ownChoice.name, disabled: S.busy === r.key, text: 'Use All Films', onclick: () => inheritSetting(r) })));
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-inherit': r.ownChoice.name, text: 'Use All Films', onclick: () => inheritSetting(r) })));
     }
     const impact = saved?.note ?? r.allImpact ?? null;
     if (impact && !e) kids.push(h('p', { class: 'st-d-sentence', 'data-opens-count': r.key, text: impact }));
     const said = S.said.get(r.key);
-    if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
+    const saidEl = said && !e ? h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }) : null;
+    if (saidEl && !under) kids.push(saidEl);
     for (const text of [r.sentence ?? []].flat()) kids.push(h('p', { class: 'st-d-sentence', text }));
     if (r.copy) kids.push(h('p', { class: 'st-d-sentence st-copy' }, ...wordsWhole(r.copy)));
     // A row with multiple switches (Claude Code folders): every on/off switch stands live on its own row.
@@ -1157,6 +1206,7 @@ function drawDetail(lay, r) {
         ...switches,
         ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k, v) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
     }
+    if (under) kids.push(saved && savedBarEl(r), saidEl);
     // Visible action button for acts, value editors, and multi-option choices (never hidden behind Enter).
     const showAction = !e && r.change && (
       ['do', 'act'].includes(r.change.kind)
@@ -1164,9 +1214,9 @@ function drawDetail(lay, r) {
       || (r.change.kind === 'choice' && !turns(r) && (r.change.options?.length ?? 0) > 0)
     );
     // A folder of footage has its way out of the film beside it.
-    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: S.busy === r.key }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: !!S.busy }) : null].filter(Boolean);
+    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: onItsWay(r) }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: onItsWay(r) }) : null].filter(Boolean);
     if (does.length) kids.push(does.length > 1 ? h('div', { class: 'st-acts' }, ...does) : does[0]);
-    if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
+    if (kids.some(Boolean) || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
   keepFocus(box, () => fill(box, kids, inHandOf(r)));
   box.dataset.row = r?.key ?? '';
@@ -1185,12 +1235,13 @@ function commandsOf(r) {
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
   if (e?.kind === 'folder') return e.busy ? [] : [{ id: 'save', keys: ['Return'], label: 'Choose another' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  if (e?.kind === 'all') return [{ id: 'cancel', keys: ['Esc'], label: 'Back' }];
   // On a phone the buttons beside its facts are the ones.
   if (e?.kind === 'out') return S.page.small ? [] : [{ id: 'save', keys: ['Return'], label: 'Take out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
-  if (r && !S.busy) {
+  if (r && !r.unknown && !onItsWay(r)) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
     else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
     else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
@@ -1232,7 +1283,7 @@ function onKey(ev) {
   }
   // Let real switches and buttons handle Space and Enter natively when focused via Tab.
   if ((k === ' ' || k === 'Enter') && ev.target instanceof HTMLButtonElement
-    && ev.target.matches('.st-switch, .st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn, .st-do')) {
+    && ev.target.matches('.st-switch, .st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn, .st-do, .st-film-pick')) {
     return false;
   }
   // While a choice is open only its numbers and Esc do anything; while a line is, Return copies it.
@@ -1271,28 +1322,24 @@ function press(r) {
   if ((r.change?.hint || r.change?.opens || (S.page.small && !turns(r) && (!saysMore(r) || r.change?.kind === 'choice') && !['act', 'do'].includes(r.change?.kind))) && S.cur?.key === r.key) change();
 }
 function flip(r) {
-  if (S.busy) return;
+  if (r.unknown) return;
   choose(r.key);
   stopEditing();
-  S.said.delete(r.key);
-  const nextVal = !r.change.now;
-  const undoOp = r.change.undo ? r.change.undo() : r.change.op(r.change.now);
-  const note = r.change.scope === 'all' && nextVal === true && r.change.settingName ? filmsOpenedLine(r.change.settingName) : null;
-  if (r.change.scope === 'all') S.allFilmsNote = note;
-  S.page.draw();
-  send(r, r.change.op(nextVal), r.change.again, null, { undo: { op: undoOp, again: r.change.again }, note });
+  const next = !r.change.now;
+  // For every film at once, what lets words, names or pictures leave the Mac asks first.
+  if (next && r.change.scope === 'all' && LEAVES[r.change.settingName]) { S.editing = { key: r.key, kind: 'all' }; return S.page.draw(); }
+  turn(r, r.change, next);
 }
 function inheritSetting(r) {
-  if (S.busy || !r?.ownChoice) return;
-  const name = r.ownChoice.name;
-  const prevOp = settingUndoOp(name, 'film');
-  send(r, { op: 'setting', project: S.project, name, inherit: true }, ['state'], null, { undo: { op: prevOp, again: ['state'] } });
+  if (!r?.ownChoice) return;
+  const { name } = r.ownChoice;
+  turn(r, r.change, allFilmsValue(name), { op: { op: 'setting', project: S.project, name, inherit: true } });
 }
 function undoSaved(r) {
   const saved = r && S.saved.get(r.key);
-  if (S.busy || !saved?.undo) return;
-  if (r.change?.scope === 'all') S.allFilmsNote = null;
-  send(r, saved.undo.op, saved.undo.again, null, { isUndo: true });
+  if (!saved?.undo) return;
+  if (saved.undo.of) return turn(r, saved.undo.of, saved.undo.value, { op: saved.undo.op, undone: true });
+  if (!onItsWay(r)) send(r, saved.undo.op, saved.undo.again, null, { isUndo: true });
 }
 // On a phone a row with no more to say than its choices stood alone for them only.
 function leaveAlone() {
@@ -1300,7 +1347,7 @@ function leaveAlone() {
 }
 // A, from any row of a part that can be added to: its row that adds one, chosen and started.
 function add() {
-  if (!S.last || S.busy) return;
+  if (!S.last) return;
   choose(S.last.key);
   change();
 }
@@ -1328,7 +1375,8 @@ function stopEditing() {
 // Return on the chosen setting: flips a boolean switch directly, opens a value editor with Save, or opens choices.
 function change(typed = false) {
   const r = S.cur;
-  if (!r?.change || S.busy || S.editing || S.start !== null) return;
+  if (!r?.change || r.unknown || S.editing || S.start !== null) return;
+  if (!turns(r) && onItsWay(r)) return;
   S.said.delete(r.key);
   const c = r.change;
   if (turns(r)) return flip(r);
@@ -1361,7 +1409,7 @@ async function chooseOne(r, c) {
   };
   try {
     const a = await chooseFolder(me.api, c.folder);
-    if (!a || !here() || S.editing || S.busy) return;
+    if (!a || !here() || S.editing) return;
     if (a.none) return change(true);
     e = S.editing = { key: r.key, kind: 'folder', folder: a.folder, name: nameOfFolder(a.folder), busy: true };
     S.said.delete(r.key);
@@ -1392,12 +1440,12 @@ async function chooseOne(r, c) {
 // Z or Take Out of Film on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
 async function askOut() {
   const r = S.cur;
-  if (!r?.out || S.busy || S.editing) return;
+  if (!r?.out || onItsWay(r) || S.editing) return;
   const me = S;
   S.said.delete(r.key);
   try {
     const a = await me.api.post('/api/owner/leaving', { project: me.project, folder: r.out });
-    if (S !== me || S.cur?.key !== r.key || S.busy || S.editing) return;
+    if (S !== me || S.cur?.key !== r.key || onItsWay(r) || S.editing) return;
     S.editing = { key: r.key, kind: 'out', question: leavingWords(a) };
   } catch (x) {
     if (S !== me) return;
@@ -1426,8 +1474,7 @@ function pick(n) {
   stopEditing();
   leaveAlone();
   if (o.v === o.now) { S.page.draw(); return; }
-  const undo = o.undo ? { op: o.undo(), again: o.again } : { op: o.op(o.now), again: o.again };
-  return send(r, o.op(o.v), o.again, null, { undo });
+  return turn(r, o.from, o.v);
 }
 
 // Save button or Return in the field: what was typed is sent, once, unless it is what was there.
@@ -1451,14 +1498,117 @@ function save() {
   return send(r, c.run ? null : c.op(text), c.again, { key, text, hint: !!c.hint, run: c.run }, { undo });
 }
 
+// What a press asks for stands at once, marked as on its way, and goes back with the reason when cut0 does not take
+// it. Each switch sends its own changes, one after another: a press on another row waits for none, and a second one
+// on the same switch is about what stands there now, and goes once the first is in. `c` the setting or switch
+// ({ now, op, again, undo }); `op` another way to the same value.
+const SLOW_MS = 500;
+const SAVED_MS = 4000;
+const onItsWay = (r) => S.going.has(r.key) || (!!r.change && S.going.has(idOf(r, r.change)));
+const idOf = (r, c) => `${r.key}${c === r.change || !c.name ? '' : ` ${c.name}`} ${c.scope ?? ''}`.trim();
+function turn(r, c, value, { op = c.op(value), undone = false } = {}) {
+  const me = S;
+  const id = idOf(r, c);
+  let w = me.pressed.get(id);
+  if (!w || w.saved) {
+    // Before the reads are back, what stood here is what was saved last.
+    w = { base: c.now, undo: w || !c.undo ? c.op(c.now) : c.undo() };
+    me.pressed.set(id, w);
+  }
+  Object.assign(w, { value, op, undone });
+  me.said.delete(r.key);
+  me.saved.delete(r.key);
+  me.marks.delete(id);
+  const going = me.going.has(id);
+  me.going.add(id);
+  if (S === me) me.page.draw();
+  if (!going) sendPressed(me, r, c, id, w);
+}
+async function sendPressed(me, r, c, id, w) {
+  const show = () => { if (S === me) me.page.draw(); };
+  const slow = setTimeout(() => { me.marks.set(id, 'Saving'); show(); }, SLOW_MS);
+  let why = null;
+  try {
+    for (let sent = null; sent !== w.op;) { sent = w.op; await me.api.act([sent]); }
+  } catch (e) { why = plain(e?.line ?? '', me.project) || 'cut0 did not answer, so what it has is read again.'; }
+  clearTimeout(slow);
+  me.going.delete(id);
+  me.marks.delete(id);
+  if (why !== null) {
+    me.pressed.delete(id);
+    const line = r.change?.refused?.(why, r) ?? `Not changed. ${why}`;
+    if (S !== me) return me.notSaved(`${c.name ?? r.name}${c.settingName ? `, ${whereOf(c.scope, me)}` : ''}: ${line}`);
+    me.said.set(r.key, { line, refused: true });
+    me.marks.set(id, 'Not Saved');
+  } else {
+    w.saved = true;
+    if (S !== me) return;
+    me.saved.set(r.key, { line: `${w.undone ? 'Undone. ' : ''}${savedLine(w.op, w.value)}`, note: noteOf(w.op), undo: w.undone || w.value === w.base ? null : { of: c, op: w.undo, value: w.base } });
+    me.marks.set(id, 'Saved');
+    setTimeout(() => { if (me.marks.get(id) === 'Saved') { me.marks.delete(id); show(); } }, SAVED_MS);
+  }
+  show();
+  await load(c.again, me);
+  // What the reads say from here on is what cut0 has. One that failed says nothing, and the press stands.
+  if (w.saved && me.pressed.get(id) === w && !c.again.some((k) => me.failed.has(k))) { me.pressed.delete(id); show(); }
+}
+// The groups as the reads give them, with what was pressed since in its place.
+function asPressed(groups) {
+  if (!S.pressed.size) return groups;
+  for (const r of groups.flatMap((g) => g.parts).flatMap((x) => [...x.rows, x.last]).filter((x) => x?.change)) {
+    const c = r.change;
+    const w = c.kind === 'choice' ? S.pressed.get(idOf(r, c)) : null;
+    if (w) { c.now = w.value; r.value = c.options.find(([v]) => v === w.value)?.[1] ?? r.value; }
+    for (const sw of c.switches ?? []) { const x = S.pressed.get(idOf(r, sw)); if (x) sw.now = x.value; }
+  }
+  return groups;
+}
+// The words before a switch, and their class.
+function stateOf(r) {
+  const mark = S.marks.get(idOf(r, r.change));
+  if (mark) return [mark, mark === 'Not Saved' ? 'mark refused' : 'mark'];
+  if (r.unknown) return [r.unknown, 'mark'];
+  return [r.change.settingName ? whereOf(r.change.scope) : null, null];
+}
+const whereOf = (scope, me = S) => (scope === 'all' ? 'All Films' : (me.d.state?.projects ?? []).find((p) => p.id === me.project)?.title ?? me.title ?? 'This Film');
+// What was saved and for which film: "On for Island Trip".
+function savedLine(op, value) {
+  if (op?.op !== 'setting') return 'Saved';
+  const m = SETTING[op.name];
+  const words = typeof value === 'boolean' ? SWITCH(value) : typeof value === 'number' && m ? m.value(value) : 'Saved';
+  return `${words} for ${whereOf(op.scope)}${op.inherit && op.scope !== 'all' ? ', as for All Films' : ''}`;
+}
+const noteOf = (op) => (op?.op === 'setting' && op.scope === 'all' && op.value === true ? filmsOpenedLine(op.name) : null);
+
+// Another film's settings, from the name at the top (page.js). Nothing of this one can be pressed meanwhile.
+function filmPick() {
+  const all = (S?.d.state?.projects ?? []).filter((p) => p.id !== S.project);
+  if (!S?.toFilm || !all.length) return null;
+  const me = S;
+  return h('select', { class: 'st-film-pick', 'aria-label': 'Change Film', disabled: !!me.leaving, onchange: async (ev) => {
+    const to = all.find((p) => p.id === ev.target.value);
+    ev.target.value = '';
+    if (!to || me.leaving) return;
+    me.leaving = String(to.title ?? '').trim() || to.id;
+    stopEditing();
+    me.page.draw();
+    if (await me.toFilm(to.id, groupOf(me.open)?.key ?? null) || S !== me) return;
+    me.leaving = null;
+    if (me.cur) me.said.set(me.cur.key, { line: `${String(to.title ?? '').trim() || to.id} could not be opened.`, refused: true });
+    me.page.draw();
+  } },
+  h('option', { value: '', text: 'Change Film' }), ...all.map((p) => h('option', { value: p.id, text: String(p.title ?? '').trim() || p.id })));
+}
+
 // One owner op through begin and finish, as the Library sends asset_label, or an act with a route of
 // its own (`post`); then the reads it changed read again. A refusal shows the daemon's reason where
 // the value stands and nothing changes; `typed` is what was typed, kept for the next try in a field
 // that holds nothing of its own, and in any field when it was not his words that were refused.
-async function send(r, op, again, typed = null, { undo = null, note = null, isUndo = false } = {}) {
+async function send(r, op, again, typed = null, { undo = null, isUndo = false } = {}) {
   const me = S;
-  me.busy = r.key;
+  me.going.add(r.key);
   me.said.delete(r.key);
+  me.saved.delete(r.key);
   S.page.draw();
   try {
     const a = await (typed?.run ? typed.run(typed.text, me.api) : op ? me.api.act([op]) : me.api.post(...r.change.post));
@@ -1466,18 +1616,18 @@ async function send(r, op, again, typed = null, { undo = null, note = null, isUn
     if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
     if (S === me && op?.op !== 'take_out') r.change?.took?.(a, r);
   } catch (e) {
-    if (S !== me) return;
-    me.busy = null;
+    me.going.delete(r.key);
     const why = plain(e?.line ?? e?.message ?? '', me.project);
-    me.said.set(r.key, { line: r.change?.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
+    const line = r.change?.refused?.(why, r) ?? `Not changed. ${why}`.trim();
+    if (S !== me) return me.notSaved(`${r.name}: ${line}`);
+    me.said.set(r.key, { line, refused: true });
     if (typed?.text && (typed.hint || e?.gone || !(e?.status < 500))) me.typed.set(typed.key, typed.text);
     S.page.draw();
     return;
   }
+  me.going.delete(r.key);
   if (S !== me) return;
-  me.busy = null;
-  if (isUndo) me.saved.set(r.key, { line: 'Undone', note: null, undo: null });
-  else if (undo || note) me.saved.set(r.key, { line: 'Saved', note, undo });
+  if (undo || isUndo) me.saved.set(r.key, { line: `${isUndo ? 'Undone. ' : ''}${savedLine(op, op?.value)}`, note: noteOf(op), undo: isUndo ? null : undo });
   if (me.editing) S.page.draw();
   await load(again);
 }
@@ -1485,10 +1635,10 @@ async function send(r, op, again, typed = null, { undo = null, note = null, isUn
 // R on an analysed layer: that layer queued again for every clip, the earlier results kept.
 async function analyse() {
   const r = S.cur;
-  if (!r?.layer || S.busy) return;
+  if (!r?.layer || onItsWay(r)) return;
   const me = S;
   if (r.blocked) { me.said.set(r.key, { line: r.blocked, refused: true }); S.page.draw(); return; }
-  me.busy = r.key;
+  me.going.add(r.key);
   me.said.delete(r.key);
   S.page.draw();
   try {
@@ -1501,6 +1651,6 @@ async function analyse() {
     if (S !== me) return;
     me.said.set(r.key, { line: `Not queued. ${plain(e?.line ?? '', me.project)}`.trim(), refused: true });
   }
-  me.busy = null;
+  me.going.delete(r.key);
   await load(['state', 'folders', 'analyzers', 'coverage']);
 }
