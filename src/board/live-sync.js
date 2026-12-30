@@ -16,15 +16,15 @@ import { readMovie } from './movie.js';
 import { filmHolds } from './film-holds.js';
 import { closeBefore, readBefore } from './before-cut.js';
 import { idsIn, keepLinked, takeLinked } from './linked.js';
-import { placeIn, searchOf } from './at-place.js';
+import { keepPlace as keepNamed, placeIn, placeOf, searchOf, takePlace as takeNamed } from './at-place.js';
 import { canChoose, signIn as macAppSignIn, tryAllowed } from './mac-app.js';
 
 const QUIET_MS = 250;
 const MOST_BEHIND_MS = 1000;
+const SLOW_MS = 3000;
 const BLINK_MS = 250;
 const FILMS_MS = 2000;
 const CLIPS_MS = 3000;
-const SLOW_MS = 3000;
 const SEEN = 'cut0.seen';
 const LOOKED = 'cut0.film';
 
@@ -333,6 +333,7 @@ export function createLiveSync({
     st.gone = false;
     signIn.again();
     takeLinked();
+    takeNamed();
     await bootBoard().catch(notOpened);
   }
 
@@ -418,12 +419,14 @@ export function createLiveSync({
       const s = await status();
       if (!s?.signed_in) {
         if (code && s) signIn.usedLink();
-        if (linked.ids) keepLinked(linked.ids);
+        if (linked.ids) keepLinked(linked.ids); else keepNamed(placeOf(location.search));
         st.gone = true;
         return draw();
       }
     }
     if (code && !linked.ids) linked.take(takeLinked());
+    const kept = takeNamed();
+    if (code && kept && !linked.ids && !placeOf(location.search)) history.replaceState(null, '', location.pathname + searchOf(kept));
     await bootBoard();
   }
 

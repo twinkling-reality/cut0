@@ -267,10 +267,10 @@ export function createBoardRoutes({
     return true;
   }
 
-  function serveStatic(req, res, p) {
+  function serveStatic(req, res, p, url) {
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     // The board lives on http://localhost, the origin a passkey can be bound to.
-    if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}` }); return res.end(); }
+    if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}${url.search}` }); return res.end(); }
     const rel = p === '/' ? 'index.html' : p.slice(1);
     const file = boardFile(rel);
     if (file) {

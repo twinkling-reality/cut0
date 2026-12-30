@@ -518,7 +518,8 @@ no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
 `newer` and `line`.
 
 Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
-itself once that is done, in this tab or another.
+itself once that is done, in this tab or another. So does an address of a page of a film, and of a place on
+it: signing in with a link of one use, which is another address, comes back to it.
 
 ## Turning cut0 on for a folder
 

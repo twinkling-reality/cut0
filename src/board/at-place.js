@@ -19,6 +19,19 @@ export function placeOf(search) {
 }
 export const searchOf = ({ project, view, at }) => `?${new URLSearchParams({ project, ...(view ? { view, ...(at ? { at } : {}) } : {}) })}`;
 
+// The place an address named, kept while he signs in: the one-time link that lets him in is another address. In this
+// browser, an hour at most, and taken once (linked.js keeps what an address names the same way).
+const KEPT = 'cut0.place';
+const KEPT_MS = 3600000;
+export function keepPlace(place) { try { if (place) localStorage.setItem(KEPT, JSON.stringify({ ...place, kept: Date.now() })); } catch { /* it opens on the film */ } }
+export function takePlace() {
+  try {
+    const was = JSON.parse(localStorage.getItem(KEPT));
+    localStorage.removeItem(KEPT);
+    return was && Date.now() - was.kept < KEPT_MS && was.kept <= Date.now() ? good(was) : null;
+  } catch { return null; }
+}
+
 // The same address in the Mac app. ids: of what an address that names things names (linked.js), where it does.
 export function appLink({ search = location.search, hash = location.hash, ids = idsIn(hash) } = {}) {
   const file = ids?.[0]?.startsWith('file:') ? ids[0].slice(5) : null;

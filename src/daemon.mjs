@@ -728,7 +728,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
       if (await boardRoutes.route(req, res, p, url, origin)) return;
       if (agentRoutes.routeProof(req, res, p, url)) return;
       if (await agentRoutes.routeApi(req, res, p, url)) return;
-      return boardRoutes.serveStatic(req, res, p);
+      return boardRoutes.serveStatic(req, res, p, url);
     } catch (e) {
       if (e instanceof Refusal || e?.name === 'Refusal') {
         const headers = e.bearer ? { 'www-authenticate': 'Bearer realm="cut0"' } : {};
