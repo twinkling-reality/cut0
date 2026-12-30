@@ -14,6 +14,7 @@ import { keepsOf } from '../keeps.mjs';
 import { filmSaid } from '../presence.mjs';
 import { footageKnown } from '../happenings.mjs';
 import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
+import { footageHere } from '../footage-here.mjs';
 import { readStoryPlanSummary, storyPlanBriefLine } from '../story-plan.mjs';
 import { versionPicked } from './news.mjs';
 import { readSentFilmTimeline } from '../sent-films.mjs';
@@ -228,6 +229,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     if (outs.length) rest.push(plain(askedLine(outs, { most: 3 })));
     const known = helper ? null : aside(project, 'What is known of the footage', () => footageKnown(store, project, reader)); if (known) rest.push(known);
     const lost = helper ? null : aside(project, 'What could not be looked at', () => notLookedLine(notLooked(store, project, SEEN))); if (lost) rest.push(`Of the footage, ${lost}`);
+    const here = helper ? null : aside(project, 'How much of the footage is here', () => footageHere(store, project)?.line); if (here) rest.push(here);
     // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none.
     const heavy = q.video.get(project) ? [RUN_LINE] : [];
     const words = (b) => [b.head, ...b.lines.slice(0, b.n).map((l) => l.text), ...(b.n < b.lines.length || (b.key === 'rules' && r.left) || (b.key === 'stays' && b.n < every) ? [b.more(b.lines.length - b.n, b.n)] : [])];

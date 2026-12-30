@@ -28,6 +28,7 @@ import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
 import { findingClips } from '../kit/files-in.mjs';
+import { countedMark, footageHere } from '../footage-here.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
 import { LITTLE, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
@@ -171,7 +172,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const pictures = picturesHere(store, project, dataDir);
   const finding = findingClips(store, project);
   const wanted = new Set();
-  const qfKey = head ? `${project}\0${pictures ? `${pictures.size}:${vectorsTurn()}` : ''}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}:${finding}:${failedMark(store, project)}\0${JSON.stringify(opts)}` : null;
+  const qfKey = head ? `${project}\0${pictures ? `${pictures.size}:${vectorsTurn()}` : ''}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}:${finding}:${failedMark(store, project)}:${countedMark(store, project)}\0${JSON.stringify(opts)}` : null;
   if (head && qfKey) {
     let entry = queryFootageCache.get(store);
     if (!entry || entry.head !== head) {
@@ -773,6 +774,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
+  const here = opts.asset ? null : footageHere(store, project, { owner: isOwner });
   const coverage = covered(prof, descriptionsOf, files, lost, opts.asset);
   const close = ways ? new Set(matches.map((m) => m.asset)).size : null;
   const because = reader.unread?.(project) ?? null;
@@ -808,6 +810,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       visualHits ? seenThrough(store, project, prof, visualHits.clips, files, opts.asset) + (finding ? ` ${MORE_COME}` : '') : lookedLine(coverage, { because, finding, strange: isStrange(prof, opts.asset), lost: lostSaid(prof, descriptionsOf, lost, coverage, opts.asset), off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(store, project, prof, pictures, files, opts.asset) : null,
     ),
+    ...(here ? { footage_here: here.line } : {}),
     ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     matches: outMatches,

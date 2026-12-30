@@ -189,6 +189,18 @@ A failed job is counted in `failed`, never in `finished`.
 The names of the files are for you alone: they stand in Settings and in the board's own reads, and
 never in the status command or in anything an agent reads.
 
+## How much of the footage is here
+
+An agent works with what cut0 holds, and hears it when that is little of what lies there: "cut0 holds 127 of about 3,400 files of
+footage in its folders and beside them", with why for each group: beside the folder the film was given, came in after cut0 last went through
+it, in iCloud and not downloaded, of a kind cut0 cannot read, not readable, or left out by you. It stands in the brief, in
+`cut0://project/<project>`, in `cut0://footage/<project>` and in what `cut0 kit begin` and `cut0 kit footage` say, from 20 missing files on
+that are a tenth of all.
+
+cut0 counts by name when it has gone through a folder, when it starts and every hour, and opens no file for it. What is beside a folder
+is the rest of the folder it lies in. It does not look there where that is your home folder, a whole disk, or one of the folders macOS
+makes for you, such as Movies, and another film's folder is not counted. An agent is told no folder's name.
+
 ## Try again what failed
 
 Put right what is named, then:

@@ -46,7 +46,7 @@ export const mediaType = (file) => {
 
 // Camera, video, still and sound files cut0 has no reader for. A scan counts and names them, so they
 // are not taken for read in; any other file in a folder (a sidecar, a note) is no media and is not told.
-const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .vob .wmv .flv .f4v .rm .rmvb .ogv .mod .tod .dv .m2v .mka .wma .amr .ac3 .wv .ape .mp2 .au '
+export const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .vob .wmv .flv .f4v .rm .rmvb .ogv .mod .tod .dv .m2v .mka .wma .amr .ac3 .wv .ape .mp2 .au '
   + '.cr2 .cr3 .nef .arw .raf .rw2 .orf .pef .srw .3fr .gpr .x3f .psd .exr .dpx .bmp .jxl .jp2').split(' '));
 
 // Media files under a folder: not hidden, not inside app or library bundles or the folders in skip

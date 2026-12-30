@@ -4,6 +4,7 @@ import { MARKS, MARK_WORDS } from '../clip-marks-told.mjs';
 import { FOLLOW } from '../clip-tracks.mjs';
 import { Refusal, isStr } from '../refusal.mjs';
 import { scanSaid } from '../ingest/folder.mjs';
+import { footageHere } from '../footage-here.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '../holds.mjs';
 import { readTime } from '../records.mjs';
 import { PRIVATE } from '../graph.mjs';
@@ -277,6 +278,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
       why, steps, ...(clips ? { clips } : {}), line: l, ...(fix ? { fix } : {}), ...(ready ? { ready } : {}),
     }));
     const lineText = ingest?.statusLine ? ingest.statusLine(jobs) : (jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`);
+    const here = footageHere(store, p.id);
     return {
       uri, project: p,
       ingest: {
@@ -284,7 +286,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
         // What tries them again, once they are put right.
         ...(scans.length || failed.length ? { again: `node bin/cut0.mjs ingest --project ${p.id} --retry-failed` } : {}),
       },
-      folders: store.folders(p.id).length, assets: clipsTold(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
+      folders: store.folders(p.id).length, ...(here ? { footage_here: here.line } : {}), assets: clipsTold(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
       exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
       open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
     };

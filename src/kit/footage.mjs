@@ -36,6 +36,7 @@ import { word } from './command-words.mjs';
 import { sheetIn, sheetsOf } from './sheets.mjs';
 import { inWords, paceOf } from './pace.mjs';
 import { SEEN, WHO, notLooked, notLookedLine } from '../not-looked.mjs';
+import { footageHere } from '../footage-here.mjs';
 import { songLines, songsIn } from './song-page.mjs';
 
 export const LIMIT = 60; // clips on one page
@@ -266,6 +267,7 @@ function page(out, { root, asks, day, one, of, pace, happens, ways, k, dir, shor
   if (clips.length < count.clips && !short) lines.push(`${clips.length} of ${plural(count.clips, 'clip')} ${clips.length === 1 ? 'is' : 'are'} here${clips.length < of ? `, the first by time${day || one ? ` of ${day ?? one.id}` : ''}` : `, those of ${day ?? one.id}`}. ${count.days.length > 1 ? `By day: ${daysSaid(count.days.map((d) => [d.day, d.clips]))}. One of them: --day <day>. ` : ''}${clips.length < of ? `More at once: --limit ${of}, into a file, since a shell cuts off what is long.` : ''}`.trim());
   if (out.reading) lines.push('cut0 is still reading the folder, so more may come. Ask again in a few seconds.');
   const unseen = notLookedLine(k.unseen, { ids: new Set(k.files.map((x) => x.asset.id)) }); if (unseen) lines.push(unseen);
+  const here = footageHere(k.store, k.project)?.line; if (here) lines.push(here);
   lines.push(...againSaid(out.said_again ?? [], out.project));
   if (out.steps_to_go) lines.push(`cut0 is still looking at the footage (${plural(out.steps_to_go, 'step')} to go), so more will be known. ${pace.state === 'still' ? 'None was finished in the last minutes, as this Mac has much else to do: do not wait for it.' : pace.minutes > 5 ? `At this pace it takes about ${inWords(pace.minutes)}: do not wait for it.` : 'Ask again in a minute.'}`);
   // Too many for a page: the film as what happened in it, and the clips of one of them when they are asked for.

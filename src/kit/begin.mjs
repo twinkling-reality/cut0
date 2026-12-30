@@ -28,6 +28,7 @@ import { happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { SHORT, inWords, paceOf } from './pace.mjs';
 import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
+import { footageHere } from '../footage-here.mjs';
 import { dropHeld, pagesOf } from './pages.mjs';
 
 // A shell of an agent stops what takes longer than two minutes, so all of it ends before: how long the yes and the folder
@@ -118,6 +119,7 @@ function readingOf(store, project, { reading, songs, short = false }) {
   const { left, by, state, minutes } = paceOf(store, project, [...Object.keys(NEEDED), 'music']); const lines = reading ? ['cut0 still goes through the folder, so more clips may come. Run this again in a minute.'] : [];
   const lost = couldNotRead(store, project); if (lost) lines.push(`${plural(lost, 'file')} in the folder could not be read and ${lost === 1 ? 'is' : 'are'} in none of these lists: see which of the folder's files is not here, and tell the person.`);
   const unseen = notLookedLine(notLooked(store, project, SEEN)); if (unseen) lines.push(unseen);
+  const here = footageHere(store, project)?.line; if (here) lines.push(here);
   if (!left) return { lines, settled: !reading };
   const what = Object.entries(NEEDED).filter(([k]) => by.has(k)).map(([k, t]) => `${t} (${by.get(k)})`); const beats = by.has('music') ? songs.filter((s) => !s.bpm && !s.no_beat).map((s) => s.name) : [];
   lines.push(`Not known yet of the clips: ${what.length ? what.join(', ') : 'nothing that a first cut needs'}.${beats.length ? ` Of the songs, their beats: ${beats.slice(0, 4).join(', ')}. The command that lays the cuts waits for them by itself.` : by.has('music') ? ' A song is listened to for its beats.' : ''}`);
