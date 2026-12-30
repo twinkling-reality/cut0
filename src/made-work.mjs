@@ -19,7 +19,7 @@ import { printInput, printsFile } from './frame-lookup.mjs';
 import { PRINT_EVERY_S, thinOf } from './inside-picture.mjs';
 import { RATE, waveOf } from './inside-sound.mjs';
 import { parsePiecesTsv } from './kit/render-part.mjs';
-import { INSIDE, LAID, baseOfPiece, parseInsideTsv, saidOfPiece } from './made-pieces.mjs';
+import { INSIDE, LAID, baseOfPiece, nobodyIn, parseInsideTsv, saidOfPiece } from './made-pieces.mjs';
 import { inputOf, inside, jobSignalNow, run, withJobSignal, withQos } from './media.mjs';
 import { filmVersions } from './moments.mjs';
 import { copyIndexOf } from './copies.mjs';
@@ -30,7 +30,6 @@ export const FINDER = 1; // moves when the matching does, so that every piece is
 const EVERY_MS = 10 * 60000; const AGAIN_MS = 3600000; const SETTLED_MS = 5000;
 const MOST_S = 180; // a longer made piece is half a film: it is not looked into
 const MOST_FILES = 20000; const LARGE = 1920 * 1088 * 1.2; const HEAP_MB = 1024;
-const SONG = /^(?:music|song|score|sfx|fx|effects?|foley|whoosh|title)/i; const SONG_DIR = /(?:^|\/)(?:music|songs?|sfx|sound[-_ ]?effects)\//i;
 const SKIPS = new Set(['node_modules', 'sent', 'frames']);
 
 const markOf = (file) => { try { const st = fs.lstatSync(file); return st.isFile() ? { bytes: st.size, time: Math.round(st.mtimeMs) } : null; } catch { return null; } };
@@ -159,7 +158,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
           const parts = told.map((x) => ({ media: x.media, in: x.in, out: x.out, from_s: r3(x.from / fps), to_s: r3(x.to / fps), sure: true, by: 'hand' }));
           if (was?.by !== 'said' || JSON.stringify(was.parts) !== JSON.stringify(parts)) observe(project, INSIDE, { folder, media, kind, by: 'said', parts }); continue;
         }
-        if (kind === 'sound' && (SONG.test(roles.get(baseOfPiece(media)) ?? '') || SONG_DIR.test(media))) { if (!was?.song) observe(project, INSIDE, { folder, media, kind, by: 'found', song: true, parts: [] }); continue; }
+        if (kind === 'sound' && nobodyIn(roles.get(baseOfPiece(media)), media)) { if (!was?.song) observe(project, INSIDE, { folder, media, kind, by: 'found', song: true, parts: [] }); continue; }
         const file = fileOf(folder, list, media, () => { if (!names.has(folder)) names.set(folder, named(folder)); return names.get(folder); }); const mark = file && markOf(file); if (!mark) continue;
         if (Date.now() - mark.time < settledMs) { left++; continue; } // it is still being written
         const known = was?.by === 'found' && !was.song && was.finder === FINDER && sameFile(was.file, mark);

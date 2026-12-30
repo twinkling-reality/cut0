@@ -16,6 +16,7 @@ import { loadFilmTableUses, findRepeats } from '../repeat-finder.mjs';
 import { unlookedShots } from '../happenings.mjs';
 import { compareSentFilms } from '../sent-compare.mjs';
 import { refusal, saidTooMuch } from './declared-words.mjs';
+import { createGraphDoor } from '../door-graph.mjs';
 import { clipOfRow, inferProjectRoot, readSentFilmTimeline } from '../sent-films.mjs';
 import { keptInFilm } from '../kept-in-film.mjs';
 import { shotEndsInFilm } from '../continuity/shot-ends.mjs';
@@ -36,6 +37,7 @@ import { PHONE_MAX_BYTES, computePhoneBitrate, encodePhoneMp4 } from './phone.mj
 import { heldAgainstLast } from './as-before.mjs';
 import { keepAsBefore } from '../as-before-told.mjs';
 import { putAway, sameMoments, wasSent, whyNot } from './instead.mjs';
+import { laughsInLists, partsHeard } from './cut-sounds.mjs';
 import { cutsFrom } from './film-here.mjs';
 import { happensIn } from './happens.mjs';
 import { askFirst, needLine, reasonsOfCut } from './reasons.mjs';
@@ -459,6 +461,9 @@ async function previewIn(rootDir, {
   const ends = timeline ? shotEndsInFilm(store, project, timeline) : null;
   // A clip in which somebody asks that it stays out: the person is asked, and nothing is stopped.
   const askedOut = timeline ? askedOutInFilm(store, project, timeline) : null;
+  // A laugh or an answer that a piece cuts off: to look at before they see it.
+  const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }) : null;
+  const laughs = lists ? laughsInLists(store, project, await partsHeard(lists, absRoot), { fps: lists.fps, clipOf: clipOfRow(store, project, absRoot), reader: createGraphDoor({ store }).reader() }) : null;
   const unlooked = timeline ? unlookedShots(store, project, (timeline.shots ?? []).filter((s) => s.kind === 'pic' && s.asset).map((s) => s.asset)) : null;
   const ruleFailures = repeats.status === 'fail' ? repeats.findings : [];
 
@@ -567,6 +572,7 @@ async function previewIn(rootDir, {
     ...(kept ? { kept_shots: kept } : {}),
     ...(askedOut?.found.length ? { asks_to_stay_out: askedOut.found } : {}),
     ...(ends ? { shot_ends: ends } : {}),
+    ...(laughs?.found.length ? { laughs_cut: laughs.found } : {}),
     ...(stays.length ? { not_to_touch: withoutPrivate(stays) } : {}),
     ...(undone?.undone.length ? { undone: undone.undone } : {}),
     ...(undone?.not_yet.length ? { not_yet: undone.not_yet } : {}),
@@ -593,6 +599,7 @@ async function previewIn(rootDir, {
       lacks.map((x) => ` ${x}`).join(''),
       askedOut?.line ? ` ${askedOut.line}` : '',
       ends?.line ? ` ${ends.line}` : '',
+      laughs?.line ? ` ${laughs.line}` : '',
       sentSnapshot?.in_cut0 === false ? sentSnapshot.film_folder ? ` Their Film page has not got this cut: cut0 has the cuts of this film from ${sentSnapshot.film_folder}. Put these lists there and send it from there.` : ' cut0 does not look in this folder, so its Film page has not got this cut: ask the owner to follow the folder (docs/how-to/work-folders.md).' : '',
       [...stays.map((x) => stretchLine(x)), ...unread.map((x) => x.line)].filter(Boolean).map((x) => ` ${x}`).join(''),
       against.length ? ` It goes out all the same, with ${against.length === 1 ? 'your reply' : 'your replies'} under what they said (${against.map((x) => x.id).join(', ')}): tell the person that too, theirs is the last word.` : '',

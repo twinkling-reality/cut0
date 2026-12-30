@@ -12,6 +12,7 @@ import { versionResultsOf } from './version-results.mjs';
 import { fitList } from './read-budget.mjs';
 import { continuityOf } from './continuity.mjs';
 import { hearsWords } from './word-cuts.mjs';
+import { laughCutSays } from './continuity/laughs-cut.mjs';
 import { lineCutSays } from './continuity/lines-cut.mjs';
 import { SPEECH_SWITCH } from './speech-switch.mjs';
 
@@ -60,6 +61,8 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
   // And a line of which no shot has the first or the last words, where that is not said already as a word cut there.
   const spoken = hearsWords(reader, project) ? continuityOf(store, project, { version, reader, asks: true }) : null;
   for (const x of spoken?.lines_cut ?? []) if (!spoken.mid_word_cut.some((w) => w.asset === x.asset && w.edge === x.edge && Math.abs(w.film_at_s - x.film_at_s) < 0.05)) add({ source: 'cut', check: 'line_cut', at_s: x.film_at_s, says: `${lineCutSays(x, x.clip.shot ? `Shot ${x.clip.shot}` : 'A shot')}. Where that is meant it is no fault.`, clips: [x.asset] });
+  // And a laugh or an answer it cuts off: heard without the words, so also where those are not shared.
+  for (const x of (spoken ?? continuityOf(store, project, { version, reader, asks: true })).laughs_cut ?? []) add({ source: 'cut', check: 'laugh_cut', at_s: x.film_at_s, says: `${laughCutSays(x, x.clip.shot ? `Shot ${x.clip.shot}` : 'A shot')}. Where that is meant it is no fault.`, clips: [x.asset] });
   const unread = review.shots_unread ? review.shots_unread.waiting + review.shots_unread.not_read : 0;
   checked.cut = unread ? `in part: where the shots end inside ${plural(unread, 'clip')} of it is not read yet` : 'checked';
   checked['spoken words'] = wordsChecked(spoken);

@@ -30,6 +30,9 @@ export function parseInsideTsv(text) {
   }
   return out;
 }
+// A song or an effect, by what a list calls it or by its folder: a made sound in which nobody of the footage is to be heard.
+const SONG = /^(?:music|song|score|sfx|fx|effects?|foley|whoosh|title)/i; const SONG_DIR = /(?:^|\/)(?:music|songs?|sfx|sound[-_ ]?effects)\//i;
+export const nobodyIn = (role, media) => SONG.test(role ?? '') || SONG_DIR.test(media ?? '');
 export const saidOfPiece = (inside, name) => inside?.get(stem(name)) ?? null;
 
 // The made pieces a state of a version's file plays: [{ media, kind, from_s, to_s, in_s, speed, over? }], from_s counted as the

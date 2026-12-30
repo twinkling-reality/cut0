@@ -3,11 +3,9 @@
 // nothing has to be made first. A measure and no fault: whether a voice is to be heard is the film's to say.
 //
 // The words are here where they are shared, and else only when somebody talks, as in `cut0 kit footage`.
-import fs from 'node:fs';
 import path from 'node:path';
 import { Said } from '../cli-said.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
-import { parseEditTableTsv } from '../edit-table-parse.mjs';
 import { hearing } from '../film-sound.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { marksMoved } from '../loudness-marks.mjs';
@@ -15,7 +13,8 @@ import { ffmpeg } from '../media.mjs';
 import { clipOfRow, readSentFilmTimeline } from '../sent-films.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
-import { heardIn, layPart, mixArgs, parsePiecesTsv, probeMedia } from './render-part.mjs';
+import { laughsInLists, partsHeard } from './cut-sounds.mjs';
+import { mixArgs } from './render-part.mjs';
 
 const LEAST_S = 0.15; // of a line: a shorter piece of it is not heard as words, and no shorter end is missed
 const SILENT = -70; // LUFS, under which nothing is heard
@@ -88,17 +87,10 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
   const reader = createGraphDoor({ store }).reader();
   const lines = linesOf(store, project, reader);
   const clipOf = clipOfRow(store, project, root);
-  const sounding = new Map();
-  const hasSound = async (file) => { if (!sounding.has(file)) sounding.set(file, probeMedia(file).then((p) => (p?.streams ?? []).some((x) => x.codec_type === 'audio'), () => false)); return sounding.get(file); };
   const found = []; const listened = listenedIn(store, project); const unheard = new Set(); // clips that are heard in it, and that nobody listened to yet
   const wanted = new Map(); // each sound that has to be measured, and what is found of it
-  // Where a part begins by the lists as they are, whatever was made of them last.
-  let begins = 0;
-  for (const p of tl.parts) {
-    if (!p.list) { begins += p.end_s - p.start_s; continue; }
-    const pieces = path.join(path.dirname(p.list), 'PIECES.tsv');
-    const laid = layPart(parseEditTableTsv(fs.readFileSync(p.list, 'utf8'), { part: p.name }).rows, { table: p.list, root, pieces: fs.existsSync(pieces) ? parsePiecesTsv(fs.readFileSync(pieces, 'utf8')) : [] });
-    const heard = await heardIn(laid, tl.fps, hasSound);
+  const parts = await partsHeard(tl, root);
+  for (const { part, begins, heard } of parts) {
     // A song is no voice over itself.
     const linesFor = (h) => (h.row.role === 'music' ? [] : lines.get(clipOf(h.row.file, h.row.media)) ?? []);
     for (const h of heard) { const id = h.row.role === 'music' ? null : clipOf(h.row.file, h.row.media); if (id && !listened(id) && (!spans || spans.some(([a, b]) => begins + h.rec_in / tl.fps < b - 0.02 && begins + h.rec_out / tl.fps > a + 0.02))) unheard.add(path.basename(h.file)); }
@@ -106,9 +98,8 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
       if (spans && !spans.some(([a, b]) => begins + x.from / tl.fps < b - 0.02 && begins + x.to / tl.fps > a + 0.02)) continue;
       const besides = heard.filter((h) => !x.by.includes(h) && h.rec_in < x.to && h.rec_out > x.from);
       for (const h of [...x.by, ...besides]) wanted.set(h, null);
-      found.push({ ...x, part: p.name, begins, besides });
+      found.push({ ...x, part, begins, besides });
     }
-    begins += laid.maxFrame / tl.fps;
   }
   const left = [...wanted.keys()];
   await Promise.all(Array.from({ length: AT_ONCE }, async () => { for (let h; (h = left.shift());) wanted.set(h, await loudAlong(h, tl.fps)); }));
@@ -130,7 +121,8 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
     };
   });
   const shared = reader.speechSeen(project, 'P');
-  return { project, words_shared: shared, ...(!shared && told.length ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(unheard.size ? { not_listened_to: [...unheard] } : {}), line: page(told, shared, since, [...unheard]) };
+  const laughs = laughsInLists(store, project, parts, { fps: tl.fps, clipOf, reader, spans });
+  return { project, words_shared: shared, ...(!shared && told.length ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(unheard.size ? { not_listened_to: [...unheard] } : {}), ...(laughs.found.length ? { laughs_cut: laughs.found } : {}), line: [page(told, shared, since, [...unheard]), laughs.line].filter(Boolean).join('\n') };
 }
 
 const overSaid = (x) => {
