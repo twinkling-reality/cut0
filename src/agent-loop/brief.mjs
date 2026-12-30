@@ -39,7 +39,7 @@ const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, moments: 35, as
 // Of a film they were sent: the most letters of the whole, under 1,200 tokens, and what each kind of line has of them at the
 // least. What is over goes to those that have more to say, in this order.
 export const MOST_PAGE = 4780;
-const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 420, wants: 460, stays: 420, moments: 220, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
+const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 480, wants: 460, stays: 420, moments: 220, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
 const RULING = 150;
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
