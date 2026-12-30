@@ -11,6 +11,7 @@ import { logText } from './log-text.mjs';
 import { beforeStart, whyNotStarted, NOT_STARTED, WAITING } from './cli-said.mjs';
 import { folderHolder, inUseLine, letGoAll, soonOver } from './folder-lock.mjs';
 import { diskFull, noRoomAt, unopened } from './sqlite-safe.mjs';
+import { busyOnSignal } from './daemon/profile.mjs';
 
 export const WAIT_MS = 10 * 60 * 1000;
 const WAITS = [1000, 2000, 5000, 10000, 20000, 30000];
@@ -46,7 +47,7 @@ export async function runServe({ start, at, asked = null, probe, service = false
     try { if (d) await d.stop(); else letGoAll(); out(stamp('cut0 stopped.')); } catch (e) { err(stamp(`cut0 stopped, with an error on the way: ${e?.stack ?? e}`)); }
     exit(0);
   };
-  const listen = () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, quit); };
+  const listen = () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, quit); busyOnSignal({ dataDir: at.data, log: (l) => out(stamp(l)) }); };
   if (!service) {
     const stop = await beforeStart({ port: at.port, dataDir: at.data, probe, data: asked });
     if (stop) { err(stop); return 2; }

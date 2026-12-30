@@ -22,6 +22,18 @@ function fresh(name) {
   return s;
 }
 
+test('a look for copies goes first in its own place, and what is ready of other clips goes on beside it', () => {
+  const s = fresh('looks-beside');
+  const look = s.enqueueJob({ project: 'demo', ref: 'a1', kind: 'twin' }); const mine = s.enqueueJob({ project: 'demo', ref: 'a1', kind: 'loudness', after: [look.id] });
+  const loud = s.enqueueJob({ project: 'demo', ref: 'a2', kind: 'loudness' }); const motion = s.enqueueJob({ project: 'demo', ref: 'a2', kind: 'motion' });
+  for (const way of [{}, { first: FIRST_STEPS }, { only: FIRST_STEPS }]) {
+    assert.equal(s.nextJob(['cpu'], way).id, loud.id, 'another clip, whose look is done');
+    assert.equal(s.nextJob(['decode'], way).id, look.id, 'the look has the first turn at the pictures');
+  }
+  s.startJob(look.id); assert.equal(s.nextJob(['decode']).id, motion.id); assert.equal(s.getJob(mine.id).waiting, 1, 'its own clip waits');
+  s.enqueueJob({ project: 'demo', ref: 'a3', kind: 'proxy' }); assert.equal(s.nextJob(['cpu']), null, 'a small copy still goes before all of it');
+});
+
 test('the picker: one resource at a time, proxies before analysis, nothing before what it waits on', () => {
   const s = fresh('picker');
   const scan = s.enqueueJob({ project: 'demo', ref: 'f', kind: 'scan' });

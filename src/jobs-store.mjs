@@ -16,6 +16,9 @@ const WORDS = "kind IN ('sound', 'speech')";
 const LOOKS_NEXT = 2;
 // Not while the same step runs on the same clip for another film: what it finds there is written here then (ingest/handlers/copy.mjs).
 const APART = "AND NOT EXISTS (SELECT 1 FROM main.jobs r WHERE r.status = 'running' AND r.kind = jobs.kind AND r.ref = jobs.ref AND r.project <> jobs.project AND r.kind <> 'scan')";
+// The rest waits for what makes a clip to be seen (its facts, its small copy). It waits for no look for copies: that is done
+// before the steps of its own clip, and goes first where both want the same place, but the other clips go on beside it.
+const NO_LOOK = "kind <> 'twin'";
 const ON_TIME = "AND json_extract(data, '$.late') IS NULL";
 
 // tx: one transaction of the store. now: its clock.
@@ -209,12 +212,12 @@ export function jobStore(db, { tx, now }) {
       const song = `(kind IN ('sound', 'music') AND tier = ${FIRST_ANALYSIS_TIER} AND (SELECT type FROM assets WHERE assets.id = jobs.ref) = 'audio')`;
       if (only) {
         const kinds = JSON.stringify(only);
-        const first = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)) ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER, kinds);
+        const first = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND ${NO_LOOK} AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)) ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER, kinds);
         const next = jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND (tier <= ? OR ${song}) AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ${late} ${APART} ORDER BY tier, coalesce((SELECT type FROM assets WHERE assets.id = jobs.ref), '') <> 'audio', id LIMIT 1`)
           .get(first && !resources.every((r) => UNGATED.has(r)) ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds)); // what is ungated waits for no small copy here either
         return next ?? (first && only.includes('speech') ? wordsNext(resources, late) : null);
       }
-      const media = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER);
+      const media = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND ${NO_LOOK} AND (status = 'running' OR (status = 'queued' ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER);
       const most = LATER_TIER - 1;
       const top = media ? FIRST_ANALYSIS_TIER - 1 : most;
       const out = JSON.stringify(not);
