@@ -33,7 +33,7 @@ const READS = {
   asset: BOTH, range: BOTH, footage: BOTH, facts: BOTH, analyzers: BOTH, assemble: BOTH, fits: BOTH,
   continuity: ['records', 'joins', 'faces'], problems: ['records', 'joins', 'faces'], critic: ['records', 'joins', 'faces'], 'export-checks': ['records', 'joins'],
   'people-moments': ['records', 'faces'], presence: ['records', 'faces'], flags: ['records', 'faces'], faces: RECORDS, taste: ['records', 'faces'],
-  ...Object.fromEntries(['vocabulary', 'so-far', 'story', 'scene', 'film', 'compare', 'moments', 'seconds', 'ledger', 'shots', 'edit-table', 'history', 'readback', 'references', 'explain', 'notes', 'precedents', 'branch', 'concept', 'batches', 'levels', 'checks',
+  ...Object.fromEntries(['vocabulary', 'so-far', 'story', 'scene', 'film', 'compare', 'moments', 'seconds', 'pairs', 'ledger', 'shots', 'edit-table', 'history', 'readback', 'references', 'explain', 'notes', 'precedents', 'branch', 'concept', 'batches', 'levels', 'checks',
     'identity', 'resolve', 'places', 'song-maps', 'repeats', 'role', 'roles'].map((k) => [k, RECORDS])),
 };
 // One record by its id: that there is none is said with what else it can mean, whether there is one or not.

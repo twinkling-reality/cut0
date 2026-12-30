@@ -146,7 +146,7 @@ function buildSpeechCorpus(store, project, reader) {
   return { shared: true, segments };
 }
 
-function cachedCorpus(store, project, reader) {
+export function cachedCorpus(store, project, reader) {
   const head = store.head?.()?.hash ?? null;
   if (!head) return buildSpeechCorpus(store, project, reader);
   let slot = speechCache.get(store);

@@ -12,6 +12,7 @@ const table = {
   project: of('project', [P], 'limit'),
   footage: of('footage', [P], 'q people people_has unused dedupe_near place time_of_day view asset folder since person seen not_seen sound no_speech has_speech speech_q vlm_q vlm_backend visual_q faces camera_motion framing min_aesthetics max_aesthetics exclude_utility min_motion max_motion min_lufs max_lufs no_clipping has_stutter device day from to in_film concept analyzer analyzer_version min_duration_s max_duration_s window_s diff_camera include_inferred version sort limit'),
   moments: of('moments', [P], 'from to max_s in_film sort limit asset min_score'),
+  pairs: of('pairs', [P, `${P}/<happening>`], 'limit kind'),
   seconds: of('seconds', [`${P}/<clip>`], 'long most limit after before'),
   facts: of('facts', [P], 'asset kind label q source checked from_s to_s include_measured analyzer version run include_history limit'),
   speech: of('speech', [P], 'q asset speaker takes partly limit'),
@@ -65,7 +66,7 @@ const table = {
   md: of('md', [`${P}/<view>`, 'glossary']),
   asset: of('asset', ['<asset>']),
   // The times of a range may hold a slash of their own.
-  range: { ...of('range', ['<asset>/<in>-<out>']), open: true },
+  range: { ...of('range', ['<asset>/<in>-<out>'], 'view step'), open: true },
   ...Object.fromEntries(['observation', 'claim', 'post', 'run', 'export', 'decision', 'precedent', 'branch', 'step', 'guide', 'concept', 'fact', 'override', 'arc', 'series', 'setup', 'payoff', 'reference', 'lift', 'conflict'].map((kind) => [kind, of(kind, ['<id>'])])),
   concepts: of('concepts', ['']),
   vocabulary: of('vocabulary', ['']),

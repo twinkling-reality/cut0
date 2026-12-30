@@ -4,7 +4,8 @@ import { MARKS, MARK_WORDS, marksTold } from '../clip-marks-told.mjs';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
 import { checkAddress } from '../addresses.mjs';
 import { underHold } from '../holds.mjs';
-import { parseSubject, round6, ASSET_ID } from '../records.mjs';
+import { parseSubject, rangeUri, round6, ASSET_ID } from '../records.mjs';
+import { parseClock, tellClock } from '../one-clock.mjs';
 import { coveredBy, filmIn } from '../not-searched.mjs';
 import { withAskedOut } from '../asks-out.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
@@ -101,7 +102,8 @@ export function createUriReader({
         ...couldBe(project, a.id),
       };
     }
-    if ((m = readRangeUri(uri))) {
+    const [bare, asked] = uri.startsWith('cut0://range/') ? uri.split(/\?(.*)/s) : [uri];
+    if ((m = readRangeUri(bare))) {
       const a = ASSET_ID.test(m.asset) ? store.getAsset(m.asset) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m.asset}.` }, 404);
       const project = film ?? store.assetPaths(a.id)[0]?.project;
@@ -109,6 +111,11 @@ export function createUriReader({
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
       const hold = heldOf(a.id);
+      const query = new URLSearchParams(asked ?? ''); const view = query.get('view');
+      if (view !== null && view !== 'clock') throw new Refusal({ field: 'view', fix: 'view is clock: what is said, heard, seen and measured on one time line, a row an instant.' });
+      if (view === null && query.has('step')) throw new Refusal({ field: 'step', fix: 'step is how long a row of view=clock is: ?view=clock&step=0.5.' });
+      const words = () => store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean);
+      if (view) return { uri, project, ...tellClock(store, project, a, [round6(lo), round6(hi)], parseClock(query), graph.reader(), { words: words(), address: (from, to) => `${rangeUri(a.id, round6(from), round6(to))}?${query}` }) };
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const within = (t) => t >= lo && t < hi;
       const loud = obs.find((o) => o.name === 'loudness.momentary')?.value;
@@ -149,7 +156,7 @@ export function createUriReader({
         ...wordsIn(project, a.id, obs.some((o) => o.name === 'speech.text' && overlap(o)), true),
         analyzers: rangeAnalyzers,
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),
-        owner_words: store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean),
+        owner_words: words(),
         ...couldBe(project, a.id, [lo, hi]),
       };
     }

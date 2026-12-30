@@ -3,6 +3,7 @@
 // field (happenings.mjs); an agent gets those it can use, and only what it may see.
 import { onlyTakes } from '../addresses.mjs';
 import { HP, lookedBy, saidBy } from '../happenings/store.mjs';
+import { minutesOf } from '../happenings/evening.mjs';
 import { inFilm } from '../happenings/in-film.mjs';
 import { happeningNow, leftToLook, lineOf, lookedAt, readHappenings, withPeople } from '../happenings.mjs';
 import { cutAt, sheetsOf } from '../happenings/write.mjs';
@@ -36,7 +37,7 @@ function inOne(out, list, person) {
   return short;
 }
 export function clipOf(c) {
-  return given({ asset: c.asset, s: c.s, what: c.what, at_s: c.at_s, how: c.how, words: c.words, wrong: c.wrong, as: c.as ? `another take of ${c.as}` : null, held: c.held, ...(c.by && c.by !== 'agent' ? { by: saidBy(c) } : {}), ...(c.photo ? { photo: true } : {}) });
+  return given({ asset: c.asset, filmed: c.filmed?.slice(11, 19), s: c.s, what: c.what, at_s: c.at_s, how: c.how, words: c.words, wrong: c.wrong, as: c.as ? `another take of ${c.as}` : null, held: c.held, ...(c.by && c.by !== 'agent' ? { by: saidBy(c) } : {}), ...(c.photo ? { photo: true } : {}) });
 }
 
 export function happeningsForAgent(store, uri, reader) {
@@ -50,7 +51,7 @@ export function happeningsForAgent(store, uri, reader) {
     if (!h) throw new Refusal({ field: 'uri', fix: `there is no happening ${id} in this film: cut0://happenings/${project} lists them.` }, 404);
     const { clips, ...rest } = shortOf(h);
     const { rows, code } = sheetsOf(store, project, reader, { ids: [h.id] })[0]; const row = new Map(rows.flatMap((r) => r.clips.map((c) => [c.asset, r.n])));
-    return fitList({ uri, ...rest, ...(h.id === id ? {} : { was: `${id} is ${h.id} now` }), clips: h.clips.map((c) => ({ row: `A${row.get(c.asset)}`, ...clipOf(c) })), to_change: `look_at_happenings, form "A ${h.id}.${code}" and under it what is to be changed: A3 | a better line, part A5, move A3 to <another>, join A <another>, take back A3` }, 'clips', MOST);
+    return fitList({ uri, ...rest, clips_in_it: h.clips.length, ...(minutesOf(h) ? { minutes: minutesOf(h) } : {}), ...(h.id === id ? {} : { was: `${id} is ${h.id} now` }), clips: h.clips.map((c) => ({ row: `A${row.get(c.asset)}`, ...clipOf(c) })), to_change: `look_at_happenings, form "A ${h.id}.${code}" and under it what is to be changed: A3 | a better line, part A5, move A3 to <another>, join A <another>, take back A3` }, 'clips', MOST);
   }
   let list = happenings; const day = query.get('day'); if (day) { if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Refusal({ field: 'day', fix: 'day is a day like 2026-09-21.' }); list = list.filter((h) => h.day === day); }
   const not = query.get('not_looked_at'); if (not !== null && !['true', 'false'].includes(not)) throw new Refusal({ field: 'not_looked_at', fix: 'not_looked_at is true or false.' }); if (not === 'true') list = leftToLook(list).map((x) => x.h);
