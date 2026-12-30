@@ -17,7 +17,7 @@ test('file details are read while small copies wait, over the load limit too, an
   for (const kind of ['meta', 'loudness', 'proxy']) store.enqueueJob({ project: 'film', ref: id, kind });
   for (const over of [{ first: FIRST_STEPS }, { only: FIRST_STEPS }, { only: FIRST_STEPS, onTime: true }]) {
     assert.equal(store.nextJob(['light'], over)?.kind, 'meta', JSON.stringify(Object.keys(over)));
-    assert.equal(store.nextJob(['cpu'], over), null, 'what is heard waits for the small copies');
+    assert.equal(store.nextJob(['cpu'], over), null, 'how loud it is waits for the small copies');
     assert.equal(store.nextJob(['encode'], over)?.kind, 'proxy');
   }
 });

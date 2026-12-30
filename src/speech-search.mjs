@@ -8,6 +8,8 @@
 // clear, on a match: how clear its line is said (voice-clear.mjs). takes=1 gives what is said more than once instead, each time
 // with that beside it (said-again.mjs).
 //
+// also_in, on a match: the other files of the clip in which the same line is (saidOnce below). Asked of one asset, its own lines stand.
+//
 //   GET /api/board/speech?project=<id>[&q=<query>][&asset=<aid>][&speaker=speaker-1][&takes=1][&limit=<n>]
 //   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&limit=<n>]")
 import { Refusal, checkProjectId } from './refusal.mjs';
@@ -298,7 +300,8 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
     const t = (says.get(h.asset) ?? []).find((x) => x.speaker === h.speaker && x.in_s < h.match_out_s && x.out_s > h.match_in_s);
     return t ? { who: { person_key: t.person_key, ...(t.person_key ? { moves_with: t.moves_with, by_chance: t.by_chance } : { not_known: t.why }) } } : {};
   };
-  const hits = matched.slice(0, limit).map(({ _score, ...rest }) => ({ ...rest, ...whoOf(rest) }));
+  const listed = asset ? matched : saidOnce(store, project, matched);
+  const hits = listed.slice(0, limit).map(({ _score, ...rest }) => ({ ...rest, ...whoOf(rest) }));
   const speakers = [...speakerStats.values()].sort((a, b) => a.speaker.localeCompare(b.speaker, undefined, { numeric: true }));
 
   return {
@@ -308,10 +311,10 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
     speaker,
     shared: true,
     speakers,
-    total: matched.length,
+    total: listed.length,
     count: hits.length,
     hits,
-    line: `${matched.length} speech match${matched.length === 1 ? '' : 'es'}${q ? ` for "${q}"` : ''} in ${project}${speaker ? ` (${speaker})` : ''}.`,
+    line: `${listed.length} speech match${listed.length === 1 ? '' : 'es'}${q ? ` for "${q}"` : ''} in ${project}${speaker ? ` (${speaker})` : ''}.`,
   };
 }
 
@@ -323,6 +326,32 @@ function sameMoments(store, project) {
     if (value.undone?.of === x.asset ? !onlySoundParts(value.undone) : x.pictures !== 'same') continue; const [a, b] = [root(asset), root(x.asset)]; if (a !== b) of.set(a, b);
   }
   return root;
+}
+// A line that is in two files of one clip is listed once, under the better file, with the others in also_in: [{ asset, in_s, out_s }].
+// Until cut0 has looked for a copy of a clip (its twin job), the same words at the same seconds of another one as long say it.
+const SAME_S = 0.2; const TELLING = 4;
+function saidOnce(store, project, matched) {
+  if (new Set(matched.map((h) => h.asset)).size < 2) return matched;
+  const root = sameMoments(store, project); const words = (h) => tokenize(h.text);
+  const unlooked = new Set(store.db.prepare("SELECT DISTINCT ref FROM jobs WHERE project = ? AND kind = 'twin' AND status IN ('queued', 'running')").all(project).map((r) => r.ref));
+  const lasts = (id) => Number(store.getAsset(id)?.duration) || 0; const near = (a, b) => Math.abs(a - b) <= SAME_S;
+  const same = (a, b) => {
+    if (a.asset === b.asset) return false;
+    const [x, y] = [words(a), words(b)];
+    if (root(a.asset) !== root(b.asset)) {
+      return (unlooked.has(a.asset) || unlooked.has(b.asset)) && x.length >= TELLING && x.join(' ') === y.join(' ') && near(a.segment_in_s, b.segment_in_s) && near(a.segment_out_s, b.segment_out_s) && near(lasts(a.asset), lasts(b.asset));
+    }
+    const both = Math.min(a.segment_out_s, b.segment_out_s) - Math.max(a.segment_in_s, b.segment_in_s); const shorter = Math.min(a.segment_out_s - a.segment_in_s, b.segment_out_s - b.segment_in_s);
+    const has = new Set(y); return both >= shorter / 2 && x.filter((w) => has.has(w)).length * 2 >= Math.min(x.length, y.length);
+  };
+  const at = new Map(); const out = [];
+  for (const h of [...matched].sort((a, b) => Number(root(b.asset) === b.asset) - Number(root(a.asset) === a.asset))) {
+    // By the second it begins in, so that a long film is not held against itself.
+    const s = Math.floor(h.segment_in_s); const first = [-2, -1, 0, 1, 2].flatMap((d) => at.get(s + d) ?? []).find((o) => same(o, h));
+    if (first) { (first.also_in ??= []).push({ asset: h.asset, in_s: h.segment_in_s, out_s: h.segment_out_s }); continue; }
+    if (!at.has(s)) at.set(s, []); at.get(s).push(h); out.push(h);
+  }
+  const place = new Map(matched.map((h, i) => [h, i])); return out.sort((a, b) => place.get(a) - place.get(b));
 }
 function takesOf(store, project, segments, { q, tokens, asset, speaker, limit }) {
   const sameClip = sameMoments(store, project); const all = saidAgain(segments, { tokens, sameClip }).filter((g) => g.takes.some((t) => (!asset || sameClip(t.asset) === sameClip(asset)) && (!speaker || t.speaker === speaker)));

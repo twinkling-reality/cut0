@@ -215,7 +215,7 @@ export function makeIndexes(db, onStep = null) {
 export const CALLS_INDEXES = "CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start';";
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
-// or the CPU) and has a tier: board media and proxies before any analysis, analysis before the
+// or the CPU) and has a tier: board media and proxies before any analysis but the words, analysis before the
 // background hashes. waiting counts the jobs it waits on that have not finished (job_deps lists
 // them), so the next job is one indexed query. jobs_trimmed counts the finished rows upkeep.mjs took away.
 export const JOBS = `
@@ -288,7 +288,7 @@ CREATE INDEX IF NOT EXISTS live_progress_project ON live_progress (project, scop
 `;
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
-  // Whether a new clip is a copy of one that is here is known before any analysis of it begins.
+  // Whether a new clip is a copy of one that is here is known before any analysis of it begins, but for its words (jobs-store.mjs).
   twin: ['decode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], music: ['cpu', 2],
   motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], prints: ['decode', 2],
@@ -318,7 +318,7 @@ export function defaultResourceSlots({ cpus = os.availableParallelism(), memGb =
     light: 4,
   });
 }
-// Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
+// Tiers before this one are the media the board plays: no analysis starts while one is queued or running, but for songs and words (nextJob).
 export const FIRST_ANALYSIS_TIER = 2;
 // What stepped back with a part of it done, so that each new clip has its turn before any is finished.
 export const BEGUN_TIER = 4;
@@ -391,6 +391,11 @@ export function migrateJobs(db) {
     const tier = row.tier >= LATER_TIER ? row.tier : usual;
     if (res !== row.resource || tier !== row.tier) setQueued.run(res, tier, row.id);
   }
+  // What is said in a clip waits for no look for a copy of it (queueAsset), also where it was queued when it still did.
+  const held = db.prepare(`SELECT j.id, t.id AS look, t.after FROM jobs j JOIN job_deps d ON d.job = j.id JOIN jobs t ON t.id = d.dep
+    WHERE j.status = 'queued' AND j.kind = 'sound' AND t.kind = 'twin' AND t.status IN ('queued', 'running')`).all();
+  const free = db.prepare('UPDATE jobs SET waiting = max(0, waiting - 1), after = ? WHERE id = ?'); const cut = db.prepare('DELETE FROM job_deps WHERE job = ? AND dep = ?');
+  for (const h of held) { cut.run(h.id, h.look); free.run(h.after, h.id); }
 }
 
 // Create each trigger of this version, and replace any older one of the same name whose text differs.

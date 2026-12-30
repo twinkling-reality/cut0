@@ -52,7 +52,7 @@ memory carry, niced, plus light jobs (file details, library reads) that need not
 Each then asks the gate that all heavy work on this Mac goes through: previews, exports, finished films and
 what agents run with `cut0 run` ask it too, so together they keep to the jobs at once, the memory and the
 time [you allow](../how-to/limit-heavy-work.md). Nothing new starts while the load is high or less memory is
-free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis, but for a song, which is listened to right away. Proxies run at
+free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis, but for a song, which is listened to right away, and for what is said in the clips, which is heard and written down one clip after the other while the proxies are made. Proxies run at
 utility QoS and the analysis at background QoS; the first look at new footage, what else a first cut is made from, the look that makes its
 pictures searchable, and every movie somebody waits for (`cut0 kit`, a version made to play, a cut with and without a
 technique, the film file, a preview that an agent asks for) are only niced, as a busy Mac gives either QoS few cores even while others are free. The

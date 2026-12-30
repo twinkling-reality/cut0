@@ -214,6 +214,9 @@ A film often holds one recording twice: the camera's file, and the smaller or co
 works with. cut0 tells as soon as the second file is taken in, before it analyses it. It looks at both
 files at a few places, at how the picture changes and at the sound itself, which takes a few seconds. Where
 they seem to be one recording it looks at them from end to end (over three minutes: at forty places).
+What is said in a clip is not kept waiting for that in a big folder: only the two clips that are looked at next wait. A copy
+that was read before it was known to be one cost some seconds and keeps its own words. A search of what is
+said still lists the line once, with the other file in `also_in`.
 
 When they are the same recording from the first frame to the last:
 
@@ -236,6 +239,9 @@ how many copies of it there are.
 Clips taken in before cut0 did this are looked at once, after the next start and when nothing else
 is waiting: those with a clip of the same length beside them. Their analysis stays as it is. For over a
 thousand made-up 4K videos that took half an hour on a Mac busy with other work, one clip at a time.
+
+The very same file in two films is listened to once: what was heard in it for the one is written for the other, as that
+film's own records. Not when a part of it is held back, and not when cut0's listener changed since.
 
 To have a copy measured by itself, ask for that step again on that clip alone.
 
@@ -260,6 +266,8 @@ These are options of `cut0 serve`:
   more is in use. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
   background gets next to nothing on a Mac that fills up, and would keep the places until it has room again.
   A song is listened to right away, before the small copies of the clips are made: a cut is laid on its beats.
+  What is said in the clips is read while the small copies are made too, one step at a time, so that the copies keep
+  the rest of the Mac. Folders take turns, so one you just added does not wait for all the clips of the one before.
 - How many jobs run at once in all, what one may take and how much memory stays free are set in
   Settings, This Mac, not here: [Keep heavy work inside limits](limit-heavy-work.md).
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that

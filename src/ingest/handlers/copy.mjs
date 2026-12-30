@@ -1,11 +1,13 @@
 // A clip taken in that may be another file of a recording cut0 already holds: an edit's own copy, a proxy,
 // the same clip from a second place.
 //
-//   twin     looks at both before any analysis (copy-look.mjs) and keeps what it found on the new clip, as
+//   twin     looks at both before any analysis but the words (copy-look.mjs) and keeps what it found on the new clip, as
 //            copy.of: which clip it is a copy of, how much later it shows the same, and by what.
 //   carried  wraps each dear step: on a copy it writes what that step found in the first clip, at the same
 //            moments of this one, instead of measuring it again. The run names the clip and the run it
 //            came from (carried_from), and each record names the one it was read off (derived).
+//
+// The very same file in another film of this Mac is no copy: what was heard in it there is written here (readBefore).
 //
 // The link is looked at once more over the whole clip before anything is carried, when both are measured
 // from end to end. When that says no, the link is undone and every step does its own work.
@@ -26,6 +28,8 @@ const TOOL = 'cut0 copy look';
 const CARRIED = ['sound', 'speech', 'vision', 'faces', 'faces-reid', 'music', 'segment', 'vlm', 'visual-embed', 'follow'];
 // Steps that look at the picture: what was seen in a small file is not taken for what a bigger one shows.
 const PICTURES = new Set(['vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'follow']);
+// Which program hears what is said in a clip: the same file in a second film is not listened to again (readBefore).
+const HEARD_BY = { sound: 'SoundAnalysis', speech: 'SpeechTranscriber' };
 const SEEN_AT = 768; // pixels of the long side the sharpest of them looks at
 const SOUNDS = new Set(['sound', 'speech', 'music']); // steps that hear only: their times go by the sound
 // For one new clip: the clips of its length and shape whose small picture is held against its own, the nearest
@@ -226,6 +230,29 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return { note: `${note} (${items.length} records)`, data: { carried_from: source.id } };
   }
 
+  // What was heard in the very same file for another film, written for this one too: it would hear the same again. Only what the
+  // programs that listen here now heard in all of it, with nothing silenced, and nothing of a clip that is held. The film it
+  // was read for is not named, and no record of it: what a film has names its own records alone.
+  async function readBefore(kind, tool, { project, ref, data }) {
+    const none = () => !store.db.prepare('SELECT 1 FROM runs WHERE project = ? AND asset = ? AND extractor = ? LIMIT 1').get(project, ref, `cut0.${kind}`);
+    if (data?.force === true || store.heldOf(ref) || !none()) return null;
+    const found = store.db.prepare('SELECT id, project, params, tool, version FROM runs WHERE asset = ? AND extractor = ? AND project <> ? ORDER BY event DESC LIMIT 1').get(ref, `cut0.${kind}`, project);
+    const { carried_from: from, held, muted, ...params } = JSON.parse(found?.params || '{}');
+    if (!found || from || held?.length || muted?.length) return null;
+    const env = await ctx.actor(kind, tool);
+    if (env.tool !== found.tool || env.version !== found.version) return null;
+    const [gate] = kind === 'speech' ? store.listObservations({ project, asset: ref, name: 'sound.speech' }) : [];
+    if (kind === 'speech' && !gate) return null;
+    const items = store.listObservations({ project: found.project, run: found.id, latest: false, full: true, limit: 1e6 })
+      .map((o) => ({ name: o.name, about: o.about?.in === undefined ? { asset: ref } : { asset: ref, in: o.about.in, out: o.about.out }, class: o.class, value: o.value, derived: gate ? [gate.id] : [], ...(o.text ? { text: o.text } : {}) }));
+    return store.atomic(() => {
+      if (store.heldOf(ref) || !none()) return null;
+      const run = store.startRun(env, project, { asset: ref, params: { ...params, ...(held ? { held, muted } : {}), read_before: true } });
+      if (items.length) store.observe(run, items);
+      return { note: `this file was listened to before (${items.length} records)` };
+    });
+  }
+
   function carryEmbeddings(project, source, asset, shift, note) {
     const rows = store.db.prepare('SELECT t, model, dim, vec FROM visual_embeddings WHERE project = ? AND asset = ?').all(project, source.id);
     const mine = store.db.prepare('SELECT count(*) AS c FROM visual_embeddings WHERE project = ? AND asset = ?').get(project, asset.id).c;
@@ -244,7 +271,15 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return done ?? handler(job);
   };
 
-  return { twin, carried };
+  // A step that listens, which first asks whether this file was listened to for another film.
+  const heardOnce = (kind, handler) => async (job) => {
+    let done = null;
+    try { done = await readBefore(kind, HEARD_BY[kind], job); } catch (e) { log(`what was heard in ${job.ref} before could not be used: ${e.message}. It is listened to again.`); }
+    if (done && kind === 'speech') await ctx.extractor.dropWav?.(`${job.ref}-${job.project}-16k`);
+    return done ?? handler(job);
+  };
+
+  return { twin, carried, heardOnce };
 }
 
 const once = (value) => (value?.cost_usd ? { ...value, cost_usd: 0 } : value);

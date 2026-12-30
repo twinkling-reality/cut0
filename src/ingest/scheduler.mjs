@@ -269,13 +269,14 @@ export function createScheduler({
       try { await work(resource, turn, cap, pick); } finally { turn.release(); }
     }
   }
-  // Work that only talks to a service or reads a few bytes fills no place.
+  // Work that only talks to a service or reads a few bytes fills no place. The words that are read while small copies are made
+  // stand in one line with these: behind them, they would never have a place on a Mac that gives cut0 only one or two.
   async function placeFor(job, resource, small) {
     const me = { why: null };
     inLine.add(me);
     try {
       return await heavy.ask({
-        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
+        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER || !!job.early, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
         onWait: (why) => { me.why = why; },
       });
     } catch (e) {
