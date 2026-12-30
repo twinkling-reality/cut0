@@ -11,9 +11,13 @@ import { SHOTS } from '../clip-cuts.mjs';
 import { MARKS } from '../clip-marks-told.mjs';
 import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
 import { UNDECODED } from './why.mjs';
+import { LOOKS, NEURAL } from './second-look.mjs';
 
-// Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
+// Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all. alone: cut0 tries these again
+// by itself, once for each id.
 export const HANDLED = [
+  { id: 'stills', alone: true, re: /cannot identify image file|cannot read image/, kinds: ['visual-embed', 'faces-reid'], why: 'every still is given as a picture its reader opens' },
+  { id: 'second look', alone: true, re: /not a movie this Mac can read/, kinds: LOOKS, why: 'whether the file or this Mac was at fault is looked at now' },
   { re: NO_DECODER_RE, why: 'a sound stream ffmpeg cannot decode is no longer mapped' },
   { re: /meta reads stills/, kinds: ['meta'], why: 'file details choose the reader by the file type' },
   { re: /not on whitelist/, kinds: ['meta'], why: 'file details skip assets with no file on this Mac' },
@@ -21,10 +25,14 @@ export const HANDLED = [
 
 export const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
 
-// Steps whose pictures the Mac could not decode or make just then: after how long they are tried again, four times as long each
-// time, and how often at most.
+const betterFor = (r) => HANDLED.find((h) => h.alone && h.id !== r.better && h.kinds.includes(r.kind) && h.re.test(r.error ?? '')) ?? null;
+
+// Steps the Mac could not do just then: after how long they are tried again, four times as long each time, how often at
+// most, and how many of a kind are queued at once.
+const STOPPED = new Set(['mac-pictures', 'mac-busy']);
 const AGAIN_MS = 10 * 60 * 1000;
 const AGAIN_MOST = 4;
+const AT_ONCE = 40;
 
 // What each kind's result feeds. After a retry these run again when they did not finish well;
 // segment always runs again, as its inputs changed.
@@ -222,30 +230,32 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return n;
   }
 
-  // Steps that failed because this Mac could not decode or make pictures just then, which says nothing of the clip: taken up
-  // again at a start, and after a while. One of each kind goes first, the one tried least, and the rest once one of that kind went
-  // well since. Those of a clip whose small copy failed so too wait for that.
-  function takeUpUndecoded({ start = false, now = Date.now() } = {}) {
-    const rows = store.db.prepare(`SELECT id, project, ref, kind, error, ended, json_extract(data, '$.why') AS why, coalesce(json_extract(data, '$.again'), 0) AS again FROM jobs j
-      WHERE status = 'failed' AND coalesce(json_extract(data, '$.why'), 'other') IN ('mac-pictures', 'other')
-      AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = j.kind AND x.ref IS j.ref AND x.project IS j.project AND x.id > j.id) ORDER BY id`).all()
-      .filter((r) => (r.why === 'mac-pictures' || UNDECODED.test(r.error ?? '')) && r.again < AGAIN_MOST);
-    const small = new Set(rows.filter((r) => r.kind === 'proxy').map((r) => `${r.project} ${r.ref}`));
-    const due = rows.filter((r) => (start || Date.parse(r.ended) + AGAIN_MS * 4 ** r.again <= now) && (r.kind === 'proxy' || !small.has(`${r.project} ${r.ref}`))).sort((a, b) => a.again - b.again || a.id - b.id);
-    const going = store.db.prepare("SELECT 1 FROM jobs WHERE kind = ? AND status IN ('queued', 'running') AND json_extract(data, '$.again') > 0 LIMIT 1");
+  // Steps that failed for the state this Mac was in, which says nothing of the clip, and those a reader of this cut0 can do that
+  // failed in an older one (HANDLED, alone): taken up again behind all other work. One of each kind goes first, the one
+  // tried least, and once one of that kind went well since, the others follow, AT_ONCE at a time. Those of a clip whose small copy failed
+  // so too wait for that. A start does not wait for the time of a try, and one before its time is not counted: cut0 may be started often.
+  function takeUpStopped({ start = false, now = Date.now() } = {}) {
+    const rows = store.db.prepare(`SELECT id, project, ref, kind, error, ended, json_extract(data, '$.why') AS why, coalesce(json_extract(data, '$.again'), 0) AS again, json_extract(data, '$.better') AS better FROM jobs j
+      WHERE status = 'failed' AND kind IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = j.kind AND x.ref IS j.ref AND x.project IS j.project AND x.id > j.id) ORDER BY id`).all(JSON.stringify(LOOKS))
+      .map((r) => ({ ...r, by: betterFor(r), over: Date.parse(r.ended) + AGAIN_MS * 4 ** Math.min(r.again, AGAIN_MOST) <= now }))
+      .filter((r) => r.by || STOPPED.has(r.why) || ((r.why ?? 'other') === 'other' && (UNDECODED.test(r.error ?? '') || NEURAL.test(r.error ?? ''))));
+    const small = new Set(rows.filter((r) => r.kind === 'proxy' && r.again < AGAIN_MOST).map((r) => `${r.project} ${r.ref}`));
+    // One that had all its tries has one more at a start, once the longest wait is over: the Mac, or cut0, may be another by then.
+    const due = rows.filter((r) => (r.by || (r.again < AGAIN_MOST ? start || r.over : start && r.over)) && (r.kind === 'proxy' || !small.has(`${r.project} ${r.ref}`))).sort((a, b) => a.again - b.again || a.id - b.id);
+    const going = store.db.prepare("SELECT 1 FROM jobs WHERE kind = ? AND status IN ('queued', 'running') AND json_extract(data, '$.again') IS NOT NULL LIMIT 1");
     const well = store.db.prepare("SELECT 1 FROM jobs WHERE kind = ? AND status = 'done' AND ended > ? LIMIT 1");
     const chosen = new Map();
     for (const kind of new Set(due.map((r) => r.kind))) {
       if (going.get(kind)) continue;
-      const of = due.filter((r) => r.kind === kind);
       const last = rows.filter((r) => r.kind === kind).map((r) => r.ended).sort().at(-1);
-      for (const r of well.get(kind, last) ? of : of.slice(0, 1)) chosen.set(r.id, r);
+      for (const r of due.filter((x) => x.kind === kind).slice(0, well.get(kind, last) ? AT_ONCE : 1)) chosen.set(r.id, r);
     }
     if (!chosen.size) return 0;
     // What waited for the small copy goes with it, by retryFailed.
-    const count = store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.again', ?) WHERE id = ?");
-    store.atomic(() => { for (const r of chosen.values()) count.run(r.again + 1, r.id); });
-    for (const project of new Set([...chosen.values()].map((r) => r.project))) retryFailed(project, { inPlace: true, pick: (j) => (chosen.has(j.id) ? 'this Mac could not decode or make its pictures then' : null) });
+    const count = store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.again', ?, '$.better', ?) WHERE id = ?");
+    store.atomic(() => { for (const r of chosen.values()) count.run(Math.min(AGAIN_MOST, r.again + (r.over && !r.by ? 1 : 0)), r.by?.id ?? r.better, r.id); });
+    for (const project of new Set([...chosen.values()].map((r) => r.project))) retryFailed(project, { later: true, pick: (j) => (chosen.has(j.id) ? chosen.get(j.id).by?.why ?? 'this Mac could not do it then' : null) });
     return chosen.size;
   }
   // Videos an older cut0 kept as looked at though none of their pictures could be decoded: looked at again, once, behind all
@@ -355,8 +365,8 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
 
   // Queue a project's failed jobs again: those whose cause is now handled, all of them, or those
   // `pick` gives a reason for (again.mjs: what was put right since). Only the newest run of a step is
-  // queued: one that has finished since is never run again. inPlace: what went behind all other work stays there.
-  function retryFailed(project, { all = false, pick = null, inPlace = false } = {}) {
+  // queued: one that has finished since is never run again. later: behind all other work.
+  function retryFailed(project, { all = false, pick = null, later = false } = {}) {
     const failed = store.listJobs({ project, status: 'failed', limit: 1e6 });
     const out = { project, all, requeued: 0, by_kind: {}, then: 0, left: {}, causes: {} };
     const picked = [];
@@ -370,7 +380,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     store.atomic(() => {
       const queued = new Set();
       for (const { job, why } of picked) {
-        if (!store.retryJob(job.id, `queued again: ${why}`, { later: inPlace && job.tier >= LATER_TIER })) continue;
+        if (!store.retryJob(job.id, `queued again: ${why}`, { later })) continue;
         queued.add(job.id);
         out.requeued++;
         out.by_kind[job.kind] = (out.by_kind[job.kind] ?? 0) + 1;
@@ -386,7 +396,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
           let next = last;
           if (last.status !== 'queued') {
             if (kind !== 'segment' && last.status === 'done') continue;
-            next = store.enqueueJob({ project: j.project, ref: j.ref, kind, data: last.data });
+            next = store.enqueueJob({ project: j.project, ref: j.ref, kind, data: last.data, later });
             if (next.id !== last.id) out.then++;
           }
           store.waitOn(next.id, j.id);
@@ -534,7 +544,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillCopies,
     takeUpUnknown,
     takeUpLate,
-    takeUpUndecoded,
+    takeUpStopped,
     backfillUndecoded,
     backfillFaces,
     backfillFinerFaces,

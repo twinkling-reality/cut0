@@ -1003,7 +1003,7 @@ func followCommand(_ args: [String]) async throws {
         if t < next - 0.002 { continue }
         next = max(next + step, t + step / 2)
         if within(t, skip) { before = nil; continue }
-        autoreleasepool {
+        try autoreleasepool {
             guard let big = greyOf(buf, long: 320) else { return }
             let mid = big.half(), small = mid.half()
             var left: Left? = nil
@@ -1023,7 +1023,7 @@ func followCommand(_ args: [String]) async throws {
             }
             if taken % each == 0 {
                 let handler = VNImageRequestHandler(cvPixelBuffer: buf, orientation: turned.exif, options: [:])
-                try? handler.perform([humans, faces, pose])
+                try handler.perform([humans, faces, pose])
                 let as1 = { (b: CGRect) in CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height) }
                 let bodies = (humans.results ?? []).map { as1($0.boundingBox) }.sorted { $0.height > $1.height }.prefix(6)
                 let heads = (faces.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }.prefix(6)
@@ -1094,11 +1094,12 @@ func wordsCommand(_ args: [String]) throws {
 
 /// Detect faces in one frame, measure Apple Vision capture quality and head pose, and compute a
 /// compact 128-dim L2-normalized local feature print per face. Strictly unnamed (local Apple Vision only).
-func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
+// A request that fails throws: a neural engine with no room is not a frame with nobody in it.
+func facePrintsInFrame(_ img: CGImage) throws -> [[String: Any]] {
     let req = VNDetectFaceRectanglesRequest()
     let handler = VNImageRequestHandler(cgImage: img, options: [:])
-    guard (try? handler.perform([req])) != nil,
-          let obs = req.results, !obs.isEmpty else { return [] }
+    try handler.perform([req])
+    guard let obs = req.results, !obs.isEmpty else { return [] }
     let qualReq = VNDetectFaceCaptureQualityRequest()
     qualReq.inputFaceObservations = obs
     try? handler.perform([qualReq])
@@ -1118,7 +1119,8 @@ func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
         let rect = CGRect(x: floor(x0 * iw), y: floor(y0 * ih),
                           width: max(8, ceil((x1 - x0) * iw)),
                           height: max(8, ceil((y1 - y0) * ih)))
-        guard let crop = img.cropping(to: rect), let fp = framePrint(crop), !fp.isEmpty else { continue }
+        guard let crop = img.cropping(to: rect) else { continue }
+        guard let fp = framePrint(crop), !fp.isEmpty else { try failThrow("the neural engine gave no print of a face") }
         let dims = 128
         let stride = max(1, fp.count / dims)
         var compact = [Float](repeating: 0, count: dims)
@@ -1156,7 +1158,7 @@ func facesCommand(_ args: [String]) async throws {
     let t0 = Date()
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
         guard let img = stillImage(path, size: size) else { try failThrow("not a picture this Mac can read") }
-        let found = autoreleasepool { facePrintsInFrame(img) }
+        let found = try autoreleasepool { try facePrintsInFrame(img) }
         if !found.isEmpty { emit(["t": 0, "faces": found]) }
         emit(["done": true, "frames": 1, "faces": found.count, "dims": 128, "wall_s": round3(Date().timeIntervalSince(t0))])
         return
@@ -1181,7 +1183,7 @@ func facesCommand(_ args: [String]) async throws {
     for (i, at) in times.enumerated() {
         let img: CGImage, actual: CMTime
         do { (img, actual) = try await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) } catch { failed += 1; why = error; continue }
-        let found = facePrintsInFrame(img)
+        let found = try facePrintsInFrame(img)
         if !found.isEmpty {
             emit(["t": round3(actual.seconds), "faces": found])
             totalFaces += found.count
@@ -1196,9 +1198,9 @@ func facesCommand(_ args: [String]) async throws {
 
 // ---------- how far the lips are apart ----------
 
-func mouthsInFrame(_ img: CGImage) -> [[String: Any]] {
+func mouthsInFrame(_ img: CGImage) throws -> [[String: Any]] {
     let req = VNDetectFaceLandmarksRequest()
-    guard (try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])) != nil else { return [] }
+    try VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
     return (req.results ?? []).compactMap { f -> [String: Any]? in
         let bb = f.boundingBox
         guard bb.height >= 0.05, let marks = f.landmarks, let lips = marks.innerLips?.normalizedPoints, lips.count >= 4 else { return nil }
@@ -1237,7 +1239,7 @@ func mouthsCommand(_ args: [String]) async throws {
     for await r in gen.images(for: times) {
         if case .failure(_, let error) = r { why = error }
         guard case .success(_, let img, let at) = r else { continue }
-        let faces = autoreleasepool { mouthsInFrame(img) }
+        let faces = try autoreleasepool { try mouthsInFrame(img) }
         looked += 1
         if !faces.isEmpty { emit(["t": round3(at.seconds), "faces": faces]); seen += 1 }
     }

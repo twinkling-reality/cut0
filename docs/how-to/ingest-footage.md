@@ -182,7 +182,8 @@ A failed job is counted in `failed`, never in `finished`.
 | `job-memory`, `job-time` | The job took more memory or time than a job may, and was stopped. | Raise that [limit](limit-heavy-work.md) in Settings, This Mac |
 | `job-programs` | The job started more programs at once than a job may, and was stopped. | Try again; if it happens again it is a fault of cut0 |
 | `mac-memory` | The Mac ran short of memory, and this was the biggest job. | Try again when less is going on |
-| `mac-pictures` | The Mac could not decode or make pictures just then. That says nothing of the clip. | Nothing: cut0 tries again by itself, at each start and up to four times. If it stays, the clip cannot be decoded on this Mac |
+| `mac-pictures` | The Mac could not decode or make pictures just then. That says nothing of the clip. | Nothing: cut0 tries again by itself (below) |
+| `mac-busy` | A reader failed, and the file reads well by another way: the Mac had too much to do. | Nothing: cut0 tries again by itself (below) |
 | `other` | cut0 does not know the cause. It says what the tool said, without any path. | Read those words, then try again |
 
 The names of the files are for you alone: they stand in Settings and in the board's own reads, and
@@ -205,8 +206,13 @@ node bin/cut0.mjs ingest --project demo --retry-failed all      # every failed j
 Only what failed is queued, with the moments that are made from it. A task that finished is not run
 again, and a folder that is looked through again takes in only the files that are not in yet.
 
+What failed for the state the Mac was in is tried again without you: after 10 minutes, then 40, then about 3 and 11 hours,
+and at each start of cut0. One task of a kind goes first. Once it went well the others follow, 40 at a time, behind all other
+work, so new footage never waits for them. A file that nothing on the Mac can read is `damaged`, and is not tried again. What
+an older cut0 could not read, and the one you have now can, is tried again once by itself.
+
 When a tool that was missing is there at the next start, or at the next `cut0 doctor`, cut0 says that
-the tasks can be tried again. It never starts them alone.
+the tasks can be tried again. It never starts those alone.
 
 ## The same clip in another file
 

@@ -12,7 +12,8 @@
 //                        (Settings, This Mac) and was stopped; mac-memory: the Mac as a whole ran
 //                        short, and it was the biggest job (heavy/gate.mjs); mac-pictures: it could not
 //                        decode or make pictures just then, which says nothing of the clip: cut0 tries
-//                        again by itself (backfill.mjs takeUpUndecoded)
+//                        again by itself (backfill.mjs takeUpStopped); mac-busy: the same of any other
+//                        reader, where the file reads by another way (second-look.mjs)
 //   empty                a folder with nothing in it that cut0 reads
 //   other                cut0 does not know: the tool's own words are kept with it
 // It is kept on the job as `data.why`. What is true is looked at again each time it is said: a tool
@@ -29,7 +30,7 @@ import { stillAt } from './place.mjs';
 
 export const isNeed = (why) => typeof why === 'string' && Object.hasOwn(NEEDS, why);
 export const FILE_WHYS = Object.freeze(['denied', 'closed', 'gone', 'link', 'damaged', 'kind']);
-export const LIMIT_WHYS = Object.freeze(['job-memory', 'job-time', 'job-programs', 'mac-memory', 'mac-pictures']);
+export const LIMIT_WHYS = Object.freeze(['job-memory', 'job-time', 'job-programs', 'mac-memory', 'mac-pictures', 'mac-busy']);
 export const WHYS = Object.freeze([...STEP_NEEDS, ...FILE_WHYS, ...LIMIT_WHYS, 'other']);
 // At most this many files are kept by name with a scan, and looked at again when it is told.
 export const NAMES_MAX = 200;
@@ -147,6 +148,7 @@ const LIMIT = {
   'job-programs': { because: 'ran too many programs at once', fix: null, now: null },
   'mac-memory': { because: null, mac: 'was running out of memory', fix: null, now: 'This Mac was running out of memory then' },
   'mac-pictures': { because: null, mac: 'could not decode or make pictures just then', fix: null, now: 'This Mac could not decode or make pictures then' },
+  'mac-busy': { because: null, mac: 'had too much to do to read the file just then', fix: null, now: 'This Mac had too much to do then' },
 };
 // Of a folder as a whole.
 const FOLDER = {
@@ -205,7 +207,7 @@ function otherSaid(error) {
 //   names   the files, relative to the folder: for the owner only, never through the door
 const ORDER = [...STEP_NEEDS, ...LIMIT_WHYS, 'denied', 'closed', 'gone', 'link', 'damaged', 'empty', 'other', 'kind'];
 const NO_FAULT = new Set(['kind', 'empty']);
-const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty', 'job-programs', 'mac-pictures']);
+const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty', 'job-programs', 'mac-pictures', 'mac-busy']);
 export function createTally({ needs = null } = {}) {
   const groups = new Map();
   const at = (why, ready) => {

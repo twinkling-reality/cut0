@@ -1,13 +1,17 @@
-// Steps that failed because this Mac could not decode or make pictures just then: cut0 takes them up again by itself, one
-// first and the rest once that one went well, and not for ever. A stand-in answers in place of the Swift tool.
+// Steps that failed for the state this Mac was in: cut0 takes them up again by itself, one first and the rest once that
+// one went well, and not for ever. A file that is damaged itself is told apart by a second look, and stays as it is. A
+// stand-in answers in place of the readers and fails on command.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { tmpDir, waitFor } from './helpers.mjs';
 import { createIngest } from '../src/ingest.mjs';
 import { explain, jobReason, problemSaid } from '../src/ingest/why.mjs';
 import { problemsOf } from '../src/ingest/again.mjs';
+import { createBackfills } from '../src/ingest/backfill.mjs';
+import { createSecondLook } from '../src/ingest/second-look.mjs';
 import { DAEMON, LATER_TIER, extractorActor, openStore } from '../src/store.mjs';
 
 const E = extractorActor('probe', 'ffprobe', 'test');
@@ -60,7 +64,9 @@ test('one of each kind is tried again at a start, and the rest once one of that 
   const other = store.enqueueJob({ project: 'film', ref: id(4), kind: 'follow' }); store.finishJob(other.id, 'failed', { error: 'made up', data: { why: 'other' } });
   const said = await f.starts();
   assert.deepEqual([queued(store, 'follow'), queued(store, 'faces-reid')], [[id(1)], [id(1)]]);
-  assert.ok(said.includes('queued 2 steps again whose pictures this Mac could not decode or make'), said.join('\n'));
+  assert.ok(said.includes('queued 2 steps again that this Mac could not do then'), said.join('\n'));
+  // Behind what came in since, whatever place they had.
+  assert.deepEqual([store.jobFor('follow', id(1), 'film').tier, store.jobFor('segment', id(1), 'film')?.tier ?? LATER_TIER], [LATER_TIER, LATER_TIER]);
   // Nothing more while that one waits.
   await f.starts();
   assert.deepEqual(queued(store, 'follow'), [id(1)]);
@@ -70,9 +76,11 @@ test('one of each kind is tried again at a start, and the rest once one of that 
   store.close();
 });
 
-test('while cut0 runs it is tried again after a while, later each time, and at most four times', async () => {
+test('while cut0 runs it is tried again after a while, later each time, and at most four times, however often it starts', async () => {
   const f = film('looks-while', 1);
   const { store } = f;
+  // Another step read this clip, so that it is not the file.
+  store.finishJob(store.enqueueJob({ project: 'film', ref: id(1), kind: 'motion' }).id, 'done');
   const run = async () => { throw new Error(NO); };
   let now = Date.now();
   const ingest = createIngest({ store, extractor: { info: run, closeWorkers() {} }, dataDir: f.dataDir, loadLimit: Infinity, pollMs: 20, pressure: async () => 1, again: { everyMs: 20, now: () => now } });
@@ -81,9 +89,12 @@ test('while cut0 runs it is tried again after a while, later each time, and at m
   ingest.start();
   const tries = () => store.jobFor('follow', id(1), 'film');
   const waits = async (n) => { await waitFor(() => tries().status === 'failed' && tries().data.again === n); };
-  await waits(1);
+  // A start tries it at once, which is not held against it.
+  await waits(0);
+  await ingest.stop(); ingest.start(); await waitFor(() => tries().status === 'queued' || tries().started > 0); await waits(0);
+  now += 11 * 60000; await waits(1);
   // Not before its time.
-  now += 30 * 60000; await new Promise((r) => { setTimeout(r, 120); });
+  now += 25 * 60000; await new Promise((r) => { setTimeout(r, 120); });
   assert.equal(tries().data.again, 1);
   for (const [n, minutes] of [[2, 11], [3, 161], [4, 641]]) { now += minutes * 60000; await waits(n); }
   now += 1e9; await new Promise((r) => { setTimeout(r, 120); });
@@ -145,5 +156,83 @@ test('a step that is tried again after it failed has all its time again, and one
   store.finishJob(first.id, 'failed', { error: 'took too long', data: { why: 'job-time' } });
   assert.equal(store.retryJob(first.id, 'asked for again'), true);
   assert.equal(store.getJob(first.id).data.late, undefined);
+  store.close();
+});
+
+const NEURAL = ['Building espresso plan [espresso error: -1]', 'Unable to compute the prediction using a neural network model. It can be an invalid input or broken/unsupported model (error code: -1).', 'failed to load ANE model with error: ANECF error'];
+
+test('a file that reads by another way, or was read before, is not broken, and one that ffmpeg cannot read either is', async () => {
+  const f = film('second-look', 3);
+  const { store } = f;
+  const good = path.join(f.dataDir, 'good.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:d=1', '-f', 'lavfi', '-i', 'sine=d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', good]);
+  const bad = path.join(f.dataDir, 'bad.mp4');
+  fs.writeFileSync(bad, 'not a clip at all');
+  const look = createSecondLook({ store });
+  const why = async (kind, message, file, n = 1) => { const r = await look(new Error(message), { kind, ref: id(n) }, { file }); return r.why; };
+  for (const said of ['not a movie this Mac can read', 'made up', ...NEURAL]) {
+    assert.equal(await why('faces', said, good), 'mac-busy', said);
+    assert.equal(await why('faces', said, bad), 'damaged', said);
+  }
+  assert.equal(await why('follow', NO, good), 'mac-pictures');
+  assert.equal(await why('follow', NO, bad), 'damaged');
+  assert.equal(await why('sound', 'made up', good), 'mac-busy');
+  // A step that is no look at the clip, and a fault of cut0's own, are not put on the Mac.
+  assert.equal(await why('segment', 'made up', good), 'other');
+  assert.equal(await why('visual-embed', "ModuleNotFoundError: No module named 'cv2'", good), 'other');
+  assert.equal((await look(new TypeError('x is not a function'), { kind: 'faces', ref: id(1) }, { file: good })).why, 'other');
+  // Its file is not asked where another step had it, but where the reader said that it is damaged.
+  store.finishJob(store.enqueueJob({ project: 'film', ref: id(2), kind: 'vision' }).id, 'done', { note: '12 frames' });
+  assert.equal(await why('faces', 'made up', bad, 2), 'mac-busy');
+  assert.equal(await why('faces', 'moov atom not found', bad, 2), 'damaged');
+  store.finishJob(store.enqueueJob({ project: 'film', ref: id(3), kind: 'vision' }).id, 'done', { note: '0 frames, 0 ms a frame' });
+  assert.equal(await why('faces', 'made up', bad, 3), 'damaged');
+  store.close();
+});
+
+test('what an older cut0 could not read is tried again once by the one that can, with no wait, and not for ever', async () => {
+  const f = film('looks-better', 4);
+  const { store } = f;
+  const old = (kind, n, error) => store.finishJob(store.enqueueJob({ project: 'film', ref: id(n), kind }).id, 'failed', { error, data: { why: 'other' } });
+  for (const n of [1, 2, 3]) old('visual-embed', n, "siglip2: cannot identify image file 'a file'");
+  old('faces', 1, 'not a movie this Mac can read');
+  for (const [n, said] of NEURAL.entries()) old('vision', n + 1, said);
+  await f.starts();
+  assert.deepEqual([queued(store, 'visual-embed'), queued(store, 'faces'), queued(store, 'vision')], [[id(1)], [id(1)], [id(1)]]);
+  store.finishJob(store.jobFor('visual-embed', id(1), 'film').id, 'done');
+  // Again it is not a picture: that is as this cut0 reads it.
+  await f.starts();
+  assert.deepEqual(queued(store, 'visual-embed'), [id(2), id(3)]);
+  for (const n of [2, 3]) store.finishJob(store.jobFor('visual-embed', id(n), 'film').id, 'failed', { error: "cannot identify image file 'a file'", data: { why: 'other' } });
+  await f.starts();
+  assert.deepEqual(queued(store, 'visual-embed'), []);
+  store.close();
+});
+
+test('two thousand of them hold up neither new footage nor each other: forty are queued at once, behind all else', async () => {
+  const f = film('looks-many', 1);
+  const { store } = f;
+  store.atomic(() => {
+    for (let n = 2; n <= 2001; n++) {
+      store.recordAsset(E, 'film', { id: id(n), path: path.join(f.dataDir, `x_${n}.mov`), type: 'video', probe: { type: 'video', duration: 4, width: 640, height: 360, rate: '25' } });
+      store.finishJob(store.enqueueJob({ project: 'film', ref: id(n), kind: 'faces' }).id, 'failed', { error: NEURAL[0], data: { why: 'mac-busy' } });
+    }
+  });
+  const looks = createBackfills({ store, dataDir: f.dataDir, extractor: {}, ownFile: () => true, localFile: () => null, canMeta: () => false, queueSpeechWithSegment() {} }, { wakeAll() {}, trackLayerRun() {} });
+  const t0 = performance.now();
+  assert.equal(looks.takeUpStopped({ start: true }), 1);
+  assert.ok(performance.now() - t0 < 2000);
+  const first = store.listJobs({ project: 'film', status: 'queued' }).find((j) => j.kind === 'faces');
+  const fresh = store.enqueueJob({ project: 'film', ref: id(1), kind: 'faces' });
+  assert.equal(store.nextJob().id, fresh.id);
+  store.finishJob(fresh.id, 'done');
+  store.finishJob(first.id, 'done');
+  assert.equal(looks.takeUpStopped({ start: true }), 40);
+  const waits = store.listJobs({ project: 'film', status: 'queued', limit: 1e4 });
+  assert.ok(waits.every((j) => j.tier === LATER_TIER));
+  assert.equal(looks.takeUpStopped({ start: true }), 0, 'no more while those wait');
+  // The Mac is full again: one goes first again, and not the next forty.
+  for (const j of waits.filter((x) => x.kind === 'faces')) store.finishJob(j.id, 'failed', { error: NEURAL[0], data: { why: 'mac-busy' } });
+  assert.equal(looks.takeUpStopped({ start: true }), 1);
   store.close();
 });

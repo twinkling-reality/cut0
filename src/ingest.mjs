@@ -11,7 +11,8 @@ import {
 } from './ingest/common.mjs';
 import { memoryPressure, createScheduler } from './ingest/scheduler.mjs';
 import { HANDLED, handledBy, createBackfills } from './ingest/backfill.mjs';
-import { explain, problemSaid } from './ingest/why.mjs';
+import { problemSaid } from './ingest/why.mjs';
+import { createSecondLook } from './ingest/second-look.mjs';
 import { createNeeds } from './ingest/needs.mjs';
 import { createTryAgain, problemsOf, waitsOnTool } from './ingest/again.mjs';
 import { createCopyHandlers } from './ingest/handlers/copy.mjs';
@@ -34,7 +35,7 @@ export {
   isLivePhotoClip, heardShares, speechSpans, topLabels, moments, holdTag,
 };
 
-// How often it is looked whether a step may be tried again whose pictures this Mac could not decode or make.
+// How often it is looked whether a step may be tried again that this Mac could not do then.
 const AGAIN_EVERY_MS = 60 * 1000;
 
 export function createIngest({
@@ -52,7 +53,8 @@ export function createIngest({
   // The agent program cut0 was started with, or why there is none (agent-program.mjs), for a step that asks Claude.
   ctx.agent = agent;
   // Why a step failed, with the file it read looked at.
-  ctx.explain = (e, job) => explain(e, { needs, file: job?.file ?? ctx.fileOf(job) });
+  const lookTwice = createSecondLook({ store });
+  ctx.explain = (e, job) => lookTwice(e, job, { needs, file: job?.file ?? ctx.fileOf(job) });
   const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: ctx.sourceOf, log, check, heavy });
   const changedWhileMeasured = new Set();
 
@@ -173,9 +175,9 @@ export function createIngest({
   };
 
   let lookingAgain = null;
-  const takeUpUndecoded = (opts = {}) => {
-    const n = backfills.takeUpUndecoded({ now: again.now?.() ?? Date.now(), ...opts });
-    if (n) log(`queued ${n} step${n === 1 ? '' : 's'} again whose pictures this Mac could not decode or make`);
+  const takeUpStopped = (opts = {}) => {
+    const n = backfills.takeUpStopped({ now: again.now?.() ?? Date.now(), ...opts });
+    if (n) log(`queued ${n} step${n === 1 ? '' : 's'} again that this Mac could not do then`);
   };
 
   const api = {
@@ -200,8 +202,8 @@ export function createIngest({
       if (u) log(`queued ${u} steps again that an older cut0 did not know, behind all other work`);
       const late = backfills.takeUpLate();
       if (late) log(`queued ${late} files again that a busy Mac had no time to look at`);
-      takeUpUndecoded({ start: true });
-      lookingAgain ??= setInterval(() => { try { takeUpUndecoded(); } catch (e) { log(`what can be tried again could not be looked up: ${e.message}`); } }, again.everyMs ?? AGAIN_EVERY_MS);
+      takeUpStopped({ start: true });
+      lookingAgain ??= setInterval(() => { try { takeUpStopped(); } catch (e) { log(`what can be tried again could not be looked up: ${e.message}`); } }, again.everyMs ?? AGAIN_EVERY_MS);
       lookingAgain.unref();
       const un = backfills.backfillUndecoded();
       if (un) log(`queued a new look at ${un} video${un === 1 ? '' : 's'} of which no picture could be decoded, behind all other work`);
