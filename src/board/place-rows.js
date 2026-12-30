@@ -23,7 +23,7 @@ export function chatRows({ work, chats, offers = [] }) {
   });
   const quiet = { working: false, made: [], counts: {}, doing: null };
   for (const x of all) if (!seen.has(x.lane) && (x.hears || deaf(x))) rows.push({ ...quiet, key: x.lane, name: chatName(x), last: x.heard ?? x.connected, ...of([x]), connected: x.live && !deaf(x) });
-  for (const o of offers.filter((x) => x.state === 'no')) rows.push({ ...quiet, key: o.id, offer: o, name: `${o.program ?? 'A chat'} in ${o.folder}`, last: o.time, lane: null, folders: [], since_deaf: null, connected: false });
+  for (const o of offers.filter((x) => x.state === 'no' && !x.films)) rows.push({ ...quiet, key: o.id, offer: o, name: `${o.program ?? 'A chat'} in ${o.folder}`, last: o.time, lane: null, folders: [], since_deaf: null, connected: false });
   const rank = (r) => (r.working ? (r.own ? 0.5 : 0) : r.since_deaf ? 1 : r.connected ? 2 : 3);
   return rows.sort((a, b) => rank(a) - rank(b) || String(b.last ?? '').localeCompare(String(a.last ?? '')));
 }

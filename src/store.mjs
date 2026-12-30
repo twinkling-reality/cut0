@@ -121,6 +121,8 @@ export function openStore(file, {
     verifyRows: db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events WHERE id > ? ORDER BY id`),
     allEvents: db.prepare('SELECT id, time, kind, project, actor, actor_type, actor_tool, actor_version, run, ref, about_asset, about_in, about_out, derived_from, class, payload FROM events ORDER BY id'),
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
+    listed: db.prepare(`SELECT project, json_extract(payload, '$.list') AS list FROM events INDEXED BY events_owner WHERE actor_type = 'owner' AND kind = 'connector'
+      AND ((json_extract(payload, '$.source') = 'setup' AND json_extract(payload, '$.undo') = 'film') OR (json_extract(payload, '$.source') = 'films' AND json_extract(payload, '$.list') IS NOT NULL)) ORDER BY id`),
     ownerEvent: db.prepare("SELECT 1 FROM events WHERE id = ? AND actor_type = 'owner'"),
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
     // Also of a clip that is out of the film: found again where it was, it is not written down again.

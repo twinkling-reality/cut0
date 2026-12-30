@@ -217,14 +217,16 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     validateOwnerIngest({ project, folder }, { keep });
   };
 
-  function ingestDraft(input, request) {
+  // from: the film the folder is moved out of in the same touch (setup/film-changes.mjs): it is read in as it was
+  // there, and what was found in its clips comes with it.
+  function ingestDraft(input, request, { from = null } = {}) {
     const c = validateOwnerIngest(input, { keep });
     const fresh = !store.getProject(c.project);
     again(c.project, c.folder);
     const { title, ...rest } = c;
     return {
       kind: 'connector', project: c.project, ref: null, about: null, class: 'N',
-      payload: { ...rest, ...(fresh ? { title: title ?? c.project } : {}), request: requestMeta(request) },
+      payload: { ...rest, ...(fresh ? { title: title ?? c.project } : {}), ...(from ? { from } : {}), request: requestMeta(request) },
       // As it is written: not twice in one touch, not added by another since begin, still that folder.
       check: (before) => {
         if (before.some((d) => d.kind === 'connector' && d.payload?.source === SOURCE && d.project === c.project && d.payload.folder === c.folder)) {
@@ -259,6 +261,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
   store.ownerOp('take_out', outDraft);
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
+  const asReference = (p) => store.folders(p.from, { ever: true }).find((f) => f.path === p.folder)?.reference === true;
   return {
     draft: ingestDraft, draftOut: outDraft,
     look,
@@ -280,8 +283,9 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         try {
           same(ev.project, p.folder);
           // A folder looked at again leaves out what it left out before.
-          const skip = p.skip ?? store.jobFor('scan', p.folder, ev.project)?.data?.skip;
-          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}) }, { ownerEvent: p.owner_event ?? w.id });
+          const { skip: left, derived } = store.jobFor('scan', p.folder, p.from ?? ev.project)?.data ?? {};
+          const skip = p.skip ?? left;
+          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}), ...(p.from ? { from: p.from, reference: asReference(p), derived: derived === true } : {}) }, { ownerEvent: p.owner_event ?? w.id });
           const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({
             project: ev.project, created: !!r.created, job: r.job, progress,
@@ -289,6 +293,8 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
           });
         } catch (e) {
           if (e?.name !== 'Refusal') throw e;
+          // It left the other film in the same touch: it is in none of them only until here.
+          if (p.from) store.addFolder(DAEMON, p.from, { path: p.folder, reference: asReference(p), owner_event: p.owner_event ?? w.id });
           all.push({ project: ev.project, refused: e.problems.map((x) => x.fix).join(' ') });
         }
       }

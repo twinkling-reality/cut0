@@ -175,6 +175,9 @@ test('cut0 check names a version or a file, says it whole, and says so when ther
   assert.match(none.err, /Name the version/);
   const gone = await cut0(['check', 'b1', '--token', chat.token, '--api', 'http://127.0.0.1:9']);
   assert.deepEqual([gone.code, gone.out, gone.err], [1, '', 'cut0 did not answer, so nothing was checked.\n']);
+  // As a turn ends no words mean that nothing is wrong, so no answer says that it is none, and fails no program that runs it.
+  const end = await cut0(['check', '--at', 'end', '--token', chat.token, '--api', 'http://127.0.0.1:9']);
+  assert.deepEqual([end.code, end.out, end.err], [0, '', 'cut0 did not answer in time, so nothing was checked. Run it again with --wait.\n']);
   assert.equal((await cut0(['check', 'b1'])).code, 2);
 });
 

@@ -51,8 +51,8 @@ command line only.
 
 ## Take a folder out again
 
-In Settings, under Folders, choose the folder and press `Z`. It says how many clips leave the
-film and how many stay, and Return takes the folder out. Only you can; no agent can.
+In Settings, under Folders, choose the folder and press **Take Out of Film** beside its facts, or `Z`.
+It says how many clips leave the film and how many stay, and Take Out of Film or Return takes the folder out. Only you can; no agent can.
 
 - The files stay where they are, and cut0 deletes nothing of its own either: its log gets one event more.
 - The folder's clips are in no answer from then on: not on the Footage page or in a search, and not in what
@@ -73,6 +73,16 @@ film and how many stay, and Return takes the folder out. Only you can; no agent 
 
 The screen sends `{"op": "take_out", "project": "demo", "folder": "/path/to/footage"}`, after
 `POST /api/owner/leaving` has said what would leave.
+
+## When something is in the wrong film
+
+Tell your agent what looks wrong. It reads [`cut0 films`](../reference/cli.md#films) and puts what would set it right on one page:
+a folder moved to the film it belongs to or taken out, a film renamed, a film off the list or back on it. Each change has a
+switch and says what it does. **Make Changes** does those that are on, and nothing changes before. A folder that moves takes along what cut0
+found in it, so nothing is analysed twice. Your labels and notes stay in the film they were made in.
+
+**Undo** puts all of it back. It is on the page after the press, and for a day under Films Changed in the panel
+of the button at the top right.
 
 ## Add a folder from the command line
 

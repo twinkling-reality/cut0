@@ -12,7 +12,7 @@ import { readBody, readJson, fcpSource } from './http-utils.mjs';
 const WRITES = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
 
 export function createAgentRoutes({
-  store, door, chats, chatKeys, offers, ingest, heavy, fcpWatch, backupMaker,
+  store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker,
   leadToken, realData, footage, opts, log,
 }) {
   const tokenCtx = (req) => {
@@ -89,6 +89,12 @@ export function createAgentRoutes({
     if (p === '/api/tokens/keep' && req.method === 'POST') { sendJson(res, 200, chatKeys.keep(ctx, await bodyOf())); return true; }
     if (p === '/api/setup' && req.method === 'POST') { sendJson(res, 201, await offers.ask(ctx, await bodyOf(), req.socket.remotePort)); return true; }
     if (p === '/api/setup' && req.method === 'GET') { sendJson(res, 200, offers.state(ctx, url.searchParams.get('id'))); return true; }
+    if (p === '/api/films' && req.method === 'GET') {
+      if (ctx.lane !== 'lead') throw new Refusal({ field: 'token', fix: 'all films are read with cut0 films on the command line. A chat\'s own key is for its own film.' }, 403);
+      sendJson(res, 200, await overview.read());
+      return true;
+    }
+    if (p === '/api/films' && req.method === 'POST') { sendJson(res, 201, filmChanges.propose(ctx, await bodyOf())); return true; }
     if (p === '/api/tokens/revoke' && req.method === 'POST') {
       const out = door.revoke(ctx, await bodyOf());
       chatKeys.ended();

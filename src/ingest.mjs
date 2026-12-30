@@ -28,6 +28,7 @@ import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createLookHere } from './ingest/handlers/look-here.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
+import { MOVED, createMoved } from './ingest/handlers/moved.mjs';
 import { openGate } from './heavy/gate.mjs';
 import { holdWithFiles } from './held-copies.mjs';
 
@@ -106,6 +107,7 @@ export function createIngest({
     'fcp-read': fcpH.fcpRead,
   };
 
+  const { moved } = createMoved(ctx);
   // These read a clip's playback copy where it has one: one that was put away (space.mjs) is made again first.
   if (copies) {
     for (const kind of ['motion', 'vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'prints', 'shots', 'marks', 'follow']) {
@@ -116,6 +118,7 @@ export function createIngest({
     const said = handlers.speech;
     handlers.speech = async (job) => { if (store.settingOf(job.project, 'vision.faces') === true) await copies.here(job.ref, { brief: true }); return said(job); };
   }
+  for (const kind of MOVED) handlers[kind] = moved(kind, handlers[kind]);
 
   scheduler = createScheduler({
     store,
@@ -140,8 +143,9 @@ export function createIngest({
     trackLayerRun: scheduler.trackLayerRun,
   });
 
-  const folder = (project, at, { reference = false, skip = [], derived = false } = {}) => {
-    const job = store.enqueueJob({ project, ref: at, kind: 'scan', data: { folder: at, reference, skip, derived } });
+  // from: the film the folder comes from, whose work on the clips comes with it (moved.mjs).
+  const folder = (project, at, { reference = false, skip = [], derived = false, from = null } = {}) => {
+    const job = store.enqueueJob({ project, ref: at, kind: 'scan', data: { folder: at, reference, skip, derived, ...(from ? { from } : {}) } });
     wakeAll();
     return job;
   };

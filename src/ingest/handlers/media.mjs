@@ -32,55 +32,57 @@ export function createMediaHandlers(ctx) {
     actor, progress, explain, sourceFile, localFile, canMeta,
   } = ctx;
 
-  function queueAsset(project, asset, after, { reference = false } = {}) {
+  function queueAsset(project, asset, after, { reference = false, from = null } = {}) {
     const ref = asset.id;
+    // from: the film it was moved out of: each step first asks what was found there (moved.mjs).
+    const queue = (job) => store.enqueueJob({ project, ref, ...(from ? { data: { from } } : {}), ...job });
     // A clip of the length and shape of one that is here may be another file of it: that is looked at
     // before anything is analysed (copy.mjs), but for what is heard and said in it: that is read in seconds, and the looks
     // at a big folder take hours. One that turns out to be a copy after that keeps its own words, and is listed once all the same.
-    const first = asset.type === 'video' && ctx.candidates(project, asset).length ? store.enqueueJob({ project, ref, kind: 'twin', after: [after] }).id : after;
-    if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
-    const proxyJob = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
+    const first = asset.type === 'video' && ctx.candidates(project, asset).length ? queue({ kind: 'twin', after: [after] }).id : after;
+    if (canMeta(project, asset)) queue({ kind: 'meta', after: [after] });
+    const proxyJob = queue({ kind: 'proxy', after: [after] });
     const ids = [proxyJob.id];
     const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound && asset.sound_status !== 'no decoder' && (!asset.sound.codec || decodableCodec(asset.sound.codec)));
     let sound = null;
     if (audio) {
-      ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [first] }).id);
-      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [after] });
+      ids.push(queue({ kind: 'loudness', after: [first] }).id);
+      sound = queue({ kind: 'sound', after: [after] });
       ids.push(sound.id);
-      ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
+      ids.push(queue({ kind: 'speech', after: [sound.id] }).id);
     }
     const isRef = reference || store.assetPaths(ref, project).some((p) => p.reference);
     if (asset.type === 'audio' || (isRef && audio)) {
-      const mJob = store.enqueueJob({ project, ref, kind: 'music', after: sound ? [sound.id] : [first] });
+      const mJob = queue({ kind: 'music', after: sound ? [sound.id] : [first] });
       if (isRef && asset.type === 'video') ids.push(mJob.id);
     }
-    if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [first] }).id);
+    if (asset.type === 'video') ids.push(queue({ kind: 'motion', after: [first] }).id);
     if (asset.type === 'video' || asset.type === 'image') {
-      const seen = store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id, first] }).id;
+      const seen = queue({ kind: 'vision', after: [proxyJob.id, first] }).id;
       ids.push(seen);
       // The frames that were looked at, made searchable by what is in the picture, where the model for it is here.
-      if (siglipLooks(defaultSiglipModelsDir(dataDir))) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [seen] });
+      if (siglipLooks(defaultSiglipModelsDir(dataDir))) queue({ kind: 'visual-embed', after: [seen] });
     }
     if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
-      const faces = store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id, first] }).id;
+      const faces = queue({ kind: 'faces', after: [proxyJob.id, first] }).id;
       // Who is who is told by the finer reader, where its model is here.
-      if (finerFacesHere(dataDir)) store.enqueueJob({ project, ref, kind: 'faces-reid', after: [faces] });
+      if (finerFacesHere(dataDir)) queue({ kind: 'faces-reid', after: [faces] });
     }
     // What happens in it, by the model on this Mac, where the owner turned that on: one step for the film, behind all else.
     if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, LOOK_HERE) === true) store.enqueueJob({ project, ref: project, kind: 'look-here', later: true });
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
-    if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxyJob.id] });
+    if (asset.type === 'video' || asset.type === 'image') queue({ kind: 'prints', after: [proxyJob.id] });
     // Where its shots end, for footage that is edited already; nothing waits for it.
-    if (asset.type === 'video') { const shots = store.enqueueJob({ project, ref, kind: 'shots', after: [first] }).id; store.enqueueJob({ project, ref, kind: 'marks', after: [shots] }); }
+    if (asset.type === 'video') { const shots = queue({ kind: 'shots', after: [first] }).id; queue({ kind: 'marks', after: [shots] }); }
     // What moves in it, ten times a second (follow.mjs): what happens when, to the half second.
-    if (asset.type === 'video') store.enqueueJob({ project, ref, kind: 'follow', after: [proxyJob.id, first] });
+    if (asset.type === 'video') queue({ kind: 'follow', after: [proxyJob.id, first] });
     let seg = null;
-    if (asset.type !== 'image') seg = store.enqueueJob({ project, ref, kind: 'segment', after: ids });
-    store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
+    if (asset.type !== 'image') seg = queue({ kind: 'segment', after: ids });
+    queue({ kind: 'hash', after: seg ? [seg.id] : ids });
   }
 
   async function scan(job) {
-    const { folder, reference, skip: names = [], derived = false } = job.data;
+    const { folder, reference, skip: names = [], derived = false, from = null } = job.data;
     const skipped = [];
     const closed = [];
     const unread = [];
@@ -121,7 +123,7 @@ export function createMediaHandlers(ctx) {
         const { asset, added: isNew } = await ctx.takeIn(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
         if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
-        if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
+        if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference, from }); }
       } catch (e) {
         // With ffprobe missing no file can be looked at: the scan stops and says that, not that the
         // files are at fault.

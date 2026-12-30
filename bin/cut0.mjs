@@ -75,6 +75,12 @@ const USAGE = `usage: cut0 <command> [options]
                                              agent runs in, where cut0 cannot tell (codex, gemini, cursor, zed,
                                              antigravity, claude-desktop); --show prints what would be written in that
                                              program's settings, and asks nothing)
+  films      [propose '<changes.json>' | propose --file <changes.json>] [--again] [--wait]
+                                            (run by an agent when the person is confused about their films, or something
+                                             came into the wrong one: every film with its folders, its chats, what waits
+                                             and what looks wrong. propose puts a list of changes to the person as one
+                                             question: rename, take_out, move, take_off, bring_back. Nothing changes
+                                             before their press, nothing is deleted, and one press undoes it)
   call       [<tool>] ['<json>' | --file <args.json>] [--about] [--lane <chat>]
                                             (one of cut0's tools, as the chat that is on in this folder; without one it
                                              lists them, and --about says what one takes)
@@ -107,7 +113,7 @@ const USAGE = `usage: cut0 <command> [options]
   brief      --project <id> [--scene <scene>] [--topics song,pace]
              [--session <id>] [--helper <id>] [--lane <chat>] [--wait]   (without a project: the short one a chat starts with;
                                              --wait gives a busy cut0 up to a minute)
-  check      <version file | version id> [--lane <chat>]   (what is wrong with a version)
+  check      <version file | version id> [--lane <chat>] [--wait]   (what is wrong with a version)
              --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
   run        [--keys <dir>] [--data <dir>] <command> [its arguments]
                                             (a heavy command, such as ffmpeg, inside the limits of Settings, This Mac:
@@ -724,10 +730,13 @@ async function main(argv) {
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       console.error('Say which: cut0 token mint --lane <name>, or cut0 token revoke --lane <name>.');
       return 2;
-    case 'use': {
+    // Both ask the person something, with the lead's key and never a chat's own.
+    case 'use':
+    case 'films': {
       a.data ??= await dataHere(a);
       a.lead = true;
-      return endNow(await (await import('../src/setup/use.mjs')).use(a, rest, { ask, keysOf, dataOf, notSent: (r, x) => notSent(r, { api: x.api, data: dataOf(x), named: typeof x.data === 'string' ? x.data : null }) }));
+      const { [cmd]: run } = await import(`../src/setup/${cmd}.mjs`);
+      return endNow(await run(a, rest, { readJson: readFileJson, ask, keysOf, dataOf, notSent: (r, x) => notSent(r, { api: x.api, data: dataOf(x), named: typeof x.data === 'string' ? x.data : null }) }));
     }
     case 'call': return endNow(await (await import('../src/setup/call.mjs')).callTool(a, rest, { keysOf, readJson: readFileJson }));
     case 'mcp': return endNow(await (await import('../src/mcp-stdio.mjs')).serveChat(a, { keysOf }));

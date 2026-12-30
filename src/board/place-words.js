@@ -22,6 +22,12 @@ export const CONNECTION = {
   yes: 'Connect', add: 'Add', notNow: 'Not now', busy: 'Connecting',
   done: 'Connected. Keep talking to your chat.', failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it in Settings.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',
 };
+// Changes to the films themselves, asked by a chat as one question (src/setup/film-changes.mjs).
+export const FILMS = {
+  from: (folder, ago) => `From ${folder} · ${ago}`, facts: (list) => list.join(' · '),
+  yes: 'Make Changes', busy: 'Making Changes', notNow: 'Not Now', undo: 'Undo', undoing: 'Undoing', close: 'Close', row: 'Films Changed', none: 'No Films Changed',
+  wrong: (value, why) => `${value}. ${why}`, declined: 'Nothing was changed.', changed: 'Something changed since this was asked. This is how it is now.',
+};
 export const QUESTION = { at: (i, k) => `${i} of ${k}`, later: 'Later', show: 'Show it in the film', sent: (chat) => `Sent to ${whom(chat)}.` };
 export const CHAT = {
   working: 'Working', waits: 'Waits for your answer', notConnected: NOT_CONNECTED, since: (t) => `${NOT_CONNECTED} since ${t}`, connect: 'Connect', reconnect: 'Reconnect', connecting: 'Connecting',

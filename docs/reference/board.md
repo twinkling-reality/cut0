@@ -519,6 +519,11 @@ turned on. A place of very many pictures (1000 or more, or an hour of reading in
 is off at first too. Connect says yes to what is on, Not now says no. After the yes
 the same place says how it stands, how far the footage is read in too.
 
+Changes to the films themselves, asked with [`cut0 films propose`](cli.md#films), open the same way. Each change is a row
+with what it does and its switch, and one that cannot be done now says why and has none. Make Changes does those that are on. When something
+changed since it was asked nothing is done, and the page shows how it is now. After it each row says what came of it, with
+Undo, which the row Films Changed in the panel opens for a day.
+
 `GET /api/board/setup?id=s4` (the owner's session) reads the same, and without an `id` every question that waits,
 with those said no to in the last week; the press is the owner action [`turn_on`](owner-actions.md).
 

@@ -87,6 +87,8 @@ import { createTechniqueViews } from './technique-places.mjs';
 import { versionsAgainst } from './against.mjs';
 import { createChatView } from './chat-view.mjs';
 import { createOffers } from './setup/offers.mjs';
+import { createFilmChanges } from './setup/film-changes.mjs';
+import { createFilmsOverview } from './setup/films-overview.mjs';
 import { chatAt } from './setup/caller.mjs';
 import { createForward, forwardProgram } from './setup/forward.mjs';
 import { createEveryFolder } from './claude-code/every-folder.mjs';
@@ -470,7 +472,10 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // made soon after cut0 is up, and at once when a chat asks for a film, and not when a first cut waits for its song. It looks at nothing of theirs.
   const making = new AbortController();
   const makeReader = () => { withJobSignal(making.signal, () => extractor.info()).catch(() => { /* the first step that needs it says why */ }); };
-  const offers = createOffers({ store, signedIn: () => signedIn(), ready: makeReader, origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
+  // All films for an agent to read, and changes over any of them with one press (setup/film-changes.mjs).
+  const overview = createFilmsOverview({ store, ingest: ownerIngest, chats, called: (project) => offers.called(project), waiting: () => films.waiting() });
+  const filmChanges = createFilmChanges({ store, overview, ingest: ownerIngest, origin: boardOrigin, signedIn: () => signedIn(), wake: () => ingest.kick(), log });
+  const offers = createOffers({ store, films: filmChanges, signedIn: () => signedIn(), ready: makeReader, origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   // The Mac's own window that asks whether a browser may sign in (sign-in-ask.mjs), under the same switch.
@@ -692,7 +697,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
   });
   const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
-  const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log });
+  const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log });
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -795,6 +800,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     for (const s of servers) { if (starting) s.off('request', starting); s.on('request', answer); }
     // Before any face is added, the people a film shows keep the numbers they have.
     try { firstNumbers(store); } catch (e) { log(`the people in the footage have no numbers yet: ${e?.message || e}`); }
+    try { await filmChanges.takeUp(); } catch (e) { log(`changes to the films that were said yes to could not be carried out: ${e?.message || e}`); }
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
     batches.start();

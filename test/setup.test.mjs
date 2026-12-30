@@ -180,7 +180,7 @@ test('the first version of a film with no parts, by a chat whose hooks do not ru
   version(film, 'quay-v1', 'Quay', 'clip30.mp4');
   d.workFolders.tick();
   await d.workFolders.idle();
-  const end = async () => (await cut0(['check', '--lane', 'chat-1', '--keys', keyDir, '--at', 'end'], { cwd: film })).out;
+  const end = async () => (await cut0(['check', '--lane', 'chat-1', '--keys', keyDir, '--at', 'end', '--wait'], { cwd: film })).out;
   assert.match(await end(), /"Quay" (?:is|are) ready to .*http:\/\/localhost:\d+\/#\/see\/b\d+$/m);
   assert.doesNotMatch(await end(), /#\/see\//, 'once');
   assert.equal(d.store.sceneRows('harbour-film').filter((r) => r.name === 'Quay' && r.status === 'live').length, 1);

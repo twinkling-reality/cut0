@@ -28,7 +28,7 @@ import { stillsKeeper } from './grid.js';
 import { fadeHead } from './fade.js';
 import { upper } from './kept.js';
 import { askRows, buttonWords, chatRows, works } from './place-rows.js';
-import { BUTTON, HEADINGS, CONNECTION, QUESTION, CHAT, NOBODY, FIELD, AWAY, countsOf, whom } from './place-words.js';
+import { BUTTON, HEADINGS, CONNECTION, FILMS, QUESTION, CHAT, NOBODY, FIELD, AWAY, countsOf, whom } from './place-words.js';
 
 // A third of the window (frame b4 of the references: 480 px of a window 1440 wide), within what reads well.
 const WIDE = [400, 520];
@@ -224,7 +224,7 @@ function draw() {
   const mode = modeNow();
   P.column.setAttribute('aria-label', HEADINGS[mode]);
   fill(P.list, [F.away ? h('p', { class: 'place-away', text: AWAY(F.at ? agoOf(F.at) : 'now') }) : null,
-    ...(aboutHere()?.alone ? [] : mode === 'needs' ? [needsCard()] : mode === 'chats' ? [chatsCard(rows), doneCard(rows)] : [rows.some((r) => r.connected || works(r)) ? workingCard(rows) : chatsCard(rows)])]);
+    ...(aboutHere()?.alone ? [] : mode === 'needs' ? [needsCard()] : mode === 'chats' ? [chatsCard(rows), doneCard(rows), filmsDone()] : [rows.some((r) => r.connected || works(r)) ? workingCard(rows) : chatsCard(rows), filmsDone()])]);
   P.list.classList.add('scroll-fade');
   fadeHead(P.list);
   drawField(rows);
@@ -429,12 +429,13 @@ function needsCard() {
 // Put off: the next one stands there, and after the last the field.
 function later(key) { P.passed.add(key); Object.assign(P, { open: null, whole: false }); draw(); }
 const connects = (o) => o.items.some((x) => x.key === 'hear' || x.key === 'follow');
-const askOf = (o) => (o.state === 'gone' ? CONNECTION.gone : connects(o) ? CONNECTION.question(o.program, o.film) : CONNECTION.footageOnly(o.film));
+const askOf = (o) => (o.state === 'gone' ? CONNECTION.gone : o.films ? o.question : connects(o) ? CONNECTION.question(o.program, o.film) : CONNECTION.footageOnly(o.film));
 // What he leaves out of one; a large place of pictures is left out from the start.
 function offOf(o) {
   const had = P.off.get(o.id);
   if (had?.seen === o.seen) return had.keys;
-  const keys = new Set(o.items.filter((x) => x.off).map((x) => x.key));
+  // A change to the films he had left out stays out when something else changed since.
+  const keys = new Set(o.items.filter((x) => x.off || (o.films && had?.keys.has(x.key))).map((x) => x.key));
   P.off.set(o.id, { seen: o.seen, keys });
   return keys;
 }
@@ -451,6 +452,7 @@ function choicesOf(o) {
 }
 function connection(o) {
   if (o.state === 'gone') return h('div', { class: 'place-open', 'data-waits': o.id }, h('p', { class: 'place-question', text: CONNECTION.gone }), sayThis(CONNECTION.sayAgain));
+  if (o.films) return filmsChange(o);
   const asks = [h('p', { class: 'place-question', text: askOf(o) }), h('p', { class: 'place-from', text: CONNECTION.from(o.folder, agoOf(o.time), connects(o) && !o.made) })];
   const said = P.said.get(o.id);
   if (o.state !== 'waiting' && !o.again) return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, h('p', { class: 'place-answered', text: o.state === 'no' ? CONNECTION.declined : standsOf(o) }));
@@ -474,6 +476,62 @@ function connection(o) {
     said ? h('p', { class: 'place-fault', text: said }) : null,
     h('div', { class: 'place-acts ends' }, act('', CONNECTION.notNow, () => connect(o, []), { disabled: !!P.busy || F.away }),
       act('first', busy ? CONNECTION.busy : connects(o) ? CONNECTION.yes : CONNECTION.add, () => connect(o, take), { disabled: !!P.busy || !take.length || F.away })));
+}
+// Changes to the films themselves: each with a switch and what it does, and one press for those left on. What cannot be done
+// as the films are now says why and has none. Answered, each says how it went, and one press puts it all back.
+function filmsChange(o) {
+  const said = P.said.get(o.id);
+  const busy = P.busy === o.id;
+  const still = { disabled: !!P.busy || F.away };
+  const done = o.state === 'yes';
+  const head = !done ? askOf(o) : o.items.some((x) => !x.done.off && !x.done.wrong) ? FILMS.row : FILMS.none;
+  const asks = [h('p', { class: 'place-question', role: done ? 'status' : null, text: head }), h('p', { class: 'place-from', text: FILMS.from(o.folder, agoOf(o.time)) })];
+  const words = (x, ...lines) => h('span', { class: 'place-choice' }, h('span', { text: x.name }), ...lines.filter(Boolean).map((text) => h('span', { class: 'place-how', text })));
+  const says = (x) => words(x, x.facts && FILMS.facts(x.facts), x.how);
+  const fault = said ? h('p', { class: 'place-fault', text: said }) : null;
+  const list = (row) => h('ul', { class: 'place-choices' }, ...o.items.map((x) => h('li', { 'data-line': x.key }, row(x))));
+  if (done) {
+    return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, list((x) => words(x, x.done.wrong ? FILMS.wrong(x.done.value, x.done.wrong) : x.done.value)), fault,
+      h('div', { class: 'place-acts ends' }, o.undo ? act('', busy ? FILMS.undoing : FILMS.undo, () => changeFilms(o, { op: 'films_undo', offer: o.id }), still) : null, act('first', FILMS.close, closePlace)));
+  }
+  if (o.state === 'no' && !o.again) return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, h('p', { class: 'place-answered', role: 'status', text: FILMS.declined }));
+  const off = offOf(o);
+  const take = takeOf(o);
+  const turn = (k) => { if (!off.delete(k)) off.add(k); draw(); };
+  const before = o.state === 'no' && o.line ? h('p', { class: 'place-quiet', text: o.line }) : null;
+  const answer = (keys) => changeFilms(o, { op: 'films_change', offer: o.id, seen: o.seen, take: keys });
+  return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, before,
+    list((x) => (x.cannot || o.items.length === 1 ? says(x)
+      : h('button', { class: 'place-turn', type: 'button', role: 'switch', 'aria-checked': String(!off.has(x.key)), disabled: busy, onclick: () => turn(x.key) }, says(x), h('span', { class: 'switch-sign' })))),
+    fault, h('div', { class: 'place-acts ends' }, act('', FILMS.notNow, () => (o.again ? closePlace() : answer([])), still), act('first', busy ? FILMS.busy : FILMS.yes, () => answer(take), { disabled: still.disabled || !take.length })));
+}
+async function changeFilms(o, op) {
+  const me = P;
+  Object.assign(me, { open: o.id, busy: o.id });
+  me.said.delete(o.id);
+  draw();
+  try {
+    const r = await D.api.act([op]);
+    // Taken back, it can be a yes again there.
+    me.left.set(o.id, op.op === 'films_undo' ? { ...r.setup, again: true } : r.setup);
+    me.off.delete(o.id);
+    D.changed();
+  } catch (e) {
+    me.said.set(o.id, e?.status === 409 ? FILMS.changed : e?.line ?? FIELD.notSent);
+    // As it is now, in the place of what was on the page.
+    const now = await D.api.read(`/api/board/setup?${new URLSearchParams({ id: o.id })}`).catch(() => null);
+    if (now?.state === 'waiting') { me.left.delete(o.id); F.offers = [now, ...F.offers.filter((x) => x.id !== o.id)]; } else if (now) me.left.set(o.id, now);
+  }
+  me.busy = null;
+  await read();
+  // The film he was in is off the list: another one stands there.
+  const list = F.state?.projects;
+  if (Array.isArray(list) && D.project() && !list.some((p) => p.id === D.project())) D.film();
+}
+// What was done to the films today, a row that opens it with its undo.
+function filmsDone() {
+  const o = F.offers.find((x) => x.films && x.state === 'yes' && x.undo && !P.left.has(x.id));
+  return o ? card('films', h('button', { class: 'place-fold', type: 'button', onclick: () => openPlace(o.id) }, h('h2', { text: FILMS.row }), h('span', { class: 'place-when', text: agoOf(o.time) }), icon('down'))) : null;
 }
 // How a yes stands: what did not go, or that it is done. How far the footage is, the film says.
 const wrongIn = (o) => o.items.find((x) => x.done?.wrong)?.done.wrong ?? null;
@@ -501,6 +559,7 @@ function stand(me, id) {
   if (!now) return;
   draw();
   clearTimeout(me.timer);
+  if (now.films) return;
   if (now.state === 'yes' && !wrongIn(now)) me.goes ??= setTimeout(() => goOn(me, id), GOES_MS);
   if (now.state === 'yes' && now.items.some((x) => x.key.startsWith('footage:'))) {
     me.timer = setTimeout(async () => { const r = await D.api.read(`/api/board/setup?${new URLSearchParams({ id })}`).catch(() => null); if (r?.state === 'yes') me.left.set(id, r); stand(me, id); }, READ_IN_MS);
