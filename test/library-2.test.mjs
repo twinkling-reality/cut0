@@ -114,7 +114,7 @@ test('a result shows the moment found: the poster stands in until it is made and
     assert.equal(await p.ev("return document.querySelectorAll('.lib-moment.on').length;"), 0, 'none of its own moments is marked as the one in hand');
     assert.equal(d.calls.flat().filter((x) => x.i === 0 && x.in === seen(0)).length, 1, 'asked for once');
     // The seconds it was found at, also where they are the whole of the clip; one found by its name says so.
-    assert.deepEqual([(await p.inHand(found[4].id))[0], (await p.inHand(found[5].id))[0], await p.inHand(found[7].id)], [`0:01 to ${clock(dur(4))}`, `0:01 to ${clock(dur(5) - 1.5)}`, [`${long(7)}, moment 1 of ${lib.records.get(found[7].id).obs.filter((o) => o.name === 'segment.moment').length}`, 'Found by its name']]);
+    assert.deepEqual([(await p.inHand(found[4].id))[0], (await p.inHand(found[5].id))[0], await p.inHand(found[7].id)], [`0:01 to ${clock(dur(4))}`, `0:01 to ${clock(dur(5) - 1.5)}`, [`${long(7)} \u00b7 Moment 1 of ${lib.records.get(found[7].id).obs.filter((o) => o.name === 'segment.moment').length}`, 'Found by its name']]);
     assert.ok(d.calls.every((c) => c.length <= 24), 'at most 24 in a call');
     assert.deepEqual([p.errors, d.refusedStills], [[], []]);
     await p.close();
