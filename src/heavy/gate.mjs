@@ -144,10 +144,14 @@ export function createGate({
   // A turn for one heavy job: waits until it may start. kind: the plain word for the work.
   // first: the owner waits for it, so it goes to the head of the line. now: the owner asked for it
   // this moment, so it waits for memory but for no place. place false: work too small to fill a
-  // place, held to the same limits. small: it takes next to no memory (short). Gives { run(fn), release() }.
-  async function ask({ kind = 'work', first = false, now = false, place = true, small = false, signal, onWait = () => {} } = {}) {
+  // place, held to the same limits. small: it takes next to no memory (short). spare: it waits for nothing, and gets null
+  // where it cannot start now or would take the last place that is free. Gives { run(fn), release() }.
+  async function ask({ kind = 'work', first = false, now = false, place = true, small = false, spare = false, signal, onWait = () => {} } = {}) {
     let held = null; const why = () => short({ small });
-    if (place && !now) held = await places.take({ kind, first, most: () => limits().jobs_at_once, why, signal, onWait });
+    if (spare) {
+      if (place) held = await places.spare({ kind, most: () => limits().jobs_at_once, why });
+      if (place ? !held : await why()) return null;
+    } else if (place && !now) held = await places.take({ kind, first, most: () => limits().jobs_at_once, why, signal, onWait });
     else {
       for (let said = null, is = await why(); is; is = await why()) {
         if (is !== said) { said = is; onWait(is); }
