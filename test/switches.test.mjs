@@ -222,7 +222,7 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
         speechText: document.querySelector('.st-row[data-row="share.speech"]')?.textContent ?? '',
         scopeButtons: [...document.querySelectorAll('.st-scope-btn')].map((e) => [e.dataset.scope, e.textContent, e.getAttribute('aria-pressed')]),
       };`);
-    assert.equal(swInfo.count, 8);
+    assert.equal(swInfo.count, 9);
     assert.equal(swInfo.allButtons, true);
     assert.equal(swInfo.allVisible, true);
     assert.match(swInfo.speechText, /Spoken Words/);
