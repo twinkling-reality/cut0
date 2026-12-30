@@ -21,8 +21,9 @@ const SAID = Object.values(CLIPS).flatMap((c) => (c.says ?? []).map(([, , text])
 const PAGE = `Harbour: 9 clips and 1 song, filmed on 2 days. Before each clip, the clock where it was filmed; after it, its id. Seconds are those of the clip or the song. What is not said is not known.
 In a0000000000000009 somebody asks, at 3 to 4.5 s, that it stays out of the video. It is asks.mp4. Ask the person before it is used: only they decide, and cut0 leaves nothing out by itself. Then pass on what they say with relay, {"clip": "a0000000000000009", "verdict": "yes" (it may be used) or "no" (it stays out), "text": their words} in verdicts, and it is not said again.
 What people say is not shared with you, so here is only when somebody talks. If the film needs it, ask them once, in one sentence: "May I read what people say in your footage? The words leave this Mac. In cut0: Settings, Permissions, Spoken Words."
+Known of 8 clips: seen in stills 1, seen in motion 0, words sure in 3 of 3 that talk (4 not listened to yet), confirmed by a person 0.
 What is said was read in 4 of 9 clips: words in 3, nobody talks in 1. 5 are not read yet, which does not say that nobody talks in them.
-None of the 7 happenings here (what was filmed in one go) was looked at yet. cut0 kit look . shows them in rows of stills, about 2 thousand tokens in all, and keeps what you write: then a clip is found by what happens in it.
+None of the 7 happenings here (what was filmed in one go) was looked at yet. cut0 kit look . shows them in rows of stills, about 2 thousand tokens in all, and keeps what you write.
 
 Saturday 4 July 2026 (2026-07-04)
 
@@ -34,6 +35,7 @@ Saturday 4 July 2026 (2026-07-04)
   people: up to 2 people at once; nobody 3.5 to 6 s
   camera: stands still 0 to 3 s; turns left 3 to 6 s
   sound: -21.3 LUFS, peak -3.1 dB; water, laughter 0 to 2 s
+  known: seen in stills, not seen in motion, not listened to yet, not confirmed by a person
   what is said: not read yet
 
 07:12  small.mp4  a0000000000000005  6 s, 24 fps, 160x90
@@ -45,6 +47,7 @@ Saturday 4 July 2026 (2026-07-04)
   people: nobody
   camera: stands still
   sound: -24.0 LUFS, peak -6.0 dB
+  known: not seen in stills, not seen in motion, not listened to yet, not confirmed by a person
   what is said: not read yet
 
 09:30  bang.mp4  a0000000000000003  6 s, 24 fps, 320x180
@@ -52,6 +55,7 @@ Saturday 4 July 2026 (2026-07-04)
   people: nobody
   camera: stands still
   sound: -9.1 LUFS, peak 0.4 dB (clipped)
+  known: not seen in stills, not seen in motion, not listened to yet, not confirmed by a person
   what is said: not read yet
 
 10:05  talk.mp4  a0000000000000004  6 s, 24 fps, 180x320, upright
@@ -59,6 +63,7 @@ Saturday 4 July 2026 (2026-07-04)
   people: one person at a time
   camera: stands still
   sound: -26.0 LUFS, peak -7.2 dB
+  known: not seen in stills, not seen in motion, words sure, not confirmed by a person
   people talk: 1.2 to 4 s
 
 Sunday 5 July 2026 (2026-07-05)
@@ -70,6 +75,7 @@ Sunday 5 July 2026 (2026-07-05)
   sound: -41.2 LUFS (very quiet), peak -20.0 dB
   on the picture: bars above and below (its picture is 320 by 136 at 0, 22); subtitles at the bottom from 2 to 4 s
   shots: 3 of its own, so somebody cut it before: 0 to 2, 2 to 4.1, 4.1 to 6 s
+  known: not seen in stills, not seen in motion, not listened to yet, not confirmed by a person
   what is said: not read yet
 
 11:20  asks.mp4  a0000000000000009  6 s, 24 fps, 320x180
@@ -77,6 +83,7 @@ Sunday 5 July 2026 (2026-07-05)
   people: nobody
   camera: stands still
   sound: -22.0 LUFS, peak -5.0 dB
+  known: not seen in stills, not seen in motion, words sure, not confirmed by a person
   people talk: 3 to 4.5 s
 
 Not known when
@@ -86,12 +93,14 @@ loose.mp4  a0000000000000010  6 s, 24 fps, 320x180
   people: nobody
   camera: stands still
   sound: none
+  known: not seen in stills, not seen in motion, nobody talks, not confirmed by a person
 
 partly.mp4  a0000000000000008  6 s, 24 fps, 320x180
   held back: 2 to 4 s. The person keeps that part to themselves: no shot may show it. What was measured of the clip as a whole, as when it was filmed and how loud it is, is not told either
   seen: lighthouse
   people: nobody
   camera: stands still 0 to 2, 4 to 6 s
+  known: not seen in stills, not seen in motion, words sure, not confirmed by a person
 
 Songs
 Beats and stops can be relied on. Which beat is the first of a bar is a guess: before you cut on a bar, hold it against a stop or the start of a section. A tempo can be half or twice what is said. (unsure) stands where cut0 is less than half sure.

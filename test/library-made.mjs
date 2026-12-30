@@ -191,7 +191,7 @@ function foundOf(lib, q) {
   const words = String(q.get('q') ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
   const { groups } = searchOf(lib, new URLSearchParams([['q', q.get('q') ?? ''], ['kind', 'speech,vision,sound'], ['limit', '100'], ['per', '1']]));
   const say = { speech: (t) => `"${t}" is said`, sound: (t) => `${t} is heard`, vision: (t) => t };
-  return { project: PROJECT, asked: { read_as: words, pieces: { words } }, looked: `Looked through ${lib.clips.length} clips.`, matches: groups.map(({ asset, moments: [m] }) => ({ asset: asset.id, from_s: m.at.in_s, to_s: m.at.out_s, why: say[m.kind](m.text) })), line: 'made up' };
+  return { project: PROJECT, asked: { read_as: words, pieces: { words } }, looked: `Searched ${lib.clips.length} clips.`, matches: groups.map(({ asset, moments: [m] }) => ({ asset: asset.id, from_s: m.at.in_s, to_s: m.at.out_s, why: say[m.kind](m.text) })), line: 'made up' };
 }
 // The library's search: words in what is said, seen and heard, and in what a clip is called, each clip's best line first.
 function searchOf(lib, q) {
@@ -355,7 +355,7 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
       // Of each item of its lists only the fields asked for, as the daemon does it (src/board-slim.mjs).
       const only = q.get('fields')?.split(',');
       const slim = (body) => (!only ? body : Object.fromEntries(Object.entries(body).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? Object.fromEntries(only.filter((f) => x[f] !== undefined).map((f) => [f, x[f]])) : x)) : v])));
-      return json(slim({ project: PROJECT, asset: { ...card, details: {} }, file: c.id, name: c.name, label: c.label, label_source: c.label_source, label_parts: {}, file_name: c.file_name, film: c.film, tags: [], paths: [], hold: c.held === 'held' ? true : null, ...(c.held === 'held' ? { held_file: lib.fileOf(byId.get(c.id)) } : {}), ...(c.like ? { like: c.like } : {}), camera: one('meta.camera'), taken: one('meta.taken'), place: null, who, observations: q.has('names') ? obs.filter((o) => q.get('names').split(',').includes(o.name)) : obs, claims: [], owner_words: [], steps: [], links: [], posts: [], uses: [], library: [], jobs: [] }));
+      return json(slim({ project: PROJECT, asset: { ...card, details: {} }, file: c.id, name: c.name, label: c.label, label_source: c.label_source, label_parts: {}, file_name: c.file_name, film: c.film, tags: [], paths: [], hold: c.held === 'held' ? true : null, ...(c.held === 'held' ? { held_file: lib.fileOf(byId.get(c.id)) } : {}), ...(c.like ? { like: c.like } : {}), ...(all.known && !away(c) ? { known: all.known } : {}), camera: one('meta.camera'), taken: one('meta.taken'), place: null, who, observations: q.has('names') ? obs.filter((o) => q.get('names').split(',').includes(o.name)) : obs, claims: [], owner_words: [], steps: [], links: [], posts: [], uses: [], library: [], jobs: [] }));
     }
     if (p === '/api/board/stills') {
       const { stills = [] } = JSON.parse(body || '{}');

@@ -47,7 +47,7 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
   assert.equal(await p.ev("return document.querySelector('.lib-looked')"), null, 'the clips do not wait for the scenes');
   // A first read this slow must not keep the page from following an agent later.
   await pause(1500); let_go();
-  assert.equal(await p.wait("return document.querySelector('.lib-looked')?.textContent"), '1 of 4 scenes looked through');
+  assert.equal(await p.wait("return document.querySelector('.lib-looked')?.textContent"), '1 of 4 scenes described');
   const marks = () => p.ev("const of = (s) => [...document.querySelectorAll('.lib-cell')].filter((e) => e.querySelector(s)).map((e) => e.dataset.clip).sort(); return { wrote: of('.lib-written-mark'), work: of('.lib-look-pip') }");
   await p.wait("return document.querySelector('.lib-look-pip')");
   assert.deepEqual(await marks(), { wrote: ids.slice(0, 4).sort(), work: ids.slice(4, 8).sort() });
@@ -68,7 +68,7 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
   // The agent writes the rest: the page follows without being opened anew.
   working = false; for (const s of scenes) { s.by = { what: 'agent' }; for (const c of s.clips) { c.what = 'It is told.'; c.by = 'agent'; } }
   const told = Date.now(); d.tell({ event: 'call', data: { project: 'film', tool: 'look_at_happenings', lane: 'looker', ok: true } });
-  assert.equal(await p.wait("return document.querySelector('.lib-looked.done')?.textContent"), 'All 4 scenes looked through');
+  assert.equal(await p.wait("return document.querySelector('.lib-looked.done')?.textContent"), 'All 4 scenes described');
   assert.ok(Date.now() - told < 4500, `the page followed after ${Date.now() - told} ms`);
   await pause(200);
   assert.deepEqual(await marks(), { wrote: [], work: [] });
@@ -78,7 +78,7 @@ test('Footage says how far the scenes are looked through, and leaves what is lef
   // On a phone it stands in a line of its own, over nothing else.
   scenes[3].by = null; for (const c of scenes[3].clips) { c.what = null; c.by = null; }
   const f = await footage(d.url, 390, 844);
-  assert.equal(await f.wait("return document.querySelector('.lib-looked')?.textContent"), '3 of 4 scenes looked through');
+  assert.equal(await f.wait("return document.querySelector('.lib-looked')?.textContent"), '3 of 4 scenes described');
   const boxes = await f.ev("const b = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; }; return { it: b('.lib-looked'), search: b('.pg-search'), cell: b('.lib-cell .lib-pic') }");
   assert.ok(boxes.it.y >= boxes.search.b && boxes.it.b <= boxes.cell.y && boxes.it.x >= 0 && boxes.it.r <= 390, JSON.stringify(boxes));
   assert.deepEqual(f.errors, []);

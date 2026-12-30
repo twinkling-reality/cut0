@@ -9,7 +9,8 @@ import { parseClock, tellClock } from '../one-clock.mjs';
 import { coveredBy, filmIn } from '../not-searched.mjs';
 import { withAskedOut } from '../asks-out.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
-import { doubtsOf } from '../footage/doubt.mjs';
+import { doubtsOf, unsureOf } from '../footage/doubt.mjs';
+import { clipLine, knownOfClip } from '../known.mjs';
 import { copyOf } from '../copies.mjs';
 import { wordsOfClip } from '../words-read.mjs';
 import { numbersBeside } from '../clip-numbers.mjs';
@@ -60,8 +61,10 @@ export function createUriReader({
     const words = wordsOfClip(store, project, id); if (!words) return {};
     return { words: within && !lines && words.state === 'talk' ? { state: 'elsewhere', line: 'Somebody talks in this clip, and no words were found in these seconds.' } : words };
   };
-  // A line under which hardly any speech is heard says why it may be none.
-  const lineOf = (project, id) => { const doubt = doubtsOf(store, project); return (s) => { if (s.withheld) return { id: s.id, about: s.about, withheld: s.withheld }; const why = doubt(id, s.about.in_s, s.about.out_s); return { id: s.id, about: s.about, text: s.value.text, ...(why ? { doubtful: why } : {}) }; }; };
+  // How well it is known, in the four marks that are never one (known.mjs).
+  const knownIn = (project, id) => { const line = project ? clipLine(knownOfClip(store, project, id, graph.reader())) : null; return line ? { known: line } : {}; };
+  // A line under which hardly any speech is heard says why it may be none, and one whose words are not sure says so beside it.
+  const lineOf = (project, id) => { const doubt = doubtsOf(store, project); return (s) => { if (s.withheld) return { id: s.id, about: s.about, withheld: s.withheld }; const why = doubt(id, s.about.in_s, s.about.out_s); return { id: s.id, about: s.about, text: s.value.text, ...(why ? { doubtful: why } : {}), ...(unsureOf(s.value.clear, why) ? { unsure: unsureOf(s.value.clear, why) } : {}) }; }; };
   const decoded = (s) => { try { return decodeURIComponent(s); } catch { throw new Refusal({ field: 'uri', fix: 'This address is cut0://so-far/<project>, or one of /said, /shots, /tried, /decided, /left after it, as start_here gives it.' }); } };
 
   // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
@@ -95,7 +98,7 @@ export function createUriReader({
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}),
+        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),

@@ -229,6 +229,8 @@ export function readHappenings(store, project, reader = OWNER_READER) {
     // The person's words lie over an agent's, and an agent's over this Mac's; taken away again, those under them stand as before.
     const by = { local: {}, agent: {}, person: {} }; for (const s of said) { for (const k of WORDS) if (s[k] !== undefined && s[k] !== null) by[s.by][k] = s[k]; for (const k of s.gone ?? []) delete by[s.by][k]; }
     const words = { ...by.local, ...by.agent, ...by.person }; const theirs = WORDS.filter((k) => by.person[k] !== undefined);
+    // The clips the person said it of, while their words stand (known.mjs).
+    const word = said.findLast((s) => s.by === 'person' && ((s.what !== undefined && s.what !== null) || s.gone?.includes('what'))); const confirmed = new Set(word?.what ? word.clips ?? [] : []);
     const last = said.findLast((s) => !s.part) ?? said.at(-1) ?? null; const wrote = clips.filter((c) => c.what && lookedBy(c.by)).length; const byModel = clips.filter((c) => c.what && !lookedBy(c.by)); const cloud = byModel.find((c) => c.by === 'cloud') ?? null;
     const keys = [...new Set([...(words.who ?? []), ...keysIn(words.what), ...keysIn(words.title), ...clips.flatMap((c) => c.who ?? [])].map((k) => personOf(state, k)?.key).filter(Boolean))];
     const times = open.filter(({ x }) => x.start !== null).map(({ x }) => x); const first = times[0] ?? null; const end = times.reduce((m, x) => (!m || x.end > m.end ? x : m), null);
@@ -241,7 +243,7 @@ export function readHappenings(store, project, reader = OWNER_READER) {
       title: withPeople(words.title, person) ?? null, what: withPeople(words.what, person) ?? null, feels: words.feels ?? null, good_for: words.good_for ?? null, who: keys.map(person).filter(Boolean), comes_back: words.comes_back ?? [],
       best: bestOf(clips, open, words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null, ...(looked === 'cloud' ? { model: cloud.model } : {}) }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
       ...(g.fixed ? { put_together_by: g.by } : {}), ...(theirs.length ? { theirs } : {}),
-    }, { title: words.title ?? null, what: words.what ?? null }));
+    }, { title: words.title ?? null, what: words.what ?? null, confirmed }));
   }
   if (kept.size > 12) kept.clear(); const value = { happenings: out, stretches, rest_s: worked_out.rest === null ? null : Math.round(worked_out.rest) }; kept.set(key, value); return value;
 }
@@ -389,10 +391,11 @@ export function lineOf(happenings) {
   const days = new Set(happenings.map((h) => h.day).filter(Boolean)).size; const clips = happenings.reduce((s, h) => s + h.clips.length, 0); const left = happenings.filter((h) => !lookedAt(h)).length;
   return `${n(happenings.length, 'happening')}${days ? ` on ${n(days, 'day')}` : ''}, from ${n(clips, 'clip')}.${left ? ` ${left === happenings.length ? 'None of them was' : `${left} of them ${left === 1 ? 'was' : 'were'} not`} looked at yet.` : ''}`;
 }
-// For the page a chat starts with: what of the footage nobody looked at yet, with the one command for it, or where what they saw is.
+// For the page a chat starts with: what of the footage nobody looked at yet, with the one command for it, or where what they
+// wrote is. How well the clips are known stands before it (known.mjs): that somebody looked at stills of all of them is not that they are understood.
 // None where a film is so small that its clips are looked at as they are.
 const MANY_CLIPS = 40; const FEW = 4;
 export function footageKnown(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const clips = happenings.reduce((s, h) => s + h.clips.length, 0); if (clips < MANY_CLIPS || happenings.length < FEW) return null; const left = happenings.filter((h) => !lookedAt(h)).length;
-  return left ? `Of the footage, ${left} of ${happenings.length} happenings were not looked at yet: cut0 kit look <folder>` : `What happens in each of the ${clips} clips: find, or cut0://happenings/${project}`;
+  return left ? `Of the footage, ${left} of ${happenings.length} happenings were not looked at yet: cut0 kit look <folder>` : `What was written of each clip: find, or cut0://happenings/${project}`;
 }

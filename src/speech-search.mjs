@@ -11,7 +11,8 @@
 // words, where one asset is asked for: whether what is said in it was read yet (words-read.mjs). Of a film the line says how much of
 // it was not, so that no lines are not taken for nobody talking.
 //
-// doubtful, on a match: why it may be nothing anybody said (footage/doubt.mjs).
+// doubtful, on a match: why it may be nothing anybody said (footage/doubt.mjs). unsure, on a match and on each time something is said
+// again: why its words may be others than were said, or that nobody measured it. A line that is sure has neither.
 //
 // also_in, on a match: the other files of the clip in which the same line is (saidOnce below). Asked of one asset, its own lines stand.
 //
@@ -32,7 +33,7 @@ import { speakersOf } from './speech-faces.mjs';
 import { copyIndexOf, looksOf } from './copies.mjs';
 import { onlySoundParts } from './copy-look.mjs';
 import { saidAgain } from './said-again.mjs';
-import { doubtsOf } from './footage/doubt.mjs';
+import { doubtsOf, unsureOf } from './footage/doubt.mjs';
 import { partlyIn, wordsLeft, wordsOfClip } from './words-read.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -321,7 +322,7 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
   const listed = asset ? matched : saidOnce(store, project, matched);
   // A line under which hardly any speech is heard may be wind that was taken for words: it says so, and stands after the others.
   const doubt = doubtsOf(store, project);
-  const hits = listed.slice(0, limit).map(({ _score, ...rest }) => { const why = doubt(rest.asset, rest.segment_in_s, rest.segment_out_s); return { ...rest, ...(why ? { doubtful: why } : {}), ...whoOf(rest) }; }).sort((a, b) => !!a.doubtful - !!b.doubtful);
+  const hits = listed.slice(0, limit).map(({ _score, ...rest }) => { const why = doubt(rest.asset, rest.segment_in_s, rest.segment_out_s); const unsure = unsureOf(rest.clear, why); return { ...rest, ...(why ? { doubtful: why } : {}), ...(unsure ? { unsure } : {}), ...whoOf(rest) }; }).sort((a, b) => !!a.doubtful - !!b.doubtful);
   const doubted = hits.filter((h) => h.doubtful).length;
   const speakers = [...speakerStats.values()].sort((a, b) => a.speaker.localeCompare(b.speaker, undefined, { numeric: true }));
 
@@ -376,8 +377,9 @@ function saidOnce(store, project, matched) {
   const place = new Map(matched.map((h, i) => [h, i])); return out.sort((a, b) => place.get(a) - place.get(b));
 }
 function takesOf(store, project, segments, { q, tokens, asset, speaker, limit }) {
+  const doubt = doubtsOf(store, project);
   const sameClip = sameMoments(store, project); const all = saidAgain(segments, { tokens, sameClip }).filter((g) => g.takes.some((t) => (!asset || sameClip(t.asset) === sameClip(asset)) && (!speaker || t.speaker === speaker)));
-  return { project, q, asset, speaker, shared: true, total: all.length, count: Math.min(limit, all.length), said_again: all.slice(0, limit),
+  return { project, q, asset, speaker, shared: true, total: all.length, count: Math.min(limit, all.length), said_again: all.slice(0, limit).map((g) => ({ ...g, takes: g.takes.map((t) => { const unsure = unsureOf(t, doubt(t.asset, t.in_s, t.out_s)); return { ...t, ...(unsure ? { unsure } : {}) }; }) })),
     line: all.length ? `${all.length} ${all.length === 1 ? 'sentence is' : 'sentences are'} said more than once${q ? ` with "${q}"` : ''} in ${project}. clearest is the take that is heard clearer than each other one, null where none is: which one is the best is for who cuts to hear.` : `Nothing${q ? ` with "${q}"` : ''} is said more than once in ${project}, as far as the words were heard.` };
 }
 

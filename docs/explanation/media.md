@@ -139,7 +139,7 @@ Where the SigLIP 2 files are in the data folder, each clip and photo is made sea
 the picture (`visual-embed`) once its frames have been looked at. While more new clips wait for this, each
 has the frame in its middle looked at, and the rest when all have had their turn: on a busy Mac a
 frame can take ten seconds, and so the whole of a film can be searched early. A search of the pictures says in
-`looked` how many clips it looked through, of how many of them only the first frames, and how many it could not
+`looked` how many clips it searched, of how many of them only the first frames, and how many it could not
 search yet. The ones that came in before are
 queued at the next start, behind everything else: one at a time, and only while no other job is queued or
 running and no preview you asked for waits. Of all that waits there, whatever it is, the quick ones go
@@ -720,6 +720,33 @@ talks, or not readable and why (`src/words-read.mjs`). Two more things are told 
 - `partly`, on a clip: a voice sounds for 2 s or more, and a third of all it sounds, with no word near it, one line is written down twice in a row,
   or the two recognisers agree on less than half of the words. `cut0://speech/<project>?partly=1` lists these clips. A laugh
   is a voice too, so a clip in which people laugh for long is among them. The limits are set by hand and were not measured on footage.
+
+A line whose words are not sure says why beside itself, in `unsure`, wherever an agent reads it (`cut0://speech`, `cut0://asset`,
+`cut0://range`, a line quoted by `find` and `cut0://footage`, `cut0 kit footage`) and on Footage: hardly any speech is heard under it,
+both recognisers agree on fewer than 80 of 100 words (`both recognisers agree on 40 of 100 words`), or nobody measured that
+(`not measured`). A sure line has no such field. The 80 is set by hand and was not measured on footage.
+
+## How well footage is known
+
+That a clip was looked at does not say that anybody knows what happens in it. Its description may come from stills that stand seconds
+apart, and its words may be a guess. So cut0 counts four things and never makes one number of them (`src/known.mjs`):
+
+| Mark | A clip has it when | Out of |
+|---|---|---|
+| Seen in stills | an agent, a person or a model wrote what is in it, from stills | all clips and photos |
+| Seen in motion | every place of it where something happens, by what was measured, was looked at with four pictures a second or more. In part does not count, and neither does a clip in which nothing was measured to happen: both are told apart | all clips but photos |
+| Words sure | every line of it is sure, and probably no line is missing (`partly`) | the clips in which somebody talks. How many nobody listened to yet stands beside it |
+| Confirmed by a person | the person said what happens in it, or in the whole happening it was part of then. A title alone does not count, and an agent or a model never does | all clips and photos |
+
+An agent gets them in one line wherever it is told how much was searched or described:
+
+```text
+Known of 951 clips: seen in stills 950, seen in motion 0, words sure in 397 of 853 that talk, confirmed by a person 12.
+```
+
+A clip with several files counts once, with the best that is known of any of them. A clip that is held back whole is in no count, and
+of one held in part only the lines outside of that count. A file that is sound alone is not counted; read by itself it says how sure its
+words are. The person has the same counts on Footage, under the field, and the four of the clip in hand beside it.
 
 ## A quiet voice
 

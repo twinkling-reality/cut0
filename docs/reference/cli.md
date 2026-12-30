@@ -389,6 +389,7 @@ shells of agents let a command run. Then it says on one page of less than 10 KB:
 - what they asked for. `--asked` takes their message as they wrote it (`-` for what is typed in) and keeps each wish of it in
   their own words, as `relay` does: a point of a list with the line over it, a paragraph, a sentence or two of a long one.
   A line that begins with `rule:` holds in every cut. The same message again keeps nothing twice;
+- how well the footage is known, in the four marks of [How well footage is known](../explanation/media.md#how-well-footage-is-known);
 - what was filmed in one go, a line for each happening, or for each day with what each is called where there are over a hundred, where there are more clips than fit, and how many of them nobody looked at yet, with the command for it ([`cut0 kit look`](#kit-look));
 - each clip on a line: when, how long, who and what is seen, what happens at which second, what is said (once it is shared), the best
   seconds, and what is held back. Where they do not fit, less is said of each, and then they stand in groups by day and hour;

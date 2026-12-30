@@ -326,7 +326,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
           if (sp.total > 0 && (activeLook || sp.done < sp.total)) {
             const text = sp.done < sp.total
               ? `Looks through your footage, ${sp.done} of ${sp.total} ${sceneWord(sp.total)}`
-              : `Looked through all ${sp.total} ${sceneWord(sp.total)}`;
+              : `Described all ${sp.total} ${sceneWord(sp.total)}`;
             const lookTime = activeLook ?? recentLook;
             if (activeLook || !doing || lookTime >= doing.time) doing = { text, time: lookTime };
             progress = sp;

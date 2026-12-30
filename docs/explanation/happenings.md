@@ -37,6 +37,8 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
   of the clip, with its name, or `local` for the model on this Mac. The person's stand over an agent's, an agent's over a model's, and
   the cloud model's over that on this Mac. What is taken back brings back what stood under it.
 - A clip of which only a model wrote counts as not looked at.
+- Looked at is not understood: these are stills. How well each happening is known stands beside it in `known`, as four marks
+  ([How well footage is known](media.md#how-well-footage-is-known)).
 - What is seen in a clip goes with it wherever clips are chosen: search, laughs, moments, what fits a place, and which seconds to take.
 - What is new in the footage is all that is left to look at later. Where to go on is kept nowhere: it is what has no words.
 - A search looks at these lines before it looks at the labels of the pictures, in everyday words too: "falls into the water" finds

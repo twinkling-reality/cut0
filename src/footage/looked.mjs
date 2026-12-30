@@ -5,6 +5,7 @@ import { leftOutLine, notSearched } from '../not-searched.mjs';
 import { SPEECH_SWITCH } from '../speech-switch.mjs';
 import { NOT_NOBODY, wordsByClip } from '../words-read.mjs';
 
+const joined = (...lines) => lines.filter(Boolean).join(' ');
 const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
 const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
 // Photographs have no length.
@@ -38,16 +39,15 @@ export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => 
 // answer says it. finding: a folder of the film is still gone through, so that a film without clips may have many
 // and one with clips more. strange: the clip that was asked for is not in the film.
 export const MORE_COME = 'cut0 is still finding clips in a folder of this film, so more may come.';
-const FINDING = 'Nothing was looked through: cut0 is still finding the clips in the folder of this film.';
+const FINDING = 'Nothing was searched: cut0 is still finding the clips in the folder of this film.';
 // lost: the line that says how many could not be looked at, and why.
-export function lookedLine(c, { off = [], because = null, finding = false, strange = false, lost = null } = {}) {
-  const only = c.read - c.described;
-  const how = !c.described ? ', by what was recognised in them alone: none is described in words'
-    : only ? `: ${c.described} described in words, ${only} only by what was recognised in ${only === 1 ? 'it' : 'them'}` : c.read === 1 ? ', described in words' : ', each described in words';
-  const read = c.read ? `Looked through ${clipsOf(c.read)}${lasting(c.read_s)}${how}.`
-    : c.unread || c.fileless || c.lost ? 'Nothing was looked through.' : strange ? 'That clip is not in this film.' : finding ? FINDING : 'This film has no clips yet.';
+// known: how well they are known, in the four marks of known.mjs, said right after how many were searched: a clip that was searched is not
+// one that anybody understood.
+export function lookedLine(c, { off = [], because = null, finding = false, strange = false, lost = null, known = null } = {}) {
+  const read = c.read ? joined(`Searched ${clipsOf(c.read)}${lasting(c.read_s)}.`, known)
+    : c.unread || c.fileless || c.lost ? 'Nothing was searched.' : strange ? 'That clip is not in this film.' : finding ? FINDING : 'This film has no clips yet.';
   const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'}${lasting(c.unread_s)} ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
-  const apart = c.fileless ? `${c.read || c.unread ? `${c.fileless} more` : c.fileless} ${c.fileless === 1 ? 'is' : 'are'} known from a library only and cannot be read.` : null;
+  const apart = c.fileless ? `${c.read || c.unread ? `${c.fileless} more` : c.fileless} ${c.fileless === 1 ? 'is' : 'are'} in a library only and cannot be read.` : null;
   const more = finding && read !== FINDING ? MORE_COME : null;
   return [read, left, lost, apart, more, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
 }
@@ -62,9 +62,9 @@ export function picturesLine({ soon, fileless, lost = [] }) {
 }
 // And how many can, for a search of the pictures. begun: of how many of them only the first pictures were looked at.
 // coming: whether cut0 is going to look at more, so that what is not found now may be found later.
-export function seenLine(n, { begun = 0, left = null, coming = false } = {}) {
-  const read = n ? `Looked through the pictures of ${clipsOf(n)}${begun ? `, ${begun === n ? 'the first ones of each alone' : `of ${begun} the first ones alone`}` : ''}.` : 'No pictures were looked through.';
-  return [read, left, coming ? 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).' : null].filter(Boolean).join(' ');
+export function seenLine(n, { begun = 0, left = null, coming = false, known = null } = {}) {
+  const read = n ? `Searched the pictures of ${clipsOf(n)}${begun ? `, ${begun === n ? 'the first ones of each alone' : `of ${begun} the first ones alone`}` : ''}.` : 'No pictures were searched.';
+  return [read, known, left, coming ? 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).' : null].filter(Boolean).join(' ');
 }
 
 // How much of what is said was read: of a clip where cut0 listened to it, also where nobody talks in it (words-read.mjs).
@@ -74,15 +74,15 @@ export function heardOf(store, project, clips, among = () => true) {
   return { ...coverageOf(of.filter((c) => state(c) !== 'failed'), (c) => !['not_read', 'no_file'].includes(state(c)), { layers: [], hasFile: (c) => state(c) !== 'no_file' }), failed: of.filter((c) => state(c) === 'failed').length };
 }
 
-// The same for a question about what people say alone. shared: whether this chat may read it.
-export function heardLine(c, shared, { finding = false } = {}) {
+// The same for a question about what people say alone. shared: whether this chat may read it. known: how sure those words are.
+export function heardLine(c, shared, { finding = false, known = null } = {}) {
   const all = c.read + c.unread;
   if (finding && !all) return FINDING;
   const more = finding ? ` ${MORE_COME}` : '';
-  if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was looked through: the question is about what people say.${more}`;
+  if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was searched: the question is about what people say.${more}`;
   const left = c.unread ? ` What is said in ${c.unread} more${lasting(c.unread_s)} is not read yet, ${NOT_NOBODY} in ${c.unread === 1 ? 'it' : 'them'}.` : '';
   const failed = c.failed ? ` In ${c.failed} it could not be read.` : '';
-  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}${failed}${more}`;
+  return `Searched what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${known ? ` ${known}` : ''}${left}${failed}${more}`;
 }
 
 // What is over in a moment may lie between two stills, and then no search finds it. clips: how many a model described from stills that stand further apart than a fall
@@ -94,7 +94,7 @@ export function shortEventsLine({ clips, apart_s }, owner = false) {
 }
 export const LOOK_AT_THEM = 'Next: look at them once, and every search finds what happens in them: with a shell, cut0 kit look; else the tool look_at_happenings.';
 
-export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';
+export const NOTHING = 'Nothing fits among what was searched, which does not say that there is none.';
 
 // The one step that could still find it. ways: in how many ways it was asked for; conditions: what else the
 // clip had to be; pictures: whether pictures can be searched by words here; speech: whether the owner could

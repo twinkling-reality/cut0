@@ -40,7 +40,7 @@ test('the planted pairs come back and none of the false ones', async (t) => {
 });
 
 test('a lead says what was said, what was measured, why, what is not known and where to look', async () => {
-  const r = await read('cut0://pairs/learnt?kind=count'); assert.match(r.line, /Each is a lead.*None is a joke that was found/); assert.match(r.looked, /Looked through what is said in/);
+  const r = await read('cut0://pairs/learnt?kind=count'); assert.match(r.line, /Each is a lead.*None is a joke that was found/); assert.match(r.looked, /Searched what is said in/);
   const p = r.pairs.find((x) => x.set_up.said === 'bend on two, jump on three'); assert.deepEqual([p.set_up.asset, p.set_up.from_s, p.set_up.by, p.pay_off.said], [clipId(1), 1, 'speaker-1', 'one[6] two[7] three[8]']);
   assert.match(p.pay_off.measured[0], /at 7\.1 s, on "two"/); assert.match(p.why, /"jump on three", and what moves most does not move on "three"/); assert.match(p.look_at, /^Not known: /); assert.match(p.apart, /^4\.\d s$/);
   const row = (await read(p.clock[0])).rows.find((x) => x.s <= 7.05 && x.s > 6.5); assert.match(row.said, /two\[7-7\.28\]/); assert.match(row.moves, /x usual/);
@@ -54,7 +54,7 @@ test('words that are not read yet are counted, and an empty answer does not say 
 
 test('a clip that was listened to and in which nobody talks is not called unread', async () => {
   const { store } = d; store.createProject(DAEMON, { id: 'calm', title: 'Made up' }); madeClip(store, 'calm', { n: 9101, at: '2024-06-01T19:30:00+02:00', said: [[1, 'speaker-1', 'hello over there']] }); madeClip(store, 'calm', { n: 9102, at: '2024-06-01T19:32:00+02:00', read: false });
-  await share('calm', true); const r = await read('cut0://pairs/calm'); assert.match(r.looked, /Looked through what is said in 2 clips/); assert.doesNotMatch(r.looked, /not read yet/);
+  await share('calm', true); const r = await read('cut0://pairs/calm'); assert.match(r.looked, /Searched what is said in 2 clips/); assert.doesNotMatch(r.looked, /not read yet/);
 });
 
 test('what is held back is in no pair, and taking the words back takes the pairs back', async () => {

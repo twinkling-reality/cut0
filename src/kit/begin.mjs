@@ -32,7 +32,7 @@ import { wishesIn } from './asked.mjs';
 import { MOST, nameOf, pageOf } from './begin-page.mjs';
 import { openLine, playedIn } from '../moments.mjs';
 import { word } from './command-words.mjs';
-import { daysSaid, gather, plural, s1, sheetFolder, told, wordsHere } from './footage.mjs';
+import { daysSaid, gather, knownIn, plural, s1, sheetFolder, told, wordsHere } from './footage.mjs';
 import { happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { SHORT, inWords, paceOf } from './pace.mjs';
@@ -164,6 +164,10 @@ function namesOf(files) {
   return new Map(files.map((x) => [x.asset.id, by.get(nameOf(x.clip.file).toLowerCase()) === 1 ? nameOf(x.clip.file) : full.get(path.basename(x.clip.file).toLowerCase()) === 1 ? path.basename(x.clip.file) : x.clip.file]));
 }
 
+// What of the words was not got though it was listened for. How many clips talk, and how many wait for it, stands in the line of how well
+// the clips are known.
+const heardLeft = ({ line }) => (/ could not be read: [^.]*\.| Of [\d,]+ clips? with words probably .*$/.test(line) ? [line.replace(/^What is said was read in [^.]*\.\s*/, '').replace(/^[\d,]+ (?:is|are) not read yet, [^.]*\.\s*/, '')] : []);
+
 // How a stretch in which somebody talks is said on its line, with the longest of these clips: a pause for breath is within it.
 function heardLine(clips) {
   let best = null;
@@ -263,12 +267,12 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
       `Their page plays a cut after cut0 kit send . --name ${nameFor(films)} --told "<what it is, in a sentence>" --happens "<part>=<what happens in it>", once for each part. From their comments to the finished file: ${path.join(CLONE, 'docs', 'how-to', 'make-a-film.md')}. To find a shot: cut0 call read '{"uri":"cut0://footage/${project}?q=<what is seen in it>"}'. All of a clip: cut0 kit footage . --day <day>`,
     ];
     const o = {
-      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, words: g.files.length ? [wordsHere(store, project, g.files).line.replace(/^What is said was read/, 'Read').replace(', which does not say that nobody talks in', ': somebody may talk in').replace(': cut0 goes on by itself, so ask again later', '')] : [], asks, wishes: [...film.said, ...(wishes ?? await wishesKept(project, { keyDir, dir }, how))], reading, next, working, film: [openLine(playedIn(store, project, null, g.reader).open, { names: true })].filter(Boolean),
+      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, words: heardLeft(wordsHere(store, project, g.files)), asks, wishes: [...film.said, ...(wishes ?? await wishesKept(project, { keyDir, dir }, how))], reading, next, working, film: [openLine(playedIn(store, project, null, g.reader).open, { names: true })].filter(Boolean),
       pictures: picturesSaid(made, { ask: stills ? null : 'Look only when they allow it.', again: begin }), more: (d) => `${begin} --day "${d}"`,
     };
     // What was filmed in one go, and what of it nobody looked at yet: of a day that is asked for, only that.
     const here = happeningsHere(store, project, g.reader, names); const mine = new Set(clips.map((c) => c.media)); const theirs = day ? here.happenings.filter((h) => h.clips.some((c) => mine.has(c.asset))) : here.happenings; const seen = new Map(clips.map((c) => [c.media, c.seen ?? []]));
-    o.happens = day ? null : (most) => happeningLines(theirs, { name: here.name, person: here.person, seen: (id) => seen.get(id) ?? [], most }); o.look = [toLook(theirs, dir), waysLine(store, project, g.reader, here.happenings, dir, true)].filter(Boolean); o.whole = `cut0 kit footage ${word(dir)} --happening ${theirs[0]?.id}`;
+    o.happens = day ? null : (most) => happeningLines(theirs, { name: here.name, person: here.person, seen: (id) => seen.get(id) ?? [], most }); o.look = [knownIn(store, project, g.reader, of).line, toLook(theirs, dir), waysLine(store, project, g.reader, here.happenings, dir, true)].filter(Boolean); o.whole = `cut0 kit footage ${word(dir)} --happening ${theirs[0]?.id}`;
     const { text, by, shown } = pageOf(o);
     return { state: 'on', project, title: o.title, words_shared: g.shared, stills_shared: stills, by, shown, settled, clips, songs, pages: made?.pages ?? [], ...(made?.left ? { pages_left: made.left } : {}), ...(g.asks.found.length ? { asks_to_stay_out: g.asks.found } : {}), line: text, over: text.length > MOST };
   } finally { at.close(); }

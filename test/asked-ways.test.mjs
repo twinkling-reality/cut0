@@ -13,7 +13,7 @@ let d; let token;
 const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
 const share = async (value) => assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.speech', value })).status, 201);
 const names = (r) => r.items.map((x) => nameOf(x.asset));
-const READ = 'Looked through 8 clips (2 minutes): 7 described in words, 1 only by what was recognised in it. 1 more clip (40 seconds) is not read yet.';
+const READ = 'Searched 8 clips (2 minutes). Known of 9 clips: seen in stills 7, seen in motion 0, words sure in none of 2 that talk (not measured, 7 not listened to yet), confirmed by a person 0. 1 more clip (40 seconds) is not read yet.';
 const FACES = 'Faces are not looked for: the owner has them off for this film (vision.faces).';
 
 before(async () => {
@@ -53,7 +53,7 @@ test('one clip and a stretch of it are kept to, and so is how many are wanted', 
   assert.deepEqual(names(await find({ ...SEVEN[0], asset: asset('bench') })), ['bench']);
   const part = await find({ ...SEVEN[0], asset: asset('girl'), in: 4, out: 9 });
   assert.deepEqual(part.items.map((x) => [x.from_s, x.to_s]), [[4, 9]]);
-  assert.match(part.looked, /^Looked through 1 clip \(20 seconds\), described in words\. Private/);
+  assert.match(part.looked, /^Searched 1 clip \(20 seconds\)\. Known of this clip: seen in stills, not seen in motion, not listened to yet, not confirmed by a person\. Private/);
   const one = await find({ ...SEVEN[0], limit: 1 });
   assert.deepEqual([one.count, one.more > 0], [1, true]);
   assert.match(one.line, / 1 given: limit \(up to 100\) gives more\.$/);
@@ -65,11 +65,11 @@ test('nothing found says how much was looked through, never that there is none, 
     const r = await find(call);
     assert.deepEqual([r.count, r.looked], [0, `${READ} ${FACES}`]);
     assert.match(r.line, /^What people say .*not searched/);
-    assert.match(r.next, /^Nothing fits among what was looked through, which does not say that there is none\. Next: say it 3 to 5 ways, .*find \{"project": "film", "phrasings"/);
+    assert.match(r.next, /^Nothing fits among what was searched, which does not say that there is none\. Next: say it 3 to 5 ways, .*find \{"project": "film", "phrasings"/);
   }
   const none = await find({ phrasings: ['a submarine', 'periscope'] });
   assert.deepEqual([none.count, none.items], [0, []]);
-  assert.equal(none.line, 'Nothing fits among what was looked through, which does not say that there is none.');
+  assert.equal(none.line, 'Nothing fits among what was searched, which does not say that there is none.');
   assert.match(none.next, /^Next: ask again when the clips that are left are read: cut0:\/\/project\/film/);
   const far = await find({ phrasings: ['a submarine under an old pier at night'] });
   assert.match(far.line, /^Nothing fits all of it, which does not say that there is none\. \d clips? ha(s|ve) a part of it: near holds the best, each with what it lacks\. No clip has "at night", "submarine" or "pier"\.$/);
@@ -83,14 +83,14 @@ test('nothing found says how much was looked through, never that there is none, 
   assert.equal((await read('?q=string')).looked, `${READ} ${FACES}`);
   assert.equal((await read('?q=string')).next, undefined);
   const said = await read('?speech_q=kite');
-  assert.deepEqual([said.line, said.looked], [`What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`, 'None of the 9 clips (3 minutes) was looked through: the question is about what people say.']);
+  assert.deepEqual([said.line, said.looked], [`What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`, 'None of the 9 clips (3 minutes) was searched: the question is about what people say.']);
   assert.match(said.next, /^Next: .*Ask the owner to share what is said/);
   const heard = async (q) => (await tool(d, token, 'read', { uri: `cut0://speech/film?q=${q}` })).json;
   assert.equal((await heard('kite')).looked, said.looked);
   assert.equal((await heard('kite')).next.includes('the owner to share'), true);
   await share(true);
   // Of seven the pictures were read and nobody listened to them.
-  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Looked through what is said in 2 clips (37 seconds). What is said in 7 more (2 minutes) is not read yet, which does not say that nobody talks in them.', undefined]);
+  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Searched what is said in 2 clips (37 seconds). Words sure in none of 2 that talk (not measured). What is said in 7 more (2 minutes) is not read yet, which does not say that nobody talks in them.', undefined]);
   assert.match((await heard('periscope')).next, /^Nothing fits among .* Next: say it 3 to 5 ways/);
   await share(false);
   const facts = (await tool(d, token, 'read', { uri: 'cut0://facts/film?q=periscope' })).json;
@@ -101,10 +101,10 @@ test('nothing found says how much was looked through, never that there is none, 
   // While its folder is still gone through, that is no answer to what is in it.
   const scan = d.store.startJob(d.store.enqueueJob({ project: 'empty', ref: '/made-up/footage', kind: 'scan' }).id);
   const early = await read('?q=a kite', 'empty');
-  assert.equal(early.looked, `Nothing was looked through: cut0 is still finding the clips in the folder of this film. ${FACES}`);
+  assert.equal(early.looked, `Nothing was searched: cut0 is still finding the clips in the folder of this film. ${FACES}`);
   assert.match(early.next, /Next: ask again when the clips are found: cut0:\/\/project\/empty says how far cut0 is\.$/);
   const spoken = (await tool(d, token, 'read', { uri: 'cut0://speech/empty?q=kite' })).json;
-  assert.equal(spoken.looked, 'Nothing was looked through: cut0 is still finding the clips in the folder of this film.');
+  assert.equal(spoken.looked, 'Nothing was searched: cut0 is still finding the clips in the folder of this film.');
   assert.match(spoken.next, /Next: ask again when the clips are found/);
   const MORE = 'cut0 is still finding clips in a folder of this film, so more may come.';
   assert.equal((await find({ project: 'empty', type: 'asset' })).looked, MORE);
@@ -125,7 +125,7 @@ test('nothing found says how much was looked through, never that there is none, 
 
 test('how long, how much was looked through, and the next step is one', () => {
   assert.deepEqual([0.6, 1, 59, 125, 3600, 9000].map(lengthOf), ['1 second', '1 second', '59 seconds', '2 minutes', '1 hour', '2.5 hours']);
-  assert.equal(lookedLine({ read: 3, read_s: 0, described: 3, unread: 1, unread_s: 0 }), 'Looked through 3 clips, each described in words. 1 more clip is not read yet.', 'photographs have no length');
+  assert.equal(lookedLine({ read: 3, read_s: 0, described: 3, unread: 1, unread_s: 0 }), 'Searched 3 clips. 1 more clip is not read yet.', 'photographs have no length');
   const all = { unread: 0 };
   assert.match(nextStep('film', { ways: 3, coverage: all, pictures: true, speech: true }), /visual_q=/);
   assert.match(nextStep('film', { ways: 3, coverage: all, speech: true }), /share what is said/);
@@ -144,7 +144,7 @@ test('an answer with little in it says how many clips cannot be searched by pict
     const read = async (q) => (await tool(d, token, 'read', { uri: `cut0://footage/film${q}` })).json;
     const none = { phrasings: ['a submarine', 'periscope'] };
     assert.doesNotMatch((await find(none)).looked, /by picture/, 'not where pictures cannot be searched at all');
-    assert.match((await find(none)).looked, /1 more clip \(40 seconds\) is not read yet\. 1 more is known from a library only and cannot be read\./);
+    assert.match((await find(none)).looked, /1 more clip \(40 seconds\) is not read yet\. 1 more is in a library only and cannot be read\./);
     putPictureModel(d.dataDir, ['tokenizer.model', 'onnx/text_model.onnx']);
     const line = (n, soon) => `${n} clips cannot be searched by picture: ${soon} not done yet, 1 known from a library only, with no file of its own.`;
     assert.ok((await find(none)).looked.endsWith(line(10, 9)), (await find(none)).looked);
@@ -157,7 +157,7 @@ test('an answer with little in it says how many clips cannot be searched by pict
     assert.equal((await ownerPost(d, 'hold', { asset: asset('street'), hold: true })).status, 201);
     assert.ok((await find(none)).looked.endsWith(line(6, 5)));
     const one = await find({ ...none, asset: library });
-    assert.match(one.looked, /^Nothing was looked through\. 1 is known from a library only and cannot be read\..* 1 clip cannot be searched by picture: known from a library only, with no file of its own\.$/);
+    assert.match(one.looked, /^Nothing was searched\. 1 is in a library only and cannot be read\..* 1 clip cannot be searched by picture: known from a library only, with no file of its own\.$/);
   } finally { await d.stop(); }
   assert.equal(picturesLine({ soon: 0, fileless: 0 }), null);
   assert.equal(picturesLine({ soon: 1, fileless: 0 }), '1 clip cannot be searched by picture: not done yet.');

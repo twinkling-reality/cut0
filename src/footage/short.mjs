@@ -39,10 +39,10 @@ export function partWith(text, asked, own = []) {
 const first = (list, asked, n) => { const has = (x) => asked.some((a) => isAsked(x, a)); return [...list].sort((a, b) => has(b) - has(a)).slice(0, n); };
 
 // m: the shot as the search made it. text: the description that fits best, or none. said: what is spoken
-// there, when the question was about that. by: the thing recognised or heard that made it fit, when that did.
+// there, when the question was about that. unsure: why its words are not sure, where they are not (doubt.mjs). by: the thing recognised or heard that made it fit, when that did.
 // asked: the words looked for. typed: those it was found by, as they stand there. who: { by, looked_at }, who says what it shows
 // where that was no agent, and that nobody looked at the clip where nobody did (happenings.mjs).
-export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, by = {}, who = {} }) {
+export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, unsure, by = {}, who = {} }) {
   const shows = partWith(text, asked, [...own, ...typed.flatMap((w) => wordsIn(String(w).toLowerCase())).map((w) => ({ stem: stem(w) }))]);
   const named = (key, n) => [...new Set([by[key], ...first(m[key], opts[key] ?? [], n)].filter(Boolean))].slice(0, n);
   return {
@@ -50,7 +50,7 @@ export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, b
     ...(shows ? { shows } : {}), ...who,
     ...(m.seen.length && (opts.seen?.length || by.seen || !shows) ? { seen: named('seen', 4) } : {}),
     ...(m.sound.length && (opts.sound?.length || by.sound || !shows) ? { sound: named('sound', 2) } : {}),
-    ...(said ? { said: partWith(said, asked, own) } : {}),
+    ...(said ? { said: partWith(said, asked, own), ...(unsure ? { unsure } : {}) } : {}),
     ...(opts.person && m.people.length ? { people: m.people.slice(0, 4) } : {}),
     ...(m.place ? { place: m.place } : {}),
     ...(m.measurements.visual_search ? { peak_s: m.measurements.visual_search.peak_t } : {}),
@@ -62,4 +62,4 @@ export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, b
     in_film: m.clip.in_film === true,
   };
 }
-export const SHORT = 'One line a shot here. With every measure: the same address with limit=<n>, or one shot at cut0://range/<asset>/<from_s>-<to_s>.';
+export const SHORT = 'More: limit=<n>, or one shot at cut0://range/<asset>/<from_s>-<to_s>.';

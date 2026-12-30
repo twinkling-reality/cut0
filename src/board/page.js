@@ -21,6 +21,7 @@
 //   take(row, press, was)  a row reached, or pressed; 'one' when what it shows stands at the right alone
 //   draw(lay)       the middle and the right
 //   count()         what stands beside the film's name
+//   marks()         more counts, in a quiet line under the field, or null
 //   said()          what went wrong, in a line
 //   commands(), command(id), key(ev), back()   what can be done with what is in hand; key and back say whether
 //                   they did anything
@@ -55,9 +56,14 @@ const WORDS = '.lib-words, .bd-words, .tq-words, .rv-words, .st-detail';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+// A line of the counts under the field. All of them stand on one where that is as wide as they are, else in columns: three where there are
+// more than four of them and that has room, or two. marks: { w: how wide they are on one line, n: how many }.
+const MARKS = 18;
+const marksIn = (x, y, w, marks) => { const cols = w >= marks.w ? 0 : marks.n > 4 && w >= marks.w * 0.72 ? 3 : 2; return { x, y, w, cols, h: MARKS * (cols ? Math.ceil(marks.n / cols) : 1) }; };
+
 // Where everything sits at a window W by H, in window pixels. `grid` is the middle, `box` the element that
 // scrolls it (8 wider all round for the corner marks, and the scroll bar); `right` runs from x to r.
-export function layoutOf(W, H, { field = true, phase = 'middle', beside = false, status = false } = {}) {
+export function layoutOf(W, H, { field = true, phase = 'middle', beside = false, status = false, marks = null } = {}) {
   const fr = frameOf(W, H);
   const at = (o) => ({ ...o, fr, box: { left: `${o.grid.x - 8}px`, top: `${o.grid.y - 8}px`, width: `${o.wide}px`, height: `${o.grid.h + 8}px` }, across: () => {
     const cols = clamp(Math.floor((o.grid.w + GAP) / ((o.small ? LEAST_SMALL : LEAST) + GAP)), 3, ACROSS);
@@ -69,21 +75,25 @@ export function layoutOf(W, H, { field = true, phase = 'middle', beside = false,
     const one = phase === 'one';
     const hasStatus = status && !one && phase === 'middle';
     const statusBox = hasStatus ? { x: 10, y: field ? line + TOUCH : line, w: W - 20, h: 36 } : null;
-    const over = (field && !one ? line + TOUCH : line) + (hasStatus ? 40 : 0);
+    const under = (field && !one ? line + TOUCH : line) + (hasStatus ? 40 : 0);
+    const marksBox = marks && !one ? marksIn(18, under + 2, W - 36, marks) : null;
+    const over = under + (marksBox ? marksBox.h + 8 : 0);
     const top = over + TOUCH + 12;
     const bottom = H - DOCK - (one ? TOUCH + 16 : 8);
     const y = beside && one ? Math.round(top + 0.62 * (bottom - top)) : top;
-    return at({ small: true, search, status: statusBox, over: { y: over, h: TOUCH }, top, end: bottom, bottom: beside && one ? y - 20 : bottom, list: { x: 10, y: over, w: W - 20, h: bottom - over }, grid: { x: 18, y, w: W - 36, h: bottom - y }, wide: W - 20, right: { x: 18, r: W - 18 } });
+    return at({ small: true, search, status: statusBox, marks: marksBox, over: { y: over, h: TOUCH }, top, end: bottom, bottom: beside && one ? y - 20 : bottom, list: { x: 10, y: over, w: W - 20, h: bottom - over }, grid: { x: 18, y, w: W - 36, h: bottom - y }, wide: W - 20, right: { x: 18, r: W - 18 } });
   }
   const mid = Math.round(W / 2);
   const w = Math.round(clamp(0.12 * W, 176, 200));
   const x = fr.left + w + 28;
   // The lists end one clear gap above the command row: the bottom band is the commands' alone.
   const end = fr.barTop - 24;
-  const y = field ? fr.top + 32 + 20 : fr.top;
+  const from = field ? fr.top + 32 + 20 : fr.top;
+  const marksBox = marks ? marksIn(fr.left, from - 10, mid - 20 - fr.left, marks) : null;
+  const y = from + (marksBox ? marksBox.h + 4 : 0);
   // Room at the right for the scroll bar, so the marks round the last column are never cut.
   const wide = mid - 20 - x - 14;
-  return at({ small: false, search: { x: fr.left, y: fr.top, w: mid - 20 - fr.left }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y, w, h: end - y }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
+  return at({ small: false, marks: marksBox, search: { x: fr.left, y: fr.top, w: mid - 20 - fr.left }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y, w, h: end - y }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
 }
 
 // The page over the board; whoever opens it has its sheet loaded. `order` the headings' keys as they stand (any other
@@ -93,9 +103,9 @@ export function openPage({ name, label, here, title, order = [], field = true, r
   const P = { rooms: [], front: null, open: null, cur: null, keys: 'middle', unfolded: null, from: null, phase: 'middle', lay: null, small: false, rowAt: new Map(), gone: false };
   const search = h('input', { class: 'field pg-field', type: 'text', spellcheck: 'false', autocomplete: 'off', enterkeyhint: 'search' });
   const el = h('section', { class: `page ${name}`, 'aria-label': label }, h('header', { class: 'pg-top' }), field ? h('div', { class: 'pg-search' }, h('span', { class: 'pg-whole', 'aria-hidden': 'true' }), search, h('span', { class: 'frame-key', text: '/' })) : null,
-    h('div', { class: 'pg-status', hidden: true }), h('button', { class: 'pg-at', type: 'button', onclick: () => atPressed() }), h('div', { class: 'pg-groups scroll-fade' }), h('p', { class: 'pg-said', role: 'status', hidden: true }), h('div', { class: 'pg-commands' }));
+    h('div', { class: 'pg-status', hidden: true }), h('div', { class: 'pg-marks', hidden: true }), h('button', { class: 'pg-at', type: 'button', onclick: () => atPressed() }), h('div', { class: 'pg-groups scroll-fade' }), h('p', { class: 'pg-said', role: 'status', hidden: true }), h('div', { class: 'pg-commands' }));
   const part = (c) => el.querySelector(`:scope > .pg-${c}`);
-  const parts = { top: part('top'), box: part('search'), search, status: part('status'), at: part('at'), groups: part('groups'), said: part('said'), commands: part('commands') };
+  const parts = { top: part('top'), box: part('search'), search, status: part('status'), marks: part('marks'), at: part('at'), groups: part('groups'), said: part('said'), commands: part('commands') };
   search.addEventListener('focus', () => { P.keys = 'field'; drawSoon(); });
   search.addEventListener('blur', () => { if (P.keys === 'field') P.keys = 'middle'; drawSoon(); });
   search.addEventListener('input', () => P.front.field?.look?.(search.value));
@@ -204,6 +214,13 @@ export function openPage({ name, label, here, title, order = [], field = true, r
 
   // ---------- drawn ----------
 
+  // How wide the counts are where all of them stand on one line, measured once for each text of them.
+  function marksWide(marks) {
+    if (P.marksWide?.text === marks.textContent) return P.marksWide.w;
+    parts.marks.hidden = false; delete parts.marks.dataset.cols; parts.marks.style.width = 'max-content'; fill(parts.marks, [marks]);
+    P.marksWide = { text: marks.textContent, w: Math.ceil(parts.marks.offsetWidth) }; return P.marksWide.w;
+  }
+
   let soon = 0;
   function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
   function draw() {
@@ -211,7 +228,8 @@ export function openPage({ name, label, here, title, order = [], field = true, r
     P.small = innerWidth <= SMALL;
     const beside = P.small && !!P.front.beside?.();
     const statusEl = P.front.status?.() ?? null;
-    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl });
+    const marksEl = P.front.marks?.() ?? null;
+    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, marks: marksEl && { w: marksWide(marksEl), n: marksEl.children.length } });
     el.classList.toggle('small', P.small);
     el.dataset.phase = P.small ? (beside && P.phase === 'one' ? 'both' : P.phase) : 'all';
     for (const r of P.rooms) r.el.hidden = r !== P.front;
@@ -226,6 +244,8 @@ export function openPage({ name, label, here, title, order = [], field = true, r
       parts.status.hidden = true;
       parts.status.replaceChildren();
     }
+    parts.marks.hidden = !marksEl || !lay.marks || (lay.small && P.phase !== 'middle');
+    if (!parts.marks.hidden) { Object.assign(parts.marks.style, { left: `${lay.marks.x}px`, top: `${lay.marks.y}px`, width: `${lay.marks.w}px`, height: `${lay.marks.h}px` }); parts.marks.dataset.cols = String(lay.marks.cols); fill(parts.marks, [marksEl]); } else parts.marks.replaceChildren();
     const left = [filmTitle(P.title ?? title), P.rooms.map((r) => r.pick?.()).find(Boolean) ?? null, h('span', { class: 'pg-count', text: P.front.count?.() ?? '' }), ...(lay.small || !statusEl ? [] : [statusEl])];
     frameLine(parts.top, lay.fr, left, viewsRow(here, under));
     if (field) {

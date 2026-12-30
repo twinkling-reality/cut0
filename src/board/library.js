@@ -79,7 +79,7 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
   return {
     el: me.el, read: read(me), shows: false, sections, chosen: () => [...L.rowAt].filter(([, r]) => r.on).map(([k]) => k),
     take(key, press) { dropResults(); if (press) pick(key); }, show: dropResults,
-    draw, commands, command, key: onKey, back, count, status: lookStatus, said: () => L.said, hand: () => chosenClip()?.id,
+    draw, commands, command, key: onKey, back, count, status: lookStatus, marks: knownMarks, said: () => L.said, hand: () => chosenClip()?.id,
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('lib-rename') : !!L.renaming),
     looking: () => !!L.results, look: runSearch,
     // The clips of one person, thing or place: { key, text, ids }.
@@ -174,6 +174,9 @@ async function readHappenings(me) {
     looked = Number.isInteger(r.looked) ? r.looked : looked;
     looking = Number.isInteger(r.looking) ? r.looking : looking;
     me.happenings = { list, looked, total, looking, byClip, leftIds, lookingIds, nextExpire };
+    // How well the clips are known goes on as an agent looks or cut0 listens, and the marks of the one in hand with it.
+    const known = JSON.stringify(r.known ?? null); if (me.known && me.known.mark !== known) { const c = chosenClip(); if (c && me.records.get(c.id)) readRecord(c); }
+    me.known = { mark: known, ...(r.known ?? {}) };
     if (me.narrow.looked) {
       if (looked >= total || !leftIds.size) delete me.narrow.looked;
       else me.narrow.looked.ids = leftIds;
@@ -196,7 +199,7 @@ function toggleLeft() {
   stopPlay();
   dropResults();
   if (L.narrow.looked) delete L.narrow.looked;
-  else if (L.happenings.leftIds.size) L.narrow.looked = { key: 'left', text: 'Not looked through', ids: L.happenings.leftIds };
+  else if (L.happenings.leftIds.size) L.narrow.looked = { key: 'left', text: 'Not described', ids: L.happenings.leftIds };
   refilter();
   L.parts.grid.scrollTop = 0;
   L.page.draw();
@@ -206,17 +209,32 @@ function lookStatus() {
   if (!hp || !hp.total) return null;
   const { looked, total, looking } = hp;
   if (looked >= total) {
-    return h('span', { class: 'lib-looked done', 'data-looked': String(looked), 'data-total': String(total), text: `All ${total} ${sceneWord(total)} looked through` });
+    return h('span', { class: 'lib-looked done', 'data-looked': String(looked), 'data-total': String(total), text: `All ${total} ${sceneWord(total)} described` });
   }
   const leftOn = !!L.narrow.looked;
   const pct = Math.max(0, Math.min(100, (looked / total) * 100));
   const workPct = Math.max(0, Math.min(100 - pct, (looking / total) * 100));
   return h('button', { type: 'button', class: `lib-looked${leftOn ? ' on' : ''}`, 'aria-pressed': String(leftOn), 'data-looked': String(looked), 'data-total': String(total), onmousedown: (ev) => ev.preventDefault(), onclick: toggleLeft },
-    h('span', { class: 'lib-looked-text', text: `${looked} of ${total} ${sceneWord(total)} looked through` }),
+    h('span', { class: 'lib-looked-text', text: `${looked} of ${total} ${sceneWord(total)} described` }),
     h('span', { class: 'lib-looked-bar', 'aria-hidden': 'true' },
       h('i', { class: 'lib-looked-fill', style: { width: `${pct}%` } }),
       workPct > 0 ? h('i', { class: 'lib-looked-work', style: { left: `${pct}%`, width: `${workPct}%` } }) : null));
 }
+
+// How well the clips are known, as four counts that say different things and are never one (src/known.mjs): that they were described from
+// stills says neither that anybody saw them move nor that the words in them are right.
+function knownMarks() {
+  const k = L?.known; if (!k?.clips) return null;
+  const videos = k.clips - (k.photos ?? 0); const of = (n, all) => `${num(n)} of ${num(all)}`;
+  const words = k.talk ? (k.words_not_measured === k.talk ? 'Not Measured' : of(k.words_sure, k.talk)) : k.not_listened ? 'Not Known Yet' : 'No Speech';
+  const rows = [['stills', 'Seen in Stills', of(k.seen_in_stills, k.clips)], ...(videos ? [['motion', 'Seen in Motion', of(k.seen_in_motion, videos)], ['words', 'Words Sure', words]] : []), ['person', 'Confirmed by You', of(k.confirmed_by_person, k.clips)], ...(k.not_listened ? [['left', 'Not Listened To', of(k.not_listened, videos)]] : [])];
+  return h('ul', { class: 'lib-known', role: 'list', 'aria-label': 'Footage Known' }, ...rows.map(([id, name, value]) => h('li', { 'data-mark': id }, `${name} `, h('b', { text: value }))));
+}
+const num = (n) => n.toLocaleString('en-US');
+// The same four of the clip in hand, each as it stands.
+const MOTION_SAID = { seen: 'Seen in Motion', partly: 'Partly Seen in Motion', nothing_measured: 'No Motion Measured', not_looked: 'Not Seen in Motion' };
+const WORDS_SAID = { sure: 'Words Sure', unsure: 'Words Unsure', not_measured: 'Words Not Measured', nobody: 'No Speech', no_words: 'Voice Without Words', not_listened: 'Speech Not Read', not_readable: 'Speech Not Readable' };
+const ownMarks = (k) => k && !k.sound && [k.stills ? 'Seen in Stills' : 'Not Seen in Stills', MOTION_SAID[k.motion], WORDS_SAID[k.words], k.person ? 'Confirmed by You' : 'Not Confirmed'].filter(Boolean).map((t) => t.replaceAll(' ', '\u00a0')).join(' \u00b7 ');
 
 // Every clip in a short row, page after page.
 async function readClips(me) {
@@ -887,7 +905,7 @@ function recordOf(c) {
 // What was read before stays until this has come.
 async function readRecord(c) {
   const me = L;
-  const rec = await me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), fields: 'id,name,about,value,likely', without: UNSHOWN })}`).catch(() => null);
+  const rec = await me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), fields: 'id,name,about,value,likely,unsure', without: UNSHOWN })}`).catch(() => null);
   if (L !== me) return;
   me.records.set(c.id, rec ?? false);
   drawSoon();
@@ -948,7 +966,7 @@ function factsOf(c, rec) {
   if (most > who.length) names.push(`up to ${plural(most, 'person', 'people')} at once`);
   const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
   const on = onClip(o.one('clip.marks'));
-  const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
+  const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => ({ text: String(x.value?.text ?? '').trim(), unsure: x.unsure ?? null })).filter((x) => x.text);
   const heard = plainLabels((o.one('sound.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 4);
   const lufs = o.one('loudness.summary')?.integrated;
   const loud = !Number.isFinite(Number(lufs ?? NaN)) ? '' : lufs < QUIET_BELOW ? 'quiet ' : lufs > LOUD_ABOVE ? 'loud ' : '';
@@ -956,6 +974,7 @@ function factsOf(c, rec) {
   const cam = rec?.camera ?? o.one('meta.camera');
   const uses = (rec?.film ?? c.film)?.uses ?? [];
   const known = [
+    ...line(['known', ownMarks(rec?.known)]),
     ...line(['people', first(names.join(', '))]),
     ...line(['seen', first(seen.join(', '))]),
     ...line(['on', on && `Has ${on[0].toLowerCase()}${on.slice(1)}`]),
@@ -1110,13 +1129,13 @@ function drawChosen(lay, H) {
 
 // One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
 // used in, each a way there.
-const PALE = new Set(['words', 'taken', 'camera', 'from', 'length', 'copies']);
-const BESIDE = new Set([...PALE, 'held', 'like', 'used']);
+const PALE = new Set(['known', 'words', 'taken', 'camera', 'from', 'length', 'copies']);
+const BESIDE = new Set([...PALE, 'held', 'like', 'used']); BESIDE.delete('known');
 function factOf(id, words, open) {
   if (id === 'said') {
     const shown = words.slice(0, open ? 2 : 1);
-    const more = words.length - shown.length;
-    return h('span', { 'data-row': id, class: words.length > 1 ? 'lib-more' : null, title: words.length > 1 && !open ? 'More of it (F)' : null, onclick: words.length > 1 ? moreFacts : null }, ...shown.map((text) => h('span', { class: 'lib-said-line', text: `\u201c${text}\u201d` })), more > 0 && open ? h('span', { class: 'lib-pale', text: `and ${more} more ${more === 1 ? 'line' : 'lines'}` }) : null);
+    const more = words.length - shown.length; const left = words.slice(shown.length).filter((x) => x.unsure).length;
+    return h('span', { 'data-row': id, class: words.length > 1 ? 'lib-more' : null, title: words.length > 1 && !open ? 'More of it (F)' : null, onclick: words.length > 1 ? moreFacts : null }, ...shown.map(({ text, unsure }) => h('span', { class: 'lib-said-row' }, h('span', { class: 'lib-said-line', text: `\u201c${text}\u201d` }), unsure ? h('span', { class: 'lib-said-unsure', title: unsure, text: unsure === 'not measured' ? ' Not Measured' : ' Unsure' }) : null)), more > 0 && open ? h('span', { class: 'lib-pale', text: `and ${more} more ${more === 1 ? 'line' : 'lines'}${left ? `, ${left} not sure` : ''}` }) : null);
   }
   if (id === 'used') return h('span', { 'data-row': id }, 'In ', ...words.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
   return h('span', { 'data-row': id, text: words });

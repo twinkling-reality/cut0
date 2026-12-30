@@ -13,6 +13,7 @@ import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
 import { keepsOf } from '../keeps.mjs';
 import { filmSaid } from '../presence.mjs';
 import { footageKnown } from '../happenings.mjs';
+import { knownLine, knownOf } from '../known.mjs';
 import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { readStoryPlanSummary, storyPlanBriefLine } from '../story-plan.mjs';
@@ -271,7 +272,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     // Somebody in a clip asks that it stays out: before anything is cut (asks-out.mjs).
     const outs = aside(project, 'Who asks to stay out of the video', () => asksOutOf(store, project, reader)) ?? [];
     if (outs.length) rest.push(plain(askedLine(outs, { most: 3 })));
-    const known = helper ? null : aside(project, 'What is known of the footage', () => footageKnown(store, project, reader)); if (known) rest.push(known);
+    const known = helper ? null : aside(project, 'What is known of the footage', () => { const line = footageKnown(store, project, reader); return line && [knownLine(knownOf(store, project, reader)), line]; }); if (known) rest.push(...known);
     const lost = helper ? null : aside(project, 'What could not be looked at', () => notLookedLine(notLooked(store, project, SEEN))); if (lost) rest.push(`Of the footage, ${lost}`);
     const here = helper ? null : aside(project, 'How much of the footage is here', () => footageHere(store, project)?.line); if (here) rest.push(here);
     // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none.

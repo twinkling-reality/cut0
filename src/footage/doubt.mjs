@@ -6,6 +6,10 @@
 //
 //   hardlyHeard(from, to, windows) -> why a line is doubted, in words, or null where speech is heard under it
 //   doubtsOf(store, project)       -> (asset, from, to) => the same, from the newest time the clip was listened to
+//   unsureOf(clear, doubt)         -> why the words of a line are not sure, short enough to stand beside it, or null where they are
+//
+// The words of a line can be wrong where somebody does speak, too. Two programs hear them, and how many both hear alike says how far they
+// can be trusted (voice-clear.mjs): under four fifths the line often says something else. A line nobody measured is not sure either.
 import { overlaps } from '../holds.mjs';
 import { SOUND_EVENT_FLOOR, SPEECH_GATE, safeJson } from './common.mjs';
 
@@ -20,6 +24,15 @@ export function hardlyHeard(from, to, windows, { before = null } = {}) {
   if (!on.length || on.reduce((x, w) => x + w.speech, 0) / on.length >= SPEECH_GATE) return null;
   const [label, sure] = on.map((w) => w.other).filter(Boolean).sort((a, b) => b[1] - a[1])[0] ?? [];
   return `${on.some((w) => w.speech >= SPEECH_GATE) ? 'speech is hardly heard' : 'no speech is heard'} where the line is${sure >= SOUND_EVENT_FLOOR ? `, ${String(label).replace(/_/g, ' ')} is` : ''}`;
+}
+
+export const SURE_ALIKE = 0.8;
+export const NOT_MEASURED = 'not measured';
+// Rounded down, so that what is just under the bound never reads as if it had reached it.
+export function unsureOf(clear, doubt = null) {
+  if (doubt) return doubt.startsWith('no ') ? 'no speech is heard under it' : 'speech is hardly heard under it';
+  if (!Number.isFinite(clear?.alike)) return NOT_MEASURED;
+  return clear.alike < SURE_ALIKE ? `both recognisers agree on ${Math.floor(clear.alike * 100 + 1e-6)} of 100 words` : null;
 }
 
 export function doubtsOf(store, project) {

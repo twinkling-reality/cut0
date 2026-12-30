@@ -47,6 +47,9 @@ function unitVec(seed, dim = SIGLIP2_DIM) {
 const AGENT_READER = Object.freeze({ owner: false, seen: (_p, cls) => cls === 'D', speechSeen: () => false, shown: () => true });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
+// How well the clips are known is in every such answer (known.mjs), and has tests of its own (known.test.mjs).
+const KNOWN = / Known of [^.]*\./;
+
 test('on a Mac with more to do than cores the look at pictures takes few of them, and does not go back and forth', () => {
   const all = visionThreads(0, 10); const few = visionThreads(11, 10); assert.ok(few <= 2 && few <= all);
   assert.equal(visionThreads(8, 10), few, 'not yet room again'); assert.equal(visionThreads(5, 10), all); assert.equal(visionThreads(8, 10), all, 'not yet too much');
@@ -174,10 +177,10 @@ test('visual_embeddings storage, cosine ranking, hold filtering, and compound qu
     assert.equal(res.matches[0].measurements.visual_search.peak_t, 4.5);
     assert.ok(res.matches[0].from_s >= 2.5, 'matched range respects partial hold');
     assert.ok(res.matches.every((m) => m.asset !== aHeld), 'held asset never returned');
-    assert.equal(res.looked, 'Looked through the pictures of 2 clips.', 'a search of the pictures says of how many');
+    assert.equal(res.looked, 'Searched the pictures of 2 clips. Known of 2 clips: seen in stills 0, seen in motion 0, words not listened to yet, confirmed by a person 0.', 'a search of the pictures says of how many');
     const scan = store.enqueueJob({ project: 'proj', ref: '/made-up/more', kind: 'scan' });
     const early = await queryFootageAsync(store, 'proj', parseFootageQuery(new URLSearchParams('visual_q=blue+sky&limit=5')), AGENT_READER, { queryVec: vBlue });
-    assert.equal(early.looked, 'Looked through the pictures of 2 clips. cut0 is still finding clips in a folder of this film, so more may come.');
+    assert.equal(early.looked.replace(KNOWN, ''), 'Searched the pictures of 2 clips. cut0 is still finding clips in a folder of this film, so more may come.');
     store.finishJob(store.startJob(scan.id).id, 'done', {});
     // Clips whose pictures were not looked at yet, or in part: said also where much is found, for the shots do not tell.
     const [aLate, aPart] = ['a0000000000000044', 'a0000000000000055'];
@@ -189,13 +192,13 @@ test('visual_embeddings storage, cosine ranking, hold filtering, and compound qu
     upsertVisualEmbeddings(store, 'proj', aPart, [{ t: 1.5, vec: vBlue }]);
     store.startJob(looks[1].id);
     store.putBack(looks[1].id, 'its turn is over');
-    const ask = async (more = '') => (await queryFootageAsync(store, 'proj', parseFootageQuery(new URLSearchParams(`visual_q=blue+sky&limit=5${more}`)), AGENT_READER, { queryVec: vBlue })).looked;
+    const ask = async (more = '') => (await queryFootageAsync(store, 'proj', parseFootageQuery(new URLSearchParams(`visual_q=blue+sky&limit=5${more}`)), AGENT_READER, { queryVec: vBlue })).looked.replace(KNOWN, '');
     const MORE = 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).';
-    assert.equal(await ask(), `Looked through the pictures of 3 clips, of 1 the first ones alone. 1 clip cannot be searched by picture: not done yet. ${MORE}`);
-    assert.equal(await ask(`&asset=${aPart}`), `Looked through the pictures of 1 clip, the first ones of each alone. ${MORE}`);
-    assert.equal(await ask(`&asset=${aBlue}`), 'Looked through the pictures of 1 clip.', 'nothing of the others where one clip was asked for');
+    assert.equal(await ask(), `Searched the pictures of 3 clips, of 1 the first ones alone. 1 clip cannot be searched by picture: not done yet. ${MORE}`);
+    assert.equal(await ask(`&asset=${aPart}`), `Searched the pictures of 1 clip, the first ones of each alone. ${MORE}`);
+    assert.equal(await ask(`&asset=${aBlue}`), 'Searched the pictures of 1 clip.', 'nothing of the others where one clip was asked for');
     for (const j of looks) store.finishJob(store.startJob(j.id).id, 'done', {});
-    assert.equal(await ask(), 'Looked through the pictures of 3 clips. 1 clip cannot be searched by picture: not done yet.', 'and none is said to come where none waits');
+    assert.equal(await ask(), 'Searched the pictures of 3 clips. 1 clip cannot be searched by picture: not done yet.', 'and none is said to come where none waits');
     store.db.prepare('DELETE FROM visual_embeddings WHERE asset = ?').run(aPart);
 
     // Analyzers view exposes visual_embeddings count

@@ -58,6 +58,8 @@ import { dayOf, dayOfClip } from './footage/common.mjs';
 import { byFilmed, zonesOf } from './footage/zones.mjs';
 import { peopleOf } from './people.mjs';
 import { wordsOfClip } from './words-read.mjs';
+import { doubtsOf, unsureOf } from './footage/doubt.mjs';
+import { clipTold, knownOfClip } from './known.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -642,13 +644,15 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const profiles = projectClipProfiles(store, project, OWNER_READER);
     const prof = away ? null : profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
     const targetAsset = file ?? id;
+    // A line whose words are not sure says so beside it (footage/doubt.mjs).
+    let doubt = null; const sureness = (o) => { if (o.name !== 'speech.text') return o; doubt ??= doubtsOf(store, project); const unsure = unsureOf(o.value?.clear, o.about?.in_s == null ? null : doubt(o.about.asset ?? targetAsset, o.about.in_s, o.about.out_s)); return unsure ? { ...o, unsure } : o; };
     const runHistory = db.prepare('SELECT id, time, extractor, tool, version, params FROM runs WHERE project = ? AND (asset = ? OR id IN (SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ?)) ORDER BY event DESC').all(project, targetAsset, project, targetAsset)
       .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
     return {
       project, ...(numberOf(store, project, id) ? { number: numberOf(store, project, id) } : {}), asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
-      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
+      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), known: away ? null : clipTold(knownOfClip(store, project, targetAsset)), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,
@@ -661,7 +665,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         analyzers: prof.analyzers,
       } : null,
       analyzer_history: away ? [] : runHistory,
-      observations: named ? observations.filter((o) => named.has(o.name)) : observations,
+      observations: (named ? observations.filter((o) => named.has(o.name)) : observations).map(sureness),
       claims: away ? [] : store.listClaims({ project, asset: id }),
       owner_words: away ? [] : store.listOwnerWords({ project, asset: id }),
       steps: db.prepare("SELECT id, time, author, data FROM steps WHERE project = ? AND (json_extract(data, '$.about.asset') = ? OR instr(data, ?) > 0 OR instr(data, ?) > 0) ORDER BY event")

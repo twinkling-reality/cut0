@@ -84,5 +84,5 @@ test('who is seen how long is counted from the lines, by the look and then by th
 
 test('once all of it is looked at, the page says where it stands', async () => {
   for (const h of (await page()).filter((x) => x.seen === 'not yet')) look(h.id, 'Seen', 'something happens, take'); const text = (await tool(d, token, 'read', { uri: 'cut0://so-far/trip' })).json.text;
-  assert.match(text, /^What happens in each of the 46 clips: find, or cut0:\/\/happenings\/trip$/m); assert.doesNotMatch(text, /not looked at/);
+  assert.match(text, /^Known of 46 clips: seen in stills 46, seen in motion 0, words not listened to yet, confirmed by a person 6\.\nWhat was written of each clip: find, or cut0:\/\/happenings\/trip$/m); assert.doesNotMatch(text, /not looked at/);
 });

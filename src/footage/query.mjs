@@ -29,6 +29,8 @@ import { picturesLike, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
+import { doubtsOf, unsureOf } from './doubt.mjs';
+import { clipLine, knownLine, knownOf, knownOfClip, sureLine } from '../known.mjs';
 import { findingClips } from '../kit/files-in.mjs';
 import { countedMark, footageHere } from '../footage-here.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
@@ -130,12 +132,14 @@ function picturesLeft(store, project, prof, pictures, files, asset = null) {
 }
 // What a search of the pictures looked through, and what of the film it could not find: said however much it found,
 // since nothing in the shots themselves tells that most of the film was not looked at yet.
-function seenThrough(store, project, prof, pictures, files, asset = null) {
+function seenThrough(store, project, prof, pictures, files, asset = null, known = null) {
   const open = new Map(store.db.prepare("SELECT ref, max(json_extract(data, '$.begun')) AS begun FROM jobs WHERE kind = 'visual-embed' AND project = ? AND status IN ('queued', 'running') GROUP BY ref").all(project).map((r) => [r.ref, !!r.begun]));
   const clips = ofClip(prof, asset);
   const seen = clips.filter((c) => pictures.has(c.asset.id));
-  return seenLine(seen.length, { begun: seen.filter((c) => open.get(c.asset.id)).length, left: picturesLeft(store, project, prof, pictures, files, asset), coming: clips.some((c) => open.has(c.asset.id)) });
+  return seenLine(seen.length, { begun: seen.filter((c) => open.get(c.asset.id)).length, left: picturesLeft(store, project, prof, pictures, files, asset), coming: clips.some((c) => open.has(c.asset.id)), known });
 }
+// How well the film, or the one clip that was asked for, is known (known.mjs).
+const knownHere = (store, project, reader, asset) => (asset ? clipLine(knownOfClip(store, project, asset, reader)) : knownLine(knownOf(store, project, reader)));
 // Whether anyone could be heard to say it: not where every clip was listened to and nobody speaks in any.
 function mayBeSaid(store, project, prof, asset = null) {
   const silent = new Set(store.db.prepare("SELECT asset FROM observations WHERE project = ? AND name = 'sound.speech' AND json_array_length(value, '$.spans') = 0").all(project).map((r) => r.asset));
@@ -157,7 +161,7 @@ export function footageLooked(store, project, reader, { asset = null, ways = 1, 
     const shared = !off.includes('speech');
     const heard = heardOf(store, project, prof.clips.values(), (c) => !asset || c.asset.id === asset);
     const none = finding && !prof.clips.size;
-    return { looked: heardLine(heard, shared, { finding }), next: nextStep(project, shared || because || none ? { ways: 1, coverage: heard, finding: none } : { coverage: { read: 1 }, speech: mayBeSaid(store, project, prof, asset) }) };
+    return { looked: heardLine(heard, shared, { finding, known: shared ? sureLine(knownOf(store, project, reader, asset ? new Set([asset]) : null)) : null }), next: nextStep(project, shared || because || none ? { ways: 1, coverage: heard, finding: none } : { coverage: { read: 1 }, speech: mayBeSaid(store, project, prof, asset) }) };
   }
   const stored = storedFacts(store, project, reader);
   const files = withFile(store);
@@ -165,7 +169,7 @@ export function footageLooked(store, project, reader, { asset = null, ways = 1, 
   const lost = notLooked(store, project, SEEN);
   const descriptions = (c) => describedIn([...c.facts, ...(stored.get(c.asset.id) ?? [])]);
   const coverage = covered(prof, descriptions, files, lost, asset);
-  const looked = joined(lookedLine(coverage, { off: off.filter((w) => !said.includes(w)), because, finding, strange: isStrange(prof, asset), lost: lostSaid(prof, descriptions, lost, coverage, asset) }), found < LITTLE ? picturesLeft(store, project, prof, pictures, files, asset) : null, words && found < LITTLE && !off.includes('speech') ? wordsLeft(store, project, { among: asset ? new Set([asset]) : null }) : null);
+  const looked = joined(lookedLine(coverage, { off: off.filter((w) => !said.includes(w)), because, finding, strange: isStrange(prof, asset), lost: lostSaid(prof, descriptions, lost, coverage, asset), known: knownHere(store, project, reader, asset) }), found < LITTLE ? picturesLeft(store, project, prof, pictures, files, asset) : null, words && found < LITTLE && !off.includes('speech') ? wordsLeft(store, project, { among: asset ? new Set([asset]) : null }) : null);
   return { looked, next: nextStep(project, { ways, coverage, finding: finding && !prof.clips.size, pictures: !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, asset) }) };
 }
 
@@ -186,7 +190,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const wanted = new Set();
   // Whether what is said was read is not in the log either: it is told where the question is of that, or little is found.
   const unspoken = opts.visual_q || !canSeeSpeech(reader, project, 'P') ? null : wordsLeft(store, project, { among: opts.asset ? new Set([opts.asset]) : null, owner: isOwner });
-  const qfKey = head ? `${unspoken}\0${project}\0${pictures ? `${pictures.size}:${vectorsTurn()}` : ''}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}:${finding}:${failedMark(store, project)}:${countedMark(store, project)}\0${JSON.stringify(opts)}` : null;
+  const qfKey = head ? `${unspoken}\0${knownHere(store, project, reader, opts.asset)}\0${project}\0${pictures ? `${pictures.size}:${vectorsTurn()}` : ''}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}:${finding}:${failedMark(store, project)}:${countedMark(store, project)}\0${JSON.stringify(opts)}` : null;
   if (head && qfKey) {
     let entry = queryFootageCache.get(store);
     if (!entry || entry.head !== head) {
@@ -329,19 +333,21 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const askedFor = [...(asked?.stems ?? []), ...vlmTokens, ...(opts.seen ?? []), ...speechTokens];
   // Who wrote what a stored fact says: nobody is named for an agent.
   const writer = (f) => (f?.kind === 'vlm_shot' ? { by: f.raw?.backend === 'cloud' ? 'cloud' : 'local', model: f.raw?.model } : f?.author ? { by: f.actor_type === 'owner' ? 'person' : f.actor_type === 'agent' ? 'agent' : 'local' } : null);
+  // A line that is quoted says where its words are not sure.
+  let doubt = null; const quoted = (f) => { doubt ??= doubtsOf(store, project); const unsure = unsureOf(f.value, doubt(f.asset, f.from_s, f.to_s)); return { said: f.value.text, ...(unsure ? { unsure } : {}) }; };
   const fitsBy = (words, vlm, fa, fb, spoken) => {
     const hit = words?.shots.find((x) => x.from_s < fb && x.to_s > fa)?.fact ?? vlm;
     // A word that was said, or a thing that was recognised, is given as that, beside what the shot shows.
     const kind = { speech: 'said', vision_label: 'seen', sound_event: 'sound' }[hit?.kind];
-    if (kind) return { text: vlm?.raw?.shot_description, from: writer(vlm), ...(kind === 'said' ? { said: hit.value.text } : { by: { [kind]: hit.label } }) };
+    if (kind) return { text: vlm?.raw?.shot_description, from: writer(vlm), ...(kind === 'said' ? quoted(hit) : { by: { [kind]: hit.label } }) };
     const best = hit;
     const text = best?.kind === 'vlm_shot' ? best.raw?.shot_description : best && [best.label, best.note].filter(Boolean).join(', ').replace(/_/g, ' ');
     const holds = (t, list) => list.some((a) => String(t ?? '').split(' ').some((w) => isAsked(w, a)));
     const typed = asked?.own ?? [];
     const has = (t) => holds(t, best?.kind === 'vlm_shot' && holds(vlmSearchText(best.raw), typed) ? typed : askedFor);
-    const said = speechTokens.length ? spoken.find((f) => f.kind === 'speech' && speechTokens.every((t) => String(f.value?.text ?? '').toLowerCase().includes(t)))?.value.text : null;
+    const line = speechTokens.length ? spoken.find((f) => f.kind === 'speech' && speechTokens.every((t) => String(f.value?.text ?? '').toLowerCase().includes(t))) : null; const said = line?.value.text;
     // Where the sentence has none of the words, they stand in the rest of what was written: the place, a sign.
-    return { text: best?.kind === 'vlm_shot' && askedFor.length && !said && !has(text) && has(vlmSearchText(best.raw)) ? vlmSearchText(best.raw) : text, said, from: writer(best) };
+    return { text: best?.kind === 'vlm_shot' && askedFor.length && !said && !has(text) && has(vlmSearchText(best.raw)) ? vlmSearchText(best.raw) : text, ...(line ? quoted(line) : {}), from: writer(best) };
   };
   // What a shot shows in one line, with who says so: the line it was found by, else what it is described as where it fits, else, where it was found by
   // what is heard or recognised alone, what was seen in the clip. looked: false where neither an agent nor the person looked at it.
@@ -843,7 +849,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(Object.values(apart).some(Boolean) ? { counted_apart: Object.fromEntries(Object.entries(apart).filter(([, n]) => n)) } : {}),
     ...(ways ? { close } : {}),
     looked: joined(
-      visualHits ? seenThrough(store, project, prof, visualHits.clips, files, opts.asset) + (finding ? ` ${MORE_COME}` : '') : lookedLine(coverage, { because, finding, strange: isStrange(prof, opts.asset), lost: lostSaid(prof, descriptionsOf, lost, coverage, opts.asset), off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
+      visualHits ? seenThrough(store, project, prof, visualHits.clips, files, opts.asset, knownHere(store, project, reader, opts.asset)) + (finding ? ` ${MORE_COME}` : '') : lookedLine(coverage, { because, finding, strange: isStrange(prof, opts.asset), lost: lostSaid(prof, descriptionsOf, lost, coverage, opts.asset), known: knownHere(store, project, reader, opts.asset), off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(store, project, prof, pictures, files, opts.asset) : null,
       opts.speech_q || opts.no_speech || opts.has_speech || (close ?? finalList.length) < LITTLE ? unspoken : null,
     ),
@@ -853,7 +859,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {
@@ -877,8 +883,8 @@ const CONDITIONS = ['asset', 'in_film', 'device', 'day', 'from', 'to', 'folder',
 
 // What could not be looked through, in words: each with what to ask for it.
 const APART = {
-  not_described: (n) => `${n} more ${n === 1 ? 'clip has' : 'clips have'} no description, and what was recognised in ${n === 1 ? 'it' : 'them'} has none of these words.`,
-  not_looked: (n) => `In ${n} more nobody counted people, so they are not said to be empty: people=not_looked.`,
+  not_described: (n) => `${n} more ${n === 1 ? 'has' : 'have'} no description.`,
+  not_looked: (n) => `In ${n} more nobody counted people: people=not_looked.`,
   unsure: (n) => `In ${n} more the words name somebody and nobody was counted: people=unsure.`,
   time_unknown: (n) => `${n} more ${n === 1 ? 'has' : 'have'} no time of filming: time_of_day=unknown.`,
   no_time_zone: (n) => `${n} of these ${n === 1 ? 'has' : 'have'} a time without its place's time zone, so the hour may be off.`,

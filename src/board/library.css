@@ -82,8 +82,12 @@
 .library .lib-more { cursor: pointer; }
 .library .lib-finder { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.library .lib-said-line + .lib-said-line { margin-top: 4px; }
-.library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }
+/* A line and, where its words are not sure, that beside it: the line gives way, and never the mark. */
+.library .lib-said-row { display: flex; align-items: baseline; gap: 8px; }
+.library .lib-said-row > .lib-said-line { min-width: 0; }
+.library .lib-said-unsure { flex: none; color: var(--ink-3); font-size: var(--label-size); line-height: var(--text-line); }
+.library .lib-said-row + .lib-said-row { margin-top: 4px; }
+.library .lib-said-row ~ .lib-pale { display: block; margin-top: 4px; }
 .library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .library .lib-part:hover { text-decoration-color: var(--ink); }
 /* What to ask instead, where nothing fits: high enough for a finger. */
@@ -109,6 +113,13 @@ button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset:
 .page.small .pg-status .lib-looked { width: 100%; height: 36px; padding: 0 12px; justify-content: space-between; font-size: var(--text-size); }
 .page.small .pg-status .lib-looked.done { padding: 0 4px; }
 .page.small .pg-status .lib-looked-bar { width: 84px; }
+/* How well the clips are known: four counts on a line under the field, on two where it is narrow. */
+.lib-known { display: flex; margin: 0; padding: 0; list-style: none; color: var(--ink-3); font: 400 var(--label-size)/18px var(--face); letter-spacing: var(--text-track); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lib-known > li + li::before { content: '\00b7'; content: '\00b7' / ''; margin: 0 6px; }
+.lib-known b { color: var(--ink-2); font-weight: 400; }
+:is([data-cols='2'], [data-cols='3']) > .lib-known { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; column-gap: 24px; }
+[data-cols='3'] > .lib-known { grid-template-columns: repeat(3, auto); }
+:is([data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
 @media (prefers-reduced-motion: reduce) { button.lib-looked, .lib-looked-fill, .lib-looked-work { transition: none; } }
 
 /* Scenes an agent was handed and has not written yet. */

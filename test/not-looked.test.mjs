@@ -60,7 +60,7 @@ test('find and the footage count them apart from what was looked through and fro
   sees(1, 'boat'); sees(2, 'boat');
   fails('vision', 3, 'mac-busy');
   const all = () => queryFootage(store, 'film', parseFootageQuery(new URLSearchParams('q=giraffe&view=clips')), READER).looked;
-  assert.match(all(), /^Looked through 2 clips .* 5 more clips \(20 seconds\) are not read yet\. 1 more clip could not be looked at, which does not say that nothing is in it: this Mac had too much to do\. cut0 tries it again by itself\./);
+  assert.match(all(), /^Searched 2 clips .* 5 more clips \(20 seconds\) are not read yet\. 1 more clip could not be looked at, which does not say that nothing is in it: this Mac had too much to do\. cut0 tries it again by itself\./);
   assert.match(footageLooked(store, 'film', READER).looked, /1 more clip could not be looked at/);
   // Nothing was written in the log since, and the answer is another.
   fails('vision', 4, 'damaged');

@@ -7,6 +7,7 @@
 // an agent's own rights (footage.mjs), what happens in them and their best seconds from what cut0://seconds is made of.
 import { ownNumber, sayNumber } from '../clip-numbers.mjs';
 import path from 'node:path';
+import { NOT_MEASURED } from '../footage/doubt.mjs';
 import { spokenDay } from '../footage/sentence.mjs';
 import { WEEKDAYS, listed, plural, s1 } from './footage.mjs';
 
@@ -24,7 +25,7 @@ function saysIn(says, most) {
   if (!most) return `they talk ${few(says.map((l) => [l.in_s, l.out_s]), 4, stretch)}`;
   let out = ''; let n = 0;
   for (const l of says) {
-    const line = `${s1(l.in_s)}-${s1(l.out_s)} "${l.text}"${l.doubtful ? ' (doubtful)' : ''}`; if (out && out.length + line.length > most) break;
+    const line = `${s1(l.in_s)}-${s1(l.out_s)} "${l.text}"${l.doubtful ? ' (doubtful)' : l.unsure ? ` (${l.unsure === NOT_MEASURED ? NOT_MEASURED : 'unsure'})` : ''}`; if (out && out.length + line.length > most) break;
     out += `${out ? ' ' : ''}${line.length > most ? `${line.slice(0, most).replace(/\s+\S*$/, '')} ..."` : line}`; n++;
   }
   return `says ${out}${says.length > n ? ` (${says.length - n} more lines)` : ''}`;
@@ -90,9 +91,9 @@ export function songLine(s) {
 }
 
 // A page as it is said. o: { title, project, cut0, clips, songs, days, asks: [text], wishes: [text], pictures: [text], reading: [text], film: [text],
-// next: [text], working: [text], words: [text] of how much of what is said was read, more } where each list is lines that stand as they are; more(day): the command for one day.
+// next: [text], working: [text], words: [text] of what is said and could not be read, more } where each list is lines that stand as they are; more(day): the command for one day.
 // happens(most): the film as what was filmed in one go, in lines of so many letters together (happenings-page.mjs); look: what of it
-// nobody looked at yet. Gives { text, by: 'clip' | 'happening' | 'group', shown }.
+// nobody looked at yet, after how well all of it is known. Gives { text, by: 'clip' | 'happening' | 'group', shown }.
 export function pageOf(o) {
   const part = (head, lines) => (lines?.length ? ['', head, ...lines] : []);
   const kinds = [[o.count, 'clip'], [o.songs.length, 'song']].filter(([n]) => n).map(([n, w]) => plural(n, w)); const filmed = o.days.filter(([d]) => d).length;

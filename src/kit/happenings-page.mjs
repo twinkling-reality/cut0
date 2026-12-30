@@ -44,7 +44,7 @@ function called(h, long, { seen = () => [], as }) {
 export function toLook(happenings, dir) {
   const left = happenings.filter((h) => !lookedAt(h) || h.clips.some((c) => !c.what)); if (!left.length) return null; const all = left.length === happenings.length; const clips = left.reduce((s, h) => s + (lookedAt(h) ? h.clips.filter((c) => !c.what).length : h.clips.length), 0);
   const them = left.length === 1 ? 'it' : 'them'; const who = all ? (left.length === 1 ? 'What was filmed here was' : `None of the ${left.length} happenings here (what was filmed in one go) was`) : `${left.length} of the ${happenings.length} happenings (what was filmed in one go) ${left.length === 1 ? 'was' : 'were'} not`;
-  return `${who} looked at yet. cut0 kit look ${word(dir)} shows ${them} in rows of stills, about ${Math.max(1, Math.round((clips * A_CLIP) / 1000))} thousand tokens in all, and keeps what you write: then a clip is found by what happens in it.`;
+  return `${who} looked at yet. cut0 kit look ${word(dir)} shows ${them} in rows of stills, about ${Math.max(1, Math.round((clips * A_CLIP) / 1000))} thousand tokens in all, and keeps what you write.`;
 }
 
 // The happenings of a film as far as their files lie in one folder: { happenings, name, of, person }. names: what each file is called,

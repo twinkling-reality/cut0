@@ -27,5 +27,5 @@ export function withEvening(store, project, reader, res) {
   const told = happeningTold(store, project, reader); let any = false;
   const add = (x) => { const h = told(x?.asset ?? x?.takes?.[0]?.asset); if (!h) return x; any = true; return { ...x, happening: h }; };
   const out = { ...res, ...Object.fromEntries(lists.map((k) => [k, res[k].map(add)])) };
-  return any ? { ...out, all_of_a_happening: `cut0://happenings/${project}/<id>: all that was filmed around it, in order` } : res;
+  return any ? { ...out, all_of_a_happening: `cut0://happenings/${project}/<id>` } : res;
 }

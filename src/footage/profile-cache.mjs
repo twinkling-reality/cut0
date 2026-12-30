@@ -542,6 +542,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
           ...(sp.value?.speaker ? { speaker: sp.value.speaker } : {}),
           words: words.length,
           locale: sp.value?.locale ?? null,
+          // The share of its words that both recognisers hear alike: how sure the line is (doubt.mjs).
+          ...(Number.isFinite(sp.value?.clear?.alike) ? { alike: sp.value.clear.alike } : {}),
         },
         raw,
         confidence: null,
