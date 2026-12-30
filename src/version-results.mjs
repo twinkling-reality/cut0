@@ -315,15 +315,21 @@ export function createVersionResults({ store }) {
   };
   function pull() {
     first?.();
+    const using = new Set();
     for (;;) {
+      // Up to here nothing is looked through again, also where none of it was about a version.
+      const head = store.head?.()?.id ?? cursor;
       const rows = q.since.all(cursor);
-      if (!rows.length) return;
+      if (!rows.length) { cursor = Math.max(cursor, head); return; }
       for (const e of rows) {
         cursor = e.id;
         if (e.kind === 'branch' || e.kind === 'version_state') { queue.push({ project: e.project, branch: e.ref }); continue; }
         const p = parse(e.payload);
         if (p?.name === 'work_folder.version' && typeof p.value?.branch === 'string') queue.push({ project: e.project, branch: p.value.branch });
-        else if (e.about_asset) for (const b of q.usingAsset.all(e.about_asset)) queue.push({ project: b.project, branch: b.id });
+        else if (e.about_asset && !using.has(e.about_asset)) {
+          using.add(e.about_asset);
+          for (const b of q.usingAsset.all(e.about_asset)) queue.push({ project: b.project, branch: b.id });
+        }
       }
     }
   }

@@ -3,7 +3,7 @@
 // the film, the owner's switches and the shape of the question, never from what is kept back.
 import { leftOutLine, notSearched } from '../not-searched.mjs';
 import { SPEECH_SWITCH } from '../speech-switch.mjs';
-import { NOT_NOBODY } from '../words-read.mjs';
+import { NOT_NOBODY, wordsByClip } from '../words-read.mjs';
 
 const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
 const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
@@ -65,6 +65,13 @@ export function picturesLine({ soon, fileless, lost = [] }) {
 export function seenLine(n, { begun = 0, left = null, coming = false } = {}) {
   const read = n ? `Looked through the pictures of ${clipsOf(n)}${begun ? `, ${begun === n ? 'the first ones of each alone' : `of ${begun} the first ones alone`}` : ''}.` : 'No pictures were looked through.';
   return [read, left, coming ? 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).' : null].filter(Boolean).join(' ');
+}
+
+// How much of what is said was read: of a clip where cut0 listened to it, also where nobody talks in it (words-read.mjs).
+// That something else was read of it, its pictures for one, says nothing of that.
+export function heardOf(store, project, clips, among = () => true) {
+  const states = wordsByClip(store, project); const state = (c) => states.get(c.asset.id)?.state; const of = [...clips].filter((c) => c.asset.type !== 'image' && among(c));
+  return { ...coverageOf(of.filter((c) => state(c) !== 'failed'), (c) => !['not_read', 'no_file'].includes(state(c)), { layers: [], hasFile: (c) => state(c) !== 'no_file' }), failed: of.filter((c) => state(c) === 'failed').length };
 }
 
 // The same for a question about what people say alone. shared: whether this chat may read it.

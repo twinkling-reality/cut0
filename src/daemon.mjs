@@ -503,7 +503,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (runs > 0) parts.push(`${runs} ${runs === 1 ? 'agent' : 'agents'} running`);
     const activeBatches = batches ? batches.active().length : 0;
     if (activeBatches > 0) parts.push(`${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'} running`);
-    const js = store.jobSummary();
+    const js = store.jobSummary(undefined, { late: true });
     const runningJobs = Array.isArray(js.running) ? js.running.length : (js.by_status?.running ?? 0);
     const queuedJobs = js.by_status?.queued ?? 0;
     const left = runningJobs + queuedJobs;

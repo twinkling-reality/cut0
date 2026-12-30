@@ -241,11 +241,11 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       listens: listens(),
     }),
     jobs: () => {
-      const j = store.jobSummary();
+      const j = store.jobSummary(undefined, { late: true });
       return { total: j.total, finished: j.finished, idle: j.idle, by_status: j.by_status, progress: j.progress, running: j.running };
     },
     progress: () => ({
-      jobs: store.jobProgressSummary?.() ?? null,
+      jobs: store.jobProgressSummary?.(undefined, { late: true }) ?? null,
       batches: store.batchProgressSummary?.() ?? null,
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),

@@ -32,7 +32,7 @@ import { SHORT, shortMatch } from './short.mjs';
 import { findingClips } from '../kit/files-in.mjs';
 import { countedMark, footageHere } from '../footage-here.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
-import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
+import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, heardOf, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 import { openGate } from '../heavy/gate.mjs';
@@ -40,7 +40,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { recordUnderHold } from '../holds.mjs';
 import { inferProjectRoot } from '../sent-films.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
-import { wordsByClip, wordsLeft } from '../words-read.mjs';
+import { wordsLeft } from '../words-read.mjs';
 import { collectReferencedMedia } from '../work-folders/referenced-media.mjs';
 
 const queryFootageCache = forgettable();
@@ -116,11 +116,6 @@ function farApart(store, project, reader, clips, factsOf) {
 }
 // The clips with a file on this Mac: not those that are known from a library or a board alone.
 const withFile = (store) => new Set(store.db.prepare("SELECT DISTINCT asset FROM asset_paths WHERE path LIKE '/%'").all().map((r) => r.asset));
-// Of what is said a clip is read where cut0 listened to it, also where nobody talks in it (words-read.mjs).
-function spoken(store, project, prof, asset = null) {
-  const states = wordsByClip(store, project); const state = (c) => states.get(c.asset.id)?.state; const of = [...prof.clips.values()].filter((c) => c.asset.type !== 'image' && (!asset || c.asset.id === asset));
-  return { ...coverageOf(of.filter((c) => state(c) !== 'failed'), (c) => !['not_read', 'no_file'].includes(state(c)), { hasFile: (c) => state(c) !== 'no_file' }), failed: of.filter((c) => state(c) === 'failed').length };
-}
 // The clips whose pictures can be searched by words here, or null where that cannot be done on this Mac.
 const picturesHere = (store, project, dataDir) => (dataDir && siglipAvailable(defaultSiglipModelsDir(dataDir)) ? visualAssets(store, project) : null);
 // What an answer with little in it says of the clips that cannot be found by their pictures.
@@ -160,7 +155,7 @@ export function footageLooked(store, project, reader, { asset = null, ways = 1, 
   const finding = findingClips(store, project);
   if (speech) {
     const shared = !off.includes('speech');
-    const heard = spoken(store, project, prof, asset);
+    const heard = heardOf(store, project, prof.clips.values(), (c) => !asset || c.asset.id === asset);
     const none = finding && !prof.clips.size;
     return { looked: heardLine(heard, shared, { finding }), next: nextStep(project, shared || because || none ? { ways: 1, coverage: heard, finding: none } : { coverage: { read: 1 }, speech: mayBeSaid(store, project, prof, asset) }) };
   }

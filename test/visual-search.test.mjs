@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openStore } from '../src/store.mjs';
 import { findOnnxPython } from '../src/extract.mjs';
+import { visionThreads } from '../src/visual-search.mjs';
 import { queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
 import {
   SIGLIP2_DIM,
@@ -45,6 +46,11 @@ function unitVec(seed, dim = SIGLIP2_DIM) {
 
 const AGENT_READER = Object.freeze({ owner: false, seen: (_p, cls) => cls === 'D', speechSeen: () => false, shown: () => true });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
+
+test('on a Mac with more to do than cores the look at pictures takes few of them, and does not go back and forth', () => {
+  const all = visionThreads(0, 10); const few = visionThreads(11, 10); assert.ok(few <= 2 && few <= all);
+  assert.equal(visionThreads(8, 10), few, 'not yet room again'); assert.equal(visionThreads(5, 10), all); assert.equal(visionThreads(8, 10), all, 'not yet too much');
+});
 
 test('float16 roundtrip preserves unit vectors within 1e-3', () => {
   const v = unitVec(42);

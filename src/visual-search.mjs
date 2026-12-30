@@ -29,7 +29,16 @@ const WORDS_IDLE_MS = 300000;
 // So long may one lot of frames take. A lot is sized to take a small part of it (ingest/handlers/embed.mjs).
 const LOOK_TIMEOUT_MS = 600000;
 // One number for every clip: the program is kept for each number of threads, and two would hold the model twice.
-const VISION_THREADS = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 2)));
+const CORES = os.availableParallelism();
+const VISION_THREADS = Math.max(2, Math.min(8, Math.floor(CORES / 2)));
+// On a Mac with more to do than it has cores (a film is rendered beside it) it takes a few of them, until there is room again.
+// Between the two it stays as it is, so that the model is not loaded again and again.
+const FEW_THREADS = Math.min(VISION_THREADS, 2);
+let few = false;
+export function visionThreads(load = os.loadavg()[0], cores = CORES) {
+  if (load > cores) few = true; else if (load < cores * 0.6) few = false;
+  return few ? FEW_THREADS : VISION_THREADS;
+}
 
 // Precomputed IEEE-754 float16 -> float32 lookup table (65,536 entries) for ultra-fast matrix load.
 const F16_LUT = new Float32Array(65536);
@@ -435,7 +444,7 @@ export async function encodeVisualQuery(query, { modelsDir } = {}) {
   return keepVector(clean, new Float32Array(vec), { modelsDir });
 }
 
-export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = VISION_THREADS, timeoutMs = LOOK_TIMEOUT_MS } = {}) {
+export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = visionThreads(), timeoutMs = LOOK_TIMEOUT_MS } = {}) {
   if (!modelsDir) throw new Error('modelsDir is required');
   const sig = jobSignalNow();
   const stopped = () => Object.assign(new Error('siglip2 aborted'), { name: 'AbortError' });

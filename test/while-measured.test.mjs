@@ -25,4 +25,5 @@ test('a slow answer is kept while only measurements come, and made anew for anyt
   takes = 5; mark = 'c'; await read(); assert.equal((await read()).n, 9, 'a quick answer is not kept');
   takes = 1000; more = { looking: true }; mark = 'd'; await read(); assert.equal((await read()).n, 11, 'one that is still looked for is not kept');
   more = {}; mark = 'e'; await read(); assert.equal((await read()).n, 12); ask.forget(); assert.equal((await read()).n, 13, 'he pressed something');
+  assert.equal((await read('agents/chat-1', '')).n, 14); measured(); assert.equal((await read('agents/chat-1', '')).n, 14, 'the history of a chat, of no film'); assert.equal((await read('agents', '')).n, 15); assert.equal((await read('agents', '')).n, 16, 'the list of them is never kept');
 });

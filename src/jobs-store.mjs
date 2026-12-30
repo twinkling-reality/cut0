@@ -170,6 +170,7 @@ export function jobStore(db, { tx, now }) {
   }
 
   let summed = { at: -1, span: 0, by: new Map() };
+  const lately = new Map(); const LATE_SHARE = 40; const LATE_MOST_MS = 5000; const LATE_LEAST_MS = 15;
   const jobs = {
     // ---------- jobs (worker bookkeeping, not events) ----------
 
@@ -357,8 +358,8 @@ export function jobStore(db, { tx, now }) {
       }
       return rows.map((r) => jobOut(r, progMap.get(String(r.id)) ?? null));
     },
-    jobProgressSummary(project = null) {
-      const sum = jobs.jobSummary(project);
+    jobProgressSummary(project = null, how = {}) {
+      const sum = jobs.jobSummary(project, how);
       return sum.progress;
     },
     // project: one, a list of them, or none for all. So is jobSummary's.
@@ -420,7 +421,16 @@ export function jobStore(db, { tx, now }) {
       };
     },
     // Asked for by several at once (the page, its progress, the menu bar): counted once until a row changes.
-    jobSummary(project) {
+    // late: for what is only shown as it goes on. With a long queue a count takes long and a row changes all the time,
+    // so the last one does for so many times as long as it took.
+    jobSummary(project, { late = false } = {}) {
+      if (late) {
+        const key = JSON.stringify(project ?? null); const had = lately.get(key); const t0 = performance.now();
+        if (had && t0 - had.time < Math.min(LATE_MOST_MS, had.took * LATE_SHARE)) return had.sum;
+        const sum = jobs.jobSummary(project); const time = performance.now(); const took = time - t0;
+        if (took >= LATE_LEAST_MS) lately.set(key, { sum, time, took }); else lately.delete(key);
+        return sum;
+      }
       const at = db.prepare('SELECT total_changes() AS n').get().n; const key = JSON.stringify(project ?? null); const span = Math.floor(now() / 5000);
       if (summed.at !== at || summed.span !== span) summed = { at, span, by: new Map() };
       if (!summed.by.has(key)) summed.by.set(key, jobs.countJobs(project));

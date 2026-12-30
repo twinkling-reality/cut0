@@ -11,7 +11,7 @@ import { burstsOf } from './clip-events.mjs';
 import { STEP, tracksOf } from './clip-tracks.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { canSeeSpeech, plainLabels, round2 } from './footage/common.mjs';
-import { coverageOf, heardLine } from './footage/looked.mjs';
+import { heardLine, heardOf } from './footage/looked.mjs';
 import { GOES_WRONG, mishapsIn } from './footage/mishaps.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { groupsOf, happeningNow, readHappenings, seenByClip } from './happenings.mjs';
@@ -192,7 +192,7 @@ export function tellPairs(store, project, happening, { limit = FEW, kind = null 
   const { happenings } = readHappenings(store, project, reader); const now = happening ? happeningNow(store, project, happening) : null; const h = now && (happenings.find((x) => x.id === now.id) ?? null);
   if (happening && !h) throw new Refusal({ field: 'uri', fix: `there is no happening ${happening} in this film: cut0://happenings/${project} lists them.` }, 404);
   const { clips } = projectClipProfiles(store, project, reader); const of = h ? new Set(h.clips.map((c) => c.asset)) : null;
-  const read = coverageOf([...clips.values()].filter((c) => c.asset.type !== 'image' && (!of || of.has(c.asset.id))), () => false, { layers: ['speech'] });
+  const read = heardOf(store, project, clips.values(), (c) => !of || of.has(c.asset.id));
   const all = allPairs(store, project, reader).filter((p) => (!h || p.h.id === h.id) && (!kind || p.set.kind === kind)); const given = all.slice(0, limit);
   return {
     project, ...(h ? { happening: h.id } : {}), total: all.length, line: all.length ? LEAD : 'Nothing said here was followed by anything that ordinary code could tell. That is not that there is nothing: a pay-off that is only seen has to be written down first, or looked for.', looked: heardLine(read, true),

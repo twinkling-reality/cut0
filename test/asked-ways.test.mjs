@@ -89,7 +89,8 @@ test('nothing found says how much was looked through, never that there is none, 
   assert.equal((await heard('kite')).looked, said.looked);
   assert.equal((await heard('kite')).next.includes('the owner to share'), true);
   await share(true);
-  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Looked through what is said in 8 clips (2 minutes). What is said in 1 more (40 seconds) is not read yet, which does not say that nobody talks in it.', undefined]);
+  // Of seven the pictures were read and nobody listened to them.
+  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Looked through what is said in 2 clips (37 seconds). What is said in 7 more (2 minutes) is not read yet, which does not say that nobody talks in them.', undefined]);
   assert.match((await heard('periscope')).next, /^Nothing fits among .* Next: say it 3 to 5 ways/);
   await share(false);
   const facts = (await tool(d, token, 'read', { uri: 'cut0://facts/film?q=periscope' })).json;

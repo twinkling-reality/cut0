@@ -6,6 +6,8 @@ const MOST_MS = 60000;
 const LEAST_TOOK_MS = 60;
 const MOST_KEPT = 60;
 const LASTING = new Set(['explain', 'learned', 'taste', 'flags', 'findings', 'export-checks', 'film-cut/story', 'rules/waiting'].map((x) => `/api/board/${x}`));
+// The whole history of one chat: every call it ever made is gone through for it, and a page asks for all chats at once.
+const HISTORY = /^\/api\/board\/agents\/[^/]+$/;
 // What is still looked for in the background comes with no entry in the log.
 const unfinished = (x) => x?.looking === true || (x?.entries ?? []).some?.((e) => e?.agents?.measuring > 0);
 
@@ -18,10 +20,10 @@ export function createWhileMeasured({ store, mark = () => '', now = () => perfor
   // make: works it out; its answer, or undefined where the address is none of its own. more: what else was asked for.
   const answer = async (path, query, make, more = '') => {
     const project = query.get('project');
-    if (!LASTING.has(path) || !project) return make();
+    if (!HISTORY.test(path) && (!LASTING.has(path) || !project)) return make();
     const key = `${path}?${query} ${more}`;
     const head = store.head?.();
-    const at = mark(project);
+    const at = project ? mark(project) : '';
     const had = kept.get(key);
     if (had && head && had.at === at && now() - had.time < Math.min(MOST_MS, had.took * SHARE) && since.get(had.head.id, had.head.hash)?.same === 1) return had.answer;
     kept.delete(key);
