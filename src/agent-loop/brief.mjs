@@ -22,6 +22,7 @@ import { leaningsOf, pullOf } from '../leaning.mjs';
 import { RUN_LINE } from './ask.mjs';
 import { outgrown, toldBefore } from '../learned.mjs';
 import { lovedBefore } from '../loved.mjs';
+import { ownerRulesOf } from '../owner-rules.mjs';
 import { WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
@@ -243,6 +244,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const unshared = graph.notShared(['speech', 'records'], project);
     if (unshared) rest.push(unshared);
     if (leans?.ask && !helper) rest.push(leans.ask);
+    // What waits for the person themself is a number here, and never what it says. The one the chat asks about just above is not counted again.
+    const wait = helper ? 0 : aside(project, 'How many suggested rules wait', () => ownerRulesOf(store).heardToWait(project, reader).filter((s) => !leans?.ask?.includes(`"${s.id}"`)).length) ?? 0;
+    if (wait) rest.push(`${plural(wait, 'suggested rule')} ${wait === 1 ? 'waits' : 'wait'} for their yes or no in cut0, under Settings, Suggested. ${wait === 1 ? 'It does not hold' : 'None of them holds'} until then: tell them once.`);
     // Somebody in a clip asks that it stays out: before anything is cut (asks-out.mjs).
     const outs = aside(project, 'Who asks to stay out of the video', () => asksOutOf(store, project, reader)) ?? [];
     if (outs.length) rest.push(plain(askedLine(outs, { most: 3 })));

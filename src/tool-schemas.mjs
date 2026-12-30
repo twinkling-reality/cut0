@@ -1077,7 +1077,7 @@ export const FULL_TOOLS = [
               clip: { type: 'string', maxLength: 17, description: 'the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
               verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'note', 'rule', 'correction', 'reversal'] },
               lets_go: { type: 'string', enum: ['sound', 'all'], description: 'with a reversal at t of a stretch they said not to touch: "sound" where they want it to sound otherwise there and the pictures as they are; left out, it is taken from their words.' },
-              suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
+              suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes or how far it holds ("every film") as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
               version: { type: 'string' },
               scene: { type: 'string' },
               part: { type: 'string' },

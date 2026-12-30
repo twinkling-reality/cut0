@@ -60,6 +60,22 @@ liking it on the Film page.
 yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Check It under Learned.
 Until then it says that nothing checks it yet, and what it would catch. An agent makes no check in your name.
 
+## When you say how you always want it
+
+"Never use slow motion in my videos" is a wish for more than this cut. You say it once, and by the next film nobody would
+know it. So the agent that passes it on is told to ask you, once: "You said 'never use slow motion in my videos'. Shall
+that hold for this film, or for every film?"
+
+- **This film**, or a plain yes: it is a rule of this film from then on, in your words.
+- **Every film**: the same, and it waits under Suggested in Settings for one press of yours, Keep for all my work. No agent
+  can do that part for you.
+- **Neither**: it stays a note, and no agent asks again.
+
+cut0 reads this from your words alone, in English, and only where they are plain: "always", "never", "from now on", "my
+videos", "I hate zoom transitions". What you say of one shot, one clip or one part is never asked about, and neither is
+"never cut this". When no agent asked you, or you did not answer, what you said waits under Suggested in your words, the five
+newest at most. A chat that starts is told how many wait there, and not what they say.
+
 ## When you say the same again and again
 
 "Too short" of a face at the lake, "longer please" of one in the car, "stay on this" at the end: from the third or

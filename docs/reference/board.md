@@ -62,7 +62,7 @@ it is used once you choose that version. With Techniques open the field searches
 | Folders | The folders of footage, those followed for versions, and those of Claude Code |
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
-| Suggested, My rules, Film rules | The rules agents suggest, those that hold for all your films, and those of this one |
+| Suggested, My rules, Film rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
 | Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
@@ -460,7 +460,7 @@ The panel holds one thing at a time:
   buttons that say what they mean. Two chats that ask the same ask it once, and the answer goes to both. The field
   under it takes your own words. Later goes on to the next one, and it
   still waits. A connection that waits stands first, and is answered here too. A rule an agent suggests is no
-  question: it is in Settings, under Film rules.
+  question: it is in Settings, under Suggested.
 - **Who works now**, with the field, when nothing waits.
 - **Your chats**, from Settings, Chats, Connect a chat, and by itself while no chat hears you. One row each, those
   at work first: the part it works on as a picture, its name, what it does in its own words, and since when. A

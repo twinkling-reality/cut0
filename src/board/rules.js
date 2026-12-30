@@ -114,7 +114,8 @@ export function ruleWords(s, { project = null } = {}) {
   const his = hisWords(s), said = his ? `\u201c${his}\u201d` : null;
   const when = day(s.time);
   const who = s.from === 'seen' ? tidy(s.line).replace(/\.$/, '')
-    : s.from === 'said' ? `You said it ${s.times} times, last on ${day(s.last)}`
+    : s.from === 'said' ? (s.times === 1 ? `You said it once, on ${day(s.last)}` : `You said it ${s.times} times, last on ${day(s.last)}`)
+    : s.from === 'lift' && s.asked ? `You want it for all your films, as you said on ${day(s.time)}`
     : s.from === 'lift' && s.works?.length >= 2 ? `Seen in ${s.works.join(' and ')}: apply to ${reachName(s.reach)}?`
     : s.from === 'lift' ? `${s.by ?? 'An agent'} asks for it in ${s.reach?.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}`
       : s.from === 'film' ? [`From ${s.film?.title ?? 'an earlier film'}`, when].filter(Boolean).join(', ')
