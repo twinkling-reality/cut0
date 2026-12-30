@@ -65,7 +65,7 @@ const table = {
   md: of('md', [`${P}/<view>`, 'glossary']),
   asset: of('asset', ['<asset>']),
   // The times of a range may hold a slash of their own.
-  range: { ...of('range', ['<asset>/<in>-<out>']), open: true },
+  range: { ...of('range', ['<asset>/<in>-<out>'], 'view step'), open: true },
   ...Object.fromEntries(['observation', 'claim', 'post', 'run', 'export', 'decision', 'precedent', 'branch', 'step', 'guide', 'concept', 'fact', 'override', 'arc', 'series', 'setup', 'payoff', 'reference', 'lift', 'conflict'].map((kind) => [kind, of(kind, ['<id>'])])),
   concepts: of('concepts', ['']),
   vocabulary: of('vocabulary', ['']),

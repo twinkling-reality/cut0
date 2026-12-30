@@ -48,7 +48,7 @@ export const TOOLS = FULL_TOOLS.map(shortTool);
 export const TEMPLATES = [
   { uriTemplate: 'cut0://project/{id}', name: 'project', description: 'A project: assets, ingest progress, exports, open decisions', mimeType: 'application/json' },
   { uriTemplate: 'cut0://asset/{id}', name: 'asset', description: 'An asset: probe, observations, moments, claims', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://range/{asset}/{in}-{out}', name: 'range', description: 'A range of an asset in exact seconds: what was measured and claimed in it', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://range/{asset}/{in}-{out}', name: 'range', description: 'A range of an asset in exact seconds: what was measured and claimed in it. ?view=clock: words, sounds, movement, people and what somebody saw on one time line, a row an instant', mimeType: 'application/json' },
   { uriTemplate: 'cut0://observation/{id}', name: 'observation', description: 'One observation with its full series', mimeType: 'application/json' },
   { uriTemplate: 'cut0://claim/{id}', name: 'claim', description: 'One claim with the owner\'s verdicts', mimeType: 'application/json' },
   { uriTemplate: 'cut0://post/{id}', name: 'post', description: 'One post on the review board', mimeType: 'application/json' },

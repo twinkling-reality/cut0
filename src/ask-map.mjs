@@ -36,7 +36,7 @@ export const ASK = Object.freeze([
     ['cut0://people-moments/<p>', 'who is in each moment'],
     ['cut0://places/<p>', 'where each clip was shot'],
     ['cut0://asset/<id>', 'one clip'],
-    ['cut0://range/<asset>/<in>-<out>', 'what was measured in a range of it'],
+    ['cut0://range/<asset>/<in>-<out>?view=clock', 'words, sounds, movement, people and what was seen on one time line, a row an instant; without view: all measured in it'],
   ] },
   { want: 'show or see footage', ask: [
     ['show_footage', 'clips that play for the person in the chat, with your reasons'],
