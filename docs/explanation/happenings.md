@@ -33,8 +33,11 @@ is looked at once: [`cut0 kit look`](../reference/cli.md#kit-look) shows an agen
 stills, and keeps a line for each clip: what happens in it, at which second, how it is filmed, words for things in it, what is
 wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat after that has it.
 
-- The words of a line are the word of whoever wrote it, and say so: `agent`, `person`, or `local` for the model on this Mac.
-  The person's stand over an agent's, an agent's over the model's. What is taken back brings back what stood under it.
+- The words of a line are the word of whoever wrote it, and say so: `agent`, `person`, `cloud` for a cloud model that was shown stills
+  of the clip, with its name, or `local` for the model on this Mac. The person's stand over an agent's, an agent's over a model's, and
+  the cloud model's over that on this Mac. What is taken back brings back what stood under it.
+- A clip of which only a model wrote counts as not looked at.
+- What is seen in a clip goes with it wherever clips are chosen: search, laughs, moments, what fits a place, and which seconds to take.
 - What is new in the footage is all that is left to look at later. Where to go on is kept nowhere: it is what has no words.
 - A search looks at these lines before it looks at the labels of the pictures, in everyday words too: "falls into the water" finds
   "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)).

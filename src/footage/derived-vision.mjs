@@ -494,6 +494,8 @@ export function deriveVlmShotFacts(vlmRows, assetId, assetDur) {
       pass,
       ...(Array.isArray(v.keyframes_s) ? { keyframes_s: v.keyframes_s } : {}),
       ...(typeof v.cost_usd === 'number' ? { cost_usd: v.cost_usd } : {}),
+      // The model told its stretches apart and gave no seconds, so cut0 shared the clip out among them: when each is was seen by nobody.
+      ...(v.seconds_shared === true ? { seconds_shared: true } : {}),
     };
     out.push({
       id: r.id,
@@ -564,6 +566,7 @@ export function summarizeVlmFacts(vlmFacts) {
       expression: f.raw.expression,
       wardrobe: f.raw.wardrobe,
       quality_notes: f.raw.quality_notes,
+      ...(f.raw.seconds_shared ? { shared: true } : {}),
     })),
   };
 }

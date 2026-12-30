@@ -23,6 +23,8 @@ import { anglesView, detectTakeGroups, retakesView } from './together.mjs';
 import { describedIn, isAsked, namesPeople } from './described.mjs';
 import { askedOf, emptiedLine } from './asked.mjs';
 import { findLines, saidInLines, secondsIn } from '../happenings/search.mjs';
+import { seenByClip, seenTold } from '../happenings.mjs';
+import { lookedBy, saidBy } from '../happenings/store.mjs';
 import { picturesLike, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
@@ -221,7 +223,11 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   if (view === 'takes') return coming(detectTakeGroups(store, project, together, reader, chosen));
   if (view === 'angles') return coming(anglesView(store, project, together, reader, chosen));
   if (view === 'retakes') return coming(retakesView(store, project, together, reader, chosen));
-  if (view === 'laughs') return coming(laughsView(store, project, prof, reader, chosen, { limit: opts.limit ?? DEFAULT_LIMIT, sort: opts.sort }));
+  if (view === 'laughs') {
+    // A laugh is only heard: beside each, what was seen at its seconds and who says so, or that nobody looked.
+    const out = laughsView(store, project, prof, reader, chosen, { limit: opts.limit ?? DEFAULT_LIMIT, sort: opts.sort }); const seen = seenTold(store, project, reader);
+    return coming({ ...out, laughs: out.laughs.map((l) => ({ ...l, ...seen(l.asset, l.laugh.from_s, l.to_s) })) });
+  }
   if (view === 'people') {
     const qPerson = personWanted(store, project, opts.person);
     const filtered = prof.people.filter((p) => !qPerson || p.id.toLowerCase() === qPerson || (p.name && p.name.toLowerCase().includes(qPerson)));
@@ -299,11 +305,13 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   // it, that has what was asked for.
   // The words as they were typed go before the others they were looked for under.
   const askedFor = [...(asked?.stems ?? []), ...vlmTokens, ...(opts.seen ?? []), ...speechTokens];
+  // Who wrote what a stored fact says: nobody is named for an agent.
+  const writer = (f) => (f?.kind === 'vlm_shot' ? { by: f.raw?.backend === 'cloud' ? 'cloud' : 'local', model: f.raw?.model } : f?.author ? { by: f.actor_type === 'owner' ? 'person' : f.actor_type === 'agent' ? 'agent' : 'local' } : null);
   const fitsBy = (words, vlm, fa, fb, spoken) => {
     const hit = words?.shots.find((x) => x.from_s < fb && x.to_s > fa)?.fact ?? vlm;
     // A word that was said, or a thing that was recognised, is given as that, beside what the shot shows.
     const kind = { speech: 'said', vision_label: 'seen', sound_event: 'sound' }[hit?.kind];
-    if (kind) return { text: vlm?.raw?.shot_description, ...(kind === 'said' ? { said: hit.value.text } : { by: { [kind]: hit.label } }) };
+    if (kind) return { text: vlm?.raw?.shot_description, from: writer(vlm), ...(kind === 'said' ? { said: hit.value.text } : { by: { [kind]: hit.label } }) };
     const best = hit;
     const text = best?.kind === 'vlm_shot' ? best.raw?.shot_description : best && [best.label, best.note].filter(Boolean).join(', ').replace(/_/g, ' ');
     const holds = (t, list) => list.some((a) => String(t ?? '').split(' ').some((w) => isAsked(w, a)));
@@ -311,7 +319,14 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     const has = (t) => holds(t, best?.kind === 'vlm_shot' && holds(vlmSearchText(best.raw), typed) ? typed : askedFor);
     const said = speechTokens.length ? spoken.find((f) => f.kind === 'speech' && speechTokens.every((t) => String(f.value?.text ?? '').toLowerCase().includes(t)))?.value.text : null;
     // Where the sentence has none of the words, they stand in the rest of what was written: the place, a sign.
-    return { text: best?.kind === 'vlm_shot' && askedFor.length && !said && !has(text) && has(vlmSearchText(best.raw)) ? vlmSearchText(best.raw) : text, said };
+    return { text: best?.kind === 'vlm_shot' && askedFor.length && !said && !has(text) && has(vlmSearchText(best.raw)) ? vlmSearchText(best.raw) : text, said, from: writer(best) };
+  };
+  // What a shot shows in one line, with who says so: the line it was found by, else what it is described as where it fits, else, where it was found by
+  // what is heard or recognised alone, what was seen in the clip. looked: false where neither an agent nor the person looked at it.
+  const seenIn = opts.short || written.size ? seenByClip(store, project, reader) : null;
+  const shown = (aid, line, by) => {
+    const all = seenIn.get(aid) ?? null; const parts = all?.parts ?? []; const told = line ? { text: line.part?.what ?? line.c.what ?? line.h.title, from: line.c.what ? line.c : null } : by().text ? by() : { ...by(), text: all?.what ?? parts[0]?.what, from: all?.what ? all : parts[0] };
+    return { ...told, who: { ...(told.text && told.from && told.from.by !== 'agent' ? { by: saidBy(told.from) } : {}), ...(lookedBy(all?.by) || parts.some((p) => lookedBy(p.by)) ? {} : { looked_at: false }) } };
   };
   // Clips that fit everything else and could not be looked through for one thing, each counted once.
   const apart = { not_described: 0, not_looked: 0, unsure: 0, time_unknown: 0, no_time_zone: 0 };
@@ -692,7 +707,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
         },
         analyzers: analyzersUsed,
         ...(line?.h.title ? { happening: { id: line.h.id, title: line.h.title } } : {}),
-        _fits: !opts.short ? null : line ? { text: line.c.what ?? line.h.title } : fitsBy(words, vlmF, fa, fb, ovFacts),
+        ...(line && !opts.short ? (({ text, who }) => ({ shows: text, ...who }))(shown(aid, line)) : {}),
+        _fits: opts.short ? { ...shown(aid, line, () => fitsBy(words, vlmF, fa, fb, ovFacts)), ...(words?.words.length ? { typed: words.words } : {}) } : null,
         _opening: openingScore,
         _aes: aes ?? -99,
         _mot: ydif ?? -99,

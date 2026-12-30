@@ -12,7 +12,7 @@
 // /api/board/search (what a sentence finds), /api/board/ledger, /api/board/speech-meta, /api/board/stills
 // (pictures), and those of ask-moment.js. Acts: asset_label, hold and release. What is typed goes nowhere but this
 // daemon; an ask about what was found goes through the panel of the one button (one-place.js).
-import { h, fill } from './view.js';
+import { h, fill, modelName } from './view.js';
 import { GAP, layoutOf } from './page.js';
 import { fadeHead } from './fade.js';
 import { playSign } from './icons.js';
@@ -116,8 +116,9 @@ async function read(me) {
 // ---------- scene look-through status ----------
 
 const sceneWord = (n) => (n === 1 ? 'scene' : 'scenes');
-const isSceneLooked = (h) => h?.by?.what === 'agent' || h?.by?.what === 'person';
-const BY_LABEL = { agent: 'Written by agent', person: 'Written by person', local: 'Written by this Mac' };
+const lookedBy = (by) => by === 'agent' || by === 'person';
+const isSceneLooked = (h) => lookedBy(h?.by?.what);
+const wroteLabel = ({ by, model }) => `Written by ${{ person: 'person', local: 'this Mac', cloud: modelName(model) ?? 'a cloud model' }[by] ?? 'agent'}`;
 const clipLookOf = (c) => (!L?.happenings || !c ? null : c.files.map((f) => L.happenings.byClip.get(f)).find(Boolean) ?? null);
 function writtenMarkEl(by) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -160,8 +161,8 @@ async function readHappenings(me) {
         if (Number.isFinite(until) && (nextExpire === null || until < nextExpire)) nextExpire = until;
       }
       for (const c of hp.clips ?? []) {
-        byClip.set(c.asset, { what: c.what ?? null, by: c.by ?? null, how: c.how ?? null, wrong: c.wrong ?? null, working: active ? hp.working : null, happeningId: hp.id, looked: done });
-        if (!done || !c.what || c.by === 'local') leftIds.add(c.asset);
+        byClip.set(c.asset, { what: c.what ?? null, by: c.by ?? null, model: c.model ?? null, how: c.how ?? null, wrong: c.wrong ?? null, working: active ? hp.working : null, happeningId: hp.id, looked: done });
+        if (!done || !c.what || !lookedBy(c.by)) leftIds.add(c.asset);
         if (active) lookingIds.add(c.asset);
       }
     }
@@ -720,7 +721,7 @@ function drawGrid() {
     const look = !away(c) ? clipLookOf(c) : null;
     const isLooking = !!look?.working;
     // Only what an agent or a person wrote, and only while some are left: a mark on every clip says nothing.
-    const isWritten = !!look?.what && look.by !== 'local' && L.happenings.looked < L.happenings.total;
+    const isWritten = !!look?.what && lookedBy(look.by) && L.happenings.looked < L.happenings.total;
     const extras = [];
     if (isLooking) extras.push(pic.querySelector(':scope > .lib-look-pip') ?? h('span', { class: 'lib-look-pip', 'aria-hidden': 'true' }));
     if (isWritten) {
@@ -1002,7 +1003,7 @@ function drawChosen(lay, H) {
   if (!away(c) && clipLook?.what) {
     kids.push(h('div', { class: 'lib-wrote', 'data-by': clipLook.by ?? 'agent' },
       h('p', { class: 'lib-wrote-text', text: clipLook.what }),
-      h('p', { class: 'lib-wrote-by', text: BY_LABEL[clipLook.by] ?? 'Written by agent' })));
+      h('p', { class: 'lib-wrote-by', text: wroteLabel(clipLook) })));
   }
   const why = whyInHand(c);
   if (why) kids.push(h('p', { class: 'lib-why', text: why }));

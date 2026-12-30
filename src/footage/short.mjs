@@ -2,6 +2,7 @@
 // many people were counted in it, and whether the film has it already. Everything measured of it is at
 // limit=<n>, or at the shot's own address.
 import { isAsked } from './described.mjs';
+import { stem, wordsIn } from './common.mjs';
 
 // As many as an agent that makes a section looks at before it takes one or asks for something else.
 export const BEST = 12;
@@ -39,13 +40,14 @@ const first = (list, asked, n) => { const has = (x) => asked.some((a) => isAsked
 
 // m: the shot as the search made it. text: the description that fits best, or none. said: what is spoken
 // there, when the question was about that. by: the thing recognised or heard that made it fit, when that did.
-// asked: the words looked for.
-export function shortMatch(m, { opts, asked, own = [], text, said, by = {} }) {
-  const shows = partWith(text, asked, own);
+// asked: the words looked for. typed: those it was found by, as they stand there. who: { by, looked_at }, who says what it shows
+// where that was no agent, and that nobody looked at the clip where nobody did (happenings.mjs).
+export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, by = {}, who = {} }) {
+  const shows = partWith(text, asked, [...own, ...typed.flatMap((w) => wordsIn(String(w).toLowerCase())).map((w) => ({ stem: stem(w) }))]);
   const named = (key, n) => [...new Set([by[key], ...first(m[key], opts[key] ?? [], n)].filter(Boolean))].slice(0, n);
   return {
     asset: m.asset, from_s: m.from_s, to_s: m.to_s,
-    ...(shows ? { shows } : {}),
+    ...(shows ? { shows } : {}), ...who,
     ...(m.seen.length && (opts.seen?.length || by.seen || !shows) ? { seen: named('seen', 4) } : {}),
     ...(m.sound.length && (opts.sound?.length || by.sound || !shows) ? { sound: named('sound', 2) } : {}),
     ...(said ? { said: partWith(said, asked, own) } : {}),

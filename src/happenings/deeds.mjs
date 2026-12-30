@@ -149,7 +149,6 @@ scared afraid frightened
 angry cross furious annoyed
 nervous anxious
 calm quiet peaceful still
-funny silly
 beautiful pretty
 dark night dim
 early dawn morning

@@ -70,7 +70,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   `faces=true` for faces), `time_of_day` and `place`. Clips nobody described or counted people in are
   counted apart. `cut0://moments/<project>?limit=10` gives the best moments no version uses yet, and
   `find` searches the records with the footage. A search gives the 12 best shots in a line each; `limit=<n>`
-  gives that many with every measure. `?view=laughs` gives the lines that end in a laugh,
+  gives that many with every measure. Nothing measures what is funny or went wrong: ask for "funny moments" or "bloopers", which
+  find what somebody saw happen, and look at each where `looked_at` is false. `?view=laughs` gives the lines that end in a laugh,
   `?view=angles` what shows a shot of the film from another side, `?view=retakes` what was filmed again. New clips alone:
   `folder=<name of their folder>`, or `since=6h` for what was read in since.
 - **What happened, and when**: `cut0://happenings/<project>` is the whole film in about a page, one line for what was filmed in
@@ -79,7 +80,7 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   somebody is by how they look (`P1`), never by a name you guess. The person's own words stand over yours.
 - **Choose the seconds of a clip**: `cut0://seconds/<project>/<clip>?long=2.5` gives the few pieces one would take for a place
   so long, each with why and with what only it has, and what happens in the clip when. Read it before you guess an in and an out, and look at each
-  piece before you take one: the first is not known to be the best.
+  piece before you take one: the first is not known to be the best. Where somebody looked, what they saw happen stands there at its second.
 - **Check a version or a cut**: `cut0://problems/<project>/<version>` is everything wrong with it in one list, what
   blocks first: a version of one part, such as `b12`, or a whole cut you sent, by its name, such as `cut-2`.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`

@@ -40,6 +40,7 @@ import { readStoriesAt } from './door-tools/stories.mjs';
 import { askedAt, askedAtWords } from './stories.mjs';
 import { readStoryPlan } from './story-plan.mjs';
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
+import { seenTold } from './happenings.mjs';
 import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
 import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
@@ -1169,7 +1170,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=&min_score=].' });
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
-      return listed('moments', query, parseMomentsQuery(query), (asked) => rankMoments(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
+      const reader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
+      return listed('moments', query, parseMomentsQuery(query), (asked) => {
+        const out = rankMoments(store, proj, asked, reader); const told = seenTold(store, proj, reader);
+        return { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) };
+      });
     }
     if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; let clip;

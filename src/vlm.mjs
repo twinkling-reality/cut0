@@ -853,7 +853,8 @@ export async function analyseAssetVlm({
         seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
         seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
         if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
-        normSegs.push(edges ? { ...seg, at_s: edges.at_s } : seg);
+        const timed = [rawSegs[i]?.from_s, rawSegs[i]?.to_s].every((v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)));
+        normSegs.push(edges ? { ...seg, at_s: edges.at_s } : rawSegs.length > 1 && !timed ? { ...seg, seconds_shared: true } : seg);
         if (edges) break;
       }
       return normSegs;

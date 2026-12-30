@@ -4,6 +4,7 @@
 import { LABEL_WORDS } from '../board/label-words.js';
 import { stem, wordsIn } from './common.mjs';
 import { SEEN_NAMES, HEARD_NAMES } from './macos-names.mjs';
+import { MISHAPS } from './mishaps.mjs';
 
 // Words that say the same, a line each.
 const SAME = `
@@ -266,7 +267,7 @@ const WITHIN = {
   happy: 'laughter laugh giggle giggling cheer cheering smile celebration baby_laughter belly_laugh joyful content',
   sad: 'crying_sobbing cry tear sob weep',
 };
-const ALSO = { indoor: 'indoors', inside: 'indoors', outside: 'outdoors', outdoor: 'outdoors', joyful: 'happy', cheerful: 'happy', joy: 'happy', fun: 'happy', funny: 'happy', funniest: 'happy', happiest: 'happy', saddest: 'sad', hilarious: 'happy', merry: 'happy', unhappy: 'sad' };
+const ALSO = { indoor: 'indoors', inside: 'indoors', outside: 'outdoors', outdoor: 'outdoors', joyful: 'happy', cheerful: 'happy', joy: 'happy', fun: 'happy', happiest: 'happy', saddest: 'sad', merry: 'happy', unhappy: 'sad' };
 // Where the one is recognised, the other may be there and nothing says so.
 const PERHAPS = {
   man: 'adult', woman: 'adult', boy: 'child', girl: 'child', father: 'adult', mother: 'adult', grandmother: 'adult', grandfather: 'adult',
@@ -291,6 +292,7 @@ const PHRASES = [
   [/\b(?:ring(?:ing)?|chiming) (?:church )?bells?\b/g, 'bell'],
   [/\bhot[- ]air balloons?\b/g, 'hot_air_balloon'],
   [/\bice[- ]creams?\b/g, 'ice_cream'],
+  [/\b(?:(?:it|everything|something|things?|what|that)(?: all)? )?(?:go(?:es|ing)?|went|gone) (?:(?:so|very|all|badly|terribly|horribly) )*wrong\b/g, 'wrong'],
 ];
 const BIRDSONG = 'bird_chirp_tweet bird_vocalization';
 
@@ -317,6 +319,9 @@ const perhaps = new Map(Object.entries(PERHAPS).map(([w, list]) => [key(w), list
 const wider = new Map();
 for (const [w, list] of Object.entries(WITHIN)) if (!['happy', 'sad', 'play', 'travel', 'party', 'family', 'eat', 'winter', 'weather'].includes(w)) for (const x of list.split(' ')) for (const y of new Set([key(x), ...(same.get(key(x)) ?? []).map(key)])) if (!(wider.get(y) ?? []).includes(w)) wider.set(y, [...(wider.get(y) ?? []), w]);
 const also = new Map(Object.entries(ALSO).map(([w, to]) => [key(w), to]));
+const mishap = new Map(Object.entries(MISHAPS).flatMap(([name, x]) => x.said.map((w) => [key(w), name])));
+// Which of the two that nothing measures a word asks for, funny or a blooper (mishaps.mjs), or null.
+export const mishapOf = (word) => mishap.get(key(word)) ?? null;
 const looksFor = (names) => new Set(names.flatMap((n) => [n, ...(LABEL_WORDS.get(n) ?? '').split(/, | or /)]).filter(Boolean).map(key));
 const [seen, heard] = [looksFor(SEEN_NAMES), looksFor(HEARD_NAMES)];
 
@@ -327,6 +332,7 @@ export function waysOf(word) {
   const out = new Map();
   const put = (w, weight, maybe = false) => { const f = forms(w); const k = f.stems.join(' '); const now = out.get(k); if (!now || (now.perhaps && !maybe) || now.weight < weight) out.set(k, { name: w.replace(/_/g, ' '), stems: f.stems, weight, ...(maybe ? { perhaps: true } : {}) }); };
   put(word, 1);
+  if (mishap.has(own)) { const { marks, names } = MISHAPS[mishap.get(own)]; for (const [mark, weight] of marks) out.set(mark, { name: mark, stems: [mark], weight }); for (const [w, weight] of names) put(w, weight); return [...out.values()]; }
   if (own === 'birdsong') { for (const w of BIRDSONG.split(' ')) put(w, 1); put('bird', 0.4, true); return [...out.values()]; }
   const to = also.get(own) ?? word;
   const sames = [to, ...(same.get(key(to)) ?? [])];
@@ -343,4 +349,4 @@ export const asOne = (text) => PHRASES.reduce((t, [re, to]) => t.replace(re, to)
 // Names of more than one word that macOS gives, as somebody would type them: "night sky".
 export const LONG_NAMES = new Set([...SEEN_NAMES, ...HEARD_NAMES].filter((n) => n.includes('_')).map((n) => n.replace(/_/g, ' ')).filter((n) => n.split(' ').length === 2));
 // Every word of these lists, to tell a typing mistake from a word nobody has here.
-export const MEANT_WORDS = new Set([...SAME.split(/\s+/), ...Object.keys(WITHIN), ...Object.values(WITHIN).join(' ').split(' '), ...Object.keys(ALSO), ...Object.keys(PERHAPS), ...SEEN_NAMES, ...HEARD_NAMES].flatMap((w) => w.split('_')).filter((w) => w.length > 2));
+export const MEANT_WORDS = new Set([...SAME.split(/\s+/), ...Object.keys(WITHIN), ...Object.values(WITHIN).join(' ').split(' '), ...Object.keys(ALSO), ...Object.keys(PERHAPS), ...Object.values(MISHAPS).flatMap((x) => x.said), ...SEEN_NAMES, ...HEARD_NAMES].flatMap((w) => w.split('_')).filter((w) => w.length > 2));

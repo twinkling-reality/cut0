@@ -2,7 +2,7 @@
 // or two for each thing that happened with its best seconds, and /<happening> has the clips of one. The page gets every
 // field (happenings.mjs); an agent gets those it can use, and only what it may see.
 import { onlyTakes } from '../addresses.mjs';
-import { HP } from '../happenings/store.mjs';
+import { HP, lookedBy, saidBy } from '../happenings/store.mjs';
 import { inFilm } from '../happenings/in-film.mjs';
 import { happeningNow, leftToLook, lineOf, lookedAt, readHappenings, withPeople } from '../happenings.mjs';
 import { cutAt, sheetsOf } from '../happenings/write.mjs';
@@ -15,7 +15,7 @@ const FORM = 'happenings address is cut0://happenings/<project>[?day=&not_looked
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const whenOf = (h) => (h.from ? `${DAYS[new Date(`${h.from.slice(0, 10)}T12:00:00Z`).getUTCDay()]} ${h.from.slice(0, 10)}, ${h.from.slice(11, 16)}${h.to && h.to.slice(11, 16) !== h.from.slice(11, 16) ? ` to ${h.to.slice(11, 16)}` : ''}` : 'its time is not known');
 const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)));
-const bySaid = (h) => (h.by.what === 'local' ? 'written by the model on this Mac, looked at by nobody' : h.by.what === 'person' ? 'the person' : h.by.what);
+const bySaid = ({ by }) => (by.what === null || by.what === 'agent' ? by.what : lookedBy(by.what) ? saidBy({ by: by.what }) : `written by ${saidBy({ by: by.what, model: by.model })}, looked at by nobody`);
 
 // One happening in a line or two. Without words: what one of its clips shows, where that is known.
 export function shortOf(h) {
@@ -36,7 +36,7 @@ function inOne(out, list, person) {
   return short;
 }
 export function clipOf(c) {
-  return given({ asset: c.asset, s: c.s, what: c.what, at_s: c.at_s, how: c.how, words: c.words, wrong: c.wrong, as: c.as ? `another take of ${c.as}` : null, held: c.held, ...(c.by === 'local' ? { by: 'the model on this Mac' } : c.by === 'person' ? { by: 'the person' } : {}), ...(c.photo ? { photo: true } : {}) });
+  return given({ asset: c.asset, s: c.s, what: c.what, at_s: c.at_s, how: c.how, words: c.words, wrong: c.wrong, as: c.as ? `another take of ${c.as}` : null, held: c.held, ...(c.by && c.by !== 'agent' ? { by: saidBy(c) } : {}), ...(c.photo ? { photo: true } : {}) });
 }
 
 export function happeningsForAgent(store, uri, reader) {
