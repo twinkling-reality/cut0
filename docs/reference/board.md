@@ -521,6 +521,9 @@ Opened in a browser that is not signed in, the page says how to sign in, and goe
 itself once that is done, in this tab or another. So does an address of a page of a film, and of a place on
 it: signing in with a link of one use, which is another address, comes back to it.
 
+While its files are still on their way, the page says after three seconds that cut0 is busy and that it goes on by
+itself, and after twelve it offers Reload and, where the app is there, Open In App. None of that waits for a script.
+
 ## Turning cut0 on for a folder
 
 `/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the film, with the panel of the button at

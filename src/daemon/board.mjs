@@ -13,6 +13,7 @@ import { messagePage } from '../message-page.mjs';
 import { PAGES } from '../board/page-words.js';
 import { STATIC_TYPES, readBody, readJson } from './http-utils.mjs';
 import { readInTurns } from './in-turns.mjs';
+import { aheadIn } from '../board-ahead.mjs';
 
 export function createBoardRoutes({
   store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
@@ -38,6 +39,8 @@ export function createBoardRoutes({
     if (!type || !inside(real, [boardFiles]) || real === boardFiles || dotted(path.relative(boardFiles, real).split(path.sep))) return null;
     return { real, type };
   };
+
+  const aheadOf = aheadIn((rel) => boardFile(rel)?.real ?? null);
 
   async function route(req, res, p, url, origin) {
     if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews' || p === '/api/board/stills') {
@@ -278,7 +281,7 @@ export function createBoardRoutes({
         // The very file checked: its resolved path, opened without following a link put there since.
         let data = readRegularNoFollow(file.real);
         // Where the Mac app is, the page offers it to a browser nobody is signed in in (sign-in.js).
-        if (app && rel === 'index.html') data = Buffer.from(data.toString('utf8').replace('<html lang="en">', '<html lang="en" data-app>'));
+        if (rel === 'index.html') data = Buffer.from(aheadOf(app ? data.toString('utf8').replace('<html lang="en">', '<html lang="en" data-app>') : data.toString('utf8')));
         res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
         return res.end(req.method === 'HEAD' ? undefined : data);
       } catch { /* gone or swapped since: not found */ }

@@ -21,7 +21,6 @@ import { canChoose, signIn as macAppSignIn, tryAllowed } from './mac-app.js';
 
 const QUIET_MS = 250;
 const MOST_BEHIND_MS = 1000;
-const SLOW_MS = 3000;
 const BLINK_MS = 250;
 const FILMS_MS = 2000;
 const CLIPS_MS = 3000;
@@ -408,11 +407,13 @@ export function createLiveSync({
   async function start() {
     const at = placeIn(location.hash);
     if (at) history.replaceState(null, '', location.pathname + searchOf(at));
-    const code = new URLSearchParams(location.hash.slice(1)).get('code');
+    // The code of a one-time link: boot.js took it out of the address and used it while this was on its way.
+    const left = new URLSearchParams(location.hash.slice(1)).get('code');
+    const code = globalThis.cut0SignsIn ?? (left ? api.open(left).then(() => true, () => false) : null);
     linked.take(idsIn(location.hash));
     if (!linked.ids) clean();
     let signed = false;
-    if (code) signed = await api.open(code).then(() => true, () => false);
+    if (code) signed = await code;
     if (!signed && canChoose()) signed = await macAppSignIn();
     if (signed) markSince();
     if (!signed) {
@@ -468,8 +469,6 @@ export function createLiveSync({
     await linked.open();
   }
   addEventListener('hashchange', cameAddress);
-
-  setTimeout(() => { if (root.querySelector(':scope > [data-opening]')) page('busy'); }, SLOW_MS);
 
   return {
     readRule, readRuleAgain, readsOf, take, reread, rereadSoon, keepPlace, openNamed, seenNow,
