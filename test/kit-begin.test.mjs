@@ -120,6 +120,10 @@ test('what they agreed to is on the page and in the command, and only the rest i
   // One that an agent wrote waits for them: they are asked to look at it, and it is no word of theirs.
   const waits = await told((store) => plan(store, chat, whole)); assert.equal(waits.asks, null); assert.deepEqual(waits.story, ['film <how long it is> s', '# <the name of the first part>']); assert.match(waits.page, /^- "A story is proposed on your Film page\. Is it yours\?" They agree to it there, with Use this story\.$/m);
   assert.match(waits.page, /^Story & songs plan \(proposed, not yet confirmed\): /m);
+  // What they said it is about stands beside a story that an agent proposed, and beside a plan of theirs that is older.
+  const said = (store) => store.setProjectPremise(OWNER, P, { premise: 'Two days in the harbour.' });
+  for (const more of [(store) => { said(store); plan(store, chat, whole); }, (store) => { plan(store, OWNER, whole); said(store); }]) assert.match((await told(more)).page, /^What it is about: "Two days in the harbour\."$/m);
+  assert.doesNotMatch((await told((store) => { said(store); plan(store, OWNER, whole); })).page, /What it is about/);
   // One they agreed to that is not in the folder is asked for by its name, and no other one stands in for it.
   const away = await told((store) => plan(store, OWNER, { ...whole, songs: [{ title: 'Low Tide' }] })); assert.equal(away.asks, null); assert.equal(away.story[0], 'film <how long it is> s');
   assert.match(away.page, /^- "Where is the song Low Tide\?" They agreed to it, and it is not in this folder\.$/m); assert.match(away.page, /^Their song is not here yet, so none is in it\. With it, the first line is: song /m);

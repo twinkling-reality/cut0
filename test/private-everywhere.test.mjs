@@ -223,6 +223,7 @@ const NOT_READ = [
   [/verdict\.note$/, 'another name for the text of the same verdict'],
   [/^act (lift|scene_answer) /, 'stands in the log alone'],
   [/^act ask_agent : shot_back\.why$/, 'goes to the lane that made the version'],
+  [/^act project_premise : premise$/, 'the plan they agree to after it says anew what the film is about, and their newest word is told'],
   [/^a role: team$|^a run: /, 'the person reads it: of a team, of a run and of its plan'],
 ];
 

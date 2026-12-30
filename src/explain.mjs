@@ -311,20 +311,16 @@ function withMeasured(methods, found, lookupConcept, by) {
   ];
 }
 
-// What the film is about: as its owner agreed to it in the story plan, else as it is said on the film itself, by them or an
-// agent, else as an agent claims it or proposed it in the plan.
+// What the film is about: as its owner said it last, in the story plan they agreed to or on the film itself, else as an agent
+// said it on the film, claims it or proposed it in the plan.
 export function resolveFilmPremise(store, project, { reader, sentence }) {
   const isOwner = !!reader.owner;
   const plan = plannedStory(store, project, { reader });
   const planned = () => sentence(plan?.premise, plan?.by, plan?.time, { actorType: plan?.by_type });
-  if (plan?.agreed && plan.premise) return planned();
   const prem = store.getProjectPremise?.(project) ?? null;
-  if (prem && prem.text) {
-    if (isOwner || reader.seen(project, prem.class ?? 'D')) {
-      return sentence(prem.text, prem.by, prem.at, { actorType: prem.by_type });
-    }
-    return null;
-  }
+  const seen = !!prem?.text && (isOwner || reader.seen(project, prem.class ?? 'D'));
+  if (plan?.agreed && plan.premise && !(seen && prem.by_type === 'owner' && prem.event > plan.event)) return planned();
+  if (prem?.text) return seen ? sentence(prem.text, prem.by, prem.at, { actorType: prem.by_type }) : null;
   // Fallback: live non-rejected claim with predicate 'film.premise' on project subject.
   const rows = store.db.prepare(
     "SELECT * FROM claims WHERE project = ? AND subject = ? AND predicate = 'film.premise' AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event DESC LIMIT 5",

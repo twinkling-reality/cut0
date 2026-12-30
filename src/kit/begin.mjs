@@ -176,12 +176,12 @@ function heardLine(clips) {
 // made: whether there is a cut already, as the page on which they agree to a story with one press is the one before the first.
 function filmIs(store, project, { reader, songs, root, message, made }) {
   const plan = plannedStory(store, project, { reader }); const waits = plan && !plan.agreed; const { song, missing } = theirSong(store, project, songs, { reader, root, message });
-  const about = plan?.premise ? null : resolveFilmPremise(store, project, { reader, sentence: (text, by, time, { actorType }) => ({ text, theirs: actorType === 'owner' }) });
+  const about = resolveFilmPremise(store, project, { reader, sentence: (text, by, time, { actorType }) => ({ text, theirs: actorType === 'owner' }) });
   const open = [plan?.premise || about ? null : 'What is the film about, in a sentence?', plan?.parts.length || chosenOf(store, project, reader) ? null : 'Which parts, in which order?', song || missing || (waits && plan.songs.length) ? null : 'Which song?'].filter(Boolean);
   const write = `cut0 call propose '${JSON.stringify({ project, story_plan: { premise: '...', parts: [{ name: '...' }], songs: [{ title: '...' }] } })}'`;
   return {
     parts: plan?.agreed ? plan.parts.map((p) => plain(p.name)) : [], song, missing,
-    said: [plan ? storyPlanBriefLine(store, project, { reader, plain, quoted }) : about ? `What it is about${about.theirs ? '' : ' (proposed, not yet confirmed)'}: ${quoted(about.text, 240)}` : null].filter(Boolean),
+    said: [plan ? storyPlanBriefLine(store, project, { reader, plain, quoted }) : null, about && about.text !== plan?.premise ? `What it is about${about.theirs ? '' : ' (proposed, not yet confirmed)'}: ${quoted(about.text, 240)}` : null].filter(Boolean),
     asks: [
       ...(waits && !made ? ['- "A story is proposed on your Film page. Is it yours?" They agree to it there, with Use this story.'] : []),
       ...(open.length ? [`- "${open.join(' ')}", unless they said it.${plan?.agreed ? '' : ` Put it on their Film page for their yes: ${write}`}`] : []),
