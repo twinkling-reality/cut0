@@ -223,6 +223,7 @@ export function createIngest({
       const mh = backfills.remeasureHeard();
       if (mh) log(`queued the music analysis of ${mh} songs measured with other ranges silent than are held now`);
       scheduler.startLoops();
+      backfills.backfillSaid({ stop: scheduler.isStopping }).then((c) => { if (c) log(`wrote what Claude said of ${c} ${c === 1 ? 'clip' : 'clips'} for another film also for the film ${c === 1 ? 'it is' : 'they are'} in now: nothing was sent for it`); }, (e) => log(`what Claude said of clips for another film could not be looked up: ${e.message}`));
       backfills.backfillWords().then((w) => { if (w) log(`queued the words of ${w} clips again that no speech model was there for`); }, (e) => log(`whether a speech model is there now could not be asked: ${e.message}`));
       sayReady().catch((e) => log(`what can be tried again could not be looked up: ${e.message}`));
     },

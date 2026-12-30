@@ -201,6 +201,22 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return toQueue.length;
   }
 
+  // Clips that a cloud model described for another film before cut0 wrote that down for each film a file is in (copy.mjs
+  // saidBefore): written for all of them now, clip by clip, so that nothing else waits for it. How many got something.
+  async function backfillSaid({ stop = () => false } = {}) {
+    const films = new Map(); // clip -> the films it was described for
+    for (const r of store.db.prepare("SELECT DISTINCT project, asset FROM main.runs WHERE project IN (SELECT id FROM projects) AND extractor = 'cut0.vlm' AND asset IS NOT NULL AND json_extract(params, '$.backend') = 'cloud'").all()) films.set(r.asset, (films.get(r.asset) ?? new Set()).add(r.project));
+    let n = 0;
+    for (const { project, asset } of store.db.prepare('SELECT DISTINCT project, asset FROM asset_paths').all()) {
+      const by = films.get(asset);
+      if (!by || (by.size === 1 && by.has(project))) continue;
+      await new Promise(setImmediate);
+      if (stop()) return n;
+      if (ctx.saidBefore(project, asset)) n++;
+    }
+    return n;
+  }
+
   // A look at the pictures that an older cut0 left as failed because a busy Mac took longer than it waited
   // (the program was closed on it): taken up again, once, in the place it had.
   function takeUpLate() {
@@ -530,6 +546,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillMarks,
     backfillMusic,
     backfillWords,
+    backfillSaid,
     remeasureHeard,
     backfillCopies,
     takeUpUnknown,

@@ -495,12 +495,15 @@ describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissi
   most, until you set other numbers (`vlm.cap_usd`, `vlm.stills_max`). An agent, the lead's key included,
   may ask for less, never more.
 - **What went:** every call is written down before its stills leave, so one that fails, or that cut0 does
-  not live to see the end of, is counted too. A cost that is not known counts toward the stop as the most
-  it could have been, and Settings says that it is not known.
+  not live to see the end of, is counted too, and so is one of a clip that has left the film since. A cost
+  that is not known counts toward the stop as the most it could have been, and Settings says that it is not known.
 - **Which model:** one of those below, Sonnet 5.6 until you choose another (`vlm.cloud_model`). cut0 asks no
   model whose price it does not know. A clip is asked about once with each model, so a pass that is started
   again pays for nothing it has. A description that was cut off is thrown away, and its clip is asked about
   again the next time. A clip that a model declined to describe is not sent to that model again.
+- **Not for each film:** what Claude said of a clip for another film on this Mac is written for every film that has
+  the very same file, when the file is taken in and when cut0 starts, with the setting off too, as nothing leaves
+  for it. Nothing is written of a clip that is held back in any part, and the other film is not named.
 
 | Model | Dollars for a million tokens in | and out | How long Anthropic keeps it |
 | --- | --- | --- | --- |

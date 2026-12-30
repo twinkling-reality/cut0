@@ -223,6 +223,10 @@ When they are the same recording from the first frame to the last:
 - a moment of both is listed once, under the file with the bigger picture, with the other in `also_in`;
 - a use of one counts as a use of both.
 
+What Claude said of a clip for another film on this Mac is written for this one as well, when it is the very same
+file ([Stills of clips](../explanation/security.md#stills-of-clips)). Those runs say so (`read_before`), and cost
+and send nothing.
+
 Once the loudness and the movement of both are measured from end to end, they are held against each other
 once more. If they part ways, the link is undone and the clip is analysed on its own.
 

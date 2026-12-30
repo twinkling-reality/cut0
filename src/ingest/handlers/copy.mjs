@@ -10,6 +10,9 @@
 // The link is looked at once more over the whole clip before anything is carried, when both are measured
 // from end to end. When that says no, the link is undone and every step does its own work.
 //
+// What a cloud model said of the very same file for another film of this Mac is written here too (saidBefore): it was
+// paid for, and its stills went once.
+//
 // A held clip is looked at too, since its other files are held with it, and so is one that cannot be told from
 // it (held-copies.mjs). A new file is looked at beside every held clip it may be a file of before it is written
 // down at all (takeIn).
@@ -21,6 +24,7 @@ import { seconds } from '../../time.mjs';
 import { extractorActor, VERSION } from '../../store.mjs';
 import { gridOf, round6, snap, toRange } from '../../records.mjs';
 import { cloudModelOf, sameQuestion } from '../../stills-sent.mjs';
+import { vlmSearchText } from '../../vlm.mjs';
 
 const TOOL = 'cut0 copy look';
 // The steps whose work is carried over. Each is one run of the extractor cut0.<step>.
@@ -47,6 +51,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
   ctx.waitForSource = waitForSource;
   ctx.carry = carry;
   ctx.sourceFor = sourceFor;
+  ctx.saidBefore = saidBefore;
   const glances = new Map();
   const actor = (tool = TOOL) => extractorActor('copy', tool, VERSION);
 
@@ -132,6 +137,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return store.atomic(() => {
       const written = store.recordAsset(env, project, file);
       if (said?.found || said?.looked.some((x) => leftOpen(store, file.id, x.asset, x))) keep(project, asset, said);
+      if (file.type === 'video') saidBefore(project, file.id);
       return written;
     });
   }
@@ -220,10 +226,8 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
       if (about === null) continue;
       items.push({ name: o.name, about, class: o.class, derived: [o.id], value: once(shift.value(o.value)), ...(o.text ? { text: o.text } : {}) });
     }
-    // What a step cost was paid once, and what it sent was sent once: neither is written a second time.
-    const { cost_usd: _cost, most_usd: _most, sent: _sent, input_tokens: _in, output_tokens: _out, wall_ms: _wall, ...params } = run.params;
     const carried = store.startRun(extractorActor(kind, run.tool, run.version), project, {
-      asset: id, params: { ...shift.value(params), carried_from: { asset: source.id, run: run.id, offset_s: offset } },
+      asset: id, params: { ...shift.value(unpaid(run.params)), carried_from: { asset: source.id, run: run.id, offset_s: offset } },
     });
     if (items.length) store.observe(carried, items);
     return { note: `${note} (${items.length} records)`, data: { carried_from: source.id } };
@@ -239,6 +243,36 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return { note: `${note} (${rows.length} pictures)`, data: { carried_from: source.id } };
   }
 
+  // What cloud models said of the very same file for the other films of this Mac, written for this one too: how many answers.
+  // To each question, the whole clip and each moment of it, the last answer, where this film has none of its own. `asked`: that
+  // of one model to one question alone, in place of asking it again. Nothing of a clip that is held, whole or in part, and nothing
+  // that was read off another file. The film it was said for is not named, and no record of it. A clip that is out of that film
+  // since was described all the same, so the tables themselves are read (clips-out.mjs).
+  function saidBefore(project, id, asked = null) {
+    if (store.heldOf(id)) return 0;
+    const answers = (films, ...args) => store.db.prepare(`SELECT id, project, tool, version, params FROM main.runs AS r WHERE project ${films} AND extractor = 'cut0.vlm' AND asset = ?
+      AND json_extract(params, '$.backend') = 'cloud' AND EXISTS (SELECT 1 FROM main.observations o WHERE o.run = r.id AND o.name = 'vlm.shot') ORDER BY event DESC`).all(...args).map((r) => ({ ...r, params: JSON.parse(r.params) }));
+    const mine = asked ? [] : answers('= ?', project, id);
+    const found = [];
+    for (const r of answers('IN (SELECT id FROM projects WHERE id <> ?)', project, id)) {
+      const question = { pass: r.params.pass ?? 'clip', momentRange: r.params.moment_range ?? null };
+      if (r.params.carried_from || (asked && !sameQuestion(r.params, asked)) || [...mine, ...found].some((x) => sameQuestion(x.params, question))) continue;
+      found.unshift(r);
+    }
+    if (!found.length) return 0;
+    const of = store.db.prepare('SELECT t_in, t_out, name, class, value FROM main.observations WHERE run = ? ORDER BY event');
+    return store.atomic(() => {
+      for (const r of found) {
+        const run = store.startRun(extractorActor('vlm', r.tool, r.version), project, { asset: id, params: { ...unpaid(r.params), read_before: true } });
+        store.observe(run, of.all(r.id).map((o) => {
+          const value = once(JSON.parse(o.value));
+          return { name: o.name, about: o.t_in === null ? { asset: id } : { asset: id, in: o.t_in, out: o.t_out }, class: o.class, value, text: vlmSearchText(value) };
+        }));
+      }
+      return found.length;
+    });
+  }
+
   // A step that first asks whether its work is there already, on the clip this one is a copy of.
   const carried = (kind, handler) => async (job) => {
     let done = null;
@@ -250,6 +284,9 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
   return { twin, carried };
 }
 
+// What a step cost was paid once, and what it sent was sent once: neither is written a second time.
+const PAID = ['cost_usd', 'most_usd', 'sent', 'input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'wall_ms'];
+const unpaid = (params) => Object.fromEntries(Object.entries(params).filter(([k]) => !PAID.includes(k)));
 const once = (value) => (value?.cost_usd ? { ...value, cost_usd: 0 } : value);
 const byOf = (seen) => [...(seen.sound === 'same' ? ['sound'] : []), ...(['same', 'little'].includes(seen.pictures) ? ['movement'] : []), 'pictures'];
 

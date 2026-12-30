@@ -74,15 +74,19 @@ function goingOf(store, project) {
   return of.get(project);
 }
 
-// What went, over every call that has ended: each with its known cost, else the most it could have cost.
+// What went, over every call that has ended: each with its known cost, else the most it could have cost. What was
+// written from another file or another film sent nothing. An answer that cost nothing is one that did not say what it
+// cost, as cut0 wrote it before 19 December 2026, with no most: it is the most a call may cost. Clips that are out of
+// the film since count too (clips-out.mjs).
 function sums(store, project) {
   const row = store.db.prepare(`
     WITH c AS (
       SELECT id, asset, time, json_extract(params, '$.sent') AS ends, COALESCE(CAST(json_extract(params, '$.keyframes') AS INTEGER), 0) AS stills,
-        json_extract(params, '$.cost_usd') AS cost, json_extract(params, '$.most_usd') AS most
-      FROM runs WHERE project = ? AND extractor IN ('cut0.vlm', '${SENT_EXTRACTOR}') AND json_extract(params, '$.backend') = 'cloud' AND json_extract(params, '$.carried_from') IS NULL)
+        CASE extractor WHEN 'cut0.vlm' THEN NULLIF(json_extract(params, '$.cost_usd'), 0) ELSE json_extract(params, '$.cost_usd') END AS cost, json_extract(params, '$.most_usd') AS most
+      FROM main.runs WHERE project = ? AND extractor IN ('cut0.vlm', '${SENT_EXTRACTOR}') AND json_extract(params, '$.backend') = 'cloud'
+        AND COALESCE(json_extract(params, '$.carried_from'), json_extract(params, '$.read_before')) IS NULL)
     SELECT COUNT(DISTINCT CASE WHEN stills > 0 THEN asset END) AS clips, COALESCE(SUM(stills), 0) AS stills,
-      COALESCE(SUM(CAST(COALESCE(cost, most, 0) AS REAL)), 0) AS cost, COALESCE(SUM(cost IS NULL AND stills > 0), 0) AS unknown, MAX(CASE WHEN stills > 0 THEN time END) AS last
+      COALESCE(SUM(CAST(COALESCE(cost, most, CASE WHEN stills > 0 THEN ${STILLS_CALL_MAX_USD} ELSE 0 END) AS REAL)), 0) AS cost, COALESCE(SUM(cost IS NULL AND stills > 0), 0) AS unknown, MAX(CASE WHEN stills > 0 THEN time END) AS last
     FROM c WHERE id NOT IN (SELECT ends FROM c WHERE ends IS NOT NULL) AND id NOT IN (SELECT value FROM json_each(?))
   `).get(project, JSON.stringify([...goingOf(store, project).calls.keys()]));
   return { ...row, cost: Math.round(Number(row.cost) * 1e6) / 1e6 };
