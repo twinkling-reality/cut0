@@ -633,6 +633,9 @@ part that changed, no preview movie, and the form to give a reason in where the 
 is asked. The second is for an agent's program, after a step and at the end of a turn: only what this
 session was not told, of the files named and of what it saved, and nothing when nothing is wrong. A busy cut0 has 1.5 seconds,
 or up to a minute with `--wait`. With `--at end`, no answer in that time is said on stderr, and the command still ends with 0.
+Of a version the person turned down, and of an older one, the second form says nothing. The first says so before it says what is wrong
+([what a chat is told](../how-to/agents-hear-by-themselves.md#what-the-chat-tells-you)). `--at end` also names finished films in the renders
+folder that were never sent.
 
 ## read
 
