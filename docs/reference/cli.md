@@ -342,6 +342,36 @@ agent names it with `--footage`, or a version uses a clip of it that the film do
 not write. While a film has none, the command also names to the agent what it left out. A folder named with
 `--footage` is asked for as it is, but for folders and files in it that are called as output.
 
+## films
+
+```sh
+cut0 films [--json]
+cut0 films propose '<changes>' | --file <changes.json> [--again] [--wait] [--json]
+```
+
+What an agent runs when the person is confused about their films, or something came into the wrong one. Alone it prints
+every film: its id and title, how many clips it has, each folder of footage with its id, its clips and how far it is, the
+chats connected to it, when it was last worked in and how many things wait for the person. Then the films that are off the
+list, and what looks wrong: the same folder in two films, a film with no footage, a folder that is not on this Mac now, two
+films with titles that are much alike. No path is in it, and nothing said, seen or written in a film.
+
+`propose` puts up to 20 changes over any of the films to the person as one question, and prints the line with the page that
+asks it. `<changes>` is a list in JSON:
+
+| Change | What it does |
+| --- | --- |
+| `{"do": "rename", "film", "title"}` | Another title. |
+| `{"do": "take_out", "film", "folder"}` | Takes a folder out of the film, as [`take_out`](owner-actions.md) does. |
+| `{"do": "move", "film", "folder", "to"}` | The folder leaves one film and is in the other, with all that was found in it: nothing is analysed again. A clip a version of the first film uses stays there too. Labels and notes stay in the first film. |
+| `{"do": "take_off", "film"}` | Takes a film off the list of films, with all it holds. |
+| `{"do": "bring_back", "film"}` | Puts it on the list again. |
+
+`film` and `to` are ids of films, `folder` the id the list gives (`f61`). What cannot be done is refused with the reason.
+Nothing changes before the person's press, nothing is ever deleted, and one press undoes it. What they left out
+or said no to is not asked again until `--again`, for when they ask for it. `--wait` stays until they have answered and
+says what was done. Takes the lead's token: a chat's key reads and asks for its own film alone. See [When something is in the
+wrong film](../how-to/ingest-footage.md#when-something-is-in-the-wrong-film).
+
 ## kit begin
 
 ```sh

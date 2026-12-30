@@ -33,6 +33,8 @@ More, when you come to it:
 - A film other chats worked on: `cut0://so-far/<project>` first, and go on from there.
 - More than a few dozen clips: look at them once with `cut0 kit look .` and write down what happens in each. Then `find` has the
   right clip by what happens in it, for you and every chat after you. `cut0://happenings/<project>` is the film told that way.
+- They are confused about their films, or something came into the wrong one: `cut0 films` says what each holds and what
+  looks wrong, and `cut0 films propose` puts all that would set it right to them on one page. Never guess which film they mean.
 - What cut0 can answer, by what you want to do: `cut0://ask`. A tool: `cut0://ask/<tool>`, or `cut0 call <tool> --about`.
 - One subject, such as searching, music, precedents, asking the owner, roles, Final Cut Pro: [PARTS.md](PARTS.md), or
   `cut0://skill/<part>`. `cut0://skill/parts` lists them.

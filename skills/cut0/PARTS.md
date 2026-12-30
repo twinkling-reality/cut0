@@ -22,6 +22,8 @@ versions, and what ends a turn.
   open, and never run `board-link`: each of these signs in as the owner.
 - You use clips from a folder cut0 has not read in: `cut0 use --footage <that folder>` asks, once. What you
   render, export or save as frames is never asked for, so name the folder when it says it found no footage.
+- It read footage into the wrong film, or the films have names that say nothing: `cut0 films`, then say what you see and
+  propose the change ([cut0 films](../../docs/reference/cli.md#films)). They press once, and once more undoes it.
 - They said no: go on without it, and ask again (`--again`) only when they bring it up.
 
 ## Story and songs first

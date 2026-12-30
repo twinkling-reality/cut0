@@ -353,6 +353,9 @@ no, and each line he took off, is kept, so that the same thing is not asked agai
 The key that chat gets cannot read a folder in, follow one, connect another chat or make a key, and no answer
 of cut0's names a command to an agent that reads a new folder in without the press.
 
+[`cut0 films`](../reference/cli.md#films) is the one read over all films. It takes the lead's token, as `use` does, and a chat's key is
+refused. It holds titles, names of folders, counts and states, and no path. What an agent proposes there waits for the same press.
+
 The two commands that would go past the page ask for you as well. `cut0 ingest` run without a key and with
 nobody at a terminal asks on the page, as `cut0 use --footage` does. `cut0 board-link` prints the link that
 signs in as you to a terminal only, never into a pipe, where an agent would read it.
