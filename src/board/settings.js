@@ -1107,6 +1107,7 @@ function ownAt(r, e, label, displayValue) {
   return null;
 }
 
+const doButton = (text, run, more = {}) => h('button', { type: 'button', class: 'only-action st-do', text, onclick: run, ...more });
 // What the chosen row and its commands are about: the row, and what of it he is changing.
 const inHandOf = (r) => `${r?.key} ${S.scope} ${S.editing?.kind} ${S.editing?.number}`;
 // What the chosen row does not say itself, under its name: a value cut there, or alone on a phone; its choices
@@ -1123,7 +1124,8 @@ function drawDetail(lay, r) {
       kids.push(h('p', { class: 'st-d-value', text: e.name }));
       if (e.line) kids.push(h('p', { class: `st-d-said${e.fault ? ' refused' : ''}`, text: e.line }));
     } else if (e?.kind === 'out') {
-      kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }));
+      kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }),
+        h('div', { class: 'st-acts' }, doButton('Take Out', save, { 'data-out': 'yes' }), doButton('Back', () => S.page.back(), { 'data-out': 'no' })));
     } else if (S.field && !e?.number && !inRow(r)) kids.push(editBarEl());
     else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const saved = !e ? S.saved.get(r.key) : null;
@@ -1159,7 +1161,9 @@ function drawDetail(lay, r) {
       || ['text', 'number'].includes(r.change.kind)
       || (r.change.kind === 'choice' && !turns(r) && (r.change.options?.length ?? 0) > 0)
     );
-    if (showAction) kids.push(h('button', { type: 'button', class: 'only-action st-do', text: r.change.label ?? 'Change', disabled: S.busy === r.key, onclick: () => change() }));
+    // A folder of footage has its way out of the film beside it.
+    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: S.busy === r.key }) : null, !e && r.out ? doButton('Take Out', askOut, { 'data-out': 'ask', disabled: !!S.busy }) : null].filter(Boolean);
+    if (does.length) kids.push(does.length > 1 ? h('div', { class: 'st-acts' }, ...does) : does[0]);
     if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
   keepFocus(box, () => fill(box, kids, inHandOf(r)));
@@ -1179,7 +1183,8 @@ function commandsOf(r) {
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
   if (e?.kind === 'folder') return e.busy ? [] : [{ id: 'save', keys: ['Return'], label: 'Choose another' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
-  if (e?.kind === 'out') return [{ id: 'save', keys: ['Return'], label: 'Take out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  // On a phone the buttons beside its facts are the ones.
+  if (e?.kind === 'out') return S.page.small ? [] : [{ id: 'save', keys: ['Return'], label: 'Take out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
@@ -1187,7 +1192,7 @@ function commandsOf(r) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
     else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
     else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
-    if (r.out) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
+    if (r.out && !S.page.small) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
     // Four at most: the row that adds one is in sight, and A still goes to it.
     if (S.last && r !== S.last && cmds.length < 4) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
   }
@@ -1382,7 +1387,7 @@ async function chooseOne(r, c) {
   }
 }
 
-// Z on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
+// Z or Take Out on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
 async function askOut() {
   const r = S.cur;
   if (!r?.out || S.busy || S.editing) return;
