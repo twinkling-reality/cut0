@@ -264,7 +264,10 @@ export function shotsAgainst(store, project, reader, list, { plain = String, quo
 
 // ---------- the rules, and what they did since ----------
 
-// The way a rule goes, by where it came from or by its own words: [{ axis, dir, of, sign }].
+// The way a rule goes, by where it came from or by its own words: [{ axis, dir, of, sign }]. The same words are read once: every start of a
+// chat holds all the rules against what they said.
+const texts = new Map();
+const MOST_TEXTS = 2000;
 export function leansOf(origin, text) {
   const key = typeof origin === 'string' && origin.startsWith(ORIGIN) ? /^([^:]+):([^:]+):(more|less)(?::(.+?))?(:not)?$/.exec(origin.slice(ORIGIN.length)) : null;
   if (key) {
@@ -272,7 +275,8 @@ export function leansOf(origin, text) {
     const word = sign?.startsWith('word-'); const k = sign && (word ? sign.slice(5) : sign.replace(/^(seen|in)-/, '$1 '));
     return [{ axis: axis.replace(/-/g, ' '), of, dir: way === 'more' ? 1 : -1, sign: sign ? { key: k, is: !not, ...(word ? { word: true } : {}) } : null }];
   }
-  return leaningsOf(text).map((l) => { const [w, more] = [...wordsNamed(text, l)]; const sign = w && w !== l.of ? { key: w, is: true, word: true } : null; return { axis: l.axis, of: l.of, dir: l.dir, sign, ...(l.when || more || (!sign && BOUND.test(text)) ? { bound: true } : {}) }; });
+  if (!texts.has(text)) { if (texts.size >= MOST_TEXTS) texts.clear(); texts.set(text, leaningsOf(text).map((l) => { const [w, more] = [...wordsNamed(text, l)]; const sign = w && w !== l.of ? { key: w, is: true, word: true } : null; return { axis: l.axis, of: l.of, dir: l.dir, sign, ...(l.when || more || (!sign && BOUND.test(text)) ? { bound: true } : {}) }; })); }
+  return texts.get(text);
 }
 // A rule in their own words that holds only for something: "if nobody speaks", "in the car". For what, cut0 cannot tell, so it says of none that it was gone against.
 const BOUND = /\b(?:if|when|whenever|while|where|wherever|unless|until|till|during|before|after|once|as (?:long|soon) as|without|except|but|only|in|at|on|under|over|behind|for|with|between|from)\b/i;
