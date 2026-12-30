@@ -15,6 +15,7 @@ import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { eventClass } from '../private-source.mjs';
 import { notJustNow } from '../sqlite-safe.mjs';
 import { placeOfNote } from '../film-notes.mjs';
+import { parseMoment } from '../note-origin.mjs';
 import { isChoice, versionChosen } from '../choices.mjs';
 import { pullsOf } from '../pulls.mjs';
 import { faultAt } from './left-out.mjs';
@@ -90,9 +91,11 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       if (p.version) return ` at ${p.at} of ${version(p.version)}`;
       return ` at ${p.at} of ${plain(p.cut)}${p.shot ? `, on shot ${p.shot} of ${quoted(p.part, MOST_TITLE)}${p.clip ? `, which plays ${clip(p.clip)}` : ''}` : ''}`;
     };
+    // The moment of a clip a no is of, where it is of one.
+    const moment = (origin) => { const m = parseMoment(origin); return m && (clip({ ...m, asset: m.clip }) ?? 'a moment of a clip they hold back from agents'); };
     // The way to tell the film, and the happening in it, they said it at; '' else.
     const told = (ask) => askedAtWords(askedAt(store, project, Number(String(ask.id).slice(1)), reader), (t) => quoted(t, MOST_TITLE));
-    return { version, part, clip, liked, placed, told };
+    return { version, part, clip, liked, placed, moment, told };
   }
 
   // The owner's words, as they are quoted, or ''.
@@ -107,7 +110,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     const wide = reachOf(p.level);
     switch (p.kind) {
       case 'pick': if (p.as_is) return ['keep', `said not to touch ${own(p.pick)}, which stays whole as it is`]; return ['pick', p.pick ? `picked ${own(p.pick)}${on}${where}` : 'made a pick that holds for this film'];
-      case 'rejection': return ['no', p.scope === 'item' ? `said no to ${p.rejected.length ? listed(p.rejected.slice(0, 3).map(own)) : 'one item'}${on}${where}` : p.scope === 'kind' ? `said no to a kind of thing, ${quoted(p.kind_of, MOST_TITLE)}${where}${wide}` : `said no, as a standing rule${where}${wide}`];
+      case 'rejection': return ['no', p.scope === 'item' ? `said no to ${say.moment(p.origin) ?? (p.rejected.length ? listed(p.rejected.slice(0, 3).map(own)) : 'one item')}${on}${where}` : p.scope === 'kind' ? `said no to a kind of thing, ${quoted(p.kind_of, MOST_TITLE)}${where}${wide}` : `said no, as a standing rule${where}${wide}`];
       case 'rule': return ['rule', `set a rule${where}${wide}`];
       case 'correction': return ['rule', `corrected something${on}${where}${wide}`];
       case 'delegation': return ['pick', `left a choice to the agents${on}${where}`];
@@ -220,7 +223,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
             // A shot kept never fills the look: however many there are, what comes after them is read.
             if (kept) {
               const known = heard(e.id);
-              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], about: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}${say.liked(d)}.${text}` };
+              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], about: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a ${d.least_s ? 'moment' : 'shot'}: ${span}, ${d.least_s ? `at least ${round2(d.least_s)} s of it` : 'whole'}, ${placed(d.scene)}${say.liked(d)}.${text}` };
               items.push(one);
               if (!known) (gone ? shots.gone : shots.kept).push({ one, time: e.time, scene: d.scene ?? null });
             } else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`, { about: gone ? [] : [d.version] });

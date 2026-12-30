@@ -18,6 +18,7 @@ import { compareSentFilms } from '../sent-compare.mjs';
 import { refusal, saidTooMuch } from './declared-words.mjs';
 import { clipOfRow, inferProjectRoot, readSentFilmTimeline } from '../sent-films.mjs';
 import { keptInFilm } from '../kept-in-film.mjs';
+import { momentLines, momentsIn } from '../moments-said.mjs';
 import { asAgreed, unmeasured } from '../as-agreed.mjs';
 import { shotEndsInFilm } from '../continuity/shot-ends.mjs';
 import { askedOutInFilm } from '../asks-out.mjs';
@@ -456,6 +457,8 @@ async function previewIn(rootDir, {
   // The shots the owner keeps, and those they liked in a version that no cut has had: said, never a reason to stop.
   const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }), name: cutName } : null;
   const kept = timeline ? keptInFilm(store, project, timeline, { agent: true, root: absRoot }) : null;
+  // The single moments they said no to that it plays, and those they said yes to that no cut had.
+  const moments = kept ? momentsIn(store, project, timeline, { kept }) : null;
   // Its song, parts and story, held against what they agreed to, and their rules that nothing here measures.
   const others = timeline ? asAgreed(store, project, timeline, { reader: AGENT, root: absRoot, files: true }) : [];
   const words = timeline ? unmeasured(store, project, AGENT) : null;
@@ -568,7 +571,8 @@ async function previewIn(rootDir, {
     },
     rule_failures: ruleFailures,
     ...(held ? { as_before: held } : {}),
-    ...(kept ? { kept_shots: kept } : {}),
+    ...(kept ? { kept_shots: { kept: kept.kept, lost: kept.lost, not_yet: kept.not_yet } } : {}),
+    ...(moments?.used.length || moments?.missed.length ? { moments } : {}),
     ...(askedOut?.found.length ? { asks_to_stay_out: askedOut.found } : {}),
     ...(others.length ? { not_agreed: others } : {}),
     ...(ends ? { shot_ends: ends } : {}),
@@ -604,6 +608,7 @@ async function previewIn(rootDir, {
       kept?.lost.length ? ` It loses ${kept.lost.length === 1 ? 'a shot' : `${kept.lost.length} shots`} the owner keeps. ${kept.lost.map((x) => x.line).join(' ')} Put ${kept.lost.length === 1 ? 'it' : 'them'} back, or tell the owner: only they let a shot go.` : '',
       kept?.not_yet.length ? ` ${kept.not_yet.map((x) => x.line).join(' ')} They want ${kept.not_yet.length === 1 ? 'it' : 'them'} in a coming cut.` : '',
       open.length ? ` ${open.length} ${open.length === 1 ? 'comment' : 'comments'} on ${open[0].cut} ${open.length === 1 ? 'has' : 'have'} no reply: ${open.map((n) => n.note).join(', ')}. Send it again with --replies to say what became of ${open.length === 1 ? 'it' : 'them'}.` : '',
+      (moments ? momentLines(moments, (clip) => `${path.basename(store.assetPaths(clip, project)[0]?.path ?? clip)} (${clip})`) : []).map((x) => `\n${x}`).join(''),
       others.map((x) => `\n${x.says}`).join(''),
       words ? `\n${words}: look at that yourself.` : '',
       without.length ? `\n${askFirst(without, cutName)}` : '',

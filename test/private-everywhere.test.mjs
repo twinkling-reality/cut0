@@ -73,7 +73,7 @@ const NO_WORDS = new Set([
   'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
   ...['scope', 'words_kind', 'topics', 't', 'lets_go'].map((k) => `relay.verdicts[].${k}`),
-  'keep',
+  'keep', 'keep.moment',
 ]);
 // The words a person gives with another act of the relay tool: each is an act of its own and takes no mark.
 const OTHER_ACTS = /^relay\.(story|practice|identity|outlet|placement|override|arc|series|reference)\./;

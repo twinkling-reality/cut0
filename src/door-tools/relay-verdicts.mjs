@@ -8,6 +8,7 @@ import { pullsOf } from '../pulls.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { answerOf } from '../asks-out.mjs';
+import { answerTo } from '../moments-said.mjs';
 import { askLine, outgrown, plainYes, suggestionsIn, takenBySaying } from '../learned.mjs';
 import { OWNER_READER } from '../continuity/context.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
@@ -66,18 +67,26 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   // What they said is taken as they said it; the rest is the agent's, who names no file.
   verdicts = verdicts.map((v, i) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: theirWords(v.text, `verdicts[${i}].text`, clipsOfFilm(store, project)) } : v));
   checkShape(verdicts.map((v) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: undefined } : v)), 'verdicts');
+  // What they say of a moment of a clip, by its seconds (moments-said.mjs), or of a clip in which somebody asks that it stays out of
+  // the video (asks-out.mjs).
+  const clips = verdicts.map((v, i) => {
+    if (!v || typeof v !== 'object') return null;
+    const given = (k) => v[k] !== undefined && v[k] !== null;
+    const moment = ['in', 'out'].find(given);
+    if (v.clip === undefined) {
+      if (moment) throw new Refusal({ field: `verdicts[${i}].${moment}`, fix: 'in and out go with clip, the clip they are seconds of. A time in a cut they were sent is t.' });
+      return null;
+    }
+    const also = ['t', 'origin'].find(given);
+    if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out where clip is given: the answer is of ${moment ? 'those seconds of the clip' : 'the whole clip'}.` });
+    const kind = KIND_MAP[String(v.verdict ?? '').toLowerCase()];
+    const x = moment ? answerTo(store, project, v, kind) : answerOf(store, project, v.clip, kind, hears.reader ?? OWNER_READER);
+    if (x.fix) throw new Refusal({ field: `verdicts[${i}].${x.field ?? 'clip'}`, fix: x.fix });
+    return x;
+  });
   // Every time is placed before anything is written: one that points past the end refuses them all.
   const places = verdicts.map((v, i) => (v && typeof v === 'object' && v.t !== undefined && v.t !== null
     ? placeNote(store, project, { film: v.version ?? defaultVersion ?? null, t: v.t, field: `verdicts[${i}].t` }) : null));
-  // What they say of a clip in which somebody asks that it stays out of the video (asks-out.mjs).
-  const clips = verdicts.map((v, i) => {
-    if (!v || typeof v !== 'object' || v.clip === undefined) return null;
-    const also = ['t', 'origin'].find((k) => v[k] !== undefined && v[k] !== null);
-    if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out where clip is given: the answer is of the whole clip.` });
-    const x = answerOf(store, project, v.clip, KIND_MAP[String(v.verdict ?? '').toLowerCase()], hears.reader ?? OWNER_READER);
-    if (x.fix) throw new Refusal({ field: `verdicts[${i}].clip`, fix: x.fix });
-    return x;
-  });
   // The kept shots a note is about. Letting go takes back what was said in the chat, never what they pressed.
   const all = places.some((at) => at?.range || at?.shots) ? keptShots(store, project) : [];
   const held = places.map((at) => [...new Set((at?.shots ?? [at]).flatMap((x) => (x?.range ? keptOver(store, project, x.range, { all }) : [])))]);
@@ -129,11 +138,11 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   for (let i = 0; i < verdicts.length; i++) {
     const v = verdicts[i];
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
-      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
+      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
     }
     const vBad = unknownFields(v, [
       'text', 'verdict', 'version', 'scene', 'part', 'scope', 'kind_of', 'topics',
-      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'lets_go', 'suggestion',
+      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'in', 'out', 'lets_go', 'suggestion',
     ], { prefix: `verdicts[${i}]`, what: 'verdict' });
     if (vBad.length) throw new Refusal(vBad);
     const kind = sounds[i] ? 'note' : KIND_MAP[String(v.verdict || 'note').toLowerCase()];
@@ -172,7 +181,8 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       }
     }
     const again = of && isStr(v.text) && kind !== 'reversal' ? said.get(project, kind, of.origin, v.text, 0) : null;
-    if (again) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
+    // Said again after they had changed their mind, it is a new word.
+    if (again && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
     // Said of a cut as a whole, it is about what they say, and not a choice of that cut.
     const what = thing || (sent.has(ver) && isStr(v.text) ? v.text : ver);
     const scene = v.scene ?? v.part ?? (v.scope === 'work' ? 'film' : undefined);

@@ -5,7 +5,8 @@
 //   keep   a source clip and a range of it, in one part of the film or anywhere in it, with his words
 //          if he gives any. A version keeps it when a shot (or shots of that clip that run on from
 //          each other) plays the whole range, to within a frame: a shot cut shorter that still holds
-//          the range keeps it, and one that loses some of it breaks the keep by that much.
+//          the range keeps it, and one that loses some of it breaks the keep by that much. Of a moment
+//          (`moment`), some of it is enough: it was liked before there was a cut, and may be trimmed.
 //   lock   a part as it stands in a named version: its shots, written down at that moment, so a
 //          version file saved again later is compared with what he locked. A new version of the part
 //          is allowed, and says that the part is locked and what it changes.
@@ -80,6 +81,10 @@ export function keepsOf(store) {
   if (!k) { k = createKeeps({ store }); memo.set(store, k); }
   return k;
 }
+
+// How much of a moment ({ from_s, to_s }) has to stand in a film, in seconds of its clip: half of it, or half a second,
+// whichever is less. A shot has to stand whole.
+export const enoughOf = (m) => round6(Math.min((m.to_s - m.from_s) / 2, 0.5));
 
 // How well a list of shots ({ asset, in, out }) holds a range of a clip: { state: 'kept', shot } or
 // { state: 'shortened', shot, held, lost_* } or { state: 'gone', other }. canon(asset) is the clip a
@@ -634,7 +639,7 @@ export function createKeeps({ store }) {
     return { cut: at.film, part: at.part, shot: at.shot };
   }
   function keepDraft(input, request) {
-    const project = opened(input, ['version', 'shot', 'asset', 'in', 'out', 'scene', 'origin', 'text', 'class', 'let_go'], 'keep');
+    const project = opened(input, ['version', 'shot', 'asset', 'in', 'out', 'moment', 'scene', 'origin', 'text', 'class', 'let_go'], 'keep');
     if (input.let_go !== undefined) {
       standingOne(project, input.let_go, KEPT, 'let_go');
       return draft(project, { retire: input.let_go }, request);
@@ -661,12 +666,15 @@ export function createKeeps({ store }) {
     if (from === null || to === null || !(from >= 0) || !(to > from)) no(from === null || !(from >= 0) ? 'in' : 'out', 'in and out are seconds of the clip, out after in.');
     const length = store.getAsset(asset)?.duration ?? null;
     if (length !== null && to > length + LOOSE_S) no('out', `the clip is ${r2(length)} s long: out is past its end.`);
+    if (input.moment !== undefined && typeof input.moment !== 'boolean') no('moment', 'moment is true for one they like and that may be trimmed, else leave it out.');
+    // A moment they like may be trimmed: some of it is enough. A shot stays whole.
+    const range = { asset, in_s: round6(from), out_s: round6(to), ...(input.moment ? { least_s: enoughOf({ from_s: from, to_s: to }) } : {}) };
     const scene = partIn(project, input.scene);
     const canon = canonOf(project);
     const twin = standing(project).find((c) => c.measure === KEPT && canon(c.asset) === canon(asset) && (c.scene ?? null) === scene && Math.abs(c.in_s - from) < 0.005 && Math.abs(c.out_s - to) < 0.005);
     if (twin) no(input.version !== undefined ? 'shot' : 'asset', `this shot is kept already (${twin.id}).`, 409);
     return draft(project, {
-      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(input.origin !== undefined ? { liked_in: likedAt(project, input.origin, { asset, in_s: from, out_s: to }) } : {}), ...heldNow(project, { asset, in_s: from, out_s: to }, kept?.version), ...wordsOf(input),
+      measure: KEPT, condition: { in_s: range.in_s, out_s: range.out_s, ...(range.least_s ? { least_s: range.least_s } : {}), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(input.origin !== undefined ? { liked_in: likedAt(project, input.origin, { asset, in_s: from, out_s: to }) } : {}), ...heldNow(project, range, kept?.version), ...wordsOf(input),
     }, request);
   }
 

@@ -8,6 +8,8 @@ watches each cut in cut0 and leaves comments on it. Your part is everything betw
    needs. Look at the pages of pictures it made, all in one go. Ask the person what it says to ask, at once, and go on: what the
    film is about, its parts and its song are asked for as long as they have not said them. What they say goes on their Film page
    with `propose` (`story_plan`), and `Use this story` makes it theirs.
+   Where you are not sure what they will like, show a few moments first with `show_footage` and pass on each yes and no with `relay`
+   and the clip's seconds ([how](notes-from-chat.md#yes-or-no-to-single-moments-before-there-is-a-cut)).
 2. **Lay the story**, one line for each shot: the clip, what of it, and why it is there. The page of `begin` has the command to
    copy, with clips of this film in it, the parts they agreed to and the song they want. A song nobody named is not in it: do not
    pick one for them in silence.

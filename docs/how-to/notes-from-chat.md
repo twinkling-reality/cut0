@@ -53,6 +53,26 @@ verdict `"reversal"` with its time. "You can change 0:22" ends a lock the same w
 [at that place](#when-a-cut-changes-what-you-said-not-to-touch). An agent can take back what you said in the chat, never a shot you kept by
 liking it on the Film page.
 
+## Yes or no to single moments, before there is a cut
+
+A whole cut is much to judge at once. Ask for a few moments first, "show me what you would open with", and answer each:
+"the second yes, the third no, he looks away" ([how they are shown](connect-an-agent.md#see-footage-in-the-chat)). The agent
+passes each on by itself, with the clip and its seconds in place of a time:
+
+```json
+{ "text": "no, he looks away", "verdict": "no", "clip": "a0123456789abcdef", "in": 3, "out": 9 }
+```
+
+A yes is kept for the film, a no left out of it, and every chat reads both before it cuts. A cut that plays a no, or that
+leaves out a yes no cut has had yet, goes out all the same, and `cut0 kit send` names both to the agent by the clip and the
+seconds: it puts that right in a coming cut, or tells you why. A yes may be trimmed: half of the moment, or half a second of
+it, is enough. "Keep this shot" of a cut you saw still means the whole of it.
+
+Your newest word on a moment holds, and one on a bit of it leaves the rest as it was. "Forget the second one" is a
+verdict `"reversal"` with the same clip and seconds. Where the clips are shown in cut0, `K` keeps the one in hand and `X`
+leaves it out ([there](keep-and-lock.md#a-clip-before-there-is-a-cut)). An agent can take back a yes you said in the chat,
+never what you pressed.
+
 ## When you say the same again and again
 
 "Too short" of a face at the lake, "longer please" of one in the car, "stay on this" at the end: from the third or
@@ -90,7 +110,8 @@ before it uses the clip. It passes your answer on with the clip instead of a tim
 
 A yes means that the clip may be used, and it is never asked again. A no means that it stays out: from then on the agent
 reads that with the clip, and hears it of every cut that has it. An agent can make a yes a no. Only you can take a no back,
-in cut0.
+in cut0. With `in` and `out` beside `clip` it is another answer:
+[to those seconds alone](#yes-or-no-to-single-moments-before-there-is-a-cut).
 
 ## When a note goes against an older one
 

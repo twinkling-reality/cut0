@@ -108,6 +108,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   those of the plan they confirmed, a story they did not choose. It goes out all the same. Say so when you show it, and pass on
   what they say with `relay`, with the song's name in it: then it is not said again. It also names their rules that cut0 can
   not measure. Hold the cut against those yourself.
+- It names each single moment they said no to that the cut plays, and each they said yes to that no cut has had, by the clip and
+  its seconds. Take the one out and put the other in, or tell them why it is as it is.
 - The answer has three lines about the whole film: the longest stretch with nothing new in it, what is set up and
   not paid off, and where it is at its highest against the song. They are measured, or your own words given back, and they
   are not faults. Read them against what the film is for, and change what you did not mean.
@@ -129,7 +131,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   A heart keeps that shot: it stays in every later cut, whole.
 - Change what a comment means, and nothing else. A comment that can be read two ways is asked about.
 - They said no to two cuts in a row, and yes to neither: do not send a third. Show them a few single moments with `show_footage`,
-  for a yes or a no to each, and ask one question, the one that decides most. `relay` says so with the second no, and the page a
+  for a yes or a no to each ([how to pass them on](notes-from-chat.md#yes-or-no-to-single-moments-before-there-is-a-cut)), and ask
+  one question, the one that decides most. `relay` says so with the second no, and the page a
   chat starts with says it as what comes next. A no to one thing in a cut ("the credits are ugly", "too loud", a time) is none to the cut.
 - What they say here in the chat you pass on with `relay` in the same turn ([how](notes-from-chat.md)). "Keep this shot" is
   the verdict `yes`. "Don't touch it" is `lock`: that stretch stays as it is, and `cut0 kit send` stops with the rows to put

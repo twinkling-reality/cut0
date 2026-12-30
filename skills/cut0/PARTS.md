@@ -231,6 +231,8 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
 After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
+Their yes or no to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, each clip by itself:
+a yes is kept for the film and may be trimmed, a no is left out. `cut0 kit send` names a no you used and a yes no cut has had.
 A no to one thing in a cut takes `t`, or `topics` or `part` where it has no time, so that it is not counted as one to the cut.
 `against` in the answer is for you alone: what they said before that a new note goes against, with what was done between.
 Go between the two, never back to what they turned down.
@@ -382,7 +384,8 @@ three exports of a run refused for the owner's noes, the run ends and asks the o
 Call `show_footage` every time you would make a contact sheet, a grid of frames or a screenshot: give a few `clips`
 (`asset`, `in`, `out`, a short `name` and one line of `why`), a `version` or a `question`. The clips play in the chat with
 their sound, times and your reasons. Where the chat draws no views, the answer holds plain lines and one
-address: put them in your reply as they stand. Choose few, and say why each is there.
+address: put them in your reply as they stand. Choose few, and say why each is there. Pass on what they say to each with `relay`
+(`clip`, `in`, `out`); `they_said` in the answer is what they said to one before: do not ask that again.
 
 ## See frames yourself
 

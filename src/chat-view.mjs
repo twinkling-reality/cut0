@@ -40,6 +40,8 @@ import { createMomentSearch } from './moment-search.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { SPEECH, SPEECH_AT } from './speech-switch.mjs';
 import { wordsIn, loudIn, momentOf, clock } from './stretch-facts.mjs';
+import { answersOf } from './moments-said.mjs';
+import { momentWords, ofMoment } from './note-origin.mjs';
 
 export const SWITCH = 'chat.pictures';
 // The switch as the owner's Settings names it: every line that sends him there uses this.
@@ -291,11 +293,12 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     const open = openAt(rec);
     const more = rec.items.length - first.length;
     const film = store.getProject(project)?.title ?? project;
+    const said = answersOf(store, project, reader);
     // The small copies are made while the chat writes, quietly: the view asks for them in a moment.
     if (on) for (const it of first) previews.prerender(askOf(project, it)).catch(() => {});
     return {
       shown: rec.id, project, film, of, ...(rec.question ? { question: rec.question } : {}),
-      items: first.map((it) => ({ n: it.n, ...(it.kind === 'version' ? { version: it.version } : { clip: it.asset }), in_s: it.in_s, out_s: it.out_s, ...(it.name ? { name: it.name } : {}), ...(it.why ? { why: it.why } : {}) })),
+      items: first.map((it) => ({ n: it.n, ...(it.kind === 'version' ? { version: it.version } : { clip: it.asset }), in_s: it.in_s, out_s: it.out_s, ...(it.name ? { name: it.name } : {}), ...(it.why ? { why: it.why } : {}), ...(it.asset && said(it) ? { they_said: said(it).says } : {}) })),
       more, held: rec.held,
       missing: rec.missing, ...(rec.missing.length ? { bring_in: bringIn(project) } : {}),
       ...(what.unsearched ? { unsearched: what.unsearched } : {}),
@@ -508,6 +511,9 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
       i: x.i, n: x.n, number: number(x), at: span(x), name: x.name, why: x.why, said: x.words.map((w) => w.text).join(' ') || null, loud: x.loud.map(span).join(', ') || null, sound: x.sound,
       still: x.asset ? { asset: x.asset, in_s: momentOf(store, rec.project, x.asset, x.in_s, x.out_s), out_s: x.out_s } : {}, ask: askOf(rec.project, rec.items[x.i]),
     }));
+    // One of these he keeps or leaves out there (moments-said.mjs); a shot of a version he keeps on the version's own page.
+    const said = rec.of === 'version' ? null : answersOf(store, rec.project);
+    if (said) r.items.forEach(({ asset, in_s, out_s }, k) => Object.assign(items[k], { moment: { asset, in: in_s, out: out_s, origin: ofMoment(asset, in_s, out_s), words: momentWords({ clip: asset, in_s, out_s }) }, answer: said({ asset, in_s, out_s }) }));
     const missing = r.missing.map((m, i) => ({ i: -1 - i, n: m.n, number: number(m), at: span(m), name: m.name ?? null, why: m.why, ask: null, still: null }));
     return {
       shown: rec.id, project: rec.project, line: countOf({ of: rec.of, question: rec.question, title: r.title, count: items.length, missing: missing.length, held: r.held }), held: r.held,
@@ -536,6 +542,9 @@ export function showLines(r, { views = false } = {}) {
   const you = [];
   if (!views && r.of === 'clips' && r.items.some((x) => !x.name)) you.push('Give each clip a name, a few words, when you call this: here the person has no picture to tell them apart by.');
   if (!views && r.items.length) you.push(`The clips, in order: ${r.items.map((x) => x.clip ?? `version ${x.version}`).join(', ')}.`);
+  if (r.items.some((x) => x.clip)) you.push('What they say to one of these, before any cut too: relay, {verdict: yes or no, clip, in, out, text}, each clip by itself. A yes is kept for the film, a no left out.');
+  const before = ['yes', 'no'].map((says) => [says, r.items.filter((x) => x.they_said === says).map((x) => x.n)]).filter(([, of]) => of.length);
+  if (before.length) you.push(`They answered already, so do not ask again: ${before.map(([says, of]) => `${says} to ${of.join(', ')}`).join('; ')}.`);
   if (r.missing.length) you.push(`cut0 knows clips by the ids find gives. To bring a clip in, ask the person with: ${r.bring_in}`);
   if (r.unsearched) you.push(`What is said in the footage was not searched: the owner has not shared it. ${SPEECH_AT}`);
   if (you.length) lines.push('', 'For you, not the person:', ...you);

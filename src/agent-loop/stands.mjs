@@ -24,11 +24,12 @@ import { MOST_WISH } from '../kit/asked.mjs';
 import { kitFilm, triesOf } from '../kit/versions.mjs';
 import { parseEditTableTsv } from '../edit-table-parse.mjs';
 import { copyIndexOf } from '../copies.mjs';
+import { momentsIn } from '../moments-said.mjs';
 import { leaningsOf, pullOf } from '../leaning.mjs';
-import { KEPT } from '../learning.mjs';
+import { keptShots, momentsTurnedDown } from '../kept-in-film.mjs';
 import { mixAgainst, mixOf } from '../list-differs.mjs';
 import { notesOfProject } from '../notes.mjs';
-import { parseMoment, parseNoteOrigin } from '../note-origin.mjs';
+import { momentWords, parseMoment, parseNoteOrigin } from '../note-origin.mjs';
 import { followedFor } from '../kit/film-here.mjs';
 import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
 import { realFolder } from '../ingest/place.mjs';
@@ -114,25 +115,29 @@ export function createStands({ store, graph, carries, aside }) {
   // ---------- what is known ----------
 
   // All they said of a film that this reader may have, the oldest first, each with where it was said of, whether it stands, and the
-  // question it answers. asked: what the chat had asked where they spoke of a place in a cut: that is said of the cut, whatever was asked.
+  // question it answers. asked: what the chat had asked where they spoke of a place in a cut, or of a moment of a clip: that is said of the
+  // place, whatever was asked. moment: the seconds of a clip that a yes or a no is of; the newest word on one stands (kept-in-film.mjs).
   function rowsOf(project, reader) {
+    let holding = null;
+    const newest = (id) => (holding ??= new Set([...keptShots(store, project), ...momentsTurnedDown(store, project)].flatMap((c) => c.said ?? []))).has(id);
     return q.said.all(project).filter((r) => reader.seen(project, r.class)).map((r) => {
       const d = JSON.parse(r.data);
       const on = parseNoteOrigin(d.origin);
       const context = contextOf(d);
       const decision = r.decided ? JSON.parse(r.decided) : null;
       const option = decision?.options?.find((o) => o.id === d.pick)?.label ?? null;
+      const moment = ['pick', 'rejection'].includes(r.kind) ? parseMoment(d.origin) : null;
       return {
         id: r.id, event: r.event, time: r.time, kind: r.kind, scene: r.scene, scope: r.scope, text: typeof d.text === 'string' ? d.text : null, on, as_is: d.as_is === true,
-        stands: ['standing', 'open'].includes(r.status) && !r.superseded_by, superseded_by: r.superseded_by, supersedes: d.supersedes ?? [], context, option,
+        stands: ['standing', 'open'].includes(r.status) && !r.superseded_by && (!moment || newest(r.id)), superseded_by: r.superseded_by, supersedes: d.supersedes ?? [], context, option,
         cut: on?.film ?? (/^cut:/.test(d.origin ?? '') ? d.origin.slice(4) : null), clip: /^clip:/.test(d.origin ?? '') ? d.origin.slice(5) : null,
-        moment: parseMoment(d.origin), topics: d.topics ?? [], question: decision?.question ?? d.question ?? (asks(context) && !on ? context : null), asked: on && asks(context) ? context : null, named: [d.pick, ...(d.rejected ?? []).map((x) => x.option)].filter((x) => typeof x === 'string'), sequence: d.sequence ?? null, branches: d.branches ?? [],
+        moment, topics: d.topics ?? [], question: decision?.question ?? d.question ?? (asks(context) && !on && !moment ? context : null), asked: (on || moment) && asks(context) ? context : null, named: [d.pick, ...(d.rejected ?? []).map((x) => x.option)].filter((x) => typeof x === 'string'), sequence: d.sequence ?? null, branches: d.branches ?? [],
       };
     });
   }
   const holds = (r) => r.stands && r.text;
   // What they were asked and answered, in the chat and on the board, the newest first. ofTry: the ids of what they said to a try.
-  const decidedIn = (project, rows, ofTry = new Set()) => [...rows.filter((r) => r.stands && (r.text || r.option) && (r.question ?? r.asked) && !ofTry.has(r.id)).map((r) => ({ id: r.id, event: r.event, time: r.time, question: r.question ?? r.asked, of_place: !r.question, text: r.text ?? r.option })), ...answered(project)].sort((a, b) => b.event - a.event);
+  const decidedIn = (project, rows, ofTry = new Set()) => [...rows.filter((r) => r.stands && !r.moment && (r.text || r.option) && (r.question ?? r.asked) && !ofTry.has(r.id)).map((r) => ({ id: r.id, event: r.event, time: r.time, question: r.question ?? r.asked, of_place: !r.question, text: r.text ?? r.option })), ...answered(project)].sort((a, b) => b.event - a.event);
   // What they asked for of the film as a whole, and of no moment of it, the newest first. It was done with a cut, or it was not: either
   // way the next one has to have it. but: the ids of what is told elsewhere.
   const wantsIn = (rows, but = new Set()) => rows.filter((r) => holds(r) && r.kind === 'note' && !r.on && !r.clip && !r.question && !asks(r.text) && !JUDGED.test(r.text) && !but.has(r.id)).reverse();
@@ -152,7 +157,7 @@ export function createStands({ store, graph, carries, aside }) {
   }
   // The same of a film of which no cut was sent, or for a helper.
   const wantsOf = (project, film, reader) => aside(project, 'What they asked for of the film', () => wantLines(film?.wants ?? wantsIn(rowsOf(project, reader)))) ?? [];
-  const noesIn = (rows, ofTry = new Set()) => rows.filter((r) => holds(r) && r.kind === 'rejection' && r.scope === 'item' && !r.on && !r.clip && !r.question && !ofTry.has(r.id)).reverse();
+  const noesIn = (rows, ofTry = new Set()) => rows.filter((r) => (r.moment ? r.stands : holds(r)) && r.kind === 'rejection' && r.scope === 'item' && !r.on && !r.clip && !r.question && !ofTry.has(r.id)).reverse();
 
   // Everything there is to tell of one film, or null where no cut of it was sent. Each piece that cannot be read is left out.
   function gather(project, reader) {
@@ -293,12 +298,14 @@ export function createStands({ store, graph, carries, aside }) {
   const until = (on) => (on.until === undefined ? '' : ` to ${at(on.until)}`);
   const inShot = (shot, reader) => `shot ${shot.index} in ${plain(shot.part)}${shot.asset && reader.shown({ asset: shot.asset, in_s: shot.src_in_s, out_s: shot.src_out_s }) ? ` (${shot.asset})` : ''}`;
 
+  const momentSaid = (m, reader) => (reader.shown({ asset: m.clip, in_s: m.in_s, out_s: m.out_s }) ? momentWords(m) : 'a moment of a clip they hold back from agents');
+
   // One thing they said, with its place: of the newest cut, what the lists have made of it by now; of an older one, where it is now.
   function saidLine(film, r, reader, { most = 160, now = true } = {}) {
     const { newest, work } = film;
     const here = placeNow(film, r.on);
     const own = r.cut === newest.name;
-    const place = !r.on ? (own ? 'the whole cut' : r.cut ? `the whole of ${plain(r.cut)}` : 'the film')
+    const place = r.moment ? momentSaid(r.moment, reader) : !r.on ? (own ? 'the whole cut' : r.cut ? `the whole of ${plain(r.cut)}` : 'the film')
       : own ? `${at(r.on.t)}${until(r.on)}${here ? `, ${inShot(here.shot, reader)}` : ''}`
         : `${at(r.on.t)}${until(r.on)} of ${plain(r.cut)}${!now ? '' : here ? `, now ${at(here.at_s)}, ${inShot(here.shot, reader)}` : ', a shot that is not in the newest cut'}`;
     const kind = r.as_is ? 'not to be touched, ' : r.kind === 'pick' ? 'yes, ' : r.kind === 'rejection' ? 'no, ' : '';
@@ -323,7 +330,7 @@ export function createStands({ store, graph, carries, aside }) {
   const decidedLine = (x, { most = 120 } = {}) => `- ${x.id}: asked ${quoted(x.question, 110)} they said ${quoted(x.text, most)}`;
   // A part whose name they keep to themselves is told by its id.
   const partName = (project, id, reader) => { const s = store.sceneRow(project, id); return s && reader.seen(project, s.class) ? plain(s.name) : `part ${plain(id)}`; };
-  const noLine = (r, reader) => `- ${r.id}: no to ${r.scene && r.scene !== 'film' ? `something in ${partName(r.project, r.scene, reader)}, ` : ''}${quoted(r.text, 120)}`;
+  const noLine = (r, reader) => `- ${r.id}: ${r.kind === 'pick' ? 'yes' : 'no'} to ${[r.moment ? momentSaid(r.moment, reader) : r.scene && r.scene !== 'film' ? `something in ${partName(r.project, r.scene, reader)}` : null, r.text && quoted(r.text, 120)].filter(Boolean).join(', ')}`;
 
   // The kinds of line the page is made of, the most needed first, each with where all of it is. A line: { id?, event?, text }.
   function sections(film, reader, lane) {
@@ -453,13 +460,14 @@ export function createStands({ store, graph, carries, aside }) {
       const [first, ...rest] = all.toSorted((a, b) => b.firm - a.firm || b.r.event - a.r.event);
       put(shot, `${first.firm ? 'keep it whole' : 'they like it: keep it whole'}: ${quoted(first.r.text, 60)} (${[first, ...rest].slice(0, 3).map((x) => x.r.id).join(', ')})`);
     }
-    // Those they pressed Keep on, by the clip and the seconds of it, whichever file of the clip that is.
+    // Those they pressed Keep on, by the clip and the seconds of it, whichever file of the clip that is, and the moments they said yes to.
     const same = keepsOf(store).canonOf(project);
-    for (const c of aside(project, 'What they keep', () => keepsOf(store).standing(project).filter((k) => k.measure === KEPT && k.asset)) ?? []) {
+    for (const c of aside(project, 'What they keep', () => keptShots(store, project).filter((k) => !k.said?.includes(k.id) || k.least_s)) ?? []) {
       const shot = now.tl.shots.find((s) => s.asset && s.src_out_s !== null && same(s.asset) === same(c.asset) && Math.min(s.src_out_s, c.out_s) - Math.max(s.src_in_s, c.in_s) > 0.3);
       const text = c.text && (!c.private || reader.seen(project, 'P')) ? `: ${quoted(c.text, 60)}` : '';
-      put(shot, `they keep it, whole${text} (${c.id})`);
+      put(shot, `${c.least_s ? 'they said yes to this moment' : 'they keep it, whole'}${text} (${c.id})`);
     }
+    for (const x of aside(project, 'What they said no to', () => momentsIn(store, project, now.tl, { kept: {} }).used) ?? []) put(now.tl.shots.find((s) => s.index === x.shot), `they said no to ${momentSaid(x, reader)}${x.text ? `: ${quoted(x.text, 60)}` : ''} (${x.id})`);
     const stays = aside(project, 'What they said not to touch', () => stretchNow(film, reader)) ?? [];
     for (const x of stays) for (const s of now.tl.shots.filter((y) => x.from_s !== null && y.film_in_s < x.to_s - 0.05 && y.film_out_s > x.from_s + 0.05)) put(s, `not to be touched, with the shots beside it (${x.id})`);
     const blocks = parts.map((p) => {
@@ -498,7 +506,7 @@ export function createStands({ store, graph, carries, aside }) {
   const triedTopic = (film) => (film.tries.length ? told('Every version of a part that was tried beside the film, the newest first. `cut0 kit try` makes one, `cut0 kit next --take "<part>=<name>"` puts one into the next cut.', film.tries.map((t) => `${tryLine(t, { most: 300 })} Made ${clock(t.time)}.`), (n) => `${n} older ones are in the folder tries, beside the lists of the parts.`) : 'No version of a part was tried beside the film.');
 
   function decidedTopic(film, reader, about) {
-    let list = [...film.wants.map((r) => ({ ...r, line: `- ${r.id}: asked for of the film as a whole, ${quoted(r.text, 200)}${film.replies?.has(r.id) ? ` Answered with ${plain(film.replies.get(r.id).cut)}.` : ''} (${clock(r.time)})`, of: r.text })), ...film.decided.map((x) => ({ ...x, line: `${decidedLine(x, { most: 300 })} (${clock(x.time)})`, of: `${x.question} ${x.text}` })), ...film.noes.map((r) => ({ ...r, line: `${noLine({ ...r, project: film.project }, reader)} (${clock(r.time)})`, of: r.text })),
+    let list = [...film.wants.map((r) => ({ ...r, line: `- ${r.id}: asked for of the film as a whole, ${quoted(r.text, 200)}${film.replies?.has(r.id) ? ` Answered with ${plain(film.replies.get(r.id).cut)}.` : ''} (${clock(r.time)})`, of: r.text })), ...film.decided.map((x) => ({ ...x, line: `${decidedLine(x, { most: 300 })} (${clock(x.time)})`, of: `${x.question} ${x.text}` })), ...[...film.noes, ...film.rows.filter((r) => r.stands && r.moment && r.kind === 'pick')].map((r) => ({ ...r, line: `${noLine({ ...r, project: film.project }, reader)} (${clock(r.time)})`, of: r.text })),
       ...film.rows.filter((r) => r.text && ['rule', 'correction'].includes(r.kind)).map((r) => ({ ...r, line: `- ${r.id}: ${r.kind === 'rule' ? 'a rule' : 'put right'}, ${quoted(r.text, 200)}${r.stands ? '' : `, which holds no longer: changed later${r.superseded_by ? ` with ${r.superseded_by}` : ''}`} (${clock(r.time)})`, of: r.text }))].sort((a, b) => b.event - a.event);
     if (about !== null) {
       const want = themes(about);
@@ -550,6 +558,8 @@ export function createStands({ store, graph, carries, aside }) {
     const { canonicalOf } = copyIndexOf(store, project);
     return things.some((y) => saidNo(y) && y.clip.asset === (canonicalOf.get(clip) ?? clip) && Math.min(y.clip.out_s, out_s) - Math.max(y.clip.in_s, in_s) > 0.3 && said.every((id) => Number(y.wishes[0].id.slice(1)) > Number(id.slice(1))));
   };
+  // The noes to single moments of a film: Map(id -> the moment as it is named), null for one that a newer word took the place of.
+  const momentNoes = (project, reader) => new Map(rowsOf(project, reader).filter((r) => r.moment && r.kind === 'rejection').map((r) => [r.id, r.stands ? momentSaid(r.moment, reader) : null]));
   const hasDecided = (project, reader) => (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).length > 0;
-  return { hasDecided, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
+  return { hasDecided, momentNoes, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
 }

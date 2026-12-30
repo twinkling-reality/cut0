@@ -4,7 +4,7 @@
 // `against`). Only what they said: nothing here is a guess at their taste.
 import { copyIndexOf } from './copies.mjs';
 import { placeOfNote } from './film-notes.mjs';
-import { keptShots } from './kept-in-film.mjs';
+import { keptShots, momentsTurnedDown } from './kept-in-film.mjs';
 import { leaningsOf } from './leaning.mjs';
 import { placementOf } from './levels.mjs';
 import { byPerson, chosenOf, happenings, standsAs, storyRows } from './stories-rows.mjs';
@@ -85,13 +85,13 @@ const placesIn = (store, project, { shown, home }) => (origin) => {
 export function keptAndTurnedDown(store, project, { reader, all = happenings(store, project, reader) }) {
   const home = homesOf(store, project, all);
   const shown = (c) => !!reader.owner || !reader.shown || reader.shown(c);
-  // Pressed Keep on, and said in the chat to keep, or to be good as it is.
-  const kept = keptShots(store, project).flatMap((k) => {
+  const placed = (k) => {
     const clip = { asset: k.asset, in_s: k.in_s, out_s: k.out_s };
     const h = shown(clip) ? home(k.asset) : null;
     return h ? [{ happening: h.id, ref: k.id, words: k.private && !reader.owner && !reader.seen(project, 'P') ? null : k.text || null, clip, ...(k.as_is ? { liked: true } : {}) }] : [];
-  });
-  const down = [];
+  };
+  // Pressed Keep on, and said in the chat to keep, or to be good as it is; and the single moments they said no to, whatever the words.
+  const kept = keptShots(store, project).flatMap(placed); const down = momentsTurnedDown(store, project).flatMap(placed);
   const placeOf = placesIn(store, project, { shown, home });
   for (const r of store.db.prepare("SELECT id, class, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') AND kind = 'rejection' AND scope = 'item' AND status IN ('standing', 'open') AND superseded_by IS NULL ORDER BY event").all(project)) {
     if (!reader.owner && !reader.seen(project, r.class)) continue;

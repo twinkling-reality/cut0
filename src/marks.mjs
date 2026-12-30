@@ -27,15 +27,13 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, requestMeta, unknownFields } from './refusal.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { insteadOf, keptShots } from './instead.mjs';
-import { keepsOf } from './keeps.mjs';
+import { enoughOf, keepsOf } from './keeps.mjs';
 import { keptEvents } from './newest.mjs';
-import { round6 } from './records.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import { saysVersion } from './work-folders/edit-names.mjs';
 import { WAYS, wordsOfBoth } from './work-folders/moment-lists.mjs';
 
 export const OUT = 'marks';
-const HALF_S = 0.5;
 // Two shots of a clip that are no further apart than this go on from one another.
 const ON_S = 0.05;
 const MOST_AT_ONCE = 500;
@@ -47,8 +45,6 @@ const MOST_SAID = 12;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const r2 = (x) => Math.round(x * 100) / 100;
 const round3 = (x) => Math.round(x * 1000) / 1000;
-// How much of a moment has to stand in a version, in seconds of its clip.
-export const enoughOf = (m) => round6(Math.min((m.to_s - m.from_s) / 2, HALF_S));
 const momentId = (clip, m) => `mo${crypto.createHash('sha256').update(`${clip ?? m.media}\0${round3(m.in)}\0${round3(m.out)}`).digest('hex').slice(0, 12)}`;
 const baseOf = (media) => String(media ?? '').split('/').at(-1).toLowerCase().normalize('NFC').replace(/\.[^.]+$/, '');
 const outs = keptEvents('the moments the owner turned down', `SELECT id, time, json_extract(payload, '$.out') AS out, json_extract(payload, '$.keep') AS keep FROM events

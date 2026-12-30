@@ -15,3 +15,5 @@ export function parseMoment(origin) {
   const m = typeof origin === 'string' ? /^keep:([^:]+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(origin) : null;
   return m ? { clip: m[1], in_s: Number(m[2]), out_s: Number(m[3]) } : null;
 }
+const cent = (s) => Math.round(s * 100) / 100;
+export const momentWords = ({ clip, in_s, out_s }) => `${cent(in_s)} to ${cent(out_s)} s of ${clip}`;
