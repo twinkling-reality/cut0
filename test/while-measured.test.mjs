@@ -24,4 +24,5 @@ test('a slow answer is kept while only measurements come, and made anew for anyt
   assert.equal((await read('state')).n, 6); assert.equal((await read('state')).n, 7, 'an address that is not slow is never kept');
   takes = 5; mark = 'c'; await read(); assert.equal((await read()).n, 9, 'a quick answer is not kept');
   takes = 1000; more = { looking: true }; mark = 'd'; await read(); assert.equal((await read()).n, 11, 'one that is still looked for is not kept');
+  more = {}; mark = 'e'; await read(); assert.equal((await read()).n, 12); ask.forget(); assert.equal((await read()).n, 13, 'he pressed something');
 });

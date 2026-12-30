@@ -8,7 +8,8 @@
 //   silent    it took the call and did not answer in ANSWER_MS
 //   starting  it answers that it still reads its log (starting-page.mjs), and nothing else yet
 //   closed    it answers and does not know him any more (keys of its own, or signed out elsewhere)
-//   other     it answers with another page than the one open here (the mark in the stream's hello)
+//   other     it answers with another page than the one open here (the mark in the stream's hello). One nobody sees, in which
+//             nothing plays and nothing was typed, opens the new page by itself
 //   full      the disk it keeps its records on is full, so it saves nothing (the stream's `log`)
 //   broken    its log does not hold together, so it saves nothing (the stream's `log`). It comes before
 //             all the others: started again as it is, cut0 would not save either
@@ -150,7 +151,7 @@ export function opened() {
   K.open = true;
   last = now();
   setInterval(watch, WATCH_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) renew(); else watch(); });
   // A download leaves as a page does and stays: the page is taken to be here again soon after.
   const leave = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; }, 3000); };
   addEventListener('beforeunload', leave);
@@ -168,6 +169,9 @@ export async function refused() {
   if (!K.closed) await look();
   return K.closed;
 }
+const typed = () => [...document.querySelectorAll('input:not([type=checkbox], [type=radio], [type=hidden], [type=range]), textarea')].some((e) => e.value) || [...document.querySelectorAll('[contenteditable=true], [contenteditable=""]')].some((e) => e.textContent.trim());
+const playing = () => [...document.querySelectorAll('video, audio')].some((e) => !e.paused);
+function renew() { if (K.other && !K.down && !K.closed && !K.log && document.hidden && !typed() && !playing()) location.reload(); }
 // The stream: asked for (`dead` ends it, and it is asked for again), what it said, and the two
 // messages about cut0 itself.
 export const streaming = (dead) => { streams.add(dead); heardAt = performance.now(); quiet = ANSWER_MS; return () => streams.delete(dead); };
@@ -176,7 +180,7 @@ const MENDED_MS = 500;
 let mended = 0;
 export function told(msg) {
   if (msg?.event === 'hello') {
-    if (typeof msg.data?.page === 'string') { K.page ??= msg.data.page; K.other = msg.data.page !== K.page; }
+    if (typeof msg.data?.page === 'string') { K.page ??= msg.data.page; K.other = msg.data.page !== K.page; renew(); }
     // A cut0 that cannot save says so right after each hello; one that does not can.
     clearTimeout(mended);
     if (K.log) mended = setTimeout(() => { K.log = null; tell(); }, MENDED_MS);

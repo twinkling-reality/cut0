@@ -139,7 +139,14 @@ export function createLiveSync({
     }
   }
 
+  // A page nobody sees reads nothing again: each open tab would have cut0 work the film out anew. What it missed is read once
+  // when it is seen again.
+  let behind = false;
+  const unseen = () => { if (document.hidden) behind = true; return document.hidden; };
+  const allChanged = () => { rereadSoon(); footageChanged(); settingsChanged(); storyChanged(); };
+
   function rereadSoon() {
+    if (unseen()) return;
     clearTimeout(soon);
     soon = setTimeout(reread, Math.max(0, Math.min(QUIET_MS, MOST_BEHIND_MS - (Date.now() - lastRead))));
   }
@@ -280,7 +287,7 @@ export function createLiveSync({
   function clipsCome(ended) {
     const more = jobsEnded !== null && ended !== jobsEnded;
     jobsEnded = ended;
-    if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, clipsWait(took));
+    if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; if (!unseen()) reread(); }, clipsWait(took));
   }
 
   function showFilm(id) {
@@ -315,10 +322,10 @@ export function createLiveSync({
       if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = st.listensAll.filter((l) => l?.project === st.project); rowOut(); draw(); }
       if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref, d.data?.supersedes);
       if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
-      if (msg.event === 'call' && d?.project === st.project && /(^|__)look_at_happenings$/.test(d.tool ?? '')) { footageChanged(); storyChanged(); placeChanged(); }
+      if (msg.event === 'call' && d?.project === st.project && /(^|__)look_at_happenings$/.test(d.tool ?? '')) { if (unseen()) return; footageChanged(); storyChanged(); placeChanged(); }
       if (msg.event === 'event' && d?.project === st.project && (d.kind === 'happening' || d.kind === 'range_fact')) placeChanged();
       const heard = msg.event === 'call' && firstFlow.firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
-      if (st.live.apply(msg).reread || heard) { rereadSoon(); footageChanged(); settingsChanged(); storyChanged(); }
+      if ((st.live.apply(msg).reread || heard) && !unseen()) allChanged();
     }, { after: readAt });
   }
 
@@ -441,6 +448,7 @@ export function createLiveSync({
   addEventListener('visibilitychange', () => {
     if (!st.project) return;
     if (document.visibilityState === 'hidden') return seenNow();
+    if (behind) { behind = false; allChanged(); placeChanged(); }
     lookAt(st.project);
     st.seen = seenAll()[st.project] ?? null;
     if (st.read && !Object.values(VIEWS).some((v) => v.isOpen())) draw();
