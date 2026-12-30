@@ -34,6 +34,8 @@ import { followedFor } from '../kit/film-here.mjs';
 import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
 import { realFolder } from '../ingest/place.mjs';
 import { FILM } from '../scenes.mjs';
+import { TURNED_DOWN } from '../door-graph.mjs';
+import { versionShotsOf } from '../version-shots.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { cutsRead, thingsIn, stretchWords, undoneIn, wantWords, wishesOf } from '../undone.mjs';
 import { begunIn } from '../work-folders/begun.mjs';
@@ -75,14 +77,20 @@ const saysMore = (text) => String(text ?? '').split(/[.!?;,:\n]+|\s[-\u2013]\s|\
 const OF_CUT = /\b(?:what do you (?:think|say)|how (?:is|was|do you)|(?:do|did) you like|is (?:it|this|that) (?:\w+ ){0,3}(?:it|yours|good|right|better|fine|done|ok(?:ay)?))\b/i;
 // Said of a cut, and not of one thing in it: a moment, a part, what the words are filed under, or something there is too much or too little of.
 const ofWhole = (r) => !r.on && (!r.scene || r.scene === FILM) && !r.topics.length && !(leaningsOf(r.text).length && !saysMore(r.text)) && (!r.question || OF_CUT.test(r.question));
+// The no to a cut as a whole that holds, among what they said of it; null where there is none, or a yes to the whole as well.
+function noTo(said) {
+  const whole = said.filter(ofWhole);
+  return whole.some((r) => r.kind === 'pick') ? null : whole.findLast((r) => r.kind === 'rejection') ?? null;
+}
+const saidOfCut = (rows, name) => rows.filter((r) => r.stands && r.cut === name && !['rule', 'reversal'].includes(r.kind));
 const NOES = 2; const MOST_NOES = 4; // after so many, one more cut is no way to find out what they want; and so many of them are named
 // The cuts they said no to one after another, up to the last one, the newest first; [] where these are fewer than NOES, or where they said since what
 // they want: with a yes or a no to a single moment, or with an answer to a question. films: the oldest first; rows: what they said (rowsOf).
 export function turnedDown(films, rows, answers = []) {
   const names = []; let last = 0;
   for (const f of films.toReversed()) {
-    const said = rows.filter((r) => r.stands && r.cut === f.name && !['rule', 'reversal'].includes(r.kind)); const whole = said.filter(ofWhole); const no = whole.findLast((r) => r.kind === 'rejection');
-    if (no && !whole.some((r) => r.kind === 'pick')) { names.push(f.name); last ||= no.event; } else if (said.length || !names.length) break;
+    const said = saidOfCut(rows, f.name); const no = noTo(said);
+    if (no) { names.push(f.name); last ||= no.event; } else if (said.length || !names.length) break;
   }
   const since = rows.some((r) => r.stands && r.event > last && ((r.moment && r.kind !== 'note') || (r.question && !OF_CUT.test(r.question)))) || answers.some((a) => a.event > last);
   return names.length < NOES || since ? [] : names;
@@ -100,7 +108,7 @@ export function answersOn(db, project) {
   });
 }
 
-export function createStands({ store, graph, carries, aside }) {
+export function createStands({ store, graph, carries, aside, cutsWith = () => new Map() }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const q = {
@@ -377,6 +385,57 @@ export function createStands({ store, graph, carries, aside }) {
     const names = turnedDown(films, rows, answersOn(db, project)); const more = names.length - MOST_NOES;
     return names.length ? `they said no to the last ${names.length} cuts, ${listed([...names.slice(0, MOST_NOES).map((n) => plain(n)), ...(more > 0 ? [`${more} more`] : [])])}, and yes to ${names.length === 2 ? 'neither' : 'none of them'}: send no other one yet. Show them a few single moments with show_footage, for a yes or a no to each, and ask one question, the one that decides most.` : null;
   }
+  const timeOf = (b) => versionShotsOf(store).timeOf(b.id) ?? b.time;
+  // The verdict they gave a version themselves, where it is a no and the version is still as it was then.
+  function verdictNo(b, reader) {
+    const v = b.verdict;
+    if (v?.verified !== true || !TURNED_DOWN.has(v.status) || v.changed_since) return null;
+    const row = store.branchStateRow(b.id);
+    return reader.seen(b.project, row?.verdict_class ?? b.class) ? { id: null, event: row?.verdict_owner_event ?? 0, time: v.at, text: v.text ?? null } : null;
+  }
+  // Which of these versions they turned down, by their own words: Map(id -> { no, cut, older }). A no to a cut is one to all it plays, and
+  // a no to a version is one to that version, as it was then. older: it was made before what they said no to, and no cut sent since plays it.
+  function turnedDownAmong(project, ids) {
+    const out = new Map();
+    if (!ids.length) return out;
+    const reader = graph.reader();
+    const rows = rowsOf(project, reader);
+    const { films } = readSentLedger(store, project, { words: false });
+    const noes = films.flatMap((f, i) => { const no = noTo(saidOfCut(rows, f.name)); return no ? [{ i, f, no }] : []; });
+    const all = ids.map((id) => ({ id, b: store.getBranch(id) })).filter((x) => x.b).map((x) => ({ ...x, time: timeOf(x.b) }));
+    if (noes.length) {
+      const plays = cutsWith(project, all.map((x) => x.id));
+      const last = noes.at(-1);
+      const since = new Set(films.slice(last.i + 1).map((f) => f.name));
+      for (const { id, time } of all) {
+        const at = plays.get(id) ?? [];
+        if (at.some((x) => since.has(x.cut))) continue;
+        const of = noes.findLast(({ f, no }) => at.some((x) => x.cut === f.name && (x.sure || time <= no.time)));
+        if (of) out.set(id, { no: of.no, cut: of.f.name, older: false });
+        else if (time <= last.f.date) out.set(id, { no: last.no, cut: last.f.name, older: true });
+      }
+    }
+    // A no to one version, by its id or its title; a yes to a version since then holds.
+    const named = (r, b) => r.stands && !r.on && !r.moment && !r.clip && r.named.some((x) => lower(x) === b.id || (b.label && lower(x) === lower(b.label)));
+    const single = rows.filter((r) => r.stands && r.kind === 'rejection' && r.scope === 'item' && !r.on && !r.moment && !r.clip && !r.cut);
+    const beside = new Map(all.map(({ b }) => [b.scene, []]));
+    for (const b of store.listBranches({ project })) beside.get(b.scene)?.push({ b, time: timeOf(b), no: verdictNo(b, reader) });
+    for (const [scene, list] of beside) beside.set(scene, single.length ? list : list.filter((v) => v.no));
+    for (const { id, b, time } of all) {
+      if (out.has(id)) continue;
+      const yes = rows.findLast((r) => r.kind === 'pick' && named(r, b))?.event ?? 0;
+      for (const v of beside.get(b.scene)) {
+        const no = v.b.id === id || time < v.time ? [v.no, single.findLast((r) => named(r, v.b) && v.time <= r.time)].find((x) => x?.event > yes) : null;
+        if (no) { out.set(id, { no, cut: null, older: v.b.id !== id }); break; }
+      }
+    }
+    return out;
+  }
+  // The same in words, for who asks of one: what was turned down is not mended.
+  const downLine = (id, { no, cut, older }) => {
+    const words = `${no.text ? `: ${quoted(no.text, 120)}` : ''}${no.id ? ` (${no.id})` : ''}`;
+    return `${older ? `${id} is older than ${cut ? plain(cut) : 'a version of its part'} that they said no to${words}` : `They said no to ${cut ? `${plain(cut)}, which plays ${id}` : id}${words}`}. Do not mend it or offer it: make a new one from what they want now.`;
+  };
   const noesSaid = (project, reader) => afterNoes(project, readSentLedger(store, project, { words: false }).films, rowsOf(project, reader));
 
   // What to do now, in one line: what is begun first, then what they said of the newest cut, then what is open.
@@ -575,5 +634,5 @@ export function createStands({ store, graph, carries, aside }) {
   // The noes to single moments of a film: Map(id -> the moment as it is named), null for one that a newer word took the place of.
   const momentNoes = (project, reader) => new Map(rowsOf(project, reader).filter((r) => r.moment && r.kind === 'rejection').map((r) => [r.id, r.stands ? momentSaid(r.moment, reader) : null]));
   const hasDecided = (project, reader) => (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).length > 0;
-  return { hasDecided, momentNoes, openOf, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
+  return { turnedDownAmong, downLine, hasDecided, momentNoes, openOf, wantsOf, gather, sections, nextLine, noesSaid, stretchNow, playsAt, noSince, topic, saidBefore };
 }

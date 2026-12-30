@@ -171,6 +171,12 @@ the address of the film (`cut-2 is ready to watch: http://localhost:4756/?projec
 that is still being made, or that the chat replaced itself before its turn was over. A helper tells the
 chat that started it, and only that chat tells you.
 
+Nothing you said no to is given to you again. Your no to a cut is one to every part and version it plays, and your no to a
+version is one to that version. What was made before that is not given to you either, unless a cut sent since plays it. The
+chat is not told what is wrong with any of it by itself. A version saved after your no counts as new once it is another cut
+or sounds another way. A no to one thing in a cut ("the music is too loud", or a no at a time in it) turns down no cut. Where
+a chat asks about such a version with `cut0 check <version>`, it hears first that you said no, and in which words.
+
 What you do there comes back as the answer to it, before anything else the chat hears at its next turn:
 
 ```

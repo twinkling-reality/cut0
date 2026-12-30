@@ -128,7 +128,7 @@ export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement:
 const MOST_LOVED = 8;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The verdict words that turn a version down.
-const TURNED_DOWN = new Set(['reject', 'cut']);
+export const TURNED_DOWN = new Set(['reject', 'cut']);
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
 // Words that say nothing of what is looked for.
