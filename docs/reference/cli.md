@@ -407,6 +407,17 @@ stories are offered. With a story, or `chosen`, that story as the lines `cut0 ki
 `cut0 kit lay [<folder>] --story [<story>]` lays the story the person chose, or the one named: a part for each of its places,
 with the best seconds and why it stands there. `--say "song <file>, 90 s"` gives it its song.
 
+## kit loved
+
+```sh
+cut0 kit loved [<id>] [--json]
+```
+
+What the person [keeps for all their films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), each on a line: their words, how
+it was made and its address. With the id of one, where its working file and its clip lie on this Mac, and whether they are still there.
+A chat of another film is told of the file by its place in the film's folder alone, so this is how it opens it: a copy, in its own
+folder. A clip the person keeps to themselves is not named.
+
 ## call
 
 ```sh

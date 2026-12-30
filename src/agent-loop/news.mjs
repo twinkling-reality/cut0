@@ -51,7 +51,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
   const q = {
     // What is told of this film, and the rulings of other films that may reach it.
     owner: db.prepare(`SELECT id, time, kind, project, ref, class, payload FROM events WHERE actor_type = 'owner' AND id > ? AND id <= ?
-      AND (kind IN ('precedent', 'check', 'lift') OR (project = ? AND kind IN ('override', 'verdict', 'version_state', 'version_hold', 'agent_ask', 'answer', 'comment', 'owner_words', 'scene_work', 'project_premise', 'story_plan', 'story_way', 'scene')))
+      AND (kind IN ('precedent', 'check', 'lift') OR (project = ? AND kind IN ('override', 'verdict', 'version_state', 'version_hold', 'agent_ask', 'answer', 'comment', 'owner_words', 'scene_work', 'project_premise', 'story_plan', 'story_way', 'scene', 'reference')))
       ORDER BY id`),
     any: db.prepare("SELECT id FROM events WHERE actor_type = 'owner' AND id > ? LIMIT 1"),
     reported: db.prepare("SELECT id, event, time, project, class FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? AND event <= ? ORDER BY event LIMIT ?"),
@@ -268,6 +268,16 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           if ((t ?? c)?.status !== 'standing') break;
           const words = t ? (reader.ruleSeen(t.project, t.class) ? wordsOf(t) : '') : reader.ruleSeen(c.project, checkWordsClass(db, c)) ? saying(parse(c.data)?.text) : '';
           add('rule', rule, e.id, `${rule}, ${at} no longer sets this rule aside in this film: it holds here again.${words}`);
+          break;
+        }
+        // Something of this film they keep for all their films (loved.mjs), or do no longer.
+        case 'reference': {
+          const r = here && !short ? q.record.get(p.retire ?? e.ref) : null;
+          const d = parse(r?.data);
+          if (!d?.loved || (p.retire === undefined ? r.status !== 'standing' : !knew(r.event))) break;
+          const what = say.clip({ asset: d.asset, in_s: d.range.in, out_s: d.range.out }) ?? 'a shot of a clip they hold back from agents';
+          add('keep', r.id, e.id, p.retire !== undefined ? `${r.id}, ${at} no longer keeps this for all their films: ${what}.`
+            : `${r.id}, ${at} keeps this for all their films: ${what}.${d.loved.guide ? '' : ' How it was made is not written down: if you made it, propose a guide with made, and they can add it.'}`);
           break;
         }
         case 'verdict':

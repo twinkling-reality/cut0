@@ -82,6 +82,7 @@ export const ASK = Object.freeze([
     ['cut0://acts/<p>', 'what the owner did: shots kept, parts locked, versions picked, each with its numbers, and how long the shots they keep are'],
     ['cut0://learning/<p>', 'whether their rules are broken less often, version by version, and what they had to say twice'],
     ['cut0://heard/<p>', 'what the owner typed in a followed chat, where they allow it'],
+    ['find', 'what they loved in another film and keep for all: "openings they liked", under loved, with how it was made'],
     ['cut0://vocabulary', 'the owner\'s words, for phrasings'],
   ] },
   { want: 'know more of a clip or a film', ask: [

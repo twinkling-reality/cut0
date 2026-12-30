@@ -21,6 +21,7 @@ import { listKey } from '../work-folders/version-file.mjs';
 import { leaningsOf, pullOf } from '../leaning.mjs';
 import { RUN_LINE } from './ask.mjs';
 import { outgrown, toldBefore } from '../learned.mjs';
+import { lovedBefore } from '../loved.mjs';
 import { WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
@@ -28,13 +29,15 @@ import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mj
 // holds for whatever it makes.
 export const MOST_BRIEF = 320;
 const SHARE = { rules: 112, leans: 50, stays: 60, asks: 45, news: 60 };
+// With something they loved in another film each gives some of its room to that.
+const withLoved = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
 const HELPER = { rules: 84, leans: 50, stays: 45, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
 const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, asks: 35, news: 30 };
 // Of a film they were sent: the most letters of the whole, under 1,200 tokens, and what each kind of line has of them at the
 // least. What is over goes to those that have more to say, in this order.
 export const MOST_PAGE = 4780;
-const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 520, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200 };
+const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 520, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
 const RULING = 150;
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
@@ -197,7 +200,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const film = aside(project, 'Where the film stands', () => stands.gather(project, reader));
     const page = !!film && !helper;
     const wants = page ? [] : stands.wantsOf(project, film, reader);
-    const share = wants.length ? { ...WITH_WANTS, ...(helper ? { asks: 0, news: 0 } : {}) } : helper ? HELPER : SHARE;
+    const loved = helper ? [] : aside(project, 'What they loved in another film', () => lovedBefore(store, project, { plain, quoted: (t) => quoted(t, RULING) })) ?? [];
+    const usual = wants.length ? { ...WITH_WANTS, ...(helper ? { asks: 0, news: 0 } : {}) } : helper ? HELPER : SHARE;
+    const share = loved.length ? withLoved(usual) : usual;
     const told = [];
     let left = []; // of what was decided since, what has no room here
     const out = [`cut0 keeps the record of this film, ${project}, titled ${quoted(p?.title ?? project, MOST_TITLE)}. ${helper ? `The chat that started you is ${lane} there` : `This chat is ${lane} there`}${on ? `, on ${say.part(on)}` : scope?.thread ? `, on the thread ${scope.thread}` : ''}.`];
@@ -225,6 +230,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const under = on && on !== FILM ? new Set([...store.scenesUnder(project, on), ...store.scenesAround(project, on)].flatMap((id) => [id, store.sceneRow(project, id)?.name ?? id].map(listKey))) : null;
     const leans = aside(project, 'What they ask for again and again', () => toldBefore(store, project, reader, { plain, quoted, short: page, parts: under && ((name) => under.has(listKey(name))) }));
     if (leans) block('leans', leans.head, leans.lines, (n) => `${n} more: cut0://learning/${project}.`);
+    block('loved', 'Loved before, in another film of theirs. Where it fits this one offer it as one way, and do not copy it:', loved, (n) => `${n} more: find "what they loved before".`);
     if (page) put('wants'); else block('wants', film ? WANTS : 'What they asked for of the film, of which no cut was sent yet:', wants, (n) => `${n} more: cut0://so-far/${project}/decided`);
     told.push(...r.older?.map((id) => ({ ref: id, event: Number(id.slice(1)) })) ?? []);
     const s = stays(project, on, say, reader, film);
