@@ -25,6 +25,7 @@
 // switch off for every film /chat/ answers as an address that does not exist.
 //
 //   GET /api/board/shown?shown=   the same showing on the owner's board (board/shown.js)
+import { withNumber } from './clip-numbers.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -295,7 +296,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     if (on) for (const it of first) previews.prerender(askOf(project, it)).catch(() => {});
     return {
       shown: rec.id, project, film, of, ...(rec.question ? { question: rec.question } : {}),
-      items: first.map((it) => ({ n: it.n, ...(it.kind === 'version' ? { version: it.version } : { clip: it.asset }), in_s: it.in_s, out_s: it.out_s, ...(it.name ? { name: it.name } : {}), ...(it.why ? { why: it.why } : {}) })),
+      items: first.map((it) => ({ n: it.n, ...(it.kind === 'version' ? { version: it.version } : { clip: it.asset, ...withNumber(store, project, it.asset) }), in_s: it.in_s, out_s: it.out_s, ...(it.name ? { name: it.name } : {}), ...(it.why ? { why: it.why } : {}) })),
       more, held: rec.held,
       missing: rec.missing, ...(rec.missing.length ? { bring_in: bringIn(project) } : {}),
       ...(what.unsearched ? { unsearched: what.unsearched } : {}),

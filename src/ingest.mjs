@@ -261,7 +261,7 @@ export function createIngest({
     reanalyse(project, id) {
       const asset = store.getAsset(id);
       if (!asset) return;
-      mediaH.queueAsset(project, asset, null);
+      mediaH.queueAsset(project, asset, null, { again: true });
       for (const kind of HEARD_KINDS) {
         if (store.jobFor(kind, id, project)?.status === 'running') changedWhileMeasured.add(`${kind}\u0000${project}\u0000${id}`);
       }

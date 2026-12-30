@@ -22,6 +22,7 @@ import { finalCut } from './final-cut.mjs';
 import { projectFrameRate } from './frame-rate.mjs';
 import { nearestFrame, onGrid, rateOf, seconds } from './time.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { clipNumbers, readNumber } from './clip-numbers.mjs';
 import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
 import { nameKey, stemOf } from './work-folders/version-file.mjs';
@@ -235,7 +236,7 @@ function createVersionShots(store) {
     return names.projects.get(project);
   }
   // The clip a shot names: { asset }, or { more: true } when more than one clip answers to it, or
-  // {} when none does. First by the start of a clip's id (its first 8 characters or more): exactly
+  // {} when none does. By its number ("#358", clip-numbers.mjs), which is no other name. First by the start of a clip's id (its first 8 characters or more): exactly
   // one clip must start so, and with two or more none is picked. Then by its path, else its file
   // name, else (when it gives no extension) its name without one; a name two different clips carry
   // matches neither. Then by the same name under another type of file of the same kind (otherType). Last,
@@ -243,6 +244,8 @@ function createVersionShots(store) {
   // start so. times: { in, out } of the shot, in seconds of the clip it names.
   function clipMatch(project, media, times = null) {
     const { byPath, byBase, byStem, byId, starts } = clipsOf(project);
+    const n = readNumber(media);
+    if (n !== null) { const asset = clipNumbers(store, project).clipAt(n); return asset ? { asset } : {}; }
     if (ID_START.test(media)) {
       const start = media.toLowerCase();
       const hits = new Set((byId.get(start.slice(0, ID_LEAD)) ?? []).filter((x) => x.id.startsWith(start)).map((x) => x.asset));

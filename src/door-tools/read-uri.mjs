@@ -11,6 +11,7 @@ import { seconds, readRangeUri } from '../time.mjs';
 import { doubtsOf } from '../footage/doubt.mjs';
 import { copyOf } from '../copies.mjs';
 import { wordsOfClip } from '../words-read.mjs';
+import { numbersBeside } from '../clip-numbers.mjs';
 import { placementOf } from '../levels.mjs';
 import { heard, hears } from '../own-film.mjs';
 import { firstAssets, projectForAgent } from '../read-budget.mjs';
@@ -273,7 +274,7 @@ export function createUriReader({
     // As much as a chat takes whole, unless it says how many it wants; or what was left out of an answer.
     const more = splitMore(uri);
     const at = more?.uri ?? uri;
-    const fit = (r) => { const said = askedFirst(bound ?? filmIn(at) ?? filmSaid(r), saidFirst(at, bound, r)); return more ? restOf(said, { ...more, limit: more.limit ?? pageOf(at, more.path) }) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
+    const fit = (r) => { const film = bound ?? filmIn(at) ?? filmSaid(r); const said = askedFirst(film, saidFirst(at, bound, numbersBeside(store, film, /^cut0:\/\/([a-z-]+)/.exec(at)?.[1], r))); return more ? restOf(said, { ...more, limit: more.limit ?? pageOf(at, more.path) }) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
     let res;
     try { res = readBare(at, bound, more ?? false); } catch (e) { refused(e); }
     return typeof res?.then === 'function' ? res.then(fit, refused) : fit(res);

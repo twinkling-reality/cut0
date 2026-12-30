@@ -114,7 +114,7 @@ test('a result shows the moment found: the poster stands in until it is made and
     assert.equal(await p.ev("return document.querySelectorAll('.lib-moment.on').length;"), 0, 'none of its own moments is marked as the one in hand');
     assert.equal(d.calls.flat().filter((x) => x.i === 0 && x.in === seen(0)).length, 1, 'asked for once');
     // The seconds it was found at, also where they are the whole of the clip; one found by its name says so.
-    assert.deepEqual([(await p.inHand(found[4].id))[0], (await p.inHand(found[5].id))[0], await p.inHand(found[7].id)], [`0:01 to ${clock(dur(4))}`, `0:01 to ${clock(dur(5) - 1.5)}`, [`${long(7)}, moment 1 of ${lib.records.get(found[7].id).obs.filter((o) => o.name === 'segment.moment').length}`, 'Found by its name']]);
+    assert.deepEqual([(await p.inHand(found[4].id))[0], (await p.inHand(found[5].id))[0], await p.inHand(found[7].id)], [`0:01 to ${clock(dur(4))}`, `0:01 to ${clock(dur(5) - 1.5)}`, [`${long(7)} \u00b7 Moment 1 of ${lib.records.get(found[7].id).obs.filter((o) => o.name === 'segment.moment').length}`, 'Found by its name']]);
     assert.ok(d.calls.every((c) => c.length <= 24), 'at most 24 in a call');
     assert.deepEqual([p.errors, d.refusedStills], [[], []]);
     await p.close();
@@ -228,7 +228,7 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     }
     // In hand: large at the moment found, though the clip has moments of its own.
     const wide = [...clips].find(([, c]) => c.name === 'wide')[0];
-    assert.deepEqual(await p.inHand(wide), ['0:05 to 0:07', 'Cloudy']);
+    assert.deepEqual(await p.inHand(wide), ['#1 \u00b7 0:05 to 0:07', 'Cloudy']);
     await p.wait("const im = document.querySelectorAll('.lib-large img'); return document.querySelectorAll('.lib-moment').length === 3 && im.length === 1 && im[0].complete && im[0].src.includes('/media/still/')", 30000);
     const large = await grey('.lib-large img');
     assert.ok(close(large, 5), `large at second 5 (${shade(5)}): ${large}`);
@@ -240,7 +240,7 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     // Shift and Right from there: the clip's own next moment, at 6 s.
     await p.key('right', true);
     await p.wait("return document.querySelector('.lib-moment.on')?.dataset.moment === '2' && document.querySelector('.lib-large img')?.complete", 30000);
-    await p.wait("return /moment 3 of 3/.test(document.querySelector('.lib-clip-sub').textContent)");
+    await p.wait("return /Moment 3 of 3/.test(document.querySelector('.lib-clip-sub').textContent)");
     await pause(500);
     const own = await grey('.lib-large img');
     assert.ok(close(own, 6), `its own next moment, second 6 (${shade(6)}): ${own}`);

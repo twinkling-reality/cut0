@@ -43,6 +43,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { listMedia } from './common.mjs';
 import { problemsOf } from './again.mjs';
 import { problemSaid } from './why.mjs';
+import { broughtBy, filesSaid } from '../clip-numbers.mjs';
 import { ALL_BUT_FIRST, FIRST_STEPS, isFirstStep } from './scheduler.mjs';
 
 export const SOURCE = 'ingest';
@@ -171,7 +172,9 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
   const wrong = problems.filter((p) => p.fault);
   const said = problems.filter((p) => p.why !== 'kind');
   const unreadable = Number(scan.data?.failed) || 0;
+  const brought = scan.status === 'done' ? broughtBy(store, project, folder, unreadable) : null;
   const more = {
+    ...(brought?.files ? { brought: filesSaid(brought) } : {}),
     ...(unreadable ? { unreadable } : {}), ...(problems.length ? { problems } : {}), ...(said.length ? { wrong: said.map(problemSaid).join(' ') } : {}),
   };
   if (scan.status !== 'done') return out('failed', wrong[0]?.row ?? 'Could not be read', more);

@@ -5,6 +5,7 @@
 //
 // Nothing is measured here, and nothing is on it that `cut0 kit footage` would not say: the clips come from there, told with
 // an agent's own rights (footage.mjs), what happens in them and their best seconds from what cut0://seconds is made of.
+import { ownNumber, sayNumber } from '../clip-numbers.mjs';
 import path from 'node:path';
 import { spokenDay } from '../footage/sentence.mjs';
 import { WEEKDAYS, listed, plural, s1 } from './footage.mjs';
@@ -31,7 +32,8 @@ function saysIn(says, most) {
 
 // One clip on one line. c: as footage.mjs tells it, with name, happens and best beside it.
 export function clipLine(c, how, { clock = true } = {}) {
-  const head = [c.name, clock && c.clock ? c.clock.replace(' UTC', 'z') : null, c.seconds === null ? null : `${s1(c.seconds)}s`].filter(Boolean).join(' ');
+  // Its number, where the name does not begin with it.
+  const head = [c.name, c.number && ownNumber(c.name) !== c.number ? sayNumber(c.number) : null, clock && c.clock ? c.clock.replace(' UTC', 'z') : null, c.seconds === null ? null : `${s1(c.seconds)}s`].filter(Boolean).join(' ');
   if (c.same_footage_as) return `${head} | the same footage as ${c.same_footage_as}`;
   const s = c.sound ?? {}; const people = c.people;
   const is = [c.type === 'image' ? 'a picture' : c.type === 'audio' ? 'sound alone' : null, c.upright ? 'upright' : null, c.fps >= 48 ? `${Math.round(c.fps)} fps` : null, c.shots ? `already cut, ${c.shots.count} shots` : null].filter(Boolean);
@@ -100,7 +102,7 @@ export function pageOf(o) {
     ...part(`CLIPS, as filmed. ${note}`, lines),
     ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
   ].join('\n');
-  const note = 'Name, clock, length | what is seen | what happens, at its second | what is said | the best seconds. All in seconds of the clip.';
+  const note = 'Name, its number (#358 names it in a story and to cut0, and is what they say in a chat), clock, length | what is seen | what happens, at its second | what is said | the best seconds. All in seconds of the clip.';
   for (const how of LESS) { const text = whole(byLine(o.clips, how), note); if (text.length <= MOST) return { text, by: 'clip', shown: o.clips.length }; }
   if (o.day) {
     // One day that is too much for a page: from its first clip on, and where the rest begins.

@@ -14,6 +14,7 @@ import { knowledge, namesOf, unheard } from './lay-know.mjs';
 import { filesAt, filesIn } from './files-in.mjs';
 import { rateOfClips } from './init.mjs';
 import { listText, listsOf, makeFilm, openLists, writeLists } from './lay-lists.mjs';
+import { numbersOf } from '../clip-numbers.mjs';
 import { CHANGE_IS, LINE_IS, WISH_IS, nameKey, readStory, tellLine, tellSong } from './lay-read.mjs';
 import { withTheirStory, wholeStoryOf } from './lay-story.mjs';
 import { BESIDE_S, OVER_DB, clock, keeps, layStretch, overKept, sayOn, songMarks } from './lay-shots.mjs';
@@ -302,7 +303,7 @@ async function songsHeard(store, project, names, text, ms) {
 
 // The command: the lists of the film in this folder. text: the story, or lines of it said again.
 export async function layStory(store, project, dir, text, { songMs = SONG_MS, short } = {}) {
-  const files = filesIn(store, project, dir); await songsHeard(store, project, namesOf(files.files), text, songMs);
+  const files = filesIn(store, project, dir); await songsHeard(store, project, new Map([...namesOf(files.files), ...[...numbersOf(store, project, files.files)].map(([n, f]) => [n, [f]])]), text, songMs);
   const know = knowledge(store, project, files); let lists = openLists(know.root, { store, project }); const left = wholeStoryOf(text) ? lists.parts.filter((p) => p.list.rows.length) : []; const { made, again, note, lines, wishes, answer: said } = await laidOut(know, left.length ? { ...lists, parts: [] } : lists, text, project, short); made.parts = withTheirStory(made.parts, text);
   if (again) { const sent = lists.film?.sent?.films ?? []; const last = sent.find((f) => f.name === lists.film.sent.last_sent) ?? sent.at(-1) ?? null; if (last) { const { whysSaid, withWhys } = await import('./lay-why.mjs'); made.parts = withWhys(made.parts, whysSaid({ lines, wishes, made, fps: lists.fps, last }), { was: lists.parts, last }); } }
   if (!lists.film) lists = makeFilm(know.root, { store, project, title: made.title ?? path.basename(know.root), fps: made.rate.rate, parts: made.parts.map((p) => p.name), width: made.film.width, height: made.film.height });

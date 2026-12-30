@@ -45,6 +45,40 @@ picture. A video whose sound cannot be decoded still gets a picture-only proxy a
 queued only for local, unheld media files. Folders of derived files (frames, thumbnails, proxies,
 render files) are skipped, and so is any folder an ingest names in `skip`.
 
+## The number of a clip
+
+Every clip of a film has one number, `#358`: under its picture in Footage, beside its name, and in every answer that hands a
+clip to an agent. Typed in the search of Footage, `358` or `358, 650` finds those clips. An agent writes `#358` wherever it
+may name a clip. It needs the `#`, as a file may be called `358`.
+
+The number is written down with the first file of the clip that comes into the film, and stays when folders are added, taken
+out or added again. Another file of the same clip goes by the lowest number of theirs, and is found by its own too.
+
+A clip gets the next free number, unless the files of its folder carry a running number of their own at the start of their
+names (`662 21.29 Drive.mov`). Then it has that one. They do when the folder has at least 5 files, 9 of 10 begin with a number
+that no other clip of the folder has (up to five digits, then a space, `_`, `)`, `.` or `-`, and no digit after these two),
+the numbers lie no wider apart than 20 times as many as there are files, and no other clip of the film has one of them
+yet. It is the whole folder or none of it. The numbers cut0 gives go on after the next full thousand then, so that the
+folder has room to grow. In a film from before this, the folder with its own numbers has them even where another came first.
+
+## Where a clip came from
+
+A clip is in every folder one of its files lies in, and counts in each. Under Folders in Footage are the folders that were
+added, or where that is one, the folders in it. Settings says of each what it brought: `460 files · 266 new · 194 already
+here`. New are the clips that came into the film with it, already here the files of clips that another folder had brought or
+that lie in it twice.
+
+Of such a file only the steps are queued that are not done in this film. Another film analyses the clip for itself, since the
+records of a film are its own. The small copy, the poster and the hash are of the file, not of a film, and are made once.
+
+## Is all of an album here
+
+An agent asks `find` with `album`: the names of the album's files, or how many it has and the folder it was saved to. The
+answer is one line, `Album 460 · Here 458 · Missing 2 · Also in First Album 194`, with the names that are missing. Names are
+compared with no ending, in every folder of the film, and nothing is downloaded. A file that is here and could not be read
+is Unreadable. A name the album has more often than there are clips of it is Unsure, as two cameras can count alike. What the
+owner holds back counts as missing. A file that was renamed is not found by name.
+
 ## Scheduling
 
 Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and

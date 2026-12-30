@@ -2,6 +2,7 @@
 // and `cut0 kit footage` tells all it knows of. Files anywhere else are left out.
 import fs from 'node:fs';
 import path from 'node:path';
+import { clipNumbers } from '../clip-numbers.mjs';
 
 // Whether cut0 still goes through a folder of the film, so that more clips may come. Not one that was taken out of the
 // film again (clips-out.mjs).
@@ -13,9 +14,10 @@ export function filesIn(store, project, dir) { const root = fs.realpathSync(path
 // The same by its whole path alone, with nothing on the disk looked at.
 export function filesAt(store, project, root) {
   const pathsOf = store.db.prepare('SELECT path FROM asset_paths WHERE asset = ? ORDER BY path');
+  const { of } = clipNumbers(store, project); // with its number, as "#358" names it
   const files = store.listAssets(project).flatMap((x) => {
     const [at, ...also] = pathsOf.all(x.id).filter((r) => path.isAbsolute(r.path)).map((r) => path.relative(root, r.path)).filter((p) => p && !p.startsWith('..') && !path.isAbsolute(p));
-    return at ? [{ asset: x, also, clip: { file: at, media: x.id, type: x.type, seconds: Number(x.duration) || null, fps: Number(x.fps) || null, size: x.width ? `${x.width}x${x.height}` : null } }] : [];
+    return at ? [{ asset: x, also, clip: { file: at, media: x.id, ...(of.has(x.id) ? { number: of.get(x.id) } : {}), type: x.type, seconds: Number(x.duration) || null, fps: Number(x.fps) || null, size: x.width ? `${x.width}x${x.height}` : null } }] : [];
   }).sort((a, b) => a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   return { files, reading: findingClips(store, project) };
 }

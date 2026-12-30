@@ -3,6 +3,7 @@ import { Refusal, checkProjectId, isStr } from '../refusal.mjs';
 import { checkPremise } from '../records.mjs';
 import { LATEST_WITH } from '../moment-search.mjs';
 import { copyIndexOf } from '../copies.mjs';
+import { numberFor } from '../clip-numbers.mjs';
 import { fileLinks, keptTurn } from '../newest.mjs';
 import { rowsByRun } from '../clips-out.mjs';
 
@@ -154,14 +155,15 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
 
     // ---------- assets ----------
 
-    recordAsset(env, project, { id, path: assetPath, reference = false, type, probe }) {
+    // own: the number the file carries itself, where those of its folder count (clip-numbers.mjs).
+    recordAsset(env, project, { id, path: assetPath, reference = false, type, probe, own = null }) {
       needProject(project);
       return tx(() => {
         const created = !q.asset.get(id);
         if (created) append({ ...env, project, ref: id, class: 'D' }, 'asset', { type, probe });
         const at = q.assetPath.get(project, assetPath);
         const moved = !at || at.asset !== id || !!at.reference !== !!reference;
-        if (moved) append({ ...env, project, ref: id, class: 'N', about: { asset: id } }, 'asset-path', { path: assetPath, reference: !!reference });
+        if (moved) append({ ...env, project, ref: id, class: 'N', about: { asset: id } }, 'asset-path', { path: assetPath, reference: !!reference, ...numberFor(store, project, { asset: id, file: assetPath, own }) });
         return { asset: assetOut(q.asset.get(id)), created, added: moved };
       });
     },

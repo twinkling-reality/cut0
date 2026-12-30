@@ -1,7 +1,7 @@
 // Footage: every clip, who, what and where is seen in them, and the techniques found there, as one page
 // (page.js) over the film. Each of its parts is a file of its own:
 //
-//   clips    CLIPS, SAID, SOUND and TAKEN, and what a sentence in the field finds (library.js)
+//   clips    CLIPS, SAID, SOUND, TAKEN and FOLDERS, and what a sentence in the field finds (library.js)
 //   seen     PEOPLE, THINGS and PLACES, each with how long it is in the film and the clips it is seen in,
 //            and the film's songs (breakdown.js)
 //   made     TECHNIQUES (techniques.js)
@@ -13,7 +13,7 @@ import { techniquesRoom } from './techniques.js';
 
 // The list from the top: what there is, who and what is seen in it, what is heard, when it was taken, and what
 // was made of it.
-const ORDER = ['clips', 'people', 'things', 'places', 'said', 'sound', 'taken', 'techniques'];
+const ORDER = ['clips', 'people', 'things', 'places', 'said', 'sound', 'taken', 'folders', 'techniques'];
 // Where an address or a link opens it: the heading, and the row chosen under it.
 const ROWS = { clips: 'clips:all', people: 'film:people', things: 'film:objects', places: 'film:places' };
 

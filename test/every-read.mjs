@@ -46,7 +46,7 @@ export async function everyRead(d, film, { films = ['film', 'other'], more = {} 
     camera_motion: ['static'], framing: ['wide'], camera: ['any'], device: ['any'], not_seen: ['softly'], no_clipping: on, has_stutter: on, extractor: ['cut0.speech'], faces: on, place: ['softly', 'harbour'], day: ['2026-01-01'], sort: ['climax', 'time'], vlm_backend: ['local'], prefix: [films[0]],
     name: ['speech.text', 'fcp.name', 'fcp.placement'], predicate: ['mood', 'scene.role', 'scene.line', 'film.premise', 'owner.words'], status: ['open', 'answered', 'all', 'live'], author: ['owner', 'maker'], decision: like(/^d\d+$/), branch: like(/^b\d+$/),
     clips: [[{ asset: film.a, in: 0, out: 2, why: 'it opens calmly' }]], question: ['softly'], count: [1], every: [1],
-    after: [1, 0], long: ['1', '3'], most: ['2'], instead_of: [1], need: ['softly'], model: ['any'], max_bytes: [1024 * 1024], cut: [...versions, 'harbour-v1'], what: ['said', 'shots', 'tried', 'decided', 'left'], about: ['softly', 'loudly'], pieces: [{ words: ['softly'] }, { words: ['loudly'], people: '1' }],
+    after: [1, 0], long: ['1', '3'], most: ['2'], instead_of: [1], need: ['softly'], model: ['any'], max_bytes: [1024 * 1024], cut: [...versions, 'harbour-v1'], what: ['said', 'shots', 'tried', 'decided', 'left'], about: ['softly', 'loudly'], pieces: [{ words: ['softly'] }, { words: ['loudly'], people: '1' }], album: [{ names: ['softly.mov', 'loudly.mov'] }, { names: ['softly'], folder: 'made-up' }, { count: 1, folder: 'softly' }],
     heading: ['parts', 'music'], story: [`film 25 fps\n${film.a}, 0-1.5\n${film.b}, 0-1.5, hear`, `${film.a}, "softly"`], lists: [[]], cut_list: on,
   };
   for (const [name, values] of Object.entries(more)) VALUES[name] = [...(VALUES[name] ?? []), ...values];

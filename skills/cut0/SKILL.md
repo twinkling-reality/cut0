@@ -20,6 +20,10 @@ Always:
   Never make a no wider than it was said.
 - **What they keep stays**: `kept_shots`, `locked_parts` and `not_to_touch` in `brief`. A clip in which somebody asks to stay out,
   ask about first.
+- **A number they say is a clip**: "358, 650" are the clips with these numbers on their Footage page. Write `#358` wherever a clip
+  is named, in a story too; answers have it as `number`. Without the # it is a file's name.
+- **Is all of an album here**: `find` with `album: {names: [its file names]}`, or `{count, folder}`, and give them its line and the missing
+  names. Do not count files yourself.
 - **End a turn with the line cut0 gives you** for them, in what they will see and hear, by the clock of the film: no ids, rows or files.
 - A refusal says which field to put right and how.
 

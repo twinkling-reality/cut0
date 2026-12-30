@@ -14,6 +14,11 @@ export function mediaPart(q, project, assets, copies = {}) {
     const clips = assets.filter((c) => !q.get('kind') || (c.type ?? 'video') === q.get('kind'));
     return { ...head(clips.length), offset, limit: 10000, ...shortRows(clips.slice(offset, offset + 10000).map((c) => ({ ...c, asset: c, has: c.has ?? [] }))), copies };
   }
+  if (q.has('numbers')) {
+    const asked = q.get('numbers').split(',').map(Number);
+    const found = asked.flatMap((n) => assets.filter((c) => c.number === n));
+    return { ...head(found.length), assets: found, no_clip: asked.filter((n) => !found.some((c) => c.number === n)) };
+  }
   if (!q.has('ids')) return null;
   const ids = new Set(q.get('ids').split(','));
   const found = assets.filter((c) => ids.has(c.id));

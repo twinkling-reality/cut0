@@ -394,10 +394,10 @@ test('a folder that cannot be read fails on the command line too, and one that h
     for (const folder of [empty, closed, partly]) assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'scan-film', folder })).status, 200);
     await quiet('scan-film');
     const of = (folder) => { const s = scanOf('scan-film', folder); return [s.status, s.error, s.note]; };
-    assert.deepEqual(of(empty), ['done', null, '0 media files, 0 new']);
+    assert.deepEqual(of(empty), ['done', null, '0 files \u00b7 0 new']);
     assert.deepEqual(of(closed).slice(0, 2), ['failed', SHUT]);
     assert.ok(!/media files/.test(of(closed)[2] ?? ''), 'a folder that cannot be read never ends as 0 media files');
-    assert.deepEqual(of(partly), ['done', null, '0 media files, 0 new; 1 folder inside could not be read']);
+    assert.deepEqual(of(partly), ['done', null, '0 files \u00b7 0 new; 1 folder inside could not be read']);
     const status = await statusOf('scan-film');
     assert.deepEqual(status.ingest.scans.map((s) => [s.job, s.status, s.line]), [
       [scanOf('scan-film', empty).id, 'done', NOTHING], [scanOf('scan-film', closed).id, 'failed', SHUT], [scanOf('scan-film', partly).id, 'done', PARTLY]]);
@@ -444,8 +444,8 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     const job = (ref, kind) => store.enqueueJob({ project: 'made-film', ref, kind, after: [scan.id] }).id;
     const steps = [job(ids[0], 'proxy'), job(ids[0], 'vision'), job(ids[1], 'proxy')];
     job(ids[2], 'proxy');
-    store.finishJob(scan.id, 'done', { note: '3 media files, 2 new, 1 unreadable', data: { files: 3, added: 2, failed: 1 } });
-    assert.deepEqual(far(), { state: 'reading', line: 'Reading in, 0 percent', unreadable: 1, wrong: '1 file could not be read.', job: scan.id, steps: { finished: 0, total: 3, failed: 0 } });
+    store.finishJob(scan.id, 'done', { note: '3 files \u00b7 2 new \u00b7 1 unreadable', data: { files: 3, added: 2, failed: 1 } });
+    assert.deepEqual(far(), { state: 'reading', line: 'Reading in, 0 percent', brought: '3 files \u00b7 2 new \u00b7 1 unreadable', unreadable: 1, wrong: '1 file could not be read.', job: scan.id, steps: { finished: 0, total: 3, failed: 0 } });
     store.startJob(steps[0]);
     store.finishJob(steps[0], 'done');
     assert.deepEqual([far(folder, 'waiting on memory pressure').line, far(folder, 'waiting on memory pressure').waiting], ['Reading in, 33 percent', BUSY]);
@@ -454,7 +454,7 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     store.finishJob(steps[2], 'skipped');
     // The clip beside the folder still waits: it is not this folder's. A folder read in waits for nothing.
     // A step that failed is not one that finished, and the folder is not told as read in.
-    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'partly', line: '1 task failed', unreadable: 1, wrong: '1 task failed and 1 file could not be read. Made-up reason.', job: scan.id, steps: { finished: 2, total: 3, failed: 1 } });
+    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'partly', line: '1 task failed', brought: '3 files \u00b7 2 new \u00b7 1 unreadable', unreadable: 1, wrong: '1 task failed and 1 file could not be read. Made-up reason.', job: scan.id, steps: { finished: 2, total: 3, failed: 1 } });
     // A step that is run again counts once, as its newest run: the one that failed is not held against it.
     const rerun = job(ids[0], 'vision');
     assert.deepEqual([far().line, far().steps], ['Reading in, 66 percent', { finished: 2, total: 3, failed: 0 }]);

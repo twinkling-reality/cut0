@@ -1,4 +1,5 @@
-// The clips and version files an agent names as it knows them: by a file name, or by a version file it
+// The clips and version files an agent names as it knows them: by a file name, by the number of a clip
+// ("#358", clip-numbers.mjs), or by a version file it
 // saved in a followed folder. An agent has those, and cut0's ids it has only after it asked. Each name
 // is taken out of what it sent and an id is put in its place, before anything is checked or kept, so no
 // name goes into a record. What goes back is the id, at the place the name stood.
@@ -13,6 +14,7 @@ import { HELD } from './graph.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { sceneKey } from './scenes.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { clipNumbered, noNumber, readNumber } from './clip-numbers.mjs';
 import { SOURCE } from './work-folders/settings.mjs';
 
 // Where a clip may stand in what propose takes. * is each item of a list.
@@ -29,12 +31,13 @@ const NO_CLIP = (project) => `no clip of ${project} has that file name: give the
 const NO_FILE = (project) => `no version file in a folder cut0 follows for ${project} has that name: give its name, or its path inside the folder. cut0 reads a file a moment after it is saved, and follows a folder once the owner turns it on.`;
 
 // What an object at one of those places names by a file, or null: { key, name }.
+const named = (s) => !isUri(s) && (looksLikeFile(s) || readNumber(s) !== null);
 function nameIn(x) {
-  if (typeof x === 'string') return !isUri(x) && looksLikeFile(x) ? { key: null, name: x } : null;
+  if (typeof x === 'string') return named(x) ? { key: null, name: x } : null;
   if (!isMap(x)) return null;
   if (typeof x.file === 'string' && x.asset === undefined) return { key: 'file', name: x.file };
   if (typeof x.asset === 'string' && !ASSET_ID.test(x.asset) && !isUri(x.asset)) return { key: 'asset', name: x.asset };
-  return typeof x.subject === 'string' && x.asset === undefined && !isUri(x.subject) && looksLikeFile(x.subject) ? { key: 'subject', name: x.subject } : null;
+  return typeof x.subject === 'string' && x.asset === undefined && named(x.subject) ? { key: 'subject', name: x.subject } : null;
 }
 // put(x, at) in place of what stands at one of the places above.
 function replaced(x, steps, at, put) {
@@ -81,6 +84,8 @@ export function createNamedClips({ store, workFolders = null, heldOf, shown }) {
   const known = (list) => list.filter((c) => heldOf(c.own) !== true && heldOf(c.asset) !== true);
   const idsOf = (list) => [...new Set(list.map((c) => c.asset))];
   function clipsCalled(project, name, times = null) {
+    const n = readNumber(name);
+    if (n !== null) return { hits: [clipNumbered(store, project, n)].filter(Boolean), other: false };
     const whole = idsOf(known(plays.clipsCalled(project, name)));
     if (whole.length) return { hits: whole, other: false };
     const others = known(plays.othersCalled(project, name));
@@ -130,8 +135,9 @@ export function createNamedClips({ store, workFolders = null, heldOf, shown }) {
         return n.key === 'subject' ? { ...rest, subject: `cut0://asset/${hits[0]}` } : { ...rest, asset: hits[0] };
       }
       // Not a file's name, only not an id: it is refused as any id that is not there.
-      if (!hits.length && n.key === 'asset' && !looksLikeFile(n.name)) return x;
-      problems.push({ field: n.key ? `${at}.${n.key}` : at, fix: hits.length ? `${hits.length} clips of ${project} have that file name${other ? ' with another ending' : ''}: ${numbers(hits)}. Give the id of the one you mean.` : NO_CLIP(project) });
+      const number = readNumber(n.name);
+      if (!hits.length && n.key === 'asset' && number === null && !looksLikeFile(n.name)) return x;
+      problems.push({ field: n.key ? `${at}.${n.key}` : at, fix: hits.length ? `${hits.length} clips of ${project} have that file name${other ? ' with another ending' : ''}: ${numbers(hits)}. Give the id of the one you mean.` : number !== null ? noNumber(project, number) : NO_CLIP(project) });
       return x;
     };
     let input = given;

@@ -43,7 +43,7 @@ test('the line over what was found says how many only where they are not seen at
   assert.equal(headOf(clips(3, { left: [{ said: 'kiosk', because: 'nobody knows it', pictures: 2 }] })), 'Looked for "kiosk" in the pictures alone.');
   assert.deepEqual([foundAt(null), foundAt({ in_s: 5.2, out_s: 12.4 }), foundAt({ in_s: 65, out_s: 65.3 })], [null, '0:05 to 0:12', 'at 1:05']);
   // The whole of a clip is called that, however few of its hundredths are left out; a photo has no seconds.
-  assert.deepEqual([foundAt({ in_s: 0, out_s: 24.02 }, 24.3), foundAt({ in_s: 0, out_s: 12 }, 24.3), foundAt({ in_s: 8, out_s: 24.3 }, 24.3), foundAt(null, 24)], ['The whole clip, 0:24', '0:00 to 0:12', '0:08 to 0:24', null]);
+  assert.deepEqual([foundAt({ in_s: 0, out_s: 24.02 }, 24.3), foundAt({ in_s: 0, out_s: 12 }, 24.3), foundAt({ in_s: 8, out_s: 24.3 }, 24.3), foundAt(null, 24)], ['Whole clip \u00b7 0:24', '0:00 to 0:12', '0:08 to 0:24', null]);
   assert.deepEqual([pictureAt({ in_s: 5, out_s: 12 }), pictureAt({ in_s: 5, out_s: 5.4 })], [5.5, 5.2]);
   assert.deepEqual([{ status: 'open' }, { status: 'answered', answer_text: ' After it. ' }, { status: 'answered', answered_ref: 'b12' }, { status: 'answered', answered_ref: 'c3' }].map(answerWords), [null, 'After it.', 'Made a version for it.', 'Answered.']);
 });
@@ -90,12 +90,12 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     // under them in a group of their own, each with what it lacks in place of its name.
     const quiet = await ask('quiet moments by the water with two people, not used yet');
     assert.deepEqual([quiet.head, quiet.n, quiet.row, quiet.first, quiet.why], ['', 7, 2, clipId('lake_pair'), 'Two people, water, quieter than most, not in the film']);
-    assert.match(quiet.at, /^The whole clip, 0:\d\d$/, 'it was found at the whole of it');
+    assert.match(quiet.at, /^#\d+ \u00b7 Whole clip \u00b7 0:\d\d$/, 'it was found at the whole of it');
     assert.match(quiet.name, /^Water and rocks at /, 'said as somebody would say it');
     const groups = await rows();
     assert.deepEqual([groups.length, groups[0].length, groups[1]], [5, 2, ['These come close.']], JSON.stringify(groups));
-    assert.match(groups[0][0], /^Water and rocks/);
-    const lacks = groups.slice(2).flat();
+    assert.match(groups[0][0], /^#\d+ \u00b7 Water and rocks/);
+    const lacks = groups.slice(2).flat().map((x) => x.replace(/^#\d+ \u00b7 /, '')); // each after its number
     assert.ok(lacks.length === 5 && lacks.includes('Already in the film') && lacks.includes('One person') && lacks.every((x) => !/^Water and rocks|\d{4}/.test(x)), JSON.stringify(lacks));
     // The arrows go on from the last that fits to the first that comes close; its name is on the right.
     const inHand = () => ev("const c = document.querySelector('.lib-result.chosen'); const m = c.parentNode.querySelector(':scope > .lib-mark').getBoundingClientRect(); const p = c.querySelector('.lib-pic').getBoundingClientRect(); return { on: Math.abs(m.left + 4 - p.left) < 1.5 && Math.abs(m.top + 4 - p.top) < 1.5, under: c.querySelector('.lib-cell-name').textContent, name: document.querySelector('.lib-clip-name').textContent, why: document.querySelector('.lib-why').textContent };");
@@ -103,7 +103,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await key('ArrowRight');
     await wait("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent && document.querySelectorAll('.lib-result')[2].classList.contains('chosen')", 'the first that comes close');
     const third = await inHand();
-    assert.deepEqual([third.on, third.under], [true, lacks[0]]);
+    assert.deepEqual([third.on, third.under], [true, groups.slice(2).flat()[0]]);
     assert.ok(third.name && third.name !== third.under && /, but /.test(third.why), JSON.stringify(third));
     const many = await ask('water');
     assert.match(many.head, /^\d+ clips and 1 photo\.$/, 'many: how many');
@@ -129,7 +129,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await key('a');
     await wait("return document.querySelector('.place-asked .place-act')", 'the panel');
     let p = await panel();
-    assert.deepEqual([p.cards, p.of, p.at, p.press, p.field, p.to, p.focus], [1, [quiet.name], [quiet.at], ['Where in the film could this go?'], 'Tell your agent', [], true], 'the clip, the question and the field, which says who gets it, and nothing else');
+    assert.deepEqual([p.cards, p.of, p.at, p.press, p.field, p.to, p.focus], [1, [quiet.name], [quiet.at.replace(/^#\d+ \u00b7 /, '')], ['Where in the film could this go?'], 'Tell your agent', [], true], 'the clip, the question and the field, which says who gets it, and nothing else');
     // The one thing to do is ink, never the blue that marks where he is.
     assert.equal(await ev('return getComputedStyle(document.querySelector(".place-act.first")).backgroundColor'), 'rgb(17, 18, 18)');
     // What is typed is no key of the page: r is not Rename there.
@@ -162,7 +162,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await key('a');
     await wait("return document.querySelector('.place-asked .place-of')", 'the card again');
     p = await panel();
-    assert.deepEqual([p.cards, p.of, p.at, p.mine, p.reply, p.press, p.to], [1, [quiet.name], [quiet.at], [], [], [], []]);
+    assert.deepEqual([p.cards, p.of, p.at, p.mine, p.reply, p.press, p.to], [1, [quiet.name], [quiet.at.replace(/^#\d+ \u00b7 /, '')], [], [], [], []]);
     await key('Escape');
 
     // Pressed, the answer stays and the wait stands under it.
@@ -205,7 +205,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     assert.notEqual((await ask('quiet moments by the water with two people, not used yet')).first, clipId('lake_pair'));
     await ev(`document.querySelector('.lib-result[data-clip="${clipId('lake_pair')}"]').click();`);
     await wait("return document.querySelector('.lib-made')?.textContent === 'Your agent put it in The weekend v2, in the film now.'", 'the version, in the film');
-    assert.equal(await ev("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent"), 'Already in the film');
+    assert.equal(await ev("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent.replace(/^#\\d+ . /, '')"), 'Already in the film');
 
     // The button is of all his chats, as on every page.
     await ev("document.querySelector('.place-button').click();");
