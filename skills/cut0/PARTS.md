@@ -322,7 +322,7 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
 - When you make something yourself (a 3D scene, a title, an animation) and they like it, write down how while you still know:
   `guides` in `propose`, with the steps, what went wrong on the way, and `made: {clips, file, ai_made}`, the working file by its
   place in the film's folder. When they say they want such a thing in other films, tell them to stop at that shot on the Film page
-  and press Keep For All Films: only their own press does it.
+  and press Keep for All Films: only their own press does it.
 - `cut0://bible/<identity>` is the identity's bible, read only. `cut0://skills` shows what the
   owner has met, been guided through, done unaided and explained. Learned means done unaided in a
   later work. There are no scores.

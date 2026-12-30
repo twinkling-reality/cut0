@@ -73,7 +73,7 @@ test('passed on, it stands and nothing measures it: the page says that it can be
   const x = await byText('No shot longer than 4 seconds');
   assert.deepEqual([x.id, !!x.passed_on, x.checked, x.can_check, x.broken], [at.long, true, [], [FOUR], []]);
   const { facts, choices } = await page(A, at.long);
-  assert.equal(facts.Checked, 'Not yet. Keep it to check every version: shots 4 s or shorter');
+  assert.equal(facts.Checked, 'Not yet \u00b7 Shots 4 s or shorter');
   assert.deepEqual(choices.map((c) => [c.label, !!c.on]), [['Keep for this film', false], ['Keep for all my work', false], ['Drop', false]], 'his press at the reach it has does something');
   const seen = (await boardGet(d, `/api/board/rules/reading?${new URLSearchParams({ project: A, text: x.text, rule: at.long })}`)).json;
   assert.deepEqual([seen.checked, seen.would.map((y) => [y.version, y.shots])], [[FOUR], [[v.o1, 2]]], 'and what it would catch now');
@@ -114,7 +114,7 @@ test('in a film that came later it waits with its check, and his press there wri
   assert.deepEqual([waits.id, waits.from, waits.checked.map((c) => c.says)], [`film:${B}:${id}`, 'film', ['Shots 9 s or shorter']]);
   // The same on the screen of a film that holds nothing yet.
   const offered = (await boardGet(d, `/api/board/learned?project=${LATER}`)).json.offered.find((x) => x.name === text);
-  assert.equal(becameOf(offered.agents), 'Nothing checks it yet: shots 9 s or shorter.');
+  assert.equal(becameOf(offered.agents), 'Nothing checks it yet. It can be measured: shots 9 s or shorter.');
   const w = await owned({ suggestion: waits.id, level: 'work' }, LATER);
   assert.deepEqual(w.events.map((e) => e.ref[0]), ['t', 'q']);
   assert.deepEqual((await byText(text, LATER)).checked.map((c) => c.says), ['Shots 9 s or shorter']);
@@ -122,7 +122,7 @@ test('in a film that came later it waits with its check, and his press there wri
   // There it is one press too, as it reaches already.
   const { id: rule, can_check: can, check } = await learned(B, text);
   assert.deepEqual([rule, can, check], [id, 'Shots 9 s or shorter', null]);
-  assert.deepEqual(answersFor({ kind: 'stands', key: id, e: { agents: { can_check: can, rule: { level: 'work' } } } }, B)[0], { id: 'check', label: 'Check It', send: { op: 'rule', project: B, rule: id, level: 'work' } });
+  assert.deepEqual(answersFor({ kind: 'stands', key: id, e: { agents: { can_check: can, rule: { level: 'work' } } } }, B)[0], { id: 'check', label: 'Add Check', send: { op: 'rule', project: B, rule: id, level: 'work' } });
   await owned({ rule: id, level: 'work' }, B);
   const now = await learned(B, text);
   assert.deepEqual([now.can_check, now.check.says], [undefined, 'Shots 9 s or shorter']);

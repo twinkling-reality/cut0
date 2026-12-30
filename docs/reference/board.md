@@ -178,9 +178,9 @@ liked shot that a later cut lost stands first in the comments as "Missing", with
 press goes there. While a version plays the heart likes the shot of that version. Your agents read it as liked, with the
 version and its part, and it stands in the comments of that version. No cut is said to miss it before one has had it.
 
-While the film stands still in a shot you like, Keep For All Films stands over the field. One press keeps it
+While the film stands still in a shot you like, Keep for All Films stands over the field. One press keeps it
 [for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and the line there then says what went along,
-with Take Back beside it. Where your agent writes down later how it was made, Add It takes that in too.
+with Take Back beside it. A guide your agent writes later goes along with Add Guide, and a newer one with Update Guide.
 
 Under the picture all of the cut lies in one strip, each part under its name and each shot as long as it plays, with a
 mark where you commented or liked. The arrows go from shot to shot, and the story then says why your agent put that shot
@@ -566,7 +566,7 @@ owner gave an earlier film alone, waiting for his answer, then those that hold f
 open at a time: the moment it came from (a picture from the version it was said of and one from the first that kept it), his
 words, how often he said it and since which version it holds, and the answers on their number keys: keep
 it for this film, keep it for all his work, change its words, or drop it. A rule he only said in a chat is checked
-from the moment he keeps it; one that stands already and nothing checks yet has Check It. `K` keeps all that wait. `Up` and
+from the moment he keeps it; one that stands already and nothing checks yet has Add Check. `K` keeps all that wait. `Up` and
 `Down` go from one to another, and a drop is taken back in its place. Nothing is kept by itself. They wait
 until the film has its first version, and after it only where he has answered one.
 

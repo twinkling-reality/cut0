@@ -57,7 +57,7 @@ liking it on the Film page.
 
 "No shot longer than 4 seconds" and "never the same moment twice" are rules. The agent passes them on with the verdict
 `"rule"`, and every chat of this film is told them at once, in your words. cut0 checks one from the moment you keep it
-yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Check It under Learned.
+yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Add Check under Learned.
 Until then it says that nothing checks it yet, and what it would catch. An agent makes no check in your name.
 
 ## When you say how you always want it

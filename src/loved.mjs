@@ -209,7 +209,7 @@ export function lovedOnMac(store, id = null) {
   const all = standing(store);
   if (id === null) {
     const items = all.map((r) => ({ id: r.id, line: lineOf(store, r, asItIs) }));
-    return { items, line: items.length ? [...items.map((x) => x.line), 'Where the file and the clip of one lie: cut0 kit loved <id>'].join('\n') : 'They keep nothing for all their films yet. One press does it, on a shot they like on the Film page: Keep For All Films.' };
+    return { items, line: items.length ? [...items.map((x) => x.line), 'Where the file and the clip of one lie: cut0 kit loved <id>'].join('\n') : 'They keep nothing for all their films yet. One press does it, on a shot they like on the Film page: Keep for All Films.' };
   }
   const r = all.find((x) => x.id === id);
   if (!r) throw new Refusal({ field: 'id', fix: `${id} is nothing they keep for all their films: cut0 kit loved lists what is.` }, 404);

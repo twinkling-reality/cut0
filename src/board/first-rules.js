@@ -47,7 +47,7 @@ export function answersFor({ kind, key, e }, project) {
   }
   if (kind === 'dropped') return [{ id: 'back', label: 'Take back', send: { ...op, take_back: key } }];
   // One passed on from a chat is checked once he has pressed it himself.
-  return [...(e.agents?.can_check ? [{ id: 'check', label: 'Check It', send: { ...op, rule: key, level } }] : []),
+  return [...(e.agents?.can_check ? [{ id: 'check', label: 'Add Check', send: { ...op, rule: key, level } }] : []),
     ...(level === 'work' ? [{ id: 'person', label: 'Keep for all my work', send: { ...op, rule: key, level: 'person' } }] : []), { id: 'change', label: 'Change' },
     { id: 'drop', label: level === 'work' ? 'Drop' : 'Drop for all my work', send: { ...op, rule: key, drop: true } }];
 }
@@ -59,7 +59,7 @@ export function becameOf(a) {
   if (a.broke?.length) out.push(`${count(a.broke.length, 'version')} broke it.`);
   const read = a.versions?.find((v) => v.id === a.held_since?.id)?.read;
   if (a.held_since) out.push(`It holds since ${versionOf(a.held_since)}${read ? `, in ${read}` : ''}.`);
-  if (!a.check) out.push(a.can_check ? `Nothing checks it yet: ${a.can_check.charAt(0).toLowerCase()}${a.can_check.slice(1)}.` : 'Agents are told it. Nothing checks it.');
+  if (!a.check) out.push(a.can_check ? `Nothing checks it yet. It can be measured: ${a.can_check.charAt(0).toLowerCase()}${a.can_check.slice(1)}.` : 'Agents are told it. Nothing checks it.');
   return out.join(' ') || null;
 }
 

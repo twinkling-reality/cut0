@@ -813,17 +813,24 @@ function drawLine() {
   footHigh();
 }
 // Under it, while it stands still in a shot they like: the press that keeps it for all their films, for agents in the others to
-// offer such a thing, and then what went along and the way back. What was written since of how it was made goes along with one more.
-const forAllSaid = ({ how, file, more }) => `Kept for all films${how && !more ? `, with how it was made${file ? ' and its file' : ''}` : ''}.${more ? ` How it was made ${how ? 'was written down again since' : 'is written down now'}.` : how ? '' : ' How it was made is not written down yet.'}`;
+// offer such a thing, and then what went along and the way back. A guide written since goes along with one more.
+const forAllSaid = ({ how, file, more }) => ['Kept for All Films', how ? 'Guide' : more ? null : 'No Guide Yet', file ? 'File' : null].filter(Boolean).join(' \u00b7 ');
 function allEl() {
   const me = C;
   const k = me.video.paused ? keptHere(likable()) : null;
   if (!k?.for_all) return null;
-  const { id, more } = k.for_all;
-  const set = (act, text, op, title = null) => h('button', { class: 'cut-set', type: 'button', 'data-act': act, title, text, onclick: () => { if (!me.saving) write([op]); } });
+  const { id, how, more } = k.for_all;
+  // The row that comes in its place keeps the keys, where the press was one of theirs: after one with the pointer they are the film's.
+  const press = async (op, button) => {
+    if (me.saving) return;
+    const keys = document.activeElement === button && me.pressed !== button;
+    await write([op]);
+    if (keys && C === me) me.side.querySelector('.cut-all > button:last-child')?.focus({ preventScroll: true });
+  };
+  const set = (act, text, op, title = null) => h('button', { class: 'cut-set', type: 'button', 'data-act': act, title, text, onclick: (ev) => press(op, ev.currentTarget) });
   const keep = { op: 'keep_for_all', project: me.project, kept: k.id };
-  return h('div', { class: 'cut-all', 'data-of': JSON.stringify([k.id, k.for_all]) }, ...(id ? [h('p', { role: 'status', text: forAllSaid(k.for_all) }), more ? set('all-add', 'Add It', keep) : null, set('all-back', 'Take Back', { op: 'reference', retire: id })]
-    : [set('all-films', 'Keep For All Films', keep, 'Agents in your other films can offer such a thing. They are told what you said of it and how it was made.')]));
+  return h('div', { class: 'cut-all', 'data-of': JSON.stringify([k.id, k.for_all]) }, ...(id ? [h('p', { role: 'status', text: forAllSaid(k.for_all), title: how || more ? null : 'How it was made is not written down yet. Ask your agent for a guide.' }), more ? set('all-add', how ? 'Update Guide' : 'Add Guide', keep) : null, set('all-back', 'Take Back', { op: 'reference', retire: id })]
+    : [set('all-films', 'Keep for All Films', keep, 'Agents in your other films are told what you said of it and how it was made, and can offer something like it.')]));
 }
 function drawAll() {
   const foot = C.side.querySelector('.cut-foot');

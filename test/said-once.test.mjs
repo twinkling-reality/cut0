@@ -77,7 +77,7 @@ test('a remark that is meant for more is asked about once, by the agent that pas
   const [s, ...rest] = (await rules()).suggested;
   assert.deepEqual([rest.length, s.id, s.from, s.text, s.times, s.once], [0, id, 'said', WORDS, 1, true]);
   const words = ruleWords(s, { project: P });
-  assert.match(words.who, /^You said it once, on \d+ \w+$/);
+  assert.match(words.who, /^Said Once \u00b7 \d+ \w+$/);
   assert.deepEqual(words.answers.map((a) => a.send.level ?? 'drop'), ['work', 'person', 'drop']);
 });
 
@@ -114,7 +114,7 @@ test('every film: a rule of this film at once, and one press of theirs away from
   const [s, ...rest] = (await rules()).suggested;
   assert.deepEqual([rest.length, s.id, s.from, s.text, s.reach.level, s.quote], [0, `auto-lift:${rule.id}`, 'lift', WORDS, 'person', 'every film please']);
   const words = ruleWords(s, { project: P });
-  assert.match(words.who, /^You want it for all your films, as you said on \d+ \w+$/);
+  assert.match(words.who, /^Wanted for All Films \u00b7 \d+ \w+$/);
   assert.equal(words.said, 'You said \u201cevery film please\u201d');
   assert.deepEqual(words.answers.map((a) => [a.label, a.send.level]), [['Keep for this film', 'work'], ['Keep for all my work', 'person']]);
   await own('rule', { suggestion: s.id, level: 'person' });

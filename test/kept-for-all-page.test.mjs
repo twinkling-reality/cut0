@@ -65,7 +65,8 @@ test('one press under a shot they like keeps it for all their films, and one in 
   const size = (width, height, mobile = false) => tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile });
   const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
   const wait = (js) => waitFor(() => ev(`return ${js}`).catch(() => null), { timeoutMs: 20000 }).catch(async () => { await shot('failed'); assert.fail(`waited for ${js}; the page: ${await ev('return document.body.innerText')}; ${errors.join(' | ')}`); });
-  const key = async (k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code: k }); };
+  const CODES = { Tab: 9, Enter: 13, ' ': 32 };
+  const key = async (k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code: k === ' ' ? 'Space' : k, ...(CODES[k] ? { windowsVirtualKeyCode: CODES[k] } : {}), ...(type === 'keyDown' && k === 'Enter' ? { text: '\r' } : type === 'keyDown' && k === ' ' ? { text: ' ' } : {}) }); };
   const press = (act) => ev(`document.querySelector('[data-act="${act}"]').click()`);
   const line = () => ev('const x = document.querySelector(".cut-all"); return x && [...x.children].map((y) => y.innerText.trim())');
   const says = async (want) => { await waitFor(async () => JSON.stringify(await line()) === JSON.stringify(want), { timeoutMs: 20000 }).catch(() => {}); assert.deepEqual(await line(), want); };
@@ -83,40 +84,75 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await wait('!!document.querySelector("[data-act=like]:not([hidden])")');
   assert.equal(await line(), null);
   await press('like');
-  await says(['Keep For All Films']);
+  await says(['Keep for All Films']);
   await shot('film-1-press');
   await key('ArrowRight');
   await says(null);
   await key('ArrowLeft');
-  await says(['Keep For All Films']);
+  await says(['Keep for All Films']);
   await ev('document.querySelector(".cut video").play()');
   await wait('!document.querySelector(".cut video").paused && !document.querySelector(".cut-all")');
   await ev('document.querySelector(".cut video").pause()');
   await key('ArrowLeft'); await key('ArrowLeft');
-  await says(['Keep For All Films']);
+  await says(['Keep for All Films']);
 
   // Kept with what there is of it; what is written later of how it was made goes along with another press of theirs.
   await press('all-films');
-  await says(['Kept for all films. How it was made is not written down yet.', 'Take Back']);
+  await says(['Kept for All Films \u00b7 No Guide Yet', 'Take Back']);
   await shot('film-2-kept');
   const made = await tool(d, d.leadToken, 'propose', { project: 'lagoon', guides: [guide] });
   assert.equal(made.status, 201, made.text);
-  await says(['Kept for all films. How it was made is written down now.', 'Add It', 'Take Back']);
+  await says(['Kept for All Films', 'Add Guide', 'Take Back']);
   await shot('film-3-more');
   await press('all-add');
-  await says(['Kept for all films, with how it was made and its file.', 'Take Back']);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
   await shot('film-4-with-how');
-  await press('all-back');
-  await says(['Keep For All Films']);
+  // Written anew since: the older one stays with it until they press.
+  assert.equal((await tool(d, d.leadToken, 'propose', { project: 'lagoon', guides: [{ ...guide, goal: 'They drop into place one by one' }] })).status, 201);
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Update Guide', 'Take Back']);
+  await shot('film-4-newer-guide');
+  await press('all-add');
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  // By keyboard: it is the next stop after what they said, and the row that takes its place keeps the keys.
+  const at = () => ev('return document.activeElement?.dataset?.act ?? document.activeElement?.className ?? null');
+  await ev('[...document.querySelectorAll(".cut-comment")].at(-1).focus()');
+  await key('Tab');
+  assert.equal(await at(), 'all-back');
+  assert.notEqual(await ev('return getComputedStyle(document.activeElement).outlineStyle'), 'none', 'seen to be there');
+  await key(' ');
+  await says(['Keep for All Films']);
+  await waitFor(async () => (await at()) === 'all-films', { timeoutMs: 5000 }).catch(() => {});
+  assert.equal(await at(), 'all-films');
+  await key('Enter');
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await waitFor(async () => (await at()) === 'all-back', { timeoutMs: 5000 }).catch(() => {});
+  assert.equal(await at(), 'all-back');
+  // With the pointer: Space after it plays the film, and takes nothing back.
+  const click = async (act) => { const p = await ev(`const r = document.querySelector('[data-act="${act}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }`); for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 }); };
+  await click('all-back');
+  await says(['Keep for All Films']);
+  await click('all-films');
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+  await key(' ');
+  await wait('!document.querySelector(".cut video").paused');
+  await ev('document.querySelector(".cut video").pause()');
+  await key('ArrowLeft'); await key('ArrowLeft');
+  await says(['Kept for All Films \u00b7 Guide \u00b7 File', 'Take Back']);
+
+  // Another one, of which they said nothing and nobody wrote how it was made.
+  await key('ArrowRight');
+  await wait('!document.querySelector(".cut-all")');
+  await press('like');
+  await says(['Keep for All Films']);
   await press('all-films');
-  await says(['Kept for all films, with how it was made and its file.', 'Take Back']);
+  await says(['Kept for All Films \u00b7 No Guide Yet', 'Take Back']);
 
   // On a phone it stands over the field.
   await size(390, 844, true);
   await open('lagoon');
   await wait('!!document.querySelector(".cut-side .cut-all")');
-  const at = await ev('const [a, f, b] = [".cut-all", ".cut-say", ".cut-set"].map((x) => document.querySelector(x).getBoundingClientRect()); return { over: a.bottom <= f.top + 1, in: a.left >= 0 && a.right <= innerWidth && f.bottom <= innerHeight + 1, high: b.height }');
-  assert.deepEqual(at, { over: true, in: true, high: 44 });
+  const stands = await ev('const [a, f, b] = [".cut-all", ".cut-say", ".cut-set"].map((x) => document.querySelector(x).getBoundingClientRect()); return { over: a.bottom <= f.top + 1, in: a.left >= 0 && a.right <= innerWidth && f.bottom <= innerHeight + 1, high: b.height }');
+  assert.deepEqual(stands, { over: true, in: true, high: 44 });
   await shot('film-5-phone');
 
   // Another film has it among what was learned, with the film it is from, and one press there takes it back.
@@ -128,14 +164,27 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await shot('learned-0-settings');
   await ev('[...document.querySelectorAll("button")].find((x) => /^learned/i.test(x.innerText.trim())).click()');
   await wait('!!document.querySelector(".mk-open[data-way=all-films] .mk-moment")');
+  const day = await ev(`const d = new Date(${JSON.stringify(d.store.db.prepare("SELECT time FROM level_records WHERE kind = 'reference' AND status = 'standing'").get().time)}); return \`\${d.getDate()} \${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()]}\`;`);
   const words = (sel) => ev(`return [...document.querySelectorAll(${JSON.stringify(sel)})].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())`);
   await wait('!!document.querySelector(".mk-open[data-way=all-films] .ln-pic > img")');
-  assert.deepEqual(await words('.mk-card .ln-strip'), ['Kept for all films 1']);
-  assert.deepEqual([await words('.mk-what'), await words('.mk-stands'), await words('.mk-keep')], [['Things of the trip in a 3D scene'], ['From The lagoon'], ['Take it back']]);
-  assert.deepEqual(await words('.mk-head .mk-words'), ['In your other films your agents can offer such a thing, made of what those films have.']);
-  assert.deepEqual(await words('.mk-told p'), [`They are told \u201c${LOVED}\u201d`, 'How it was made: Things of the trip in a 3D scene, in 3d/opening.blend']);
-  assert.equal(await ev('const x = document.querySelector(".mk-stands"); return x.scrollWidth <= x.clientWidth'), true, 'the name of the film is whole');
+  // What is not there is said as that. One taken back by keyboard leaves the keys on the list.
+  assert.deepEqual(await words('.mk-card .ln-strip'), ['Kept for All Films 2']);
+  assert.deepEqual(await words('.mk-told > div'), ['Said Nothing yet', 'Guide Not written yet']);
+  await shot('learned-1-two');
+  await ev('document.querySelector(".mk-keep").focus()');
+  await key('Enter');
+  await wait('document.querySelectorAll(".mk-moment").length === 1 && !!document.activeElement?.matches(".ln-card.on")');
+  assert.deepEqual(await words('.mk-card .ln-strip'), ['Kept for All Films 1']);
+  assert.deepEqual([await words('.mk-what'), await words('.mk-stands'), await words('.mk-keep')], [['Things of the trip in a 3D scene'], ['The lagoon'], ['Take Back']]);
+  assert.deepEqual(await words('.mk-head .mk-words'), ['They can offer something like it in your other films.']);
+  assert.deepEqual(await words('.mk-told > div'), [`Said \u201c${LOVED}\u201d`, 'Guide Things of the trip in a 3D scene', 'File 3d/opening.blend']);
+  assert.deepEqual(await ev('const x = document.querySelector(".mk-stands"); return [x.scrollWidth <= x.clientWidth, x.title]'), [true, `The lagoon \u00b7 Kept ${day}`], 'the name of the film is whole');
   await shot('learned-1');
+  await size(390, 844, true);
+  await wait('document.querySelector(".mk-open").getBoundingClientRect().right <= innerWidth');
+  assert.equal(await ev('const x = document.querySelector(".mk-words"); return x.scrollWidth <= x.clientWidth'), true, 'what agents do with it is whole');
+  await shot('learned-1-phone');
+  await size(1280, 800);
   await ev('document.querySelector(".mk-keep").click()');
   await wait('!document.querySelector(".mk-moment") && !document.querySelector(".ln-looking")');
   assert.equal(d.store.db.prepare("SELECT count(*) n FROM level_records WHERE kind = 'reference' AND status = 'standing'").get().n, 0);

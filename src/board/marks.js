@@ -32,7 +32,7 @@ const dayWords = (at) => { const d = new Date(at ?? NaN); return Number.isNaN(d.
 const WORDS = {
   liked: { name: 'Moments you liked', lost: 'lost', not: 'missing', keep: 'Keep these for this film', one: 'Keep it', kept: 'Kept for this film' },
   'turned-down': { name: 'Moments you turned down', lost: 'back', not: 'still there', keep: 'Keep these out of this film', one: 'Keep it out', kept: 'Kept out of this film' },
-  'all-films': { name: 'Kept for all films', one: 'Take it back', line: 'In your other films your agents can offer such a thing, made of what those films have.' },
+  'all-films': { name: 'Kept for All Films', one: 'Take Back', line: 'They can offer something like it in your other films.' },
 };
 const ALL_FILMS = 'all-films';
 // What he keeps for all his films as one of the lists: each with the film it is from.
@@ -224,7 +224,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
 
   // Where a moment stands now; one of the break pressed, where it stood there.
   function standsOf(l, m, names, b) {
-    if (m.film) return { text: m.film.id === project ? 'From this film' : `From ${m.film.title}`, title: `${m.film.title}, kept on ${dayWords(m.seen)}` };
+    if (m.film) return { text: m.film.id === project ? 'This Film' : m.film.title, title: `${m.film.title} \u00b7 Kept ${dayWords(m.seen)}` };
     const last = list(l.versions).at(-1);
     if (m.known === false) return { text: 'cut0 does not have this clip' };
     if (!last) return null;
@@ -340,9 +340,10 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     M.keeper.askSoon();
   }
   // What agents of other films are told of one that is kept for all of them.
-  const toldOf = (m) => h('div', { class: 'mk-told', 'data-of': m.id },
-    h('p', { class: 'mk-said', text: m.said.length ? `They are told ${m.said.map((t) => `\u201c${t}\u201d`).join(', ')}` : 'They are told that you liked it. You said nothing of it.' }),
-    h('p', { class: 'mk-said', text: m.name ? `How it was made: ${m.name}${m.file ? `, in ${m.file}` : ''}` : 'How it was made is not written down.' }));
+  const toldOf = (m) => {
+    const row = (dt, words, none) => h('div', {}, h('dt', { text: dt }), h('dd', {}, ...(words.length ? words.map((text) => h('span', { text })) : [h('span', { class: 'ln-pale', text: none })])));
+    return h('dl', { class: 'mk-told', 'data-of': m.id }, row('Said', m.said.map((t) => `\u201c${t}\u201d`), 'Nothing yet'), row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('File', [m.file]) : null);
+  };
   // One line through the films in the order they were made.
   let pen = null;
   function versionLine(l, names, w, b) {

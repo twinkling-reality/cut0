@@ -1269,7 +1269,7 @@ function ruleCommands() {
   const rules = { id: 'groups', keys: ['↑', '↓'], label: 'Rules' };
   if (panel?.mode === 'take') return [rules, shots, playing, typed('In your words')];
   if (panel) return [rules, playing, { id: 'new', keys: ['N'], label: 'New rule' }];
-  return [rules, shots, x && { id: 'change', keys: ['Return'], label: x.item.can_check ? 'Keep, change or drop' : 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
+  return [rules, shots, x && { id: 'change', keys: ['Return'], label: x.item.can_check ? 'Keep or Drop' : 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
 }
 function commands() {
   if (T.ask.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'back', keys: ['Esc'], label: 'Close' }];

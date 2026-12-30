@@ -58,12 +58,18 @@ const ROUND_S = 1;
 const HEARD = { before: 2.6, after: 1.5 };
 const FAILED = new Set(['failed', 'refused', 'none', 'gone']);
 
-export function createLearned({ api, project, title = null, changed, techniqueAt = () => null, openTechnique = () => {} }) {
+export function createLearned({ api, project, title = null, changed: drawn, techniqueAt = () => null, openTechnique = () => {} }) {
   const L = {
     entries: null, at: null, side: 0, el: null, parts: null, built: null, pieces: new Map(), sounds: new Map(), stills: new Map(),
     play: null, want: null, places: new Map(), finding: null, called: false, told: new Set(), kept: new Map(), busy: false, line: null, timer: 0, order: new Map(), show: null, ended: false,
   };
   const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
+  // A press that takes its own button away leaves the keys on the card that is open.
+  const changed = () => {
+    const keys = L.el?.contains(document.activeElement);
+    drawn();
+    if (keys) requestAnimationFrame(() => { if (document.activeElement === document.body) L.el?.querySelector('.ln-card.on')?.focus({ preventScroll: true }); });
+  };
   // The last one of a list can be taken back while it is open: the next that is there opens.
   const marks = createMarks({ api, project, changed: () => { if (L.entries && !ids().includes(L.at)) L.at = ids()[0] ?? null; changed(); }, button, techniqueAt, openTechnique });
   const entry = () => L.entries?.find((e) => e.id === L.at) ?? null;
@@ -521,8 +527,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
           broke.length ? row(e.found ? 'Found in' : 'Broken in', h('span', { text: and(broke.map(versionWords)) })) : null,
           a.held_since && !e.found ? row('Kept since', h('span', { text: versionWords(a.held_since) })) : null,
           ...partRows(a.versions),
-          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: a.can_check ? `Not yet: ${a.can_check.charAt(0).toLowerCase()}${a.can_check.slice(1)}` : 'Not by cut0: it cannot measure this one' }))),
-        a.can_check && a.rule ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'check', onclick: () => check(e) }, 'Check It')) : null,
+          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: a.can_check ? `Not yet \u00b7 ${a.can_check}` : 'Not by cut0: it cannot measure this one' }))),
+        a.can_check && a.rule ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'check', onclick: () => check(e) }, 'Add Check')) : null,
         e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make it a rule')) : null,
         hereLine(e, a, past)) : null);
   }
