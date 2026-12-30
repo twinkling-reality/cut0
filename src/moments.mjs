@@ -212,7 +212,7 @@ function usesByAsset(ctx, parts) {
 }
 
 // How many shots of a followed version are of a clip cut0 does not have, so that nothing can be said of them.
-const lacking = (store, branch, pinned = null) => (versionShotsOf(store).filedAt(branch, { event: pinned ?? Number.MAX_SAFE_INTEGER, time: null }) ?? []).filter((s) => s.media && !s.asset).length;
+export const lacking = (store, branch, pinned = null) => (versionShotsOf(store).filedAt(branch, { event: pinned ?? Number.MAX_SAFE_INTEGER, time: null }) ?? []).filter((s) => s.media && !s.asset).length;
 
 // What the film has, part by part (timeline-expand.mjs filmParts): the version the owner picked, also where cut0
 // cannot play it, as when it lacks a clip of it; else what was made last of it in a folder cut0 follows; else

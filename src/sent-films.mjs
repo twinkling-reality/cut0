@@ -480,6 +480,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
     project,
     name: targetName,
     sent: Boolean(film),
+    date: film?.date ?? null,
     fps: round6(fps),
     duration_s: round6(totalDurationS),
     told: film?.told ?? null,
