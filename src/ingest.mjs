@@ -60,7 +60,7 @@ export function createIngest({
   const wakeAll = () => scheduler?.wakeAll();
 
   const copyH = createCopyHandlers(ctx, { sideBySide });
-  const { carried } = copyH;
+  const { carried, heardOnce } = copyH;
   const mediaH = createMediaHandlers(ctx);
   const audioH = createAudioHandlers(ctx);
   const visionH = createVisionHandlers(ctx, frames);
@@ -78,8 +78,8 @@ export function createIngest({
     proxy: mediaH.proxy,
     loudness: audioH.loudness,
     motion: visionH.motion,
-    sound: carried('sound', audioH.sound),
-    speech: carried('speech', andMouths(audioH.speech)),
+    sound: carried('sound', heardOnce('sound', audioH.sound)),
+    speech: carried('speech', andMouths(heardOnce('speech', audioH.speech))),
     vision: carried('vision', visionH.vision),
     faces: carried('faces', andMouths(faceH.faces)),
     'faces-reid': carried('faces-reid', faceH.facesReid),
@@ -101,10 +101,13 @@ export function createIngest({
 
   // These read a clip's playback copy where it has one: one that was put away (space.mjs) is made again first.
   if (copies) {
-    for (const kind of ['motion', 'speech', 'vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'prints', 'shots', 'marks', 'follow']) {
+    for (const kind of ['motion', 'vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'prints', 'shots', 'marks', 'follow']) {
       const step = handlers[kind];
       handlers[kind] = async (job) => { await copies.here(job.ref, { brief: true }); return step(job); };
     }
+    // What is said is read from the clip's own file: only who says it is looked up in the picture (mouths.mjs).
+    const said = handlers.speech;
+    handlers.speech = async (job) => { if (store.settingOf(job.project, 'vision.faces') === true) await copies.here(job.ref, { brief: true }); return said(job); };
   }
 
   scheduler = createScheduler({

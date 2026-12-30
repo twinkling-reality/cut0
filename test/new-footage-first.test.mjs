@@ -215,13 +215,13 @@ test('the first look at new footage runs at a level that gets on, at footage fro
     ['utility', 'nice', 'nice', 'nice', 'nice', 'background', 'background', 'background', 'background']);
 });
 
-test('a song is listened to while the small copies of the clips are still made, and nothing else is', async (t) => {
+test('a song is listened to while the small copies of the clips are still made, beside the words of the clips', async (t) => {
   for (const [name, at] of [['song-room', { load: 0 }], ['song-full', { load: 100, busy: 0.5 }]]) {
     const { store, running, polls, letGo } = folder(name, t, {}, { pressure: 1, ...at });
     await waitFor(() => running().includes('scan')); const song = id(9); store.recordAsset(E, 'film', { id: song, path: '/made-up/music/song.m4a', type: 'audio', probe: { type: 'audio', duration: 60 } });
     const add = (kind, ref, after = []) => store.enqueueJob({ project: 'film', ref, kind, after }).id; add('sound', id(1)); add('music', song, [add('sound', song)]);
-    await letGo('scan'); await waitFor(() => running().includes('proxy') && running().includes('sound')); await letGo('sound');
-    await waitFor(() => running().includes('music')); await polls(); assert.deepEqual([...new Set(running())], ['music', 'proxy'], `${name}: the sound of a clip waits for the copies`);
+    await letGo('scan'); await waitFor(() => running().includes('proxy') && running().filter((k) => k === 'sound').length === 2); assert.ok(store.jobFor('sound', song, 'film').started <= store.jobFor('sound', id(1), 'film').started, `${name}: the song first`);
+    await letGo('sound'); await waitFor(() => running().includes('music')); await polls(); assert.deepEqual([...new Set(running())], ['music', 'proxy'], `${name}: nothing else of a clip is measured before the copies are made`);
   }
 });
 

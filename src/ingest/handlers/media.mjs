@@ -35,7 +35,8 @@ export function createMediaHandlers(ctx) {
   function queueAsset(project, asset, after, { reference = false } = {}) {
     const ref = asset.id;
     // A clip of the length and shape of one that is here may be another file of it: that is looked at
-    // before anything is analysed (copy.mjs).
+    // before anything is analysed (copy.mjs), but for what is heard and said in it: that is read in seconds, and the looks
+    // at a big folder take hours. One that turns out to be a copy after that keeps its own words, and is listed once all the same.
     const first = asset.type === 'video' && ctx.candidates(project, asset).length ? store.enqueueJob({ project, ref, kind: 'twin', after: [after] }).id : after;
     if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
     const proxyJob = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
@@ -44,7 +45,7 @@ export function createMediaHandlers(ctx) {
     let sound = null;
     if (audio) {
       ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [first] }).id);
-      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [first] });
+      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [after] });
       ids.push(sound.id);
       ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
     }

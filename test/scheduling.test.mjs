@@ -1,5 +1,5 @@
 // Ingest at scale: one job per resource at a time (encoder, decoder, CPU); every proxy before any
-// analysis; the next job in one indexed query; an old jobs table migrated; derived folders left
+// analysis but the words of the clips; the next job in one indexed query; an old jobs table migrated; derived folders left
 // out; the WAV cache deleted after speech; Vision with a time tolerance, from the proxy for 4K;
 // proxies never above the source's bit rate; HEVC remuxed only when asked; the gate pauses on
 // memory pressure; media tools under a background QoS clamp. Synthetic media only.
@@ -214,7 +214,7 @@ test('the memory gate holds every job while memory is short, and lets them go wh
   assert.equal(d.ingest.paused.now, false);
 });
 
-test('resource pools respect slot caps, run in parallel, and finish every proxy before any analysis', () => {
+test('resource pools respect slot caps, run in parallel, and finish every proxy before any analysis but the words', () => {
   const jobs = d.store.listJobs({ project: 'demo', limit: 1000 }).filter((j) => j.started && j.ended);
   assert.equal(jobs.filter((j) => j.status === 'failed').length, 0, JSON.stringify(jobs.filter((j) => j.status === 'failed')));
   // Read from the order the worker started and ended jobs in, never from clock times, which a
@@ -235,8 +235,8 @@ test('resource pools respect slot caps, run in parallel, and finish every proxy 
     const cap = d.ingest.pools?.[x.resource] ?? 1;
     const sameCount = [...going.values()].filter((g) => g.resource === x.resource).length;
     assert.ok(sameCount < cap, `${x.resource}: ${sameCount + 1} jobs ran at once, exceeding pool cap ${cap}`);
-    // Every proxy ended before any analysis starts.
-    if (ANALYSIS.has(x.kind)) assert.equal(proxiesEnded, proxies, `${x.kind} started before the last proxy ended`);
+    // Every proxy ended before any analysis starts, but for what is heard and said in the clips.
+    if (ANALYSIS.has(x.kind) && !['sound', 'speech'].includes(x.kind)) assert.equal(proxiesEnded, proxies, `${x.kind} started before the last proxy ended`);
     if ([...going.values()].some((g) => g.resource !== x.resource)) sideBySide = true;
     going.set(x.id, x);
   }
