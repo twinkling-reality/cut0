@@ -30,6 +30,13 @@ test('a name of nothing is answered with the names there are, and one of two wit
   store.addBranch(agentActor('writer'), P, { scene: parts[0], label: 'Quokka', rationale: 'it is quiet', ranges: [`cut0://range/${idOf(2)}/0-1`], class: 'P' }); assert.equal(presenceOfProject(store, P, { version: 'quokka', reader: agent }).version.duration_s, 1); store.ownerSetting({ project: P, name: 'share.private', value: false }); const blind = createGraphDoor({ store }).reader(); for (const v of ['quokka', 'nothing']) assert.throws(() => presenceOfProject(store, P, { version: v, reader: blind }), (e) => !/Quokka/.test(e.problems[0].fix) && /is no version in made/.test(e.problems[0].fix), v); store.ownerSetting({ project: P, name: 'share.private', value: true });
 });
 
+test('a version labelled with an address of cut0 is found by all of it, and never by its last piece, which names something else', () => {
+  const { store, agent } = film(); const find = (version) => presenceOfProject(store, P, { version, reader: agent }).version.duration_s;
+  store.addBranch(agentActor('writer'), P, { scene: 'film', label: 'cut0://decision/d7', rationale: 'it answers a question', ranges: [`cut0://range/${idOf(2)}/0-1`] });
+  assert.equal(find('cut0://decision/d7'), 1);
+  assert.throws(() => find('d7'), (e) => /^"d7" is no version in made\./.test(e.problems[0].fix));
+});
+
 test('whom one sees least is said with who is nearly level and what it rests on, and as not known where it is not', () => {
   const { store, agent } = film(); const least = (version) => presenceOfProject(store, P, { version, reader: agent }).version.least;
   const one = least('cut-1'); assert.deepEqual(one.people.map((p) => [p.who, p.seconds]), [['Ann', 10], ['Person 2', 10]]); assert.match(one.line, /^Seen least in cut-1, nearly level: Ann, 10 s; Person 2, 10 s\. It rests on faces, looked for in 6 of its 8 clips\. Not sure: faces were not looked for in 2 of its clips\. To be surer: /);

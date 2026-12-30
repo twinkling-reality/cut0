@@ -11,8 +11,8 @@ import { seconds } from './time.mjs';
 
 const MOST = 6;
 const HOW = 'A version is a cut by the name it was sent under, or b<n> of a part, x<n> of an export, sc<n>, "film", or the asset id of a Final Cut sequence.';
-// "renders/cut-3-phone.mp4" is cut-3: a name may be given as the file it lies in.
-const plain = (s) => String(s).trim().split(/[\\/]/).at(-1).replace(/\.(?:mp4|mov|m4v|fcpxml|tsv)$/i, '').toLowerCase();
+// "renders/cut-3-phone.mp4" is cut-3: a name may be given as the file it lies in. An address of cut0's is no file, and its last piece names another thing.
+const plain = (s) => { const t = String(s).trim(); return (/^cut0:/i.test(t) ? t : t.split(/[\\/]/).at(-1).replace(/\.(?:mp4|mov|m4v|fcpxml|tsv)$/i, '')).toLowerCase(); };
 const listed = (xs) => `${xs.slice(-MOST).join(', ')}${xs.length > MOST ? ` and ${xs.length - MOST} before` : ''}`;
 
 // { cut: its name } or { ref: an id } of what is called so, as far as this reader is told of it. What it needs of timeline-expand.mjs is handed to it.
