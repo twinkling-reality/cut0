@@ -15,6 +15,7 @@ import { ffmpeg } from '../media.mjs';
 import { clipOfRow, readSentFilmTimeline } from '../sent-films.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
+import { wordsByClip } from '../words-read.mjs';
 import { heardIn, layPart, mixArgs, parsePiecesTsv, probeMedia } from './render-part.mjs';
 
 const LEAST_S = 0.15; // of a line: a shorter piece of it is not heard as words, and no shorter end is missed
@@ -27,21 +28,13 @@ const clock = (s) => { const t = Math.round(s * 10); return `${Math.floor(t / 60
 // The lines of each clip that a reader may know of: [{ in_s, out_s, text? }] by asset.
 function linesOf(store, project, reader) {
   const by = new Map();
-  for (const l of speechMetaOfProject(store, project, { limit: Infinity }, reader).lines) by.set(l.asset, [...by.get(l.asset) ?? [], { in_s: l.in_s, out_s: l.out_s }]);
+  for (const l of speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines) by.set(l.asset, [...by.get(l.asset) ?? [], { in_s: l.in_s, out_s: l.out_s }]);
   if (!reader.speechSeen(project, 'P')) return by;
   for (const [asset, c] of projectClipProfiles(store, project, reader).clips) {
     const said = c.facts.filter((f) => f.kind === 'speech' && f.value?.text).map((f) => ({ in_s: f.from_s, out_s: f.to_s, text: f.value.text }));
     if (said.length) by.set(asset, said);
   }
   return by;
-}
-
-// Whether a clip was listened to for what is said in it: its words were written down, or no voice was heard in its sound (coverage.mjs counts the same). Of one that
-// is held back it is not said that it was not.
-function listenedIn(store, project) {
-  const heard = new Set(store.db.prepare("SELECT DISTINCT asset FROM runs WHERE project = ? AND asset IS NOT NULL AND extractor = 'cut0.speech'").all(project).map((r) => r.asset));
-  for (const r of store.db.prepare("SELECT asset, json_array_length(value, '$.spans') AS n FROM observations WHERE project = ? AND asset IS NOT NULL AND name = 'sound.speech' ORDER BY event").all(project)) if (r.n === 0) heard.add(r.asset);
-  return (asset) => heard.has(asset) || !!store.heldOf(asset);
 }
 
 // How loud a sound is along the part, alone and as it is mixed: power(from_s, to_s), its mean over those seconds.
@@ -90,7 +83,8 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
   const clipOf = clipOfRow(store, project, root);
   const sounding = new Map();
   const hasSound = async (file) => { if (!sounding.has(file)) sounding.set(file, probeMedia(file).then((p) => (p?.streams ?? []).some((x) => x.codec_type === 'audio'), () => false)); return sounding.get(file); };
-  const found = []; const listened = listenedIn(store, project); const unheard = new Set(); // clips that are heard in it, and that nobody listened to yet
+  const found = []; const states = wordsByClip(store, project); const failed = new Map(); // clips whose words could not be read, and why
+  const listened = (id) => { const x = states.get(id); return !x || !['not_read', 'no_file'].includes(x.state); }; const unheard = new Set(); // clips that are heard in it, and that nobody listened to yet
   const wanted = new Map(); // each sound that has to be measured, and what is found of it
   // Where a part begins by the lists as they are, whatever was made of them last.
   let begins = 0;
@@ -101,7 +95,12 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
     const heard = await heardIn(laid, tl.fps, hasSound);
     // A song is no voice over itself.
     const linesFor = (h) => (h.row.role === 'music' ? [] : lines.get(clipOf(h.row.file, h.row.media)) ?? []);
-    for (const h of heard) { const id = h.row.role === 'music' ? null : clipOf(h.row.file, h.row.media); if (id && !listened(id) && (!spans || spans.some(([a, b]) => begins + h.rec_in / tl.fps < b - 0.02 && begins + h.rec_out / tl.fps > a + 0.02))) unheard.add(path.basename(h.file)); }
+    // Whether a clip was listened to for what is said in it (words-read.mjs). Of one that is held back it is not said that it was not.
+    for (const h of heard) {
+      const id = h.row.role === 'music' ? null : clipOf(h.row.file, h.row.media);
+      if (!id || (spans && !spans.some(([a, b]) => begins + h.rec_in / tl.fps < b - 0.02 && begins + h.rec_out / tl.fps > a + 0.02))) continue;
+      const file = path.basename(h.file); if (!listened(id)) unheard.add(file); if (states.get(id)?.state === 'failed') failed.set(file, states.get(id).why);
+    }
     for (const x of saidIn(heard, linesFor, tl.fps)) {
       if (spans && !spans.some(([a, b]) => begins + x.from / tl.fps < b - 0.02 && begins + x.to / tl.fps > a + 0.02)) continue;
       const besides = heard.filter((h) => !x.by.includes(h) && h.rec_in < x.to && h.rec_out > x.from);
@@ -130,7 +129,7 @@ export async function voicesIn(store, project, dir, { spans = null, since = null
     };
   });
   const shared = reader.speechSeen(project, 'P');
-  return { project, words_shared: shared, ...(!shared && told.length ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(unheard.size ? { not_listened_to: [...unheard] } : {}), line: page(told, shared, since, [...unheard]) };
+  return { project, words_shared: shared, ...(!shared && told.length ? { ask_for_words: SPEECH_ASK } : {}), lines: told, ...(unheard.size ? { not_listened_to: [...unheard] } : {}), ...(failed.size ? { could_not_be_read: Object.fromEntries(failed) } : {}), line: page(told, shared, since, [...unheard], [...failed]) };
 }
 
 const overSaid = (x) => {
@@ -140,8 +139,9 @@ const overSaid = (x) => {
   return `${n === 0 ? 'as loud as' : `${n} dB ${x.over_db > 0 ? 'over' : 'under'}`} ${x.with[0]}${x.with.length > 1 ? ` and ${x.with.length - 1} more` : ''}`;
 };
 // Where a clip was not listened to yet, somebody may well talk: that is said, and not that nobody does.
-function page(told, shared, since, unheard) {
-  const open = unheard.length ? `${unheard.length === 1 ? 'One clip' : `${unheard.length} clips`} whose sound is in it ${unheard.length === 1 ? 'was' : 'were'} not listened to for words yet (${unheard.slice(0, 4).join(', ')}${unheard.length > 4 ? ` and ${unheard.length - 4} more` : ''}), so somebody may talk there too. cut0 does that while it runs: ask again then.` : null;
+function page(told, shared, since, unheard, failed) {
+  const shut = failed.length ? `What is said could not be read in ${failed.slice(0, 4).map(([file, why]) => `${file} (${why})`).join(', ')}${failed.length > 4 ? ` and ${failed.length - 4} more` : ''}: somebody may talk there too.` : null;
+  const open = [unheard.length ? `${unheard.length === 1 ? 'One clip' : `${unheard.length} clips`} whose sound is in it ${unheard.length === 1 ? 'was' : 'were'} not listened to for words yet (${unheard.slice(0, 4).join(', ')}${unheard.length > 4 ? ` and ${unheard.length - 4} more` : ''}), so somebody may talk there too. cut0 does that while it runs: ask again then.` : null, shut].filter(Boolean).join(' ');
   if (!told.length) return `Nobody talks in ${since ? `what is another than in ${since}` : 'the cut'}, as far as cut0 knows.${open ? ` ${open}` : ''}`;
   const low = told.filter((x) => x.over_db !== null).sort((a, b) => a.over_db - b.over_db)[0];
   return [

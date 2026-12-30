@@ -14,7 +14,7 @@ const table = {
   moments: of('moments', [P], 'from to max_s in_film sort limit asset min_score'),
   seconds: of('seconds', [`${P}/<clip>`], 'long most limit after before'),
   facts: of('facts', [P], 'asset kind label q source checked from_s to_s include_measured analyzer version run include_history limit'),
-  speech: of('speech', [P], 'q asset speaker takes limit'),
+  speech: of('speech', [P], 'q asset speaker takes partly limit'),
   'speech-meta': of('speech-meta', [P], 'asset delivery mentions_name limit'),
   fusion: of('fusion', [P, `${P}/<asset>`], 'asset song kind min_lead_s max_lead_s include_words limit'),
   'people-moments': of('people-moments', [P], 'asset person strangers me_alone limit'),

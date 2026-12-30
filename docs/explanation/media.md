@@ -559,6 +559,15 @@ how the line is said: that is for ears. In made talks with one line under other 
 told right in 88 of 100 pairs, in 96 where the noise differed by 9 dB or more, and in 93 of those 6 dB or more apart by this
 measure. Two cameras that hear one sentence are two takes here too; the copy of a clip is not.
 
+A clip with no lines was not always listened to. Every read that gives what is said tells which it is: not read yet, read and nobody
+talks, or not readable and why (`src/words-read.mjs`). Two more things are told of the lines there are, and neither listens again:
+
+- `doubtful`, on a line: hardly any speech is heard in the seconds it was written down for, so it may be wind or water. It stands
+  after the others. What the recogniser gives outside of the seconds in which a voice was heard is not kept at all.
+- `partly`, on a clip: a voice sounds for 2 s or more, and a third of all it sounds, with no word near it, one line is written down twice in a row,
+  or the two recognisers agree on less than half of the words. `cut0://speech/<project>?partly=1` lists these clips. A laugh
+  is a voice too, so a clip in which people laugh for long is among them. The limits are set by hand and were not measured on footage.
+
 ## A quiet voice
 
 Only what is heard as speech is written down. A voice far from the microphone or under wind is often not heard as one, so

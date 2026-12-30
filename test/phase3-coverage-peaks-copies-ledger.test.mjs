@@ -100,7 +100,7 @@ test('a clip that was listened to and has no words is not waited for', () => {
       { name: 'sound.windows', about: { asset: ids[name] }, value: { windows: [] } }, { name: 'sound.speech', about: { asset: ids[name] }, value: { spans, seconds: spans.length } }]);
     const words = (name) => store.startRun(extractorActor('speech', 'SpeechTranscriber', '6'), 'reel', { asset: ids[name] });
     const read = () => { const c = projectCoverage(store, 'reel'); return { ...c.layers.speech, left: c.missing_by_layer.speech, line: c.line.replace(/^.*?\)\. /, '') }; };
-    assert.deepEqual(read(), { covered: 1, nothing_found: 1, total: 5, missing: 4, pct: 20, left: ['talk', 'wind', 'mumble', 'later'].map((n) => ids[n]), line: 'Listened to 1 of 5 videos for spoken words: 0 have words and 1 has none. Not to the rest yet.' });
+    assert.deepEqual(read(), { covered: 1, nothing_found: 1, total: 5, missing: 4, pct: 20, left: ['talk', 'wind', 'mumble', 'later'].map((n) => ids[n]), line: 'Listened to 1 of 5 videos for spoken words: 0 have words and 1 has none. Not to the rest yet, or it could not be read: the line of cut0://speech/reel says how many of each, and why.' });
     heard('talk', [[1, 2]]); heard('wind', []); heard('mumble', [[3, 4]]); heard('later', [[5, 6]]);
     // Speech was heard in three of them, which nobody has written down yet.
     assert.deepEqual([read().covered, read().left], [2, ['talk', 'mumble', 'later'].map((n) => ids[n])]);

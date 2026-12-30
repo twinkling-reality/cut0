@@ -18,6 +18,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { mergeSpans } from '../footage/common.mjs';
 import { describedIn } from '../footage/described.mjs';
+import { doubtsOf } from '../footage/doubt.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { happeningNow, lookedAt } from '../happenings.mjs';
 import { cameraDoes, spokenDay } from '../footage/sentence.mjs';
@@ -29,6 +30,7 @@ import { agentMayRead } from '../scan-rules.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { searchSpeech } from '../speech-search.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
+import { wordsByClip, wordsOfFilm } from '../words-read.mjs';
 import { filesIn } from './files-in.mjs';
 import { happeningLine, happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
@@ -101,7 +103,7 @@ export function told(x, k) {
   const described = describedIn(c.facts).filter((d) => d.whole).sort((p, q) => p.from_s - q.from_s).map((d) => ({ from_s: s2(d.from_s), to_s: s2(d.to_s), text: String(d.fact.raw?.shot_description || d.fact.label || '').trim() })).filter((d) => d.text);
   const shots = shotsTold(value(SHOTS), undefined, Array.isArray(hold) ? hold : null);
   const marks = marksTold(value(MARKS), { words: value(MARK_WORDS) }) ?? [];
-  const says = c.facts.filter((f) => f.kind === 'speech' && f.value?.text).sort((p, q) => p.from_s - q.from_s).map((f) => ({ in_s: s2(f.from_s), out_s: s2(f.to_s), text: f.value.text, ...(f.value.speaker ? { speaker: f.value.speaker } : {}) }));
+  const says = c.facts.filter((f) => f.kind === 'speech' && f.value?.text).sort((p, q) => p.from_s - q.from_s).map((f) => ({ in_s: s2(f.from_s), out_s: s2(f.to_s), text: f.value.text, ...(f.value.speaker ? { speaker: f.value.speaker } : {}), ...(k.doubt(a.id, f.from_s, f.to_s) ? { doubtful: k.doubt(a.id, f.from_s, f.to_s) } : {}) }));
   const talk = mergeSpans((k.talk.get(a.id) ?? []).map((l) => [l.in_s, l.out_s]), 1).map(([p, q]) => [s2(p), s2(q)]);
   const silent = a.type === 'video' && a.plan?.hasAudio === false && a.sound_status !== 'no decoder' && !a.sound && !a.audio;
   const l = c.loudness; const peak = l?.true_peak_dbfs ?? null; const lufs = l?.integrated_lufs ?? null;
@@ -115,8 +117,14 @@ export function told(x, k) {
     ...(people ? { people } : {}), ...(camera.length ? { camera } : {}),
     ...(silent ? { sound: { none: true } } : lufs !== null || peak !== null || heard.length ? { sound: { ...(lufs === null ? {} : { lufs }), ...(peak === null ? {} : { peak_db: peak }), ...(brokenBy(peak) ? { broken: brokenBy(peak) } : {}), ...(lufs !== null && lufs < VERY_QUIET ? { very_quiet: true } : {}), ...(heard.length ? { heard } : {}) } } : {}),
     ...(marks.length ? { on_the_picture: marks } : {}), ...(shots?.count > 1 ? { shots } : {}),
-    ...(says.length ? { says } : talk.length ? { talk } : {}),
+    ...(says.length ? { says } : talk.length ? { talk } : {}), ...((k.words.get(a.id)?.partly || !says.length && !talk.length) && k.words.has(a.id) ? { words: k.words.get(a.id) } : {}),
   };
+}
+
+// Why a clip has no line of what is said, in few words; nothing where it has no sound, or where a part of it is held back.
+export function wordless({ words, held_back: held }) {
+  if (words?.partly) return `probably not all of it was read: ${words.partly}`;
+  return { not_read: 'not read yet', failed: `could not be read: ${words?.why}`, ...(held ? {} : { nobody: 'nobody talks', unclear: 'a voice, and no word of it was understood' }) }[words?.state] ?? null;
 }
 
 // A few lines under one, and where the rest of them is.
@@ -142,8 +150,8 @@ function clipLines(c, project) {
     ...line('sound', s.none ? 'none' : [loud, most((s.heard ?? []).map((h) => `${h.what}${when(h.ranges, lasts)}`), MOST.heard).join(', ')].filter(Boolean).join('; ')),
     ...line('on the picture', most(marks, MOST.marks).join('; ')),
     ...line('shots', c.shots ? `${c.shots.count} of its own, so somebody cut it before: ${spans(c.shots.each.slice(0, MOST.shots))}${c.shots.count > MOST.shots ? `, and ${c.shots.count - MOST.shots} more: cut0://asset/${c.media}` : ''}` : ''),
-    ...line('people talk', c.talk ? spans(c.talk) : ''),
-    ...(c.says ? ['  says:', ...rows(c.says, MOST.lines, (l) => `${spans([[l.in_s, l.out_s]])}  ${speakers && l.speaker ? `${l.speaker}: ` : ''}${l.text}`, `cut0://speech/${encodeURIComponent(project)}?asset=${c.media}&limit=${c.says.length}`)] : [])];
+    ...line('people talk', c.talk ? spans(c.talk) : ''), ...line('what is said', wordless(c)),
+    ...(c.says ? ['  says:', ...rows(c.says, MOST.lines, (l) => `${spans([[l.in_s, l.out_s]])}  ${speakers && l.speaker ? `${l.speaker}: ` : ''}${l.text}${l.doubtful ? ` (doubtful: ${l.doubtful})` : ''}`, `cut0://speech/${encodeURIComponent(project)}?asset=${c.media}&limit=${c.says.length}`)] : [])];
 }
 
 // Which files hold the same footage, and which show one moment from another side, by the names they have here.
@@ -209,10 +217,13 @@ export function gather(store, project, dir) {
   const files = all.filter((x) => store.heldOf(x.asset.id) !== true && profiles.clips.has(x.asset.id) && !isSong.has(x.asset.id)).map((x) => ({ ...x, filmed: filmedAt(profiles.clips.get(x.asset.id)) }))
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   const days = new Map(); for (const x of files) days.set(x.filmed.day, (days.get(x.filmed.day) ?? 0) + 1);
-  const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
-  const k = { store, project, reader, profiles, talk, muted: mutedBy(store), ...besides(store, project, reader, files) };
+  const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
+  const k = { store, project, reader, profiles, talk, words: wordsByClip(store, project), doubt: doubtsOf(store, project), muted: mutedBy(store), ...besides(store, project, reader, files) };
   return { reader, root, all, reading, songs, files, days, k, talk, asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
 }
+
+// How much of what is said in these files was read, so that a clip with no line of it is not taken for one in which nobody talks.
+export const wordsHere = (store, project, files) => wordsOfFilm(store, project, { among: new Set(files.map((x) => x.asset.id)) });
 
 // day: one day of it, as 2026-07-04; happening: one happening of it, by its name; limit: how many clips at most, the first by time, else as many as fit on a page;
 // sheets: a folder for a picture sheet of each of them.
@@ -232,7 +243,7 @@ export async function footageIn(store, project, dir, { day = null, happening = n
     const again = againIn(twice, some, copyIndexOf(store, project).canonicalOf);
     const out = {
       project, title: store.getProject(project)?.title ?? project, ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}),
-      words_shared: shared, ...(!shared && talk.size ? { ask_for_words: SPEECH_ASK } : {}), ...(again.length ? { said_again: again } : {}), ...(pictures ? { pictures } : {}),
+      words_shared: shared, ...(!shared && talk.size ? { ask_for_words: SPEECH_ASK } : {}), words_read: wordsHere(store, project, files), ...(again.length ? { said_again: again } : {}), ...(pictures ? { pictures } : {}),
       clips: some, songs, count: { clips: files.length, here: some.length, songs: songs.length, days: [...days].map(([d, n]) => ({ day: d, clips: n })) },
       ...(some.length < files.length ? { left_out: files.length - some.length } : {}), ...(whole && files.length > LIMIT ? { happenings: happens.happenings.map((h) => ({ id: h.id, day: h.day, from: h.from, title: h.title, what: h.what, who: h.who, clips: h.clips.map((c) => c.asset), best: h.best, seen: h.seen })) } : {}), ...(reading ? { reading } : {}), ...(steps ? { steps_to_go: steps } : {}),
     };
@@ -258,6 +269,7 @@ function page(out, { root, asks, day, one, of, pace, happens, ways, k, dir, shor
   lines.push(`${out.title}: ${listed(kinds)}${filmedOn ? `, filmed on ${plural(filmedOn, 'day')}` : ''}.${short ? '' : ' Before each clip, the clock where it was filmed; after it, its id.'} Seconds are those of the clip or the song. What is not said is not known.`);
   if (asks) lines.push(asks);
   if (out.ask_for_words) lines.push(`What people say is not shared with you, so here is only when somebody talks. ${out.ask_for_words}`);
+  if (count.clips) lines.push(out.words_read.line);
   if (out.pictures) lines.push(picturesSaid(out.pictures, clips));
   const look = toLook(happens.happenings, dir); if (look) lines.push(look); if (ways) lines.push(ways);
   if (clips.length < count.clips && !short) lines.push(`${clips.length} of ${plural(count.clips, 'clip')} ${clips.length === 1 ? 'is' : 'are'} here${clips.length < of ? `, the first by time${day || one ? ` of ${day ?? one.id}` : ''}` : `, those of ${day ?? one.id}`}. ${count.days.length > 1 ? `By day: ${daysSaid(count.days.map((d) => [d.day, d.clips]))}. One of them: --day <day>. ` : ''}${clips.length < of ? `More at once: --limit ${of}, into a file, since a shell cuts off what is long.` : ''}`.trim());

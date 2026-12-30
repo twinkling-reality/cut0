@@ -8,10 +8,17 @@
 // clear, on a match: how clear its line is said (voice-clear.mjs). takes=1 gives what is said more than once instead, each time
 // with that beside it (said-again.mjs).
 //
+// words, where one asset is asked for: whether what is said in it was read yet (words-read.mjs). Of a film the line says how much of
+// it was not, so that no lines are not taken for nobody talking.
+//
+// doubtful, on a match: why it may be nothing anybody said (footage/doubt.mjs).
+//
 // also_in, on a match: the other files of the clip in which the same line is (saidOnce below). Asked of one asset, its own lines stand.
 //
 //   GET /api/board/speech?project=<id>[&q=<query>][&asset=<aid>][&speaker=speaker-1][&takes=1][&limit=<n>]
-//   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&limit=<n>]")
+//   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&partly=1&limit=<n>]")
+//
+// partly=1 gives no lines but the clips of which probably not all was read, each with why (words-read.mjs).
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
@@ -25,6 +32,8 @@ import { speakersOf } from './speech-faces.mjs';
 import { copyIndexOf, looksOf } from './copies.mjs';
 import { onlySoundParts } from './copy-look.mjs';
 import { saidAgain } from './said-again.mjs';
+import { doubtsOf } from './footage/doubt.mjs';
+import { partlyIn, wordsLeft, wordsOfClip } from './words-read.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SPEAKER_RE = /^speaker-\d{1,3}$/;
@@ -55,7 +64,9 @@ export function parseSpeechQuery(q) {
   }
   const takes = q.get('takes');
   if (takes !== null && !['1', 'true', '0', 'false', ''].includes(takes)) throw new Refusal({ field: 'takes', fix: 'takes=1 gives what is said more than once, with each time it is said.' });
-  return { q: text, asset, speaker, limit, takes: takes === '1' || takes === 'true' };
+  const partly = q.get('partly');
+  if (partly !== null && !['1', 'true', '0', 'false', ''].includes(partly)) throw new Refusal({ field: 'partly', fix: 'partly=1 gives the clips of which probably not all that is said was read.' });
+  return { q: text, asset, speaker, limit, partly: partly === '1' || partly === 'true', takes: takes === '1' || takes === 'true' };
 }
 
 function canSeeSpeech(reader, project, cls = 'P') {
@@ -241,7 +252,12 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
   }
   store.needProject(project);
 
-  const { q = null, asset = null, speaker = null, limit = DEFAULT_LIMIT, takes = false } = opts;
+  const { q = null, asset = null, speaker = null, limit = DEFAULT_LIMIT, takes = false, partly = false } = opts;
+  // No word is in it, so it is given where the words are not shared too, as the seconds of the lines are (speech-meta.mjs).
+  if (partly) {
+    const all = partlyIn(store, project, { owner: isOwner }).filter((x) => !asset || x.asset === asset);
+    return { project, total: all.length, count: Math.min(limit, all.length), partly: all.slice(0, limit), line: all.length ? `Of ${all.length} clip${all.length === 1 ? '' : 's'} probably not all that is said was read. Whether something is missing is told by listening to ${all.length === 1 ? 'it' : 'them'}.` : 'No clip that was read looks as if something of it is missing.' };
+  }
   const corpus = cachedCorpus(store, project, reader);
   if (!corpus.shared) {
     return {
@@ -260,7 +276,9 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
   }
 
   const tokens = q ? tokenize(q) : [];
-  if (takes) return takesOf(store, project, corpus.segments, { q, tokens, asset, speaker, limit });
+  const words = asset && store.inProject(project, asset) ? wordsOfClip(store, project, asset, { owner: isOwner }) : null;
+  const read = asset ? (words && (words.state !== 'talk' || words.partly) ? words.line : null) : wordsLeft(store, project, { owner: isOwner });
+  if (takes) { const out = takesOf(store, project, corpus.segments, { q, tokens, asset, speaker, limit }); return { ...out, line: [out.line, read].filter(Boolean).join(' ') }; }
   const speakerStats = new Map();
   const matched = [];
 
@@ -301,7 +319,10 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
     return t ? { who: { person_key: t.person_key, ...(t.person_key ? { moves_with: t.moves_with, by_chance: t.by_chance } : { not_known: t.why }) } } : {};
   };
   const listed = asset ? matched : saidOnce(store, project, matched);
-  const hits = listed.slice(0, limit).map(({ _score, ...rest }) => ({ ...rest, ...whoOf(rest) }));
+  // A line under which hardly any speech is heard may be wind that was taken for words: it says so, and stands after the others.
+  const doubt = doubtsOf(store, project);
+  const hits = listed.slice(0, limit).map(({ _score, ...rest }) => { const why = doubt(rest.asset, rest.segment_in_s, rest.segment_out_s); return { ...rest, ...(why ? { doubtful: why } : {}), ...whoOf(rest) }; }).sort((a, b) => !!a.doubtful - !!b.doubtful);
+  const doubted = hits.filter((h) => h.doubtful).length;
   const speakers = [...speakerStats.values()].sort((a, b) => a.speaker.localeCompare(b.speaker, undefined, { numeric: true }));
 
   return {
@@ -314,7 +335,8 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
     total: listed.length,
     count: hits.length,
     hits,
-    line: `${listed.length} speech match${listed.length === 1 ? '' : 'es'}${q ? ` for "${q}"` : ''} in ${project}${speaker ? ` (${speaker})` : ''}.`,
+    ...(words ? { words } : {}),
+    line: `${listed.length} speech match${listed.length === 1 ? '' : 'es'}${q ? ` for "${q}"` : ''} in ${project}${speaker ? ` (${speaker})` : ''}.${doubted ? ` ${doubted} ${doubted === 1 ? 'is' : 'are'} doubtful: hardly any speech is heard where ${doubted === 1 ? 'it was' : 'they were'} written down, so it may be wind or water.` : ''}${read ? ` ${read}` : ''}`,
   };
 }
 

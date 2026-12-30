@@ -166,6 +166,8 @@ export function createAudioHandlers(ctx) {
         } catch { continue; }
         // Transcript lines are class P: shared only if the owner says so. None is made inside a muted or held range.
         const [from, till] = seg.heard ?? [seg.t, seg.t_end];
+        // Nor outside of where a voice was heard at all: the pieces are all it listens to, so such a line is made up.
+        if (!overlaps(from, till, padded)) continue;
         if ((span.muted.length && overlaps(from, till, span.muted)) || (Array.isArray(hold) && overlaps(from, till, hold))) continue;
         const clear = Object.fromEntries(['over_db', 'alike', 'full_ms'].flatMap((k) => (Number.isFinite(seg[k]) ? [[k, seg[k]]] : [])));
         items.push({

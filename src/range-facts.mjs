@@ -11,6 +11,10 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
+import { wordsLeft, wordsOfClip } from './words-read.mjs';
+
+// The facts that say when somebody talks.
+const SPOKEN_KIND = /speech|silence/;
 import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage-analysis.mjs';
@@ -397,7 +401,7 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
     kinds: [...kindCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, count]) => ({ kind: k, count })),
     analyzers: [...analyzerCounts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     facts: out,
-    line: [`${matched.length} range fact${matched.length === 1 ? '' : 's'} in ${project}${kind ? ` (kind ${kind})` : ''}${asset ? ` on ${asset}` : ''}.`, reader.leftOut?.(project, ['fact'], kind)].filter(Boolean).join(' '),
+    line: [`${matched.length} range fact${matched.length === 1 ? '' : 's'} in ${project}${kind ? ` (kind ${kind})` : ''}${asset ? ` on ${asset}` : ''}.`, reader.leftOut?.(project, ['fact'], kind), matched.length || !SPOKEN_KIND.test(String(kind ?? '')) ? null : asset ? wordsOfClip(store, project, asset, { owner: !!reader.owner })?.line : wordsLeft(store, project, { owner: !!reader.owner })].filter(Boolean).join(' '),
   };
 }
 

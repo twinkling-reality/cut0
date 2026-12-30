@@ -23,7 +23,7 @@ function saysIn(says, most) {
   if (!most) return `they talk ${few(says.map((l) => [l.in_s, l.out_s]), 4, stretch)}`;
   let out = ''; let n = 0;
   for (const l of says) {
-    const line = `${s1(l.in_s)}-${s1(l.out_s)} "${l.text}"`; if (out && out.length + line.length > most) break;
+    const line = `${s1(l.in_s)}-${s1(l.out_s)} "${l.text}"${l.doubtful ? ' (doubtful)' : ''}`; if (out && out.length + line.length > most) break;
     out += `${out ? ' ' : ''}${line.length > most ? `${line.slice(0, most).replace(/\s+\S*$/, '')} ..."` : line}`; n++;
   }
   return `says ${out}${says.length > n ? ` (${says.length - n} more lines)` : ''}`;
@@ -42,7 +42,7 @@ export function clipLine(c, how, { clock = true } = {}) {
     c.held_back ? `HELD BACK ${few(c.held_back, 4, stretch)}: no shot may show it` : null, c.asks_out ? 'ASKS TO STAY OUT' : null, c.said_out ? `they said: ${c.said_out}` : null,
     [...is, who, ...seen, ...heard].filter(Boolean).join(', '),
     how.happens && c.happens?.length ? c.happens.slice(0, how.happens).map((h) => `${h.what} ${s1(h.at_s)}`).join(', ') : null,
-    c.says?.length ? saysIn(c.says, how.says) : c.talk?.length ? `they talk ${few(c.talk, 4, stretch)}` : null,
+    c.words?.partly ? 'more may be said' : null, c.says?.length ? saysIn(c.says, how.says) : c.talk?.length ? `they talk ${few(c.talk, 4, stretch)}` : { not_read: 'words unread', failed: 'words unreadable' }[c.words?.state] ?? null,
     c.same_moment?.length ? `same moment: ${few(c.same_moment, 2, (m) => `${m.name ?? m.file} ${stretch([m.from_s, m.to_s])}`)}` : null,
     how.best && c.best?.length ? `best ${few(c.best.slice(0, how.best), how.best, (b) => stretch([b.from_s, b.to_s]))}` : null,
   ].filter(Boolean).join(' | ');
@@ -69,8 +69,8 @@ function groupsOf(clips) {
 function groupLine(g) {
   const count = new Map(); for (const c of g) for (const w of c.seen ?? []) count.set(w, (count.get(w) ?? 0) + 1);
   const seen = [...count].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w); const clock = (c) => c.clock?.replace(' UTC', 'z'); const [a, b] = [g[0], g.at(-1)];
-  const talk = g.filter((c) => c.says?.length || c.talk?.length).length; const people = g.filter((c) => c.people?.most_at_once > 0).length; const long = g.reduce((n, c) => n + (c.seconds ?? 0), 0);
-  return [`${clock(a) ? `${clock(a)}${clock(b) && clock(b) !== clock(a) ? ` to ${clock(b)}` : ''} ` : ''}${plural(g.length, 'clip')}, ${s1(long / 60)} min: ${a.name}${g.length > 1 ? ` to ${b.name}` : ''}`, a.place ?? null, seen.join(', '), people ? `people in ${people}` : 'nobody', talk ? `talk in ${talk}` : null].filter(Boolean).join(' | ');
+  const talk = g.filter((c) => c.says?.length || c.talk?.length).length; const unread = g.filter((c) => ['not_read', 'failed'].includes(c.words?.state)).length; const people = g.filter((c) => c.people?.most_at_once > 0).length; const long = g.reduce((n, c) => n + (c.seconds ?? 0), 0);
+  return [`${clock(a) ? `${clock(a)}${clock(b) && clock(b) !== clock(a) ? ` to ${clock(b)}` : ''} ` : ''}${plural(g.length, 'clip')}, ${s1(long / 60)} min: ${a.name}${g.length > 1 ? ` to ${b.name}` : ''}`, a.place ?? null, seen.join(', '), people ? `people in ${people}` : 'nobody', talk ? `talk in ${talk}` : null, unread ? `words of ${unread} unread` : null].filter(Boolean).join(' | ');
 }
 function byGroup(clips) {
   const lines = []; let last; const days = new Map(); for (const c of clips) days.set(c.day ?? null, (days.get(c.day ?? null) ?? 0) + 1);
@@ -88,7 +88,7 @@ export function songLine(s) {
 }
 
 // A page as it is said. o: { title, project, cut0, clips, songs, days, asks: [text], wishes: [text], pictures: [text], reading: [text],
-// next: [text], working: [text], more } where each list is lines that stand as they are; more(day): the command for one day.
+// next: [text], working: [text], words: [text] of how much of what is said was read, more } where each list is lines that stand as they are; more(day): the command for one day.
 // happens(most): the film as what was filmed in one go, in lines of so many letters together (happenings-page.mjs); look: what of it
 // nobody looked at yet. Gives { text, by: 'clip' | 'happening' | 'group', shown }.
 export function pageOf(o) {
@@ -96,7 +96,7 @@ export function pageOf(o) {
   const kinds = [[o.count, 'clip'], [o.songs.length, 'song']].filter(([n]) => n).map(([n, w]) => plural(n, w)); const filmed = o.days.filter(([d]) => d).length;
   const whole = (lines, note) => [
     `${o.title}: ${listed(kinds)}${filmed ? `, filmed on ${plural(filmed, 'day')}` : ''}. The film is ${o.project} in cut0. This page is what a first cut needs; what is not on it is not known.`, ...(o.cut0 ? [`cut0 below is short for: ${o.cut0}`] : []),
-    ...part('ASK THEM', o.asks), ...part('WHAT THEY ASKED FOR', o.wishes), ...part('PICTURES', o.pictures), ...part('WHAT HAPPENS IN IT', o.look),
+    ...part('ASK THEM', o.asks), ...part('WHAT THEY ASKED FOR', o.wishes), ...part('PICTURES', o.pictures), ...part('WHAT HAPPENS IN IT', o.look), ...part('WHAT IS SAID', o.words),
     ...part(`CLIPS, as filmed. ${note}`, lines),
     ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
   ].join('\n');

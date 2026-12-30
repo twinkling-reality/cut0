@@ -39,7 +39,7 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   for (const text of SAID) assert.ok(!page.includes(text), text);
   assert.doesNotMatch(page, /held\.mp4|^held |secret|vault|Behind the shutter/m, 'a clip that is held back is told to nobody, nor what is in the held part of another');
   // Each clip on a line, with what is known of it.
-  assert.match(page, /^jetty 07:12 6s \| 2 people, A boat leaves the jetty\. \| laughs 0\.5 \| same moment: far 0-4 \| best 3-6$/m);
+  assert.match(page, /^jetty 07:12 6s \| 2 people, A boat leaves the jetty\. \| laughs 0\.5 \| words unread \| same moment: far 0-4 \| best 3-6$/m);
   assert.match(page, /^small 07:12 6s \| the same footage as jetty$/m);
   assert.match(page, /^talk 10:05 6s \| upright, 1 person, kitchen \| they talk 1\.2-4 \| best /m);
   assert.match(page, /^asks 11:20 6s \| ASKS TO STAY OUT \| /m);

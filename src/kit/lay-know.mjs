@@ -70,7 +70,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
   const muted = mutedBy(store); const names = by_id ? new Map(files.map((f) => [f.asset.id, [f]])) : namesOf(files);
   const shared = reader.speechSeen(project, 'P');
   let ctx = null; const spoken = (asset) => { ctx ??= createProjectContext(store, project, reader); return helpersOf(ctx).speechInfoOf(asset); };
-  let meta = null; const linesOf = (asset) => { meta ??= speechMetaOfProject(store, project, { limit: Infinity }, reader).lines; return meta.filter((l) => l.asset === asset); };
+  let meta = null; const linesOf = (asset) => { meta ??= speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines; return meta.filter((l) => l.asset === asset); };
   const found = new Map();
 
   // One clip or song by what the story calls it: { clip } or { problem }.

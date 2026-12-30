@@ -244,6 +244,8 @@ async function readGroups(me, came, rest) {
   }
   // Both rows only when the read answers and names at least one clip between them.
   const { to_camera: camera = [], background = [] } = spoken?.clips ?? {};
+  // And whose words were not read yet, or could not be: to have none is then not to be silent.
+  me.words = spoken?.words ? { unread: new Set(spoken.words.not_read), failed: new Set(spoken.words.failed) } : null;
   me.delivery = camera.length + background.length ? { camera: new Set(camera), background: new Set(background) } : null;
   came();
   // Music heard: one search, once the first pictures have had their turn.
@@ -360,12 +362,15 @@ function sections() {
     row('film', 'used', 'In the film', { test: usedOf }), row('film', 'unused', 'Not used', { test: (c) => !usedOf(c) }),
     ...(L.best?.size ? [row('film', 'best', 'Best unused', { ids: new Set(L.best.keys()) })] : []),
   ], { count: L.clips.length || null, narrowed: n.who?.text ?? n.film?.text ?? null });
-  // SAID: clips with words said, and without (one held back whole is neither); said to the camera, and in the
+  // SAID: clips with words said, and without (one held back whole is neither); those that were not listened to yet, or could not be; said to the camera, and in the
   // background (speech-meta.mjs: timings only, no words).
   const speech = (c) => has(c, 'speech.text');
-  const unheard = L.clips.length && !analysed('speech.text') ? NOT_YET : null;
+  const of = (which) => (c) => !away(c) && !speech(c) && !!L.words && c.files.every((id) => L.words.unread.has(id) || L.words.failed.has(id)) && c.files.some((id) => L.words[which].has(id));
+  const failed = of('failed'); const unread = (c) => of('unread')(c) && !failed(c); const silent = (c) => !away(c) && !speech(c) && !unread(c) && !failed(c);
+  const unheard = L.clips.length && !analysed('speech.text') && !(L.words && L.clips.some((c) => silent(c) || failed(c))) ? NOT_YET : null;
   const said = heading('said', 'Said', unheard ? [] : [
-    row('said', 'with', 'With speech', { test: speech }), row('said', 'without', 'Without speech', { test: (c) => !away(c) && !speech(c) }),
+    row('said', 'with', 'With speech', { test: speech }), row('said', 'without', 'Without speech', { test: silent }),
+    ...(L.clips.some(unread) ? [row('said', 'unread', 'Not read yet', { test: unread })] : []), ...(L.clips.some(failed) ? [row('said', 'failed', 'Could not be read', { test: failed })] : []),
     ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => row('said', key, text, { ids: L.delivery[key] })) : []),
   ], { empty: unheard });
   // SOUND: music heard, from the sound search. Motion and loudness are not in the media read, so they are not
@@ -944,13 +949,15 @@ function factsOf(c, rec) {
     ...line(['people', first(names.join(', '))]),
     ...line(['seen', first(seen.join(', '))]),
     ...line(['on', on && `Has ${on[0].toLowerCase()}${on.slice(1)}`]),
-    ...line(['said', lines.length ? lines : null]),
+    ...line(['said', lines.length ? lines : null]), ...line(['words', (!lines.length || rec?.words?.partly) && wordless(rec ?? {})]),
     ...line(['sound', heard.length ? first(`${loud}sounds of ${heard.join(', ')}`) : loud ? first(`${loud}sound`) : null], ['motion', Number.isFinite(Number(motion ?? NaN)) && (motion < HELD_BELOW ? 'The camera is still' : 'The camera moves')]),
     ...line(['used', uses.length ? usesOf(uses) : null]),
     ...line(['taken', when], ['camera', [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device]),
   ];
   return held.length ? [...held, ...known] : [...known, ...copies];
 }
+// Why nothing stands there that is said in it.
+const wordless = ({ words, hold } = {}) => (words?.partly ? 'More may be said than was read' : null) ?? ({ not_read: 'Speech not read yet', failed: `Speech could not be read: ${words?.why}`, ...(hold ? {} : { nobody: 'Nobody talks', unclear: 'A voice, no words understood' }) })[words?.state] ?? null;
 const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 // What tells a clip held whole apart, since its picture is not shown: its file and the folder that is in; how long it is,
 // when it was taken and its size.
@@ -1091,7 +1098,7 @@ function drawChosen(lay, H) {
 
 // One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
 // used in, each a way there.
-const PALE = new Set(['taken', 'camera', 'length', 'copies']);
+const PALE = new Set(['words', 'taken', 'camera', 'length', 'copies']);
 const BESIDE = new Set([...PALE, 'held', 'like', 'used']);
 function factOf(id, words, open) {
   if (id === 'said') {

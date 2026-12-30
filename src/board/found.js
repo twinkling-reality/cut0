@@ -48,6 +48,7 @@ export async function foundBy(api, project, q, clipOf) {
     left: film.asked?.could_not_use ?? [],
     emptied: film.asked?.emptied_by ?? [],
     order: film.asked?.order_only ?? [],
+    unspoken: /What is said was searched in [^.]*\./.exec(film.looked ?? '')?.[0] ?? null,
     unread: /\d[^.]* not read yet\./.exec(film.looked ?? '')?.[0].replace(' more ', ' ') ?? null,
   };
 }
@@ -77,7 +78,7 @@ export function headOf(r) {
   const alone = r.left.filter((x) => x.pictures).map((x) => x.said);
   for (const x of r.left) if (!x.pictures) why.set(x.because, [...why.get(x.because) ?? [], x.said]);
   return [
-    r.near ? (r.fit ? null : `Nothing fits all of it. ${CLOSE}`) : !r.rows.length ? `Nothing found.${r.unread ? ` ${upper(r.unread)}` : ''}` : r.rows.length > FEW ? `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]}.` : null,
+    r.near ? (r.fit ? null : `Nothing fits all of it. ${CLOSE}`) : !r.rows.length ? `Nothing found.${r.unread ? ` ${upper(r.unread)}` : ''}${r.unspoken ? ` ${r.unspoken}` : ''}` : r.rows.length > FEW ? `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]}.` : null,
     r.fit ? null : missing(r.emptied ?? []),
     r.order?.length && r.rows.length > FEW ? `${quoted(r.order)} ${r.order.length > 1 ? 'choose' : 'chooses'} only the order.` : null,
     r.typed.length ? `Read as ${quoted(r.typed)}.` : null,

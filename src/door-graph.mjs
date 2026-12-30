@@ -1573,12 +1573,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const sm = /^cut0:\/\/speech\/([^/]+)$/.exec(baseUri);
-      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&limit=<n>].' });
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&partly=1&limit=<n>].' });
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
-      const what = parseSpeechQuery(query); const spoken = listed(what.takes ? 'said_again' : 'hits', query, what, (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
-      return query.get('q') ? saysLooked(spoken, (spoken.hits ?? spoken.said_again)?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
+      const what = parseSpeechQuery(query); const spoken = listed(what.partly ? 'partly' : what.takes ? 'said_again' : 'hits', query, what, (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
+      return query.get('q') && !what.partly ? saysLooked(spoken, (spoken.hits ?? spoken.said_again)?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
     }
     if (uri.startsWith('cut0://facts/')) {
       const qIdx = uri.indexOf('?');
@@ -1591,7 +1591,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
       const facts = listed('facts', query, parseFactsQuery(query), (asked) => queryRangeFacts(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }));
       const given = query.has('limit') ? facts : factsForAgent(facts, { project: proj, query: query.toString(), rest });
-      return query.get('q') ? saysLooked(given, facts.facts.length, lookedFor(proj, { asset: query.get('asset'), said: ['speech', 'records'], found: facts.facts.length })) : given;
+      return query.get('q') ? saysLooked(given, facts.facts.length, lookedFor(proj, { asset: query.get('asset'), said: ['speech', 'records'], words: false, found: facts.facts.length })) : given;
     }
     if (uri.startsWith('cut0://footage/')) {
       const qIdx = uri.indexOf('?');
