@@ -12,6 +12,7 @@ import { resolveSentFilmMedia } from '../sent-films.mjs';
 import { messagePage } from '../message-page.mjs';
 import { PAGES } from '../board/page-words.js';
 import { STATIC_TYPES, readBody, readJson } from './http-utils.mjs';
+import { readInTurns } from './in-turns.mjs';
 
 export function createBoardRoutes({
   store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
@@ -118,6 +119,8 @@ export function createBoardRoutes({
     const slim = slimOf(url.searchParams);
     const answer = (body) => { sendJson(res, 200, slim ? slim(body) : body); return true; };
 
+    await readInTurns(store, p, url.searchParams.get('project'));
+
     const followedView = followedRoute(p, url.searchParams);
     if (followedView !== undefined) return answer(followedView);
 
@@ -132,7 +135,7 @@ export function createBoardRoutes({
     if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
 
     const rulesView = rulesRoute(p, url.searchParams);
-    if (rulesView !== undefined) return answer(rulesView);
+    if (rulesView !== undefined) return answer(await rulesView);
 
     const view = viewRoute(p, url.searchParams, slim);
     if (view !== undefined) return answer(await view);

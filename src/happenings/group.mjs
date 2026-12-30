@@ -20,7 +20,14 @@ const mid = (l, q = 0.5) => (l.length ? [...l].sort((a, b) => a - b)[Math.min(l.
 // The two kinds of rest, as { m1, s1, m2, s2, p } of their logarithms. What is known before any clip counts as so
 // many rests: [the middle, how wide, how many].
 const FILM = { near: [Math.log(25), 1, 8], far: [Math.log(2700), 1.5, 6], share: [3, 2] };
-export function twoKinds(gaps, { near, far, share } = FILM) {
+// Worked out once for the same rests: they stay as they are while more and more is found in the clips.
+const KINDS_KEPT = 64; const kindsOf = new Map();
+export function twoKinds(gaps, known = FILM) {
+  const key = JSON.stringify([known, gaps]);
+  if (!kindsOf.has(key)) { if (kindsOf.size >= KINDS_KEPT) kindsOf.delete(kindsOf.keys().next().value); kindsOf.set(key, Object.freeze(fitted(gaps, known))); }
+  return kindsOf.get(key);
+}
+function fitted(gaps, { near, far, share }) {
   const x = gaps.filter((g) => g >= TOUCH_S).map(Math.log);
   let best = null;
   for (const start of [-1, 0, 1, 2]) {

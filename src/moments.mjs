@@ -16,7 +16,7 @@ import { versionShotsOf } from './version-shots.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { SHOTS, shotLimits } from './clip-cuts.mjs';
 import { copyIndexOf } from './copies.mjs';
-import { forgettable } from './newest.mjs';
+import { forgettable, kept as keptOf } from './newest.mjs';
 import { cleanLabel } from './footage/common.mjs';
 import { day } from './local-time.mjs';
 
@@ -326,10 +326,28 @@ function cameAt(store, film, { node: { pick, row, made: last }, version, off, ma
   return runs.map((r) => store.getRun(r)?.time).filter(Boolean).sort().at(-1) ?? null;
 }
 
-// Compute latest observations of selected names for all assets in a project in one SQL pass.
-function latestObsByAsset(db, project, names) {
+// What the moments of a clip are made of, by name.
+const SIGNALS = ['segment.moment', 'motion.ydif', 'loudness.momentary', 'sound.windows', 'vision.frames', 'speech.text', 'meta.taken', SHOTS];
+// The newest read of each of these on each clip of a film: Map of a clip to a Map of a name to its records, the newest
+// first. Kept, and after a write only the clips it was about are read again: the series of one are little to read, those
+// of all are not. A clip that nothing new was found in keeps its own Map, which clipMoments below goes by.
+export const signalsOf = keptOf('the newest signals of each clip',
+  (store, project) => latestObsByAsset(store.db, project),
+  (store, project, was, since) => {
+    const { db } = store;
+    const news = db.prepare(`SELECT DISTINCT about_asset AS asset FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND about_asset IS NOT NULL
+      AND json_extract(payload, '$.name') IN (${SIGNALS.map(() => '?').join(',')})`).all(since, project, ...SIGNALS).map((r) => r.asset);
+    if (!news.length) return was;
+    const now = new Map(was);
+    for (const id of news) { const of = latestObsByAsset(db, project, id).get(id); if (of) now.set(id, of); else now.delete(id); }
+    return now;
+  },
+  // In the order of the clips, by which records: their values come from the same rows.
+  { say: (v) => [...v].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, of]) => [id, [...of].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, list]) => [name, list.map((o) => o.id)])]) },
+);
+function latestObsByAsset(db, project, only = null) {
   const rows = db.prepare(`SELECT id, asset, run, name, in_s, out_s, value FROM observations
-    WHERE project = ? AND asset IS NOT NULL AND name IN (${names.map(() => '?').join(',')}) ORDER BY event DESC`).all(project, ...names);
+    WHERE project = ? AND asset ${only ? '= ?' : 'IS NOT NULL'} AND name IN (${SIGNALS.map(() => '?').join(',')}) ORDER BY event DESC`).all(project, ...(only ? [only] : []), ...SIGNALS);
   const topRun = new Map();
   const grouped = new Map();
   for (const r of rows) {
@@ -667,6 +685,9 @@ function localEnergyPeaks(curve, maxPeaks = 6, minSepS = 3.0) {
 }
 
 const rankMomentsCache = forgettable();
+// What came of one clip for the owner, by what it was made of: the Map of its signals (signalsOf) and all else that goes
+// into it, in words. What an agent may see of a clip depends on more than that, so for them it is made each time.
+const clipMoments = new WeakMap();
 
 // Find the highest-energy sub-window of length <= maxS inside [a, b].
 function peakSubWindow(a, b, maxS, sigs) {
@@ -707,9 +728,7 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
     return !p.startsWith('fcp://');
   });
 
-  const obsMap = latestObsByAsset(db, project, [
-    'segment.moment', 'motion.ydif', 'loudness.momentary', 'sound.windows', 'vision.frames', 'speech.text', 'meta.taken', SHOTS,
-  ]);
+  const obsMap = signalsOf(store, project);
   const muted = mutedBy(store);
   const ctx = createProjectContext(store, project, reader);
   const filmUses = filmUsesByAsset(store, project, reader);
@@ -727,6 +746,14 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
     const hold = ctx.mergedHoldOf(a.id);
     if (hold === true) { heldCount++; continue; }
     const map = obsMap.get(a.id);
+    const guidance = guidanceByAsset.get(a.id) ?? { dead: [], payoffs: [] };
+    const usedRanges = filmUses.get(a.id)?.ranges ?? [];
+    const canonicalAsset = copyIdx.canonicalOf.get(a.id) ?? a.id;
+    const copyGroup = copyIdx.groupOf.get(a.id) ?? null;
+    const by = isOwner && map ? JSON.stringify([project, maxS, a.id, a.duration, a.taken, a.created, hold, guidance, usedRanges, canonicalAsset, copyGroup, Array.isArray(hold) ? (map.get('speech.text') ?? []).map((o) => heardHeld(hold, muted(o.run))) : null]) : null;
+    const had = by && clipMoments.get(map)?.get(by);
+    if (had) { all.push(...had.kept); heldCount += had.held; continue; }
+    const heldBefore = heldCount;
     const takenObs = map?.get('meta.taken')?.[0]?.value ?? null;
     const takenTime = takenObs?.time ?? takenObs?.day ?? a.taken ?? a.created ?? null;
     const takenDay = takenObs?.day ?? dayOf(takenTime);
@@ -750,7 +777,6 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
       speechRanges.push([s.in_s, s.out_s]);
     }
 
-    const guidance = guidanceByAsset.get(a.id) ?? { dead: [], payoffs: [] };
     // No moment runs over the end of a shot inside a clip that was edited before (clip-cuts.mjs).
     const read = map?.get(SHOTS)?.[0]; const shots = read ? underHold({ name: SHOTS, value: read.value }, hold)?.value ?? null : null;
     const deadRanges = [...guidance.dead, ...shotLimits(shots).map(([from_s, to_s]) => ({ from_s, to_s }))];
@@ -858,9 +884,6 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
       if (!already) candidates.push({ in_s: pfIn, out_s: pfOut, sigs: baseSigs });
     }
 
-    const usedRanges = filmUses.get(a.id)?.ranges ?? [];
-    const canonicalAsset = copyIdx.canonicalOf.get(a.id) ?? a.id;
-    const copyGroup = copyIdx.groupOf.get(a.id) ?? null;
     const scored = [];
     for (const c of candidates) {
       const shaped = shapeMomentPeak(c.in_s, c.out_s, clipDur, curve, hold, deadRanges, maxS);
@@ -907,6 +930,11 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
       if (!dup) kept.push(m);
     }
     all.push(...kept);
+    if (by) {
+      const of = clipMoments.get(map) ?? new Map();
+      if (of.size >= 4) of.clear();
+      clipMoments.set(map, of.set(by, { kept, held: heldCount - heldBefore }));
+    }
   }
 
   const computed = { all, heldCount };

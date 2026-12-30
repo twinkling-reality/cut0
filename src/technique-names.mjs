@@ -1,6 +1,6 @@
 // What a technique is called and what it means: the editing techniques cut0 comes with
 // (concepts.json) and those added since, and how a name is told in what somebody writes.
-import { hearsMaker } from './own-film.mjs';
+import { heard, hearsMaker } from './own-film.mjs';
 import fs from 'node:fs';
 
 const CONCEPTS_FILE = new URL('./concepts.json', import.meta.url);
@@ -107,8 +107,18 @@ function namesOf(list) {
 // What may stand around an everyday name when it is all that is asked for.
 const ASKED = new Set(['add', 'use', 'try', 'put', 'make', 'do', 'want', 'need', 'give', 'me', 'i', 'it', 'this', 'that', 'here', 'there', 'please', 'on', 'at', 'in', 'into', 'to', 'for', 'of', 'shot', 'with', 'more', 'longer', 'and', 'now', 's', 'sec', 'seconds', 'frames']);
 
+function namesWith(store, all) {
+  // Which of them this reader hears of is another matter for each reader.
+  if (heard()) return namesOf([...all.values()]);
+  const at = store.db.prepare("SELECT max(event) AS n FROM concepts").get()?.n ?? 0;
+  let had = addedNames.get(store);
+  if (had?.at !== at) addedNames.set(store, had = { at, names: namesOf([...all.values()]) });
+  return had.names;
+}
 // The techniques named in a text, in the order they are named: [{ concept, label, meaning, for, added }], or
 // [] when none is. concepts: the names cut0 comes with, and those added since.
+const addedNames = new WeakMap(); // and those with what was added since: { at: the event it was added with, names }
+let ownNames = null; // those cut0 comes with, which stay as they are while it runs
 export function techniquesNamed(text, { store = null } = {}) {
   if (typeof text !== 'string' || !text.trim()) return [];
   const all = new Map(staticConceptsMap());
@@ -116,7 +126,7 @@ export function techniquesNamed(text, { store = null } = {}) {
   const words = wordsIn(text);
   const taken = new Array(words.length).fill(false);
   const hits = [];
-  for (const n of namesOf([...all.values()])) {
+  for (const n of store ? namesWith(store, all) : ownNames ??= namesOf([...all.values()])) {
     for (let i = 0; i + n.words.length <= words.length; i++) {
       // "cut this on the beat" names it too: what is cut may stand between.
       const on = [];

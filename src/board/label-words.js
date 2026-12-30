@@ -67,7 +67,9 @@ export const spaced = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\s+/g, 
 const named = (s) => spaced(s).toLowerCase().replace(/ /g, '_');
 // The words here by themselves, so that one that is asked for again stays as it is, capitals too.
 const WORDS = new Map([...LABEL_WORDS.values()].map((w) => [named(w), w]));
-export const plainLabel = (label) => LABEL_WORDS.get(named(label)) ?? WORDS.get(named(label)) ?? spaced(label);
+// The names of one film are few and are asked for once for every picture they are seen in, so what was said of one is kept.
+const keptBy = (say, most = 5000) => { const had = new Map(); return (label) => { let word = had.get(label); if (word === undefined) { word = say(label); if (had.size >= most) had.clear(); had.set(label, word); } return word; }; };
+export const plainLabel = keptBy((label) => LABEL_WORDS.get(named(label)) ?? WORDS.get(named(label)) ?? spaced(label));
 // Several at once, each word once: two names can have the same word.
 export const plainLabels = (labels) => [...new Set(labels.map(plainLabel))].filter(Boolean);
 // The ways somebody says it aloud: a double word by each of its halves.
@@ -77,4 +79,4 @@ export const sayings = (label) => (DOUBLE.has(label) ? label.split(/, | or /) : 
 // (src/people.mjs). The views and what an agent reads say the same one.
 export const whoIs = (row) => row.name ?? (/^person-\d+$/.test(row.id) ? `Person ${row.id.slice(7)}` : row.label);
 // What tells one thing from another: the names with the same word are one thing.
-export const labelKey = (label) => named(plainLabel(label));
+export const labelKey = keptBy((label) => named(plainLabel(label)));
