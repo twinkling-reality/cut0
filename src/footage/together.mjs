@@ -24,10 +24,11 @@ const worked = new WeakMap();
 const KEPT = 6;
 const numbers = new WeakMap(); let last = 0;
 const numberOf = (env) => { if (!env) return 0; if (!numbers.has(env)) numbers.set(env, last += 1); return numbers.get(env); };
-function settled(store, clips) {
+export function settled(store, clips) {
   let by = worked.get(store);
   if (!by) worked.set(store, by = new Map());
-  const key = clips.map((c) => `${c.asset}|${c.cam}|${c.start}|${numberOf(c.env)}`).join('\n');
+  // The curve is made anew with whatever else is found in its clip: the run that measured it tells whether it is another.
+  const key = clips.map((c) => `${c.asset}|${c.cam}|${c.start}|${c.day}|${c.zone}|${c.env?.run ?? numberOf(c.env)}`).join('\n');
   const was = by.get(key) ?? clocksOf(clips);
   by.delete(key); by.set(key, was);
   if (by.size > KEPT) by.delete(by.keys().next().value);
