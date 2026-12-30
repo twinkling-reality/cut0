@@ -580,7 +580,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const findings = createFindingsViews({ store, read: (q) => continuity.route('/api/board/continuity', q) });
   const moments = createMoments({ store });
   const coverageViews = createCoverageViews({ store });
-  const stillsSentViews = createStillsSentViews({ store });
+  const stillsSentViews = createStillsSentViews({ store, starts: ingest.cloudStarts });
   const copiesViews = createCopiesViews({ store });
   const ledgerViews = createLedgerViews({ store });
   const shotsViews = createShotsViews({ store, followed: workFolders, keeps, against: versionsAgainst });

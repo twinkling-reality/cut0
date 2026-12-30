@@ -66,6 +66,7 @@ export function createOwnerRoutes({
       if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && /^a[0-9a-f]{16}$/.test(id)))) {
         throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
       }
+      if (body.stop === true && body.layer === 'vlm' && body.backend === 'cloud') { sendJson(res, 201, { project: body.project, layer: 'vlm', stopped: ingest.stopCloud(body.project) }); return true; }
       const r = ingest.reanalyseLayer(body.project, body.layer, {
         assets,
         downstream: body.downstream === true,
@@ -76,6 +77,7 @@ export function createOwnerRoutes({
         ...(body.max_frames !== undefined ? { max_frames: body.max_frames } : {}),
         ...(body.concurrency !== undefined ? { concurrency: body.concurrency } : {}),
         ...(body.force !== undefined ? { force: body.force === true } : {}),
+        ...(body.again !== undefined ? { again: body.again === true } : {}),
         ...(Array.isArray(body.items) ? { items: body.items } : {}),
       });
       sendJson(res, 201, {
@@ -115,6 +117,11 @@ export function createOwnerRoutes({
           if (ev.payload?.name === 'look.here' && ev.payload?.value === true) {
             const projects = (!ev.project || ev.project === ALL_FILMS) ? store.listProjects().map((p) => p.id) : [ev.project];
             for (const proj of projects) if (store.settingOf(proj, 'look.here') === true) ingest.lookHere(proj);
+          }
+          // Turned off, what was started ends with it: turned on again it starts nothing.
+          if (ev.payload?.name === 'vlm.cloud') {
+            const projects = (!ev.project || ev.project === ALL_FILMS) ? store.listProjects().map((p) => p.id) : [ev.project];
+            for (const proj of projects) if (store.settingOf(proj, 'vlm.cloud') !== true) ingest.stopCloud(proj);
           }
           continue;
         }

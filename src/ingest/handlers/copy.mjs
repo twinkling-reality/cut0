@@ -190,12 +190,13 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
   }
 
   // The runs of a step on the first clip that may be read for this one: the newest, made from the whole
-  // clip with nothing silenced. A description is one for each way it was asked for, and for each cloud model.
+  // clip with nothing silenced. A description is one for each way it was asked for, and for each cloud model,
+  // but where only clips that none has described are asked about (only_new).
   function runsOf(project, source, kind, data) {
     const rows = store.db.prepare('SELECT id, params, tool, version FROM runs WHERE project = ? AND asset = ? AND extractor = ? ORDER BY event DESC').all(project, source.id, `cut0.${kind}`)
       .map((r) => ({ ...r, params: JSON.parse(r.params || '{}') }));
     const cloud = data.backend === 'cloud';
-    const asked = kind === 'vlm' ? { pass: data.pass === 'moment' ? 'moment' : 'clip', model: cloud ? cloudModelOf(store, project) : null } : null;
+    const asked = kind === 'vlm' ? { pass: data.pass === 'moment' ? 'moment' : 'clip', model: cloud && !data.only_new ? cloudModelOf(store, project) : null } : null;
     const fits = (r) => !asked || ((r.params.backend ?? 'local') === (cloud ? 'cloud' : 'local') && !r.params.moment_range && sameQuestion(r.params, asked));
     const newest = rows.find(fits);
     return newest && !newest.params.held?.length && !newest.params.muted?.length ? newest : null;

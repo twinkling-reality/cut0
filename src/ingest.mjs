@@ -262,6 +262,9 @@ export function createIngest({
       wakeAll();
     },
     reanalyseLayer: backfills.reanalyseLayer,
+    // The pass that has Claude describe clips from stills, as the owner starts and stops it (handlers/vlm.mjs).
+    cloudStarts: vlmH.cloudStarts,
+    stopCloud: vlmH.stopCloud,
     backfillFaces: backfills.backfillFaces,
     lookHere(project) { const job = lookH.queue(project); wakeAll(); return job; },
     queueAsset(project, asset, after = null) {

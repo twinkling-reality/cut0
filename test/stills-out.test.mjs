@@ -17,7 +17,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openStore } from '../src/store.mjs';
 import { analyseAssetVlm, callAnthropicVision, callLocalQwenVlm } from '../src/vlm.mjs';
-import { STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, stillsSent, stillsSpentUsd } from '../src/stills-sent.mjs';
+import { CLOUD_MODEL, STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, stillsSent, stillsSpentUsd } from '../src/stills-sent.mjs';
 import { addressHere, isThisMac, postHere } from '../src/this-mac.mjs';
 import { REFUSED_MS, keepRefusal, refusalOf, standingOf } from '../src/who-serves.mjs';
 import { analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
@@ -85,6 +85,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const asked = JSON.parse(line);
   if (asked.type === 'control_request') {
     if (mode === 'says nothing') continue;
+    const late = new URL('./late', import.meta.url);
+    if (mode === 'late once' && !fs.existsSync(late)) { fs.writeFileSync(late, ''); continue; }
     if (mode === 'waits') while (!fs.existsSync(new URL('./go', import.meta.url))) await new Promise((r) => setTimeout(r, 20));
     const of = { initialize: { commands: [], models: [], account: mode === 'does not say who' ? {} : { apiProvider: mode === 'other' ? 'bedrock' : 'firstParty' } }, get_settings: settings }[asked.request.subtype];
     say({ type: 'control_response', response: mode === 'too old' || !of ? { subtype: 'error', request_id: asked.request_id, error: 'Unsupported control request subtype' } : { subtype: 'success', request_id: asked.request_id, response: of } });
@@ -184,7 +186,9 @@ test('the owner\'s two numbers are the most there is, whoever asks and by whiche
 
     // On: more than the owner's numbers is refused at both doors with the number that holds.
     await set('vlm.cloud', true);
-    assert.deepEqual(await said(), { project: 'ferry', on: true, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: 768, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP });
+    const { model, models: _models, route, pays, going, plan, last_start: _last, ...went } = await said();
+    assert.deepEqual(went, { project: 'ferry', on: true, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: 768, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP });
+    assert.deepEqual([model, route, pays, going, plan.only_new.clips, started()], [CLOUD_MODEL, 'claude', { by: null }, null, 4, []], 'what is on and what it would do is said without Claude Code');
     for (const door of [lead, owner]) {
       for (const [args, words] of [[{ cap_usd: STILLS_CAP_USD + 1 }, /cap_usd is a number of dollars up to 60/], [{ cap_usd: 1e9 }, /up to 60/], [{ cap_usd: -1 }, /up to 60/], [{ cap_usd: '5' }, /up to 60/], [{ max_frames: STILLS_A_CLIP + 1 }, /max_frames is a whole number from 1 to 6/], [{ max_frames: 0 }, /from 1 to 6/], [{ max_frames: 2.5 }, /from 1 to 6/]]) {
         const r = await door({ assets: [MARKED], ...args });
@@ -242,19 +246,16 @@ test('who answers is asked before any still is sent', { timeout: 120000 }, async
   await film(async ({ store, act, set, ask, sent, dir }) => {
     const none = { stills: 0, clips: 0, unknown_costs: 0, last: null };
     const only = ({ stills, clips, unknown_costs, last }) => ({ stills, clips, unknown_costs, last });
-    // Long enough for the stand-in to have started on a busy Mac: it is counted once it has.
-    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 4000 }) };
-    for (const [mode, words, opts] of [
+    for (const [mode, words] of [
       ['other', /calls go to bedrock, not to Anthropic, so no still was sent/], ['does not say who', /does not say who serves it, so no still/], ['too old', /too old to say who serves it: update it, so no still/],
       ['sent on by its settings', /settings send its calls to 127\.0\.0\.1:\d+, not to Anthropic, so no still/], ['moved', /calls go to vertex, not to Anthropic, so no still/], ['withheld', /does not show the settings it goes by, so no still/],
-      ['says nothing', /did not say in time who serves it, so no still/, quick],
     ]) {
       claude(mode);
       const n = started().length;
-      await assert.rejects(() => ask(MARKED, opts), words, mode);
+      await assert.rejects(() => ask(MARKED), words, mode);
       assert.deepEqual([arrived(), only(sent()), sent().cost_usd], [[], none, 0], `${mode}: no still left, none is counted, and nothing was paid`);
       // The same program is not asked again for the next clip, and it is not said again.
-      assert.deepEqual([await ask(GREEN, opts), started().length], [{ status: 'skipped', reason: 'not_served_by_anthropic', asset: GREEN }, n + 1], `${mode}: refused once`);
+      assert.deepEqual([await ask(GREEN), started().length], [{ status: 'skipped', reason: 'not_served_by_anthropic', asset: GREEN }, n + 1], `${mode}: refused once`);
     }
     // It was asked two things, with no picture and no word of the clip in them, and neither is a turn.
     assert.deepEqual([...new Set(W.got.map((g) => g.text))].sort(), ['{"type":"control_request","request_id":"cut0-0","request":{"subtype":"initialize"}}', '{"type":"control_request","request_id":"cut0-1","request":{"subtype":"get_settings"}}']);
@@ -303,6 +304,20 @@ test('who answers is asked before any still is sent', { timeout: 120000 }, async
     assert.ok(!arrived().some(isMarked));
     // None of these records is an analysis of the clip.
     assert.equal(analyzersOfProject(store, 'ferry', parseAnalyzersQuery(new URLSearchParams()), OWNER).analyzers.map((a) => a.extractor).join(), 'cut0.vlm');
+  });
+});
+
+test('one that does not say in time who serves it is asked again, as this Mac may be busy, and is refused only where it never says', { timeout: 120000 }, async () => {
+  await film(async ({ ask, sent }) => {
+    // Long enough for the stand-in to have started on a busy Mac: it is counted once it has.
+    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 4000 }), waitMs: 1 };
+    const was = () => [started().length, arrived().length, sent().stills, sent().cost_usd, sent().unknown_costs];
+    claude('late once');
+    assert.deepEqual([(await ask(GREEN, quick)).status, ...was()], ['done', 2, 4, 4, 0.022, 0], 'nothing had left, so the same clip is asked about again');
+    claude('says nothing');
+    await assert.rejects(() => ask(MARKED, quick), /did not say in time who serves it, so no still was sent/);
+    assert.deepEqual(was(), [2 + 4, 4, 4, 0.022, 0], 'four times, and no still left');
+    assert.deepEqual([(await ask(LONG, quick)).reason, ...was()], ['not_served_by_anthropic', 2 + 4, 4, 4, 0.022, 0], 'then it stands for the next clip');
   });
 });
 
@@ -396,12 +411,12 @@ test('a test that names no agent program and no address for the API starts nothi
 });
 
 test('what the owner holds back never leaves, and nothing but the stills, their times and the length does', { timeout: 120000 }, async () => {
-  await film(async ({ act, ask }) => {
+  await film(async ({ act, ask, store }) => {
     act({ op: 'hold', asset: MARKED, hold: true }, { op: 'hold', asset: HALF, hold: [[0, 4]] });
     for (const callCloud of [callAnthropicVision, overApi]) {
       assert.equal((await ask(MARKED, { callCloud })).reason, 'held');
       const r = await ask(HALF, { callCloud });
-      assert.equal(r.status, 'done');
+      assert.deepEqual([r.status, store.listObservations({ project: 'ferry', run: r.run, latest: false }).map((o) => [o.about.in_s, o.about.out_s])], ['done', [[4, 6]]], 'what is said is kept for the open seconds alone');
     }
     assert.ok(arrived().length >= 2 && !arrived().some(isMarked), 'of the clip held in part only the rest went');
     for (const g of W.got) assert.doesNotMatch(g.text, /half|mp4|ferry|a0000|\/private|stills-out/i);

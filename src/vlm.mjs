@@ -19,13 +19,13 @@ import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
 import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
-import { overlaps } from './holds.mjs';
+import { overlaps, spansOutside } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { readClip, stretchesOf } from './clip-seconds.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
 import { agentCommand, trialOf } from './agent-program.mjs';
 import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
-import { ANSWER_MS, WHO_SERVES, keepRefusal, notAnthropic, refusalOf, standingOf } from './who-serves.mjs';
+import { ANSWER_MS, REFUSED_MS, WHO_SERVES, keepRefusal, notAnthropic, payerOf, refusalOf, standingOf } from './who-serves.mjs';
 import { CLOUD_MODEL, STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, cloudCostOf, cloudModel, cloudModelOf, declinedBefore, roomUnder, sameQuestion, sendAnswered, sendFailed, stillTokens, stillsLimits, stillsSpentUsd, undated, within } from './stills-sent.mjs';
 
 export const VLM_CLOUD_TOOL = 'Anthropic Claude Vision';
@@ -334,7 +334,7 @@ function ofItsEnd(reason, cost) {
 // whoever runs it. A test that gives a key names its own address for the API too.
 const programOf = (agent) => { try { return agentCommand(agent); } catch (e) { throw failed(e.message, { why: 'no agent program', left: false }); } };
 
-export async function callAnthropicVision({ frames, prompt, system = null, model = CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = ANSWER_TOKENS, timeoutMs = 180000, before = () => {}, answerMs, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
+export async function callAnthropicVision({ frames, prompt, system = null, model = CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = ANSWER_TOKENS, timeoutMs = 180000, before = () => {}, answerMs, last = true, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
   if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
   const images = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
   if (hasKey(apiKey)) {
@@ -342,7 +342,7 @@ export async function callAnthropicVision({ frames, prompt, system = null, model
     return askAnthropic({ content, system, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl });
   }
   const combined = system ? `${prompt}\n${system}` : prompt;
-  return askClaudeCode({ content: [...images, { type: 'text', text: combined }], model, timeoutMs, answerMs, before, managedSettings, program: programOf(agent) });
+  return askClaudeCode({ content: [...images, { type: 'text', text: combined }], model, timeoutMs, answerMs, last, before, managedSettings, program: programOf(agent) });
 }
 
 async function askAnthropic({ content, system = null, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
@@ -394,7 +394,28 @@ function envForStills() {
   for (const k of ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) if (process.env[k] !== undefined) env[k] = process.env[k];
   return env;
 }
+const LATE = 'Claude Code did not say in time who serves it';
 const hasKey = (apiKey) => typeof apiKey === 'string' && apiKey.trim().length > 10;
+// By which way a clip's stills go: straight to Anthropic's API with the person's key, through Claude Code, or none.
+export const stillsRoute = (agent) => (hasKey(agent?.key) ? 'api' : agent?.command?.length ? 'claude' : null);
+
+// Who pays for the stills that go: { by: 'api' } with the end of the key that is used, or what Claude Code says of the account it
+// is signed in to: { by: 'plan' | 'api' | null }, null where it does not say, or not in time, with `why` where it may be sent none
+// at all. With `ask` it is asked, at most once in REFUSED_MS for the program as it stands, and `asking` is true until it has
+// answered: no still goes with that, and no question to a model.
+const payers = new Map(); // standing -> { said, until }
+export function whoPays(agent, { ask = false, answerMs = ANSWER_MS, managedSettings = MANAGED_SETTINGS } = {}) {
+  const route = stillsRoute(agent);
+  if (route === 'api') return { by: 'api', key_ends: agent.key.trim().slice(-4) };
+  if (!route) return { by: null, why: agent?.why ?? 'cut0 starts no agent here: whatever started it named none' };
+  const standing = standingOf({ program: agent.command, env: envForStills(), managedSettings });
+  const known = payers.get(standing);
+  if (!ask || known?.until > Date.now()) return known?.said ?? { by: null };
+  const keep = (said, ms) => { payers.set(standing, { said, until: Date.now() + ms }); return said; };
+  askClaudeCode({ content: null, model: CLOUD_MODEL, timeoutMs: answerMs * 2, answerMs, last: false, before: () => {}, managedSettings, program: agent.command })
+    .then((said) => keep(said, REFUSED_MS), (e) => keep({ by: null, ...(e.again ? {} : { why: e.message }) }, REFUSED_MS));
+  return keep({ by: null, asking: true }, answerMs * 3);
+}
 
 // Whether the program the stills would go to was refused a moment ago, as it stands now. Starts nothing.
 function refusedNow(agent) {
@@ -404,8 +425,10 @@ function refusedNow(agent) {
 
 // Claude Code says who serves it before a still goes to it (who-serves.mjs), and the stills go to that
 // same program. Where this Mac's managed settings send its calls elsewhere it is not even started
-// (--restricted leaves out the user's own settings, not those).
-async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, before, managedSettings, program }) {
+// (--restricted leaves out the user's own settings, not those). With no content it is asked no more than that.
+// One that does not say it in time gets none either, but a busy Mac may only have started it late: that is a refusal,
+// which stands for the next clip, `last` alone, when the same clip will not be asked about again.
+async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, last = true, before, managedSettings, program }) {
   const env = envForStills();
   const standing = standingOf({ program, env, managedSettings });
   const refusal = (why, left = false) => failed(`${why}${left ? '' : ', so no still was sent'}`, { why: OTHER_PROVIDER, left });
@@ -453,7 +476,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
     const fail = (message, why, { again = /\b(?:429|529)\b|overloaded|rate.?limit|timeout/i.test(message), known = false } = {}) => end(failed(message, { why, left, cost_usd: known || !left ? cost : null, again }));
     const timer = setTimeout(() => fail('Claude Code took too long to answer', 'no answer in time', { again: false }), timeoutMs);
     const no = (why) => end(refuse(why, left));
-    const slow = setTimeout(() => no('Claude Code did not say in time who serves it'), answerMs);
+    const slow = setTimeout(() => (last ? no(LATE) : end(failed(`${LATE}, so no still was sent`, { why: 'no answer in time', left: false, again: true }))), answerMs);
     const read = (j) => {
       if (j.type === 'control_response' && !left && j.response?.request_id === `cut0-${answers.length}`) {
         if (j.response.subtype !== 'success') return no('Claude Code is too old to say who serves it: update it');
@@ -462,6 +485,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
         const against = notAnthropic(answers, { env, managedSettings });
         if (against) return no(against);
         clearTimeout(slow);
+        if (!content) { child.kill(); return end(null, { by: payerOf(answers[0]) }); }
         try { before(); } catch (e) { return end(Object.assign(e, { left: false })); }
         left = true;
         say({ type: 'user', message: { role: 'user', content } });
@@ -499,7 +523,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
       }
     });
     child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
-    child.on('error', (e) => fail(`Claude Code could not be started: ${e.code ?? e.message}`, 'not started', { again: false }));
+    child.on('error', (e) => fail(e.code === 'ENOENT' ? 'Claude Code was not found on this Mac' : `Claude Code could not be started: ${e.code ?? e.message}`, 'not started', { again: false }));
     child.on('close', (code) => {
       if (answer && code === 0) end(null, answer);
       else fail(`Claude Code ended (${code}) ${answer ? 'after its answer' : 'before it had answered'}: ${err.trim().slice(-300)}`, 'it ended early', { known: !!answer });
@@ -717,6 +741,7 @@ export async function analyseAssetVlm({
   callLocal = callLocalQwenVlm,
   waitMs = 1500,
   edges = null,
+  stopped = () => false,
 }) {
   if (backend !== 'cloud' && backend !== 'local') {
     throw new Refusal({ field: 'backend', fix: 'backend is "cloud" or "local".' }, 422);
@@ -842,12 +867,15 @@ export async function analyseAssetVlm({
           pass,
           costUsd: i === 0 ? (res.cost_usd ?? 0) : 0,
         });
-        // Clamp strictly within [0, dur] and drop any segment overlapping a partial hold.
+        // Clamp strictly within [0, dur], and say nothing of seconds that are held. Of a whole clip that is held in part, what is
+        // said of a stretch over the hold stands for its open seconds with a still in them: only those stills were shown.
         seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
         seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
-        if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
+        const shut = Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold);
+        if (shut && momentRange) continue;
+        const open = shut ? spansOutside([[seg.from_s, seg.to_s]], mergedHold).filter(([a, b]) => frames.some((f) => f.t >= a && f.t <= b)) : [[seg.from_s, seg.to_s]];
         const timed = [rawSegs[i]?.from_s, rawSegs[i]?.to_s].every((v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)));
-        normSegs.push(edges ? { ...seg, at_s: edges.at_s } : rawSegs.length > 1 && !timed ? { ...seg, seconds_shared: true } : seg);
+        for (const [k, [from_s, to_s]] of open.entries()) normSegs.push({ ...seg, from_s: round6(from_s), to_s: round6(to_s), ...(k ? { cost_usd: 0 } : {}), ...(edges ? { at_s: edges.at_s } : rawSegs.length > 1 && !timed ? { seconds_shared: true } : {}) });
         if (edges) break;
       }
       return normSegs;
@@ -914,6 +942,7 @@ export async function analyseAssetVlm({
     // turned it off, held the clip or lowered a number in the meantime.
     const may = () => {
       if (store.settingOf(project, 'vlm.cloud') !== true) return 'off';
+      if (stopped()) return 'stopped';
       const held = (h) => h === true || (Array.isArray(h) && frames.some((f) => overlaps(Math.max(0, f.t - 0.5), f.t + 0.5, h)));
       if (held(store.heldOf(asset.id)) || (file && held(store.holdOf(asset.id, file)))) return 'held';
       return frames.length > mostStills() ? 'too_many_stills' : null;
@@ -930,7 +959,7 @@ export async function analyseAssetVlm({
       let res = null;
       let segs;
       try {
-        res = await callCloud({ frames, prompt: userPrompt, system: systemPrompt, model: askedModel, before, agent });
+        res = await callCloud({ frames, prompt: userPrompt, system: systemPrompt, model: askedModel, before, agent, last: n >= 3 });
         segs = segmentsOf(res);
       } catch (e) {
         const known = res ?? e;

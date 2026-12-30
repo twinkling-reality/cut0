@@ -102,15 +102,18 @@ export function stillsSent(store, project) {
   return { project, on: store.settingOf(project, 'vlm.cloud') === true, stills: s.stills, clips: s.clips, cost_usd: s.cost, unknown_costs: s.unknown, last: s.last, max_px: STILLS_MAX_PX, ...stillsLimits(store, project) };
 }
 
-// GET /api/board/stills-sent?project=<id>, for the owner's Settings.
-export function createStillsSentViews({ store }) {
+// GET /api/board/stills-sent?project=<id>, for the owner's Settings: what went, the model that is asked and
+// those that may be, and how a start stands (ingest/handlers/vlm.mjs): what one would do, how far the one that
+// is going is, and how the last one ended. With who=1, also who pays, which may start Claude Code to ask it.
+export function createStillsSentViews({ store, starts = () => ({}) }) {
   return {
     route(p, q) {
       if (p !== '/api/board/stills-sent') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');
       store.needProject(project);
-      return stillsSent(store, project);
+      const models = Object.entries(CLOUD_MODELS).filter(([, m]) => !m.older).map(([id, m]) => ({ id, keeps: m.keeps === true }));
+      return { ...stillsSent(store, project), model: cloudModelOf(store, project), models, ...starts(project, { who: q.get('who') === '1' }) };
     },
   };
 }
