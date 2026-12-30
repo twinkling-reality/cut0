@@ -1,8 +1,8 @@
 // What a chat shows when it cannot all be shown, on the made-up film of chat-made.mjs: a chat that
-// draws no views at all, a terminal's say, and the page its address opens (src/board/shown.js); a
-// chat that lets no pictures through; a film whose owner has not turned it on; a ticket somebody else
-// took; a clip cut0 does not have; one clip alone and more than eight; a dark chat; and a chat
-// that opens no links.
+// draws no views at all, a terminal's say, and the page its address opens (src/board/shown.js), with
+// his yes and his no to a clip there; a chat that lets no pictures through; a film whose owner has not
+// turned it on; a ticket somebody else took; a clip cut0 does not have; one clip alone and more than
+// eight; a dark chat; and a chat that opens no links.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { fillFilm, PROJECT, TITLE, CLIPS } from './chat-made.mjs';
 import { mcpClient, startChat, openChat } from './chat-host.mjs';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { SWITCH, SWITCH_AT } from '../src/chat-view.mjs';
+import { keptShots, momentsTurnedDown } from '../src/kept-in-film.mjs';
 
 const KEYS = ['ferry', 'kite', 'light', 'door'];
 let d;
@@ -122,6 +123,66 @@ test('its address opens the same clips on the board, in order, and they play the
     await until('return document.querySelector("[data-view=shown] .only")?.textContent === "This is no longer hereAsk your agent to show it again."');
     assert.deepEqual(problems, []);
   } finally { await tab.send('Page.close').catch(() => {}); }
+});
+
+test('there he keeps one or leaves it out, by key or by press, takes it back, and the chat that showed them hears it', { skip }, async () => {
+  const asks = [clip('kite', 1, 5, 'The dive.'), clip('light', 1, 4, 'The lamp turns.'), clip('a0000000000000001', 3, 8, 'The bay.'), clip('door', 2, 5.4, 'A hard start.')];
+  const show = async () => (await terminal.call('show_footage', { project: PROJECT, clips: asks }));
+  const { open, items } = (await show()).structuredContent; assert.ok(items.every((x) => x.they_said === undefined));
+  const [kite, light, door] = ['kite', 'light', 'door'].map((k) => ids[k]);
+  const yes = () => keptShots(d.store, PROJECT).map((k) => [k.asset, k.in_s, k.out_s, k.least_s]); const no = () => momentsTurnedDown(d.store, PROJECT).map((k) => [k.asset, k.in_s, k.out_s]);
+  const tab = await chrome.tab(); const problems = [];
+  tab.on('Runtime.exceptionThrown', ({ exceptionDetails: e }) => problems.push(e.exception?.description ?? e.text));
+  await tab.send('Network.enable');
+  await tab.send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 800, deviceScaleFactor: 1, mobile: false });
+  await tab.send('Network.setExtraHTTPHeaders', { headers: { 'x-cut0-session': d.ownerSession } });
+  const ev = (code) => tab.evaluate(`(() => { ${code} })()`);
+  const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 });
+  const key = async (k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code: /^[a-z]$/.test(k) ? `Key${k.toUpperCase()}` : k }); };
+  const press = (label) => ev(`const b = [...document.querySelectorAll("[data-view=shown] .frame-command")].find((x) => x.querySelector(".frame-label").textContent === ${JSON.stringify(label)}); b?.click(); return !!b`);
+  // Under each picture, the commands, and what is said of the one in hand.
+  const says = () => ev('return [...document.querySelectorAll("[data-view=shown] .sv-tile-at")].map((x) => x.textContent)');
+  const named = () => ev('return [...document.querySelectorAll("[data-view=shown] .sv-tile")].map((x) => x.getAttribute("aria-label"))');
+  const commands = () => ev('return [...document.querySelectorAll("[data-view=shown] .frame-label")].map((x) => x.textContent)');
+  const facts = () => ev('return document.querySelector("[data-view=shown] .sv-rows")?.textContent ?? ""');
+  const [K, L, B, D] = ['0:01.0 to 0:05.0', '0:01.0 to 0:04.0', '0:03.0 to 0:08.0', '0:02.0 to 0:05.4'];
+  try {
+    await tab.navigate(open);
+    await until('return document.querySelectorAll("[data-view=shown] .sv-tile img").length === 3');
+    assert.deepEqual([await says(), await commands()], [[K, L, B, D], ['Clips', 'Play', 'Keep', 'Leave Out', 'Film']]);
+    // By key: one is kept, the next left out.
+    await key('k'); await waitFor(() => yes().length === 1);
+    assert.deepEqual(yes(), [[kite, 1, 5, 0.5]], 'a moment he likes may be trimmed');
+    await until('return document.querySelector("[data-view=shown] .sv-rows")?.textContent.includes("KeptBy you, ")');
+    assert.deepEqual(await commands(), ['Clips', 'Play', 'Stop Keeping', 'Leave Out', 'Film']);
+    await key('ArrowRight'); await key('x'); await waitFor(() => no().length === 1);
+    assert.deepEqual(no(), [[light, 1, 4]]);
+    assert.deepEqual([await says(), await commands()], [[`${K} Kept`, `${L} Left Out`, B, D], ['Clips', 'Play', 'Keep', 'Put Back', 'Film']]);
+    assert.match(await facts(), /Left OutBy you, /); assert.match((await named())[0], /, Kept$/); assert.match((await named())[1], /, Left Out$/);
+    // Of a clip cut0 does not have there is nothing to say, by key or by press.
+    await key('ArrowRight'); assert.deepEqual(await commands(), ['Clips', 'Play', 'Film']); await key('k'); await key('x');
+    // By press: the last one left out, then put back; the one that was left out kept.
+    await key('ArrowRight'); assert.ok(await press('Leave Out')); await waitFor(() => no().length === 2);
+    await until('return [...document.querySelectorAll("[data-view=shown] .frame-label")].some((x) => x.textContent === "Put Back")'); assert.ok(await press('Put Back')); await waitFor(() => no().length === 1);
+    await key('ArrowLeft'); await key('ArrowLeft'); assert.ok(await press('Keep')); await waitFor(() => yes().length === 2 && !no().length);
+    assert.deepEqual(d.store.listPrecedents({ project: PROJECT, classes: ['D', 'P'], kind: 'rejection', status: 'standing' }).length, 0, 'and no no is left standing beside it');
+    await until(`return [...document.querySelectorAll("[data-view=shown] .sv-tile-at")].map((x) => x.textContent).join() === ${JSON.stringify([`${K} Kept`, `${L} Kept`, B, D].join())}`);
+    // Left out after all, it is kept no more; and the same is there after the page is opened again.
+    await key('x'); await waitFor(() => yes().length === 1 && no().length === 1);
+    await tab.navigate('about:blank'); await tab.navigate(open);
+    await until('return document.querySelectorAll("[data-view=shown] .sv-tile").length === 4'); assert.deepEqual(await says(), [`${K} Kept`, `${L} Left Out`, B, D]);
+    // Refused, it says why, and shows what there is: somebody kept the same one meanwhile, in another window.
+    await key('ArrowRight'); await key('ArrowRight'); await key('ArrowRight');
+    const at = (await ownerPost(d, 'keep', { project: PROJECT, asset: door, in: 2, out: 5.4, moment: true })); assert.equal(at.status, 201, at.text);
+    await key('k');
+    assert.match(await until('return document.querySelector("[data-view=shown] [data-said=refused]")?.textContent'), /^This shot is kept already\.$/);
+    assert.equal((await says())[3], `${D} Kept`); assert.deepEqual(problems, []);
+  } finally { await tab.send('Page.close').catch(() => {}); }
+  // The chat that shows them again is told what was answered, and how to pass an answer on.
+  const again = await show();
+  assert.deepEqual(again.structuredContent.items.map((x) => x.they_said), ['yes', 'no', 'yes']);
+  assert.match(again.content[0].text, /They answered already, so do not ask again: yes to 1, 4; no to 2\./); assert.match(again.content[0].text, /relay, \{verdict: yes or no, clip, in, out, text\}/);
+  assert.ok(!again.structuredContent.for_person.includes('relay'), 'and none of it is for the person');
 });
 
 // ---------- the states of the view ----------

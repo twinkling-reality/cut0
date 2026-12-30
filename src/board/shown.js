@@ -7,6 +7,10 @@
 // with its name, where it is, why it is there and its facts. There is no left list: the grid has
 // that room. Left and Right take a stretch, Space plays from it to the last, Esc goes to the film.
 //
+// Of a clip he can say yes or no before any cut: K keeps those seconds for the film, X leaves them out,
+// and the same key takes it back. It stands under the picture and in the facts, as on the version page,
+// and what he told his agent in the chat stands there too (moments-said.mjs).
+//
 // Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
 // /api/board/preview (the picture of each, and a small copy of the one in hand).
 import { h, fill } from './view.js';
@@ -15,6 +19,8 @@ import { PAGES } from './page-words.js';
 import { setPicture } from './picture.js';
 import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
 import { styled, markEl } from './shots.js';
+import { byYou, refusalLine } from './kept.js';
+import { unlike } from './cut-said.js';
 
 const AGAIN_MS = 1000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -23,7 +29,7 @@ export const shownOpen = () => !!S;
 
 export async function openShown({ api, project, title, shown, closed = () => {} } = {}) {
   if (S || !api || !project) return;
-  S = { api, project, title, closed, read: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null };
+  S = { api, project, title, closed, read: null, again: () => api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`), acts: Promise.resolve(), refusal: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null };
   const me = S;
   await styled();
   if (S !== me) return;
@@ -31,7 +37,7 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  try { me.read = await api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`); } catch (e) { me.gone = e?.status === 404; me.line = e?.line ?? 'cut0 could not be reached.'; }
+  try { me.read = await me.again(); } catch (e) { me.gone = e?.status === 404; me.line = e?.line ?? 'cut0 could not be reached.'; }
   if (S !== me) return;
   me.list = me.read?.items ?? [];
   if (me.read && !me.list.length) me.line = me.read.held ? 'Everything asked for is held.' : 'Nothing was found.';
@@ -80,6 +86,38 @@ async function toggleSpeech(next, { isUndo = false } = {}) {
   }
   me.speechBusy = false;
   draw();
+}
+
+// ---------- his yes and his no ----------
+
+const SAYS = { yes: 'Kept', no: 'Left Out' };
+// What he said of a clip: as he pressed just now, else as cut0 has it.
+const saysOf = (x) => (x.doing ? x.doing.says : x.answer?.says ?? null);
+const answers = (x) => (!x?.moment ? [] : [
+  { id: 'keep', keys: ['K'], ...(saysOf(x) === 'yes' ? { label: 'Stop Keeping', says: null } : { label: 'Keep', says: 'yes' }) },
+  { id: 'out', keys: ['X'], ...(saysOf(x) === 'no' ? { label: 'Put Back', says: null } : { label: 'Leave Out', says: 'no' }) },
+]);
+const PUT = {
+  yes: (m) => ({ op: 'keep', asset: m.asset, in: m.in, out: m.out, moment: true }),
+  no: (m) => ({ op: 'precedent', kind: 'rejection', scope: 'item', origin: m.origin, rejected: [{ option: m.words }] }),
+};
+// Shown as done at once and sent after the one before it: what he said before is taken back, and the new word put in its place.
+// Refused, cut0's line says why, and the page shows what there is.
+function say(x, says) {
+  const me = S;
+  if (x.doing) return;
+  me.refusal = null;
+  x.doing = { says, time: new Date().toISOString() };
+  draw();
+  me.acts = me.acts.then(async () => {
+    try {
+      await me.api.act([...unlike(me.project, x.answer?.of ?? [], x.answer?.says === 'no' ? 'Not left out any more.' : undefined), ...(says ? [{ project: me.project, ...PUT[says](x.moment) }] : [])]);
+    } catch (e) { me.refusal = { of: x, line: refusalLine(e) }; }
+    const now = await me.again().catch(() => null);
+    for (const y of now?.items ?? []) Object.assign(me.list.find((z) => z.i === y.i) ?? {}, { answer: y.answer });
+    x.doing = null;
+    if (S === me) draw();
+  });
 }
 
 // ---------- the copy that plays ----------
@@ -180,11 +218,14 @@ function draw() {
   drawChosen(lay);
   drawTiles(lay);
   const plays = S.list.some((x) => x.ask);
+  const own = answers(here());
+  // In a window too narrow for all of them the arrows give way, and keep working.
   frameBar(S.parts.commands, lay.fr, [
-    S.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Clips' },
+    S.list.length > 1 && !(own.length && innerWidth < 580) && { id: 'lines', keys: ['←', '→'], label: 'Clips' },
     plays && { id: 'play', keys: ['Space'], label: S.playing ? 'Pause' : 'Play' },
+    ...own,
     { id: 'film', keys: ['Esc'], label: 'Film' },
-  ].filter(Boolean), (id) => (id === 'lines' ? take(S.at + 1) : id === 'play' ? play() : closeShown()));
+  ].filter(Boolean), (id) => (id === 'lines' ? take(S.at + 1) : id === 'play' ? play() : id === 'film' ? closeShown() : say(here(), own.find((c) => c.id === id).says)), S.at);
   run();
   S.k.askSoon();
 }
@@ -196,7 +237,7 @@ function drawTiles(lay) {
   if (!S.list.length) { space.replaceChildren(...(S.line && !S.gone ? [h('p', { class: 'sv-pale sv-empty', text: S.line })] : [])); return; }
   const { cols, cw, rowH } = tileLay(lay);
   if (S.tiles.length !== S.list.length) {
-    S.tiles = S.list.map((x, i) => h('button', { class: 'sv-tile', type: 'button', 'aria-label': [x.name, x.at, x.ask ? null : 'Not in cut0'].filter(Boolean).join(', '), onclick: () => take(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at', text: x.at ?? '' })));
+    S.tiles = S.list.map((_, i) => h('button', { class: 'sv-tile', type: 'button', onclick: () => take(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at' })));
     S.mark = markEl();
     space.replaceChildren(...S.tiles, S.mark);
   }
@@ -208,6 +249,10 @@ function drawTiles(lay) {
     const [pw, ph] = sizeIn(cw, pic?.img);
     setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
     Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
+    const said = SAYS[saysOf(x)];
+    el.setAttribute('aria-label', [x.name, x.at, x.ask ? null : 'Not in cut0', said].filter(Boolean).join(', '));
+    fill(el.lastChild, said ? [h('span', { class: 'sv-when', text: x.at }), ' ', h('span', { class: 'sv-kept', text: said })] : [x.at]);
+    el.classList.toggle('out', saysOf(x) === 'no');
     el.lastChild.style.top = `${cw + UNDER}px`;
     el.classList.toggle('chosen', i === S.at);
     if (i === S.at) Object.assign(S.mark.style, { transform: `translate(${left + (cw - pw) / 2 - 4}px, ${top + cw - ph - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
@@ -223,10 +268,12 @@ function drawChosen(lay) {
   const rw = lay.right.r - lay.right.x;
   P.large.style.display = x ? '' : 'none';
   if (!x) { P.words.replaceChildren(); return; }
-  const facts = [['Said', x.said], ['Loud', x.loud], x.sound === false && ['Sound', 'None'], !x.ask && ['Clip', 'Not in cut0'], copyOf(x)?.status === 'failed' && ['Copy', 'Could not be made']].filter((f) => f && f[1]);
+  const says = saysOf(x);
+  const facts = [says && [SAYS[says], byYou((x.doing ?? x.answer).time)], ['Said', x.said], ['Loud', x.loud], x.sound === false && ['Sound', 'None'], !x.ask && ['Clip', 'Not in cut0'], copyOf(x)?.status === 'failed' && ['Copy', 'Could not be made']].filter((f) => f && f[1]);
   fill(P.words, [
     h('p', { class: 'sv-name', text: x.name ?? x.number ?? '' }),
     h('p', { class: 'sv-sub', text: [x.name ? x.number : null, x.at].filter(Boolean).join(', ') }),
+    ...(S.refusal?.of === x ? [h('p', { class: 'sv-sentence', 'data-said': 'refused', role: 'alert', text: S.refusal.line })] : []),
     ...(x.why ? [h('p', { class: 'sv-sentence', text: x.why })] : []),
     ...(facts.length ? [h('dl', { class: 'sv-rows' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))] : []),
   ]);
@@ -247,7 +294,8 @@ function onKey(ev) {
   if (!S || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const run = { ArrowLeft: () => take(S.at - 1), ArrowUp: () => take(S.at - 1), ArrowRight: () => take(S.at + 1), ArrowDown: () => take(S.at + 1), ' ': play, Escape: closeShown }[ev.key];
+  const own = answers(here()).find((c) => c.keys[0] === ev.key.toUpperCase());
+  const run = own ? () => { if (!ev.repeat) say(here(), own.says); } : { ArrowLeft: () => take(S.at - 1), ArrowUp: () => take(S.at - 1), ArrowRight: () => take(S.at + 1), ArrowDown: () => take(S.at + 1), ' ': play, Escape: closeShown }[ev.key];
   if (!run) return;
   ev.preventDefault();
   run();

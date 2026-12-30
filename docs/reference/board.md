@@ -273,6 +273,8 @@ has, or by what it is.
 | Ask for a new version | `N` on the part or the version, then what it should do differently | `version` |
 | Ask about what is in hand | `/`, then `Tab` chooses who is asked | `ask_agent`, or a run of cut0's own agent |
 | Keep a shot, or let it go | `K` on the shot | `keep` |
+| Keep a clip a chat showed, or let it go | `K` on the clip | `keep` with `moment` |
+| Leave a clip a chat showed out, or put it back | `X` on the clip | `precedent` |
 | Lock a version, or unlock it | `K` in the shots with no shot chosen | `lock` |
 | Ask for a lost shot back | `B` on the lost shot | `ask_agent` with `shot_back` |
 | Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
@@ -507,6 +509,10 @@ no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
 
 Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
 itself once that is done, in this tab or another.
+
+`/?shown=<id>` is the address `show_footage` gives: the clips it showed, in its order, each with the reason, and the one in
+hand playing on the right. `Left` and `Right` go through them, `Space` plays from it to the last, `K` keeps the clip and `X`
+leaves it out, both before there is any cut ([what that does](../how-to/keep-and-lock.md#a-clip-before-there-is-a-cut)).
 
 ## Turning cut0 on for a folder
 

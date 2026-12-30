@@ -142,6 +142,10 @@ the words spoken, the loud moments and the reason it is there.
 - **In a terminal**, and wherever the app draws no views, you get the same as plain lines with one address. Open
   it in the browser you use for cut0: the clips play there.
 
+Say yes or no to each, in the chat or on that page: a yes is kept for the film and a no left out of it, also before there is
+any cut ([how](notes-from-chat.md#yes-or-no-to-single-moments-before-there-is-a-cut)). The agent is told what you answered
+already, so that it does not ask twice.
+
 An agent can also ask for still pictures for its own eyes (`look_at_frames`). Those go to whoever runs its
 model, so that is another switch, Send still pictures to agents (`share.frames`), off until you turn it
 on for the film. cut0 counts every picture and keeps to a limit a day. Both are

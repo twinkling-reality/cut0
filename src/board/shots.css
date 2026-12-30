@@ -60,6 +60,12 @@
    place runs a little past it on both sides (14 each), where its neighbours have room. A fact that
    holds a name or an agent's words takes two lines at most, then dots, as on the film. */
 .shots-view .sv-tile .sv-kept { font-weight: 600; color: var(--ink); }
+/* A clip shown in a chat (shown.js) has a longer time before that word: where a picture is narrow the time gives way and the
+   word stays whole. One he left out is paler. */
+.shots-view .sv-tile-at:has(> .sv-when) { display: flex; justify-content: center; gap: 4px; }
+.shots-view .sv-tile-at > .sv-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.shots-view .sv-tile-at > .sv-when + .sv-kept { flex: none; }
+.shots-view .sv-tile.out .sv-pic .picture { opacity: 0.45; }
 /* The technique a shot uses, after its time: the first ink, in the line's own weight. */
 .shots-view .sv-tile .sv-uses { color: var(--ink); }
 .shots-view .sv-tile .sv-tile-at.long { left: -14px; right: -14px; }
