@@ -90,7 +90,7 @@ export function createProposeTools({
       const [alone, never] = [true, false].map((seen) => (shots.asked?.could_not_use ?? []).filter((x) => !!x.pictures === seen).map((x) => `"${x.said}"`).join(', '));
       const not = `${never ? ` Without ${never}, which could not be looked for.` : ''}${alone ? ` ${alone}: looked for in the pictures alone, and what looks most like it stands first.` : ''}`;
       const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
-      const how = [...(items.length ? ['One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>.'] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
+      const how = [...(items.length ? [`One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>; with its words, sounds and movement on one clock: ?view=clock after it. All that was filmed around it: cut0://happenings/${a.project}/<id of its happening>.`] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
       return {
         count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
         ...(all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,

@@ -42,6 +42,7 @@ import { readStoryPlan } from './story-plan.mjs';
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { seenTold } from './happenings.mjs';
 import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
+import { withEvening } from './happenings/evening.mjs';
 import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
 import { projectLedger, parseLedgerQuery } from './ledger.mjs';
@@ -655,21 +656,23 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // The footage of a film by one thing said in several ways: the best shot of each clip that has any of it, by
   // what it is described as, and by what was recognised, heard and, where it is shared, said in it.
   const footageReader = () => ({ owner: false, seen, speechSeen, shown, unread });
+  const inEvening = (project, res) => withEvening(store, project, reader(), res);
   // pieces: the question taken apart already (footage/sentence.mjs).
-  function shotsFor(project, ways, { asset = null, within = null, pieces = null } = {}) {
+  function shotsFound(project, ways, { asset = null, within = null, pieces = null } = {}) {
     return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, ...(pieces ? { pieces } : {}), view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
   }
+  const shotsFor = (project, ...asked) => inEvening(project, shotsFound(project, ...asked));
   // The words of it nothing here knows, while they are looked up for the pictures (footage/picture-words.mjs); null where
   // there is nothing to wait for.
   function picturesFirst(...asked) {
-    const words = wantedOf(shotsFor(...asked), { dataDir });
+    const words = wantedOf(shotsFound(...asked), { dataDir });
     return words.length ? lookUp(words, { dataDir, heavy }) : null;
   }
   // The lines that end in a laugh, for a question with laughing in it: the first few, and where they all are.
   function laughsFor(project, asked, { asset = null } = {}) {
     if (!asked.some((x) => /\b(?:laugh|giggl|chuckl|jok(?:e|es|ing)\b|funny|punch ?line)/i.test(x))) return null;
     const uri = `cut0://footage/${project}?${asset ? `asset=${asset}&` : ''}view=laughs`;
-    const { total, clean, laughs, words } = queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), view: 'laughs', asset, limit: BESIDE.shots }, footageReader(), { dataDir });
+    const { total, clean, laughs, words } = inEvening(project, queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), view: 'laughs', asset, limit: BESIDE.shots }, footageReader(), { dataDir }));
     return total ? { line: `${total} ${total === 1 ? 'line ends' : 'lines end'} in a laugh, ${clean} of them clean.`, ...(words ? { words } : {}), best: laughs, read: uri } : null;
   }
   // Whether a list of the clips of a film may be short because cut0 still goes through a folder of it.
@@ -1173,7 +1176,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const reader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
       return listed('moments', query, parseMomentsQuery(query), (asked) => {
         const out = rankMoments(store, proj, asked, reader); const told = seenTold(store, proj, reader);
-        return { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) };
+        return inEvening(proj, { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) });
       });
     }
     if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
@@ -1582,7 +1585,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
-      const what = parseSpeechQuery(query); const spoken = listed(what.takes ? 'said_again' : 'hits', query, what, (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
+      const what = parseSpeechQuery(query); const spoken = listed(what.takes ? 'said_again' : 'hits', query, what, (asked) => inEvening(proj, searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread })));
       return query.get('q') ? saysLooked(spoken, (spoken.hits ?? spoken.said_again)?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
     }
     if (uri.startsWith('cut0://facts/')) {
@@ -1614,10 +1617,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const short = key === 'matches' && !query.has('limit') && !(rest && rest.limit);
       const best = (res) => (rest ? { uri, ...res } : firstOf({ uri, ...res }, 'matches', BEST));
       if (parsed.visual_q) {
-        return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir, ...(heavy ? { heavy } : {}) }).then((res) => (short ? best(res) : { uri, ...res }));
+        return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir, ...(heavy ? { heavy } : {}) }).then((res) => inEvening(proj, res)).then((res) => (short ? best(res) : { uri, ...res }));
       }
       let raw = null;
-      const ask = (asked) => (raw = queryFootage(store, proj, asked, rdr, { bound, dataDir }));
+      const ask = (asked) => inEvening(proj, (raw = queryFootage(store, proj, asked, rdr, { bound, dataDir })));
       const answer = () => (short ? best(ask({ ...parsed, short })) : key ? listed(key, query, IN_LINES.has(key) && !query.has('limit') ? { ...parsed, limit: BEST } : parsed, ask) : { uri, ...ask(parsed) });
       return withPictureWords(answer, { dataDir, heavy, raw: () => raw });
     }
