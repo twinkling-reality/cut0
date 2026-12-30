@@ -108,6 +108,14 @@ export function asksOutOf(store, project, reader, { all = false } = {}) {
   return [...out.values()];
 }
 
+// The clips in which somebody asks for it in any film of this Mac, by all the ids they go by, but for those the person said may be
+// used in that film: no still of one goes to a cloud model (vlm.mjs). A clip is often in two films and listened to in one of them so far.
+export function staysOnThisMac(store) {
+  const out = new Set();
+  for (const { project } of store.db.prepare('SELECT DISTINCT project FROM asset_paths').all()) for (const x of asksOutOf(store, project, { owner: true })) for (const id of x.ids) out.add(id);
+  return out;
+}
+
 const s1 = (x) => String(Math.round(x * 10) / 10);
 const at = (asks) => asks.map((a) => `${s1(a.in_s)} to ${s1(a.out_s)} s`).join(' and ');
 // 'asks, at 6.9 to 9.6 s,', 'may ask, at 6.9 to 9.6 s,' where it was not understood for certain, or both.

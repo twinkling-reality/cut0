@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LANE_SCOPES } from '../src/door.mjs';
 import { tool, mint, request, waitFor } from './helpers.mjs';
-import { stillsRoute, whoPays } from '../src/vlm.mjs';
+import { extractorActor } from '../src/store.mjs';
+import { analyseAssetVlm, stillsRoute, whoPays } from '../src/vlm.mjs';
 import { payerOf } from '../src/who-serves.mjs';
 import { COST, OPEN, account, asked, film, limit, started, wait } from './stills-made.mjs';
 
@@ -19,7 +20,7 @@ test('what a start would do is said before it, nothing goes until it is pressed,
     assert.deepEqual(s.models, [{ id: 'claude-haiku-5-5', keeps: false }, { id: 'claude-sonnet-5-6', keeps: false }, { id: 'claude-opus-5-6', keeps: true }, { id: 'claude-fable-5-2', keeps: true }]);
     const { only_new: { usd, ...first }, all, ...plan } = s.plan;
     assert.deepEqual([first, all], [{ clips: 10, stills: 36 }, { clips: 10, stills: 36, usd }], 'ten clips, one of them for nothing as another file of the first');
-    assert.deepEqual(plan, { described: 0, room: true, left_out: { held: 1, not_here: 1, unread: 0, declined: 0, photos: 1 } });
+    assert.deepEqual(plan, { described: 0, room: true, left_out: { held: 1, asks_out: 0, not_here: 1, unread: 0, declined: 0, photos: 1 } });
     // Four stills of 640 by 360 pixels are 4 x 299 tokens; with the question and an answer of about 1,200 tokens nine clips are some 15 cents.
     assert.ok(usd > 0.12 && usd < 0.2, String(usd));
     assert.equal((await start()).status, 403, 'off: it cannot be started');
@@ -41,6 +42,21 @@ test('what a start would do is said before it, nothing goes until it is pressed,
     // One more clip: from five answers on it costs what those cost.
     x.add('a00000000000000c1');
     assert.deepEqual((await said()).plan.only_new, { clips: 1, stills: 4, usd: COST });
+  });
+});
+
+test('a clip in which somebody asks to stay out is not sent, also where only another film has listened to it', { timeout: 300000 }, async () => {
+  await film(async (x) => {
+    const { store } = x.d; const [here, there] = [OPEN[3], OPEN[4]];
+    store.createProject({ actor: 'lead', type: 'agent' }, { id: 'old', title: 'A made-up old film' }); x.add(there, { project: 'old' });
+    const asks = (project, asset) => store.observe(store.startRun(extractorActor('cut0.speech', 'made', 'test'), project, { asset }), [{ name: 'speech.text', class: 'P', about: { asset, in: '1', out: '3' }, value: { text: 'Do not put this in the video, okay?', words: [] } }]);
+    asks('ferry', here); asks('old', there);
+    await x.set('vlm.cloud', true);
+    const { plan } = await x.said(); assert.deepEqual([plan.only_new.clips, plan.all.clips, plan.left_out.asks_out], [8, 8, 2]);
+    for (const assetId of [here, there]) assert.equal((await analyseAssetVlm({ store, project: 'ferry', assetId, file: x.clip(), backend: 'cloud', force: true, callCloud: () => assert.fail('it was sent') })).reason, 'asks_to_stay_out');
+    assert.equal((await x.start()).json.queued, 8); await x.ended();
+    const sent = new Set(store.db.prepare("SELECT DISTINCT asset FROM runs WHERE extractor = 'cut0.vlm-sent'").all().map((a) => a.asset));
+    assert.deepEqual([sent.size, sent.has(here), sent.has(there)], [7, false, false]);
   });
 });
 
