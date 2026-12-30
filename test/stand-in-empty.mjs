@@ -55,7 +55,10 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/readback': { missing_in_fcp: [], extra_in_fcp: [], frame_drifts: [], level_mismatches: [], speed_mismatches: [] },
   '/api/board/edit-table': { rows: [], checks: { faults: [], warnings: [], notes: [] } },
   '/api/board/coverage': { layers: {} },
-  '/api/board/stills-sent': { on: false, stills: 0, clips: 0, cost_usd: 0, last: null, max_px: 768, cap_usd: 60 },
+  '/api/board/stills-sent': {
+    on: false, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: 768, cap_usd: 60, stills_max: 6, model: 'claude-sonnet-5-6', models: [{ id: 'claude-sonnet-5-6', keeps: false }], route: 'claude', pays: { by: null }, going: null, last_start: null,
+    plan: { only_new: { clips: 0, stills: 0, usd: 0 }, all: { clips: 0, stills: 0, usd: 0 }, described: 0, room: true, left_out: { held: 0, not_here: 0, unread: 0, declined: 0, photos: 0 } },
+  },
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
   '/api/board/techniques': { project: 'film', film: [], other: [], versions: 0, line: 'No technique was found yet.' },
   '/api/board/concepts': { concepts: [], links: [] },

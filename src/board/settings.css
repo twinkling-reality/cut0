@@ -62,7 +62,7 @@
 .settings .st-inline-btn:hover { background: var(--hair); }
 .settings .st-inline-btn:disabled { opacity: 0.5; cursor: default; }
 .settings .st-inline-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
-.settings .st-seg { display: inline-flex; align-items: center; gap: 4px; }
+.settings .st-seg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .settings .st-seg-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; }
 .settings .st-seg-btn:hover { background: var(--hair); color: var(--ink); }
 .settings .st-seg-btn.on { background: var(--ink); color: var(--page); }
@@ -81,14 +81,21 @@
 .settings .st-copy { color: var(--ink); user-select: all; -webkit-user-select: all; }
 /* What the row does, as cut0's one button. */
 .settings .st-do { margin-top: 18px; }
+.settings .st-do[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+/* The box it stands in cuts what is outside of it, so its ring is inside. */
+.settings .st-do:focus-visible { outline-offset: -1px; }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .settings .st-d-said.refused { color: var(--ink); }
 .settings .st-d-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .settings .st-facts { display: grid; grid-template-columns: minmax(72px, max-content) 1fr; column-gap: var(--gap); row-gap: 6px; width: 100%; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .settings .st-facts dt { align-self: start; color: var(--ink-3); white-space: nowrap; }
-.settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+.settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; text-wrap: pretty; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .settings .st-facts dd.absent { color: var(--ink-3); }
+.settings .st-facts .apart { margin-top: 12px; }
+/* Beside a control a name stands on the line of its words. */
+.settings .st-facts:not(.st-switches) { align-items: baseline; }
+.settings .st-facts:not(.st-switches) dt { align-self: baseline; }
 /* Changing a setting with fixed choices: key cap and word, as the panel draws a verdict's
    (chapters.css); the one it is on in ink. They stand where the value stood. */
 .settings .st-choices { display: flex; flex-wrap: wrap; gap: var(--row) 18px; margin: 0; }

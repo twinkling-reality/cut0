@@ -7,7 +7,7 @@ import path from 'node:path';
 
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 export const SHOTS = process.env.CUT0_SETTINGS_SHOTS ?? null;
-const KEYS = { left: ['ArrowLeft', 37], right: ['ArrowRight', 39], up: ['ArrowUp', 38], down: ['ArrowDown', 40], enter: ['Enter', 13], space: [' ', 32, 'Space'], backspace: ['Backspace', 8], esc: ['Escape', 27], r: ['r', 82, 'KeyR'], a: ['a', 65, 'KeyA'] };
+const KEYS = { tab: ['Tab', 9], left: ['ArrowLeft', 37], right: ['ArrowRight', 39], up: ['ArrowUp', 38], down: ['ArrowDown', 40], enter: ['Enter', 13], space: [' ', 32, 'Space'], backspace: ['Backspace', 8], esc: ['Escape', 27], r: ['r', 82, 'KeyR'], a: ['a', 65, 'KeyA'] };
 for (let i = 1; i <= 9; i++) KEYS[i] = [String(i), 48 + i, `Digit${i}`];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // A day as settings.js says it (the module needs a page, so it is not imported).
@@ -73,7 +73,7 @@ const RIGHT = `const d = document.querySelector('.st-detail'); const on = docume
   const both = (s) => [...(on?.querySelectorAll(s) ?? []), ...d.querySelectorAll(s)]; const field = both('.st-field')[0]; const choices = both('.st-choice');
   const v = d.querySelector('.st-d-value') ?? on?.querySelector('.st-value'); const said = v?.textContent || null;
   return { row: d.dataset.row, name: t('.st-d-name') ?? on?.querySelector('.st-name').textContent ?? null, value: said, absent: !!said && v.matches('.absent'), ...(said && v.matches('.fault') ? { fault: true } : {}), said: t('.st-d-said'), refused: !!d.querySelector('.st-d-said.refused'), sentence: t(':scope > .st-d-sentence'), ...(d.querySelectorAll(':scope > .st-d-sentence').length > 1 ? { sentences: [...d.querySelectorAll(':scope > .st-d-sentence')].map((e) => e.textContent) } : {}),
-    facts: [...d.querySelectorAll('.st-facts dt')].filter((e) => { const dd = e.nextElementSibling; return !dd.firstElementChild || dd.firstElementChild.matches('.st-num-row'); }).map((e) => { const dd = e.nextElementSibling; return [e.textContent, dd.querySelector('.st-num-row > span:first-child')?.textContent ?? dd.textContent]; }),
+    facts: [...d.querySelectorAll('.st-facts dt')].filter((e) => { const dd = e.nextElementSibling; return !dd.firstElementChild || dd.firstElementChild.matches('.st-num-row'); }).map((e) => { const dd = e.nextElementSibling; return [e.textContent, (dd.querySelector('.st-num-row > span:first-child')?.textContent ?? dd.textContent).replace(/\\u00a0/g, ' ')]; }),
     choices: choices.map((e) => e.querySelector('.frame-key').textContent + ' ' + e.querySelector('.frame-label').textContent + (e.classList.contains('on') ? ' *' : '')),
     field: field?.value ?? null };`;
 // A row's switches on the right: each switch's name, its live checked state (or options / null), and its sentence.
