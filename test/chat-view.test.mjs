@@ -431,7 +431,9 @@ test('the page the host reads asks for this cut0 and nothing else', async () => 
 });
 
 test('of each clip the page he answers on has what was seen in it, its day, where the film plays it, and what he said', async () => {
-  const pick = await ownerPost(d, 'precedent', { project: PROJECT, kind: 'pick', branches: [b.first, b.second], pick: b.second });
+  const cut = await tool(d, d.leadToken, 'propose', { project: PROJECT, branches: [{ scene: d.store.getBranch(b.second).scene, parent: b.second, label: 'Ferry twice', rationale: 'it comes back', ranges: [{ asset: ids.ferry, in: 5, out: 6 }, { asset: ids.door, in: 2, out: 5 }, { asset: ids.ferry, in: 6.5, out: 8 }] }] });
+  assert.equal(cut.status, 201, cut.text); const twice = d.store.listBranches({ project: PROJECT }).at(-1).id;
+  const pick = await ownerPost(d, 'precedent', { project: PROJECT, kind: 'pick', branches: [b.second, twice], pick: twice });
   assert.equal(pick.status, 201, pick.text);
   const see = (key, a, z, more = {}) => ({ ...clip(key, a, z, 'The best of them.'), ...more });
   // Seen and reaction are the agent's to say or to leave out; what is no field, or no line, is named.
@@ -442,7 +444,7 @@ test('of each clip the page he answers on has what was seen in it, its day, wher
   const { shown } = (await plain.call('show_footage', { project: PROJECT, clips: [see('ferry', 5, 8, { seen: 'The ferry slides off the pier.', reaction: 'Somebody waves.' }), see('ferry', 0, 3), see('kite', 1, 4)] })).structuredContent;
   const read = async () => (await boardGet(d, `/api/board/shown?shown=${shown}`)).json.items;
   const [first, , kite] = await read();
-  assert.deepEqual((await read()).map((x) => [x.seen, x.reaction, x.in_film, x.clip_s]), [['The ferry slides off the pier.', 'Somebody waves.', 'Opening \u00b7 0:00', 9], [null, null, 'Other seconds only', 9], [null, null, 'No', 8]]);
+  assert.deepEqual((await read()).map((x) => [x.seen, x.reaction, x.in_film, x.clip_s]), [['The ferry slides off the pier.', 'Somebody waves.', 'Opening \u00b7 0:00 \u00b7 1 More Place', 9], [null, null, 'Other Seconds Only', 9], [null, null, 'No', 8]]);
   assert.equal(first.day, null, 'neither the camera nor the file says it');
   // A camera that writes its time in UTC is told where the clips around it were filmed.
   const run = d.store.startRun({ actor: 'cut0.meta', type: 'extractor', tool: 'exiftool', version: 'test' }, PROJECT, { params: {} });

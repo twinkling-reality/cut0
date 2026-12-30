@@ -518,8 +518,9 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     const { uses, not_known } = playedIn(store, project, null);
     return ({ asset, in_s, out_s }) => {
       const all = uses.get(asset)?.uses ?? []; const [u, ...more] = all.filter((x) => Math.min(x.out_s, out_s) - Math.max(x.in_s, in_s) > 0.04);
-      if (!u) return not_known ? 'Unknown' : all.length ? 'Other seconds only' : 'No';
-      return `${[store.sceneRow(project, u.scene)?.name, u.at_s === null ? null : formatClock(u.at_s, { hours: true, floor: true })].filter(Boolean).join(' \u00b7 ') || 'Yes'}${more.length ? `, and ${more.length} more` : ''}`;
+      if (!u) return not_known ? 'Unknown' : all.length ? 'Other Seconds Only' : 'No';
+      const at = [store.sceneRow(project, u.scene)?.name, u.at_s === null ? null : formatClock(u.at_s, { hours: true, floor: true })].filter(Boolean);
+      return [...(at.length ? at : ['Yes']), more.length ? `${more.length} More ${more.length === 1 ? 'Place' : 'Places'}` : null].filter(Boolean).join(' \u00b7 ');
     };
   }
 

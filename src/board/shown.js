@@ -40,7 +40,7 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
     api, project, title, closed, shown: shown ?? '', read: null, line: null, list: [], at: 0,
     again: () => api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`),
     several: null, // the clips that are answered together, by their i, or null
-    acts: Promise.resolve(), wrong: null, copies: new Map(), later: 0,
+    acts: Promise.resolve(), wrong: null, unplayed: null, copies: new Map(), later: 0, // wrong: of an answer; unplayed: of the whole clip
     whole: false, wants: false, url: null, from: null, // what the video plays, whether he wants it to, and where it begins
     k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null,
   };
@@ -81,7 +81,7 @@ function build() {
   };
   const P = me.parts;
   me.player = h('section', { class: 'cut-player' }, h('div', { class: 'cut-picture', onclick: play }, P.still, video), h('div', { class: 'shown-play' }, P.ways, P.track));
-  me.el = h('section', { class: 'cut shown', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, h('div', { class: 'cut-page' }, P.speech, P.none, me.player, P.side, P.few, P.strip), P.commands);
+  me.el = h('section', { class: 'cut shown', 'data-view': 'shown', 'aria-label': 'Shown in Chat' }, P.top, h('div', { class: 'cut-page' }, P.speech, P.none, me.player, P.side, P.few, P.strip), P.commands);
   const mine = (f) => () => { if (S === me && me.url) f(); };
   video.addEventListener('loadedmetadata', mine(() => { if (me.from !== null) { video.currentTime = me.from; me.from = null; } draw(); }));
   for (const on of ['loadeddata', 'play', 'pause', 'ended']) video.addEventListener(on, mine(draw));
@@ -215,6 +215,7 @@ function load() {
 function play() {
   const me = S;
   if (!me.whole && !canPlay(here())) return;
+  me.unplayed = null;
   me.wants = !(me.wants && (playing() || me.video.readyState < 3));
   if (!me.wants) me.video.pause(); else if (me.video.ended) me.video.currentTime = 0;
   draw();
@@ -223,7 +224,7 @@ function play() {
 function whole(from = 0) {
   const me = S;
   if (!here()?.moment) return;
-  Object.assign(me, { whole: !me.whole, from: me.whole ? null : from, wrong: null });
+  Object.assign(me, { whole: !me.whole, from: me.whole ? null : from, unplayed: null });
   if (me.whole) me.wants = true;
   draw();
 }
@@ -244,14 +245,14 @@ async function failed() {
   const r = await fetch(url, { credentials: 'same-origin', headers: { range: 'bytes=0-0' } }).catch(() => null);
   const said = r && !r.ok ? await r.json().catch(() => null) : null;
   if (S !== me || me.url !== url) return;
-  Object.assign(me, { whole: false, wants: false, wrong: { key: keyNow(), line: said?.line ?? 'This clip does not play here.' } });
+  Object.assign(me, { whole: false, wants: false, unplayed: said?.line ?? 'This clip does not play here.' });
   draw();
 }
 function take(i) {
   const me = S;
   const to = Math.min(me.list.length - 1, Math.max(0, i));
   if (to === me.at || to < 0) return;
-  Object.assign(me, { at: to, whole: false, from: null, wrong: null });
+  Object.assign(me, { at: to, whole: false, from: null, wrong: null, unplayed: null });
   draw();
   me.parts.strip.children[to]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -329,23 +330,24 @@ function drawPlayer(x) {
   me.video.hidden = !me.url || me.video.readyState < 2;
   const status = me.copies.get(x.i)?.status;
   const waits = me.wants && !me.whole && ['asked', 'pending', 'waiting'].includes(status);
+  const wrong = me.whole ? null : me.unplayed ?? (status === 'failed' ? 'These seconds could not be prepared. Try Whole Clip.' : null);
   const way = (id, key, label, more = {}) => { const b = commandButton({ id, keys: [key], label }, run); for (const [k, v] of Object.entries(more)) b.setAttribute(k, v); return b; };
   fill(ways, !x.ask ? [h('span', { class: 'cut-under', text: 'Not in cut0' })] : [
     canPlay(x) || me.whole ? way('play', 'Space', playing() || waits ? 'Pause' : 'Play') : null,
-    h('span', { class: 'cut-clock', text: status === 'failed' && !me.whole ? 'These seconds could not be prepared.' : waits ? 'Preparing' : '' }),
+    wrong ? h('span', { class: 'cut-under shown-failed', role: 'status', text: wrong }) : h('span', { class: 'cut-clock', text: waits ? 'Preparing' : '' }),
     x.moment ? way('whole', 'W', 'Whole Clip', { 'aria-pressed': String(me.whole) }) : null,
   ], me.at);
   track.hidden = !x.moment || !(x.clip_s > 0);
   if (!track.hidden) Object.assign(track.querySelector('.shown-part').style, { left: `${100 * x.in_s / x.clip_s}%`, width: `${100 * (x.out_s - x.in_s) / x.clip_s}%` });
   place();
 }
-// How far in it is: in words, and on the line.
+// How far in it is: in words, and on the line. Until the length is known there is none to say.
 function place() {
   const { video, parts: { ways, track, line }, whole: all, from } = S;
   const x = here();
   const t = S.url && from === null ? video.currentTime : from ?? 0;
   const of = long(x);
-  const said = of < 60 ? `${(Math.floor(Math.min(t, of) * 10 + 1e-6) / 10).toFixed(1)} / ${of.toFixed(1)} s` : `${clock(t)} / ${clock(of)}`;
+  const said = !(of > 0) ? '' : of < 60 ? `${(Math.floor(Math.min(t, of) * 10 + 1e-6) / 10).toFixed(1)} / ${of.toFixed(1)} s` : `${clock(t)} / ${clock(of)}`;
   const el = ways.querySelector('.cut-clock');
   if (el && (!el.textContent || /\d/.test(el.textContent))) el.textContent = said;
   if (track.hidden) return;
@@ -370,8 +372,8 @@ function drawSide(x) {
     h('h2', { class: 'cut-title' }, h('span', { class: 'shown-name', text: many ? `${n || 'No'} ${n === 1 ? 'Clip' : 'Clips'}` : x.name ?? x.number ?? '' }), says && time ? h('span', { class: 'story-role', text: byYou(time) }) : null),
     h('p', { class: 'shown-facts', text: many ? of.map((y) => y.n).join(', ') : [x.name ? x.number : null, x.at, x.day ? dayWords(x.day) : null].filter(Boolean).join(' \u00b7 ') }),
     h('div', { class: 'cut-comments' }, rows.length ? h('dl', { class: 'shown-rows' }, ...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])) : null),
-    me.wrong?.key === key ? h('p', { class: 'cut-wrong', 'data-said': 'refused', role: 'alert', text: me.wrong.line }) : null,
     many || x.moment ? h('div', { class: 'cut-foot' },
+      me.wrong?.key === key ? h('p', { class: 'cut-wrong', 'data-said': 'refused', role: 'alert', text: me.wrong.line }) : null,
       h('ol', { class: 'reading-answers' }, ...ANSWERS.map((a) => h('li', {}, h('button', { class: `reading-choice${says === a.says ? ' on' : ''}`, type: 'button', 'data-answer': a.key, disabled: !of.length, 'aria-pressed': String(says === a.says), onmousedown: (ev) => ev.preventDefault(), onclick: () => say(a.says) }, h('span', { class: 'frame-key', text: a.key }), h('span', { class: 'reading-answer', text: a.label }))))),
       h('div', { class: 'cut-say' },
         h('textarea', { class: 'cut-field', rows: '1', enterkeyhint: 'done', placeholder: 'Note', 'aria-label': 'Note', disabled: !of.length, oninput: (ev) => { drafts.set(key, ev.currentTarget.value); draw(); } }),

@@ -185,7 +185,7 @@ test('there he says yes, no or not sure to a clip, in his own words where he has
     for (let i = 0; i < 3; i++) await p.key('ArrowRight');
     const at = await ownerPost(d, 'keep', { project: PROJECT, asset: ids.door, in: 2, out: 5.4, moment: true }); assert.equal(at.status, 201, at.text);
     await p.write('For the start.'); await p.key('Escape'); await p.key('y');
-    assert.equal(await p.until('return document.querySelector("[data-view=shown] [data-said=refused]")?.textContent'), 'This shot is kept already.');
+    assert.equal(await p.until('return document.querySelector("[data-view=shown] .cut-foot > [data-said=refused]")?.textContent'), 'This shot is kept already.', 'beside what he pressed');
     await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4 \u00b7 Yes'); assert.equal(await p.ev('return document.querySelector("[data-view=shown] .cut-field").value'), 'For the start.');
     assert.deepEqual(p.problems, []);
   } finally { await p.close(); }
@@ -231,6 +231,29 @@ test('one whose seconds are not prepared yet says so there, never that they coul
     await p.until('const v = document.querySelector("[data-view=shown] video"); return !v.hidden && v.currentTime > 0.2 && document.querySelector("[data-view=shown] .cut-clock").textContent.endsWith(" / 1.0 s")');
     const said = [...new Set((await p.ev('return window.__said')).filter((x) => !/^\d/.test(x)))];
     assert.deepEqual([said.filter((x) => x && x !== 'Preparing'), said.includes('Preparing'), p.problems], [[], true, []]);
+  } finally { await p.close(); }
+});
+
+test('seconds that could not be prepared are said to be so, with the way that is left, and a length nobody read is never a 0', { skip }, async () => {
+  const { open } = (await terminal.call('show_footage', { project: PROJECT, clips: [KITE()] })).structuredContent;
+  const p = await pageOn(); await p.signIn();
+  // As where the small copy fails, and the length of the clip was never read.
+  await p.tab.send('Page.enable');
+  await p.tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); const to = String(a[0]?.url ?? a[0]);
+    const other = to.includes('/api/board/preview') ? () => ({ status: 'failed' }) : to.includes('/api/board/shown') ? (j) => ({ ...j, items: j.items.map((x) => ({ ...x, clip_s: null })) }) : null;
+    return other ? new Response(JSON.stringify(other(await r.json())), { status: 200, headers: { 'content-type': 'application/json' } }) : r; };` });
+  try {
+    await p.open(open, 1);
+    await p.until('return document.querySelector("[data-view=shown] .shown-ways").textContent === "These seconds could not be prepared. Try Whole Clip.WWhole Clip"');
+    await p.ev('window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector("[data-view=shown] .cut-clock")?.textContent ?? "")).observe(document.body, { subtree: true, childList: true, characterData: true })');
+    await p.key('w');
+    await p.until('return document.querySelector("[data-view=shown] .cut-clock").textContent.endsWith(" / 8.0 s")');
+    assert.deepEqual([(await p.ev('return window.__said')).filter((x) => x.includes('/ 0')), p.problems], [[], []]);
+    // A clip that does not play says so where it is played, not among his answers.
+    await p.open(open, 1); await p.tab.send('Network.setBlockedURLs', { urls: ['*/media/asset/*/file'] });
+    await p.key('w');
+    await p.until('return document.querySelector("[data-view=shown] .shown-ways").textContent === "This clip does not play here.WWhole Clip"');
+    assert.equal(await p.ev('return document.querySelector("[data-view=shown] [data-said=refused]")'), null);
   } finally { await p.close(); }
 });
 

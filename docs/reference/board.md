@@ -514,7 +514,7 @@ itself once that is done, in this tab or another.
 hand large on the left. `Left` and `Right` go through them. `Space` plays its chosen seconds, `W` the whole clip, with those seconds
 marked on the line under the picture. On the right stand its name, then its number, seconds and day in one line, then what is known of
 it, each in a row where there is something to say: Seen and Reaction (what the agent wrote), In Film (the part and the time, "Other
-seconds only", "No", or "Unknown" where some of the film cannot be read), Said, Loud, Sound, Reason, and Note (his words). Under them are
+Seconds Only", "No", or "Unknown" where some of the film cannot be read), Said, Loud, Sound, Reason, and Note (his words). Under them are
 Yes, No, Not Sure and a field for a note: `Y`, `N`, `U` and `/`, for one clip or for several at once with `S`, before there is any cut
 ([what each does](../how-to/keep-and-lock.md#a-clip-before-there-is-a-cut)). A version that was shown is only played there.
 
