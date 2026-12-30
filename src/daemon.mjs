@@ -90,6 +90,7 @@ import { createOffers } from './setup/offers.mjs';
 import { chatAt } from './setup/caller.mjs';
 import { createForward, forwardProgram } from './setup/forward.mjs';
 import { createEveryFolder } from './claude-code/every-folder.mjs';
+import { mendLines, takeChats } from './agent-loop/mend-connections.mjs';
 import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
 import { createExportChecksViews } from './export-checks.mjs';
@@ -137,7 +138,7 @@ import { createBatches } from './batches.mjs';
 import { closeVisualWorkers, defaultSiglipModelsDir, encodeVisualQuery, siglipAvailable } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
 import { createStillsSentViews } from './stills-sent.mjs';
-import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } from './key-folder.mjs';
+import { command, defaultKeyDir, keyDirOf, keysForStart, keysRoot, realOf, writeNewKey } from './key-folder.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
 import { recordsCount, startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
@@ -453,6 +454,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The one press after which a chat needs none (claude-code/every-folder.mjs), and cut0 opening by itself on
   // the film of one. A trial, and a test that names no stand-in, writes no settings and opens nothing.
   const ownMac = opts.chooser?.usual === true && process.platform === 'darwin' && !trialOf({ dataDir: realData });
+  // The chats that were connected before cut0, or its data, was moved go on hearing it (agent-loop/mend-connections.mjs).
+  if (opts.claude?.home || ownMac) {
+    try {
+      const from = takeChats({ keyDir: realKeys, root: opts.keysRoot ?? keysRoot() });
+      const { mended, failed } = mendLines({ keyDir: realKeys, from, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
+      if (mended.length) log(`cut0 was moved: the lines that make chats hear it were written again in ${mended.join(', ')}. A chat that is open hears it from its next start.`);
+      for (const f of failed) log(`the lines that make a chat hear cut0 in ${f.folder} lead nowhere, and could not be written again: ${f.why}`);
+    } catch (e) { log(`the chats connected before could not be looked at: ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
   const every = createEveryFolder({ store, keyDir: realKeys, can: !!opts.claude?.home || ownMac, log, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   every.start();
   const forward = createForward({ program: forwardProgram({ named: opts.setup?.forward, usual: opts.chooser?.usual === true, dataDir: realData }), log });

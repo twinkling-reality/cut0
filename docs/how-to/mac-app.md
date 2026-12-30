@@ -77,6 +77,11 @@ One you started by hand before, from a clone of this repository, is found when i
 app asks before it starts it, because an app with a newer cut0 can bring your log to a form the clone
 cannot read. Its data stays where it is.
 
+The chats you connected stay connected, also when you move its data to the app's folder or put the clone
+away. At its next start cut0 takes over their keys and writes the lines in their projects again where those
+lead nowhere now. Its log names each folder. A chat that is open hears cut0 again once you start it anew. Lines you took
+out are not put back, and a copy of a data folder that is still in its old place takes nothing over.
+
 ## Where it keeps things
 
 A new person's data is in `~/Library/Application Support/cut0/data`, and the keys are beside it, as

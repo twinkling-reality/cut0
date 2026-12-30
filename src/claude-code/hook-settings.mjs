@@ -134,3 +134,5 @@ export function remove(plan) {
 }
 // The entries of cut0's that are there: what which.of says of each, or a Said when the file cannot be read.
 export const linesThere = (folder, which = LOCAL) => without(read(folder, which).value, which).lanes;
+// The commands a chat's lines run in a project's settings, as they stand there.
+export const linesOf = (folder, lane) => Object.values(read(folder, LOCAL).value.hooks ?? {}).flat().flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : [])).filter((h) => laneOf(h) === lane).map((h) => h.command);

@@ -30,6 +30,9 @@ For a chat connected before, or connected before cut0 was last started, `hooks a
 it again: say "Use cut0 for this film" in it and press Connect at the link it gives, or run `cut0 connect
 --lane <name>`. Its old key ends, so paste the line that prints in its folder and restart it.
 
+The lines belong to the folder a chat is started in. A chat started somewhere else and working on that
+folder's files does not hear cut0: start it in the film's own folder.
+
 | When | What the chat gets | The most it waits |
 | --- | --- | --- |
 | it starts, or its history was shortened | the brief: who it is here, your standing rules, [what you ask for again and again](notes-from-chat.md#when-you-say-the-same-again-and-again), what has to stay, what waits for you, how much of each person, thing and place is in the film as it is now, and once a cut was sent [where the film stands](#where-the-film-stands); and [`cut0 run` for heavy commands](limit-heavy-work.md) | 3 s |

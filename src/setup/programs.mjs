@@ -258,6 +258,15 @@ export function writeProgram(plan) {
   }
   return plan.map((p) => ({ file: p.file, made: p.made }));
 }
+// Every text in the files a program's lines were written in: the words of its settings, or the file where it is no JSON.
+export function programLines(wrote) {
+  const words = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(words) : []);
+  return wrote.flatMap(({ file }) => {
+    const { text } = look(file);
+    if (text === null) return [];
+    try { return words(jsonValue(text)); } catch { return [text]; }
+  });
+}
 // Taken out of every file it was written in. A file that cannot be read now is left and named: { left: [file] }.
 export function takeProgram(id, { folder, home, lane, keyDir, wrote = [] }) {
   const left = [];
