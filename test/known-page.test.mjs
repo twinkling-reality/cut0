@@ -29,10 +29,10 @@ test('Footage has the four counts under the field, and the clip in hand its own 
   const talks = lib.clips.slice(0, 24).find((c) => c.has.includes('speech.text') && lib.records.get(c.id).obs.filter((o) => o.name === 'speech.text').length > 2); const rec = lib.records.get(talks.id);
   rec.known = { stills: true, motion: 'partly', words: 'unsure', lines: 3, unsure: 2, person: false };
   const said = rec.obs.filter((o) => o.name === 'speech.text').sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)); said[0].unsure = 'both recognisers agree on 40 of 100 words'; said[1].unsure = 'not measured';
-  let known = { clips: 5000, photos: 12, seen_in_stills: 4876, seen_in_motion: 0, talk: 3033, heard_clearly: 1197, words_not_measured: 230, not_listened: 1014, confirmed_by_person: 12 };
+  let known = { clips: 5000, photos: 12, seen_in_stills: 4876, seen_in_motion: 0, talk: 3033, lines: 9120, heard_clearly: 1197, words_not_measured: 230, not_listened: 1014, confirmed_by_person: 12 };
   lib.happenings = async () => ({ happenings: [], looked: 0, total: 0, looking: 0, known });
   const counts = (p) => p.ev("return [...document.querySelectorAll('.lib-known > li')].map((e) => e.textContent)");
-  const ALL = ['Seen in Stills 4,876 of 5,000', 'Seen in Motion 0 of 4,988', 'Heard Clearly 1,197 of 3,033', 'Confirmed by You 12 of 5,000', 'Not Listened To 1,014 of 4,988'];
+  const ALL = ['Seen in Stills 4,876 of 5,000', 'Seen in Motion 0 of 4,988', 'Heard Clearly 1,197 of 9,120 Lines', 'Confirmed by You 12 of 5,000', 'Not Listened To 1,014 of 4,988'];
   for (const [w, h] of [[1380, 900], [1100, 760], [390, 844]]) {
     const p = await footage(d.url, w, h); await p.wait("return document.querySelectorAll('.lib-known > li').length === 5 && document.querySelectorAll('.lib-cell').length > 6");
     assert.deepEqual(await counts(p), ALL); await pause(200);

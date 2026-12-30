@@ -859,7 +859,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what has only a part of it, each with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {

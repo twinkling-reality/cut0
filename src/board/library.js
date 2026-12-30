@@ -226,7 +226,7 @@ function lookStatus() {
 function knownMarks() {
   const k = L?.known; if (!k?.clips) return null;
   const videos = k.clips - (k.photos ?? 0); const of = (n, all) => `${num(n)} of ${num(all)}`;
-  const words = k.talk ? (k.words_not_measured === k.talk ? 'Not Measured' : of(k.heard_clearly, k.talk)) : k.not_listened ? 'Not Known Yet' : 'No Speech';
+  const words = k.talk ? (k.words_not_measured === k.talk ? 'Not Measured' : `${of(k.heard_clearly, k.lines)} Lines`) : k.not_listened ? 'Not Known Yet' : 'No Speech';
   const rows = [['stills', 'Seen in Stills', of(k.seen_in_stills, k.clips)], ...(videos ? [['motion', 'Seen in Motion', of(k.seen_in_motion, videos)], ['words', 'Heard Clearly', words]] : []), ['person', 'Confirmed by You', of(k.confirmed_by_person, k.clips)], ...(k.not_listened ? [['left', 'Not Listened To', of(k.not_listened, videos)]] : [])];
   return h('ul', { class: 'lib-known', role: 'list', 'aria-label': 'Footage Known' }, ...rows.map(([id, name, value]) => h('li', { 'data-mark': id }, `${name} `, h('b', { text: value }))));
 }

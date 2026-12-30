@@ -21,7 +21,7 @@ const SAID = Object.values(CLIPS).flatMap((c) => (c.says ?? []).map(([, , text])
 const PAGE = `Harbour: 9 clips and 1 song, filmed on 2 days. Before each clip, the clock where it was filmed; after it, its id. Seconds are those of the clip or the song. What is not said is not known.
 In a0000000000000009 somebody asks, at 3 to 4.5 s, that it stays out of the video. It is asks.mp4. Ask the person before it is used: only they decide, and cut0 leaves nothing out by itself. Then pass on what they say with relay, {"clip": "a0000000000000009", "verdict": "yes" (it may be used) or "no" (it stays out), "text": their words} in verdicts, and it is not said again.
 What people say is not shared with you, so here is only when somebody talks. If the film needs it, ask them once, in one sentence: "May I read what people say in your footage? The words leave this Mac. In cut0: Settings, Permissions, Spoken Words."
-Known of 8 clips: seen in stills 1, seen in motion 0, heard clearly in 3 of 3 that talk (4 not listened to yet), confirmed by a person 0.
+Known of 8 clips: seen in stills 1, seen in motion 0, heard clearly 4 of 4 lines in 3 clips (4 not listened to yet), confirmed by a person 0.
 What is said was read in 4 of 9 clips: words in 3, nobody talks in 1. 5 are not read yet, which does not say that nobody talks in them.
 None of the 7 happenings here (what was filmed in one go) was looked at yet. cut0 kit look . shows them in rows of stills, about 2 thousand tokens in all, and keeps what you write.
 

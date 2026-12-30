@@ -534,7 +534,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     if (layer === 'moments') {
       if (!ctx.lookMoving.here()) throw new Refusal({ field: 'layer', fix: `${NO_LOOK_MODEL}.` }, 409);
       const open = all.filter((a) => store.heldOf(a.id) !== true); const job = open.length ? ctx.lookMoving.queue(project, filterSet ? open.map((a) => a.id) : null) : null; if (job) wakeAll();
-      return { project, layer, queued: open.length, skipped: all.length - open.length, jobs: job ? [job.id] : [], preserves_history: true };
+      return { project, layer, queued: open.length, skipped: all.length - open.length, jobs: job ? [job.id] : [], ...(job?.data?.few ? { few: true } : {}), preserves_history: true };
     }
 
     const jobs = [];

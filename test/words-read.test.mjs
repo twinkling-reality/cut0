@@ -55,7 +55,7 @@ test('each clip has one state, a held one none, and of one held in part only wha
 test('the search of what is said tells them apart for the film and for a clip', async () => {
   const none = await read('cut0://speech/demo?q=waffle');
   assert.equal(none.total, 0); assert.ok(none.line.startsWith(`0 speech matches for "waffle" in demo. ${FILM}`), none.line);
-  assert.match(none.looked, /^Searched what is said in 5 clips \(50 seconds\)\. Heard clearly in none of 1 that talks \(not measured\)\. What is said in 1 more \(10 seconds\) is not read yet, which does not say that nobody talks in it\. In 2 it could not be read\./);
+  assert.match(none.looked, /^Searched what is said in 5 clips \(50 seconds\)\. Heard clearly none of 1 line in 1 clip \(not measured\)\. What is said in 1 more \(10 seconds\) is not read yet, which does not say that nobody talks in it\. In 2 it could not be read\./);
   assert.ok((await read('cut0://speech/demo?q=pancake')).line.startsWith(`1 speech match for "pancake" in demo. ${FILM}`));
   const of = async (k) => { const r = await read(`cut0://speech/demo?asset=${C[k]}`); return [r.total, r.words?.state ?? null, r.line]; };
   assert.deepEqual(await of('talk'), [1, 'talk', '1 speech match in demo.']);

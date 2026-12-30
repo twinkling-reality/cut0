@@ -67,11 +67,11 @@ test('each clip has its own four marks, a file of the same clip counts for it, a
 
 test('the film has four counts, each out of its own, and what an agent wrote confirms nothing', () => {
   const k = knownOf(store, 'lake');
-  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, talk: 6, heard_clearly: 3, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
-  assert.equal(knownLine(k), 'Known of 16 clips: seen in stills 6, seen in motion 2 of 15 videos (1 more in part), heard clearly in 3 of 6 that talk (1 not measured, 7 not listened to yet), confirmed by a person 0.');
+  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, talk: 6, lines: 8, heard_clearly: 5, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
+  assert.equal(knownLine(k), 'Known of 16 clips: seen in stills 6, seen in motion 2 of 15 videos (1 more in part), heard clearly 5 of 8 lines in 6 clips (1 not measured, 7 not listened to yet), confirmed by a person 0.');
   assert.equal(knownOf(store, 'lake'), k, 'counted once as long as nothing changes');
   assert.equal(knownOf(store, 'lake', undefined, new Set([C.copied, COPY, C.held])).clips, 1);
-  const h = knownOfHappenings(store, 'lake').get(lake); assert.equal(h.clips, 12); assert.equal(h.person, false); assert.match(shortLine(h), /^stills 2 of 12, motion 2 of 12, heard clearly 3 of 6, \d not listened to, person no$/);
+  const h = knownOfHappenings(store, 'lake').get(lake); assert.equal(h.clips, 12); assert.equal(h.person, false); assert.match(shortLine(h), /^stills 2 of 12, motion 2 of 12, heard clearly \d of \d+ lines, \d not listened to, person no$/);
 });
 
 test('only what a person said of what happens confirms it, no title, and it goes when they take it back', async () => {

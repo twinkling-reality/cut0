@@ -70,6 +70,6 @@ export function leftOutLine(off, { project = true, because = null } = {}) {
     if (off.includes('joins')) said.push(`So ${SPANS} are not checked.`);
     if (!because && names.includes(NAMES.speech)) said.push(SPEECH_AT);
   }
-  if (off.includes('faces')) said.push('Faces are not looked for: the owner has them off for this film (vision.faces).');
+  if (off.includes('faces')) said.push('Faces are not looked for: the owner has them off here (vision.faces).');
   return said.join(' ') || null;
 }

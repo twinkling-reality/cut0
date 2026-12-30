@@ -606,7 +606,7 @@ goes on as it began has no moment, however much moves in it. `cut0://turns/<proj
 
 **Asked for, never by itself.** `ingest` with `layer: "moments"`, and `assets` for some clips alone, has the model on this Mac look
 ([check your Mac](../how-to/check-your-mac.md)). It runs when nothing else is to be done, clip by clip, those with a laugh or a bang first, and lets go of the model when something
-else comes. `"stop": true` ends it. What was seen stays, and it goes on from there. A stretch that was seen with the same words is never looked at again, also when
+else comes. Up to 100 clips asked for by name go before what cut0 still makes up for older clips, which can take hours. `"stop": true` ends it. What was seen stays, and it goes on from there. A stretch that was seen with the same words is never looked at again, also when
 the very same file is in another film.
 
 **Where it looks** is measured: around a laugh, a shout or a bang, a sudden movement, somebody who comes or goes, and everything that is said, with three seconds before and
@@ -739,13 +739,13 @@ apart, and its words may be a guess. So cut0 counts four things and never makes 
 |---|---|---|
 | Seen in stills | an agent, a person or a model wrote what is in it, from stills | all clips and photos |
 | Seen in motion | every place of it where something happens, by what was measured, was looked at with four pictures a second or more. In part does not count, and neither does a clip in which nothing was measured to happen: both are told apart | all clips but photos |
-| Heard clearly | every line of it is heard clearly, and probably no line is missing (`partly`). It does not say that the words are right | the clips in which somebody talks. How many nobody listened to yet stands beside it |
+| Heard clearly | every line of it is heard clearly, and probably no line is missing (`partly`). It does not say that the words are right | all lines that were written down, so that one line lost in the wind does not hide nine clear ones. In how many clips they are, and how many nobody listened to yet, stands beside it |
 | Confirmed by a person | the person said what happens in it, or in the whole happening it was part of then. A title alone does not count, and an agent or a model never does | all clips and photos |
 
 An agent gets them in one line wherever it is told how much was searched or described:
 
 ```text
-Known of 951 clips: seen in stills 950, seen in motion 0, heard clearly in 397 of 853 that talk, confirmed by a person 12.
+Known of 951 clips: seen in stills 950, seen in motion 0, heard clearly 1,240 of 4,330 lines in 853 clips, confirmed by a person 12.
 ```
 
 A clip with several files counts once, with the best that is known of any of them. A clip that is held back whole is in no count, and

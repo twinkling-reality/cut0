@@ -2,8 +2,8 @@
 //
 //   seen in stills         somebody or a model wrote what is in the clip, from stills that stand seconds apart (seenByClip)
 //   seen in motion         every place of it where something happens was looked at in motion (seen-moving.mjs)
-//   heard clearly          of the clips in which somebody talks, those of which every line is heard clearly (footage/doubt.mjs),
-//                          which does not say that its words are right
+//   heard clearly          of the lines somebody says, those heard clearly (footage/doubt.mjs), which does not say that the words are right.
+//                          In lines and not in clips: a clip with one line lost in the wind and nine clear ones is neither clear nor unsure
 //   confirmed by a person  a person, and no agent or model, said what happens in it (happenings/theirs.mjs)
 //
 // "950 of 951 looked at" was once taken for "understood", and two films were made of it that fell through: the clips had been
@@ -82,10 +82,10 @@ function wordsKnown(files, words, sure) {
 // ---------- counted ----------
 
 function counted(clips) {
-  const n = (test) => clips.filter(test).length; const photos = n((k) => k.motion === 'photo'); const by = (key, ...l) => n((k) => l.includes(k[key]));
+  const n = (test) => clips.filter(test).length; const sum = (of) => clips.reduce((x, k) => x + (k.lines ? of(k) : 0), 0); const photos = n((k) => k.motion === 'photo'); const by = (key, ...l) => n((k) => l.includes(k[key]));
   const more = { motion_partly: by('motion', 'partly'), motion_nothing_measured: by('motion', 'nothing_measured'), words_not_measured: by('words', 'not_measured'), not_listened: by('words', 'not_listened'), not_readable: by('words', 'not_readable'), voice_without_words: by('words', 'no_words') };
   return {
-    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), heard_clearly: by('words', 'clear'), confirmed_by_person: n((k) => k.person),
+    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), lines: sum((k) => k.lines), heard_clearly: sum((k) => k.lines - k.unsure), confirmed_by_person: n((k) => k.person),
     ...Object.fromEntries(Object.entries(more).filter(([, x]) => x)),
   };
 }
@@ -109,7 +109,7 @@ function wordsPart(k, apart = true) {
   const left = !apart ? [] : [count(k.not_listened, 'not listened to yet'), count(k.not_readable, 'could not be listened to')];
   if (!k.talk) return left.some(Boolean) ? k.not_listened === k.clips - (k.photos ?? 0) ? 'words not listened to yet' : `nobody known to talk${aside(left)}` : k.voice_without_words ? `no words written down${aside([`${num(k.voice_without_words)} with a voice nobody could make out`])}` : 'nobody talks';
   const none = k.words_not_measured === k.talk;
-  return `heard clearly in ${none ? 'none' : num(k.heard_clearly)} of ${num(k.talk)} that talk${k.talk === 1 ? 's' : ''}${aside([none ? 'not measured' : count(k.words_not_measured, 'not measured'), ...left])}`;
+  return `heard clearly ${none ? 'none' : num(k.heard_clearly)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'} in ${num(k.talk)} clip${k.talk === 1 ? '' : 's'}${aside([none ? 'not measured' : count(k.words_not_measured, 'not measured'), ...left])}`;
 }
 // Of what is said alone, for an answer that is of nothing else and says itself what was not listened to.
 export function sureLine(k) { const line = k.talk ? wordsPart(k, false) : null; return line && `${line[0].toUpperCase()}${line.slice(1)}.`; }
@@ -133,16 +133,16 @@ export function clipLine(k) {
 }
 // One clip in fields, with no name but its marks.
 export const clipTold = (k) => (k ? Object.fromEntries(Object.entries(k).filter(([key]) => key !== 'asset')) : null);
-// And of one happening, short: "stills 8 of 8, motion 0 of 8, heard clearly 1 of 3, person no".
+// And of one happening, short: "stills 8 of 8, motion 0 of 8, heard clearly 1 of 3 lines, person no".
 export function shortLine(k) {
   const videos = k.clips - (k.photos ?? 0); const left = k.not_listened ? `, ${num(k.not_listened)} not listened to` : '';
-  const words = !videos ? null : k.talk ? `${k.words_not_measured === k.talk ? 'words not measured' : `heard clearly ${num(k.heard_clearly)} of ${num(k.talk)}`}${left}` : k.not_listened ? 'words not listened to' : k.not_readable ? 'words not readable' : k.voice_without_words ? 'a voice, no words' : 'nobody talks';
+  const words = !videos ? null : k.talk ? `${k.words_not_measured === k.talk ? 'words not measured' : `heard clearly ${num(k.heard_clearly)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'}`}${left}` : k.not_listened ? 'words not listened to' : k.not_readable ? 'words not readable' : k.voice_without_words ? 'a voice, no words' : 'nobody talks';
   return [`stills ${num(k.seen_in_stills)} of ${num(k.clips)}`, videos ? `motion ${num(k.seen_in_motion)} of ${num(videos)}` : null, words, `person ${k.person ? 'yes' : k.confirmed_by_person ? `${num(k.confirmed_by_person)} of ${num(k.clips)} clips` : 'no'}`].filter(Boolean).join(', ');
 }
 // The same in signs, for a film with so many happenings that a line of each is too long. TINY says once how to read it; a ? is what nobody
 // measured or listened to, and a dash that there is nothing of it.
-export const TINY = 'its clips seen in stills, seen in motion, heard clearly of those that talk, and whether a person confirmed it; ? is not known, - is none';
+export const TINY = 'its clips seen in stills, seen in motion, lines heard clearly of those said, and whether a person confirmed it; ? is not known, - is none';
 export function tinyLine(k) {
-  const videos = k.clips - (k.photos ?? 0); const talk = k.talk ? (k.words_not_measured === k.talk ? '?' : `${k.heard_clearly}/${k.talk}`) : k.not_listened || k.not_readable ? '?' : '-';
+  const videos = k.clips - (k.photos ?? 0); const talk = k.talk ? (k.words_not_measured === k.talk ? '?' : `${k.heard_clearly}/${k.lines}`) : k.not_listened || k.not_readable ? '?' : '-';
   return `${k.seen_in_stills}/${k.clips} ${videos ? `${k.seen_in_motion}/${videos}` : '-'} ${videos ? talk : '-'} ${k.person ? 'yes' : 'no'}`;
 }

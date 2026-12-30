@@ -294,7 +294,7 @@ export function createBoardLaneTools({
         });
         return {
           ...r,
-          line: r.layer === 'moments' ? `The model on this Mac looks at ${r.queued} clip${r.queued === 1 ? '' : 's'} of ${a.project} in motion, those with a laugh first, when nothing else is to be done. What was seen before is not looked at again. Read what it finds at cut0://turns/${a.project}.` : `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
+          line: r.layer === 'moments' ? `The model on this Mac looks at ${r.queued} clip${r.queued === 1 ? '' : 's'} of ${a.project} in motion, those with a laugh first, ${r.few ? 'before what cut0 still makes up for older clips' : 'when nothing else is to be done'}. What was seen before is not looked at again. Read what it finds at cut0://turns/${a.project}.` : `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
         };
       }
       if (a.retry_failed !== undefined) {

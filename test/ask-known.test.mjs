@@ -91,7 +91,7 @@ test('what the description says of the camera is enough, and under a few that fi
     const some = ask(d, 'sheep in a wide green valley');
     assert.deepEqual(some.fit, ['pans']);
     assert.match(some.near.valley.without, /wide/, 'three of the four words come near');
-    assert.match(some.json.line, /Under them near holds what has only a part of it/);
+    assert.match(some.json.line, /Under them near holds what fits in part/);
   } finally { await d.stop(); }
 });
 

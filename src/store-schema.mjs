@@ -330,7 +330,7 @@ export const LATER_TIER = 9;
 // half a minute. 0 is a look of a second or so, whatever the clip, and the shots of a clip that plays in a cut and
 // what was put on it. What was put on the others comes last, and behind it what the model here describes: that takes hours.
 const QUICK_KINDS = ['twin', 'meta', 'hash'];
-export const LATER_LENGTH_SQL = `CASE WHEN jobs.kind = 'faces-reid' THEN -1 WHEN jobs.kind = 'moments' THEN 19000 WHEN jobs.kind = 'look-here' THEN 20000 WHEN jobs.kind IN (${QUICK_KINDS.map((k) => `'${k}'`).join(', ')}) OR (jobs.kind IN ('shots', 'marks') AND json_extract(jobs.data, '$.used')) THEN 0
+export const LATER_LENGTH_SQL = `CASE WHEN jobs.kind = 'moments' AND json_extract(jobs.data, '$.few') THEN -2 WHEN jobs.kind = 'faces-reid' THEN -1 WHEN jobs.kind = 'moments' THEN 19000 WHEN jobs.kind = 'look-here' THEN 20000 WHEN jobs.kind IN (${QUICK_KINDS.map((k) => `'${k}'`).join(', ')}) OR (jobs.kind IN ('shots', 'marks') AND json_extract(jobs.data, '$.used')) THEN 0
   ELSE coalesce((SELECT CASE a.type WHEN 'image' THEN 0 ELSE CAST(coalesce(json_extract(a.data, '$.duration'), 0) / 20 AS INTEGER) END FROM assets a WHERE a.id = jobs.ref), 0) + CASE jobs.kind WHEN 'marks' THEN 10000 ELSE 0 END END`;
 export const planOf = (kind, data = null) => {
   if ((kind === 'vlm' || kind === 'vlm-batch') && data?.backend === 'cloud') return ['cloud', 2];
