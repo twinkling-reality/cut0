@@ -390,6 +390,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.key('enter');
       await p.ev("document.querySelector('.st-choice[data-pick=\"2\"]').click();");
       await p.wait("return document.querySelector('.st-row[data-row=\"run.provider\"] .st-value').textContent === 'Any Provider'");
+      for (let i = 0; i < 40 && d.acts.length < 7; i++) await pause(50); // the row shows it before it is sent
       assert.deepEqual(d.acts[6], { op: 'setting', project: 'film', name: 'run.provider', value: 'any' });
       await p.ev("document.querySelector('.st-row[data-row=\"run.keep_awake\"]').click();");
       await pause(80);
@@ -442,7 +443,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.ok(!(await p.ev("return document.querySelector('.settings-page').innerText;")).includes('claude-code:'), `${size}: no lane ids`);
       await toPart(p, 'claude-code');
       const first = (await toRow(p, con['claude-code'][0][0]), await right(p));
-      assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`], ['Versions', '3']]]);
+      assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']]]);
       assert.deepEqual(await commands(p), FIXED);
       // A folder cut0 never reads: the read's own sentence, nothing to change.
       await toRow(p, 'cc:-Users-someone-dev-agent-runs');
@@ -702,7 +703,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toPart(p, 'claude-code');
 
         // ---- All three on, with versions found: always-live switches right over the facts ----
-        const FACTS = [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`], ['Versions', '3']];
+        const FACTS = [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']];
         assert.deepEqual(await right(p), { row: `cc:${TRIP}`, name: 'dev-ferry-film', value: 'Followed', absent: false, said: null, refused: false, sentence: null, facts: FACTS, choices: [], field: null });
         assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]], [VERSIONS[0], 'On', VERSIONS[1]]], `${size}: three live switches shown immediately`);
         assert.deepEqual(await commands(p), FIXED);
@@ -739,7 +740,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await placed(p, size);
         await look(p, 'switches-03-typed-words-off-in-hand');
         await flipSub(p, TYPED[0]);
-        await fact(p, 'Typed words', `Kept Since ${today}`);
+        await fact(p, 'Typed words', `Kept since ${today}`);
         assert.deepEqual(d.acts[4], { op: 'connector', source: 'claude-code', folder: BUILD, heard: true });
         await flipSub(p, VERSIONS[0]);
         await fact(p, 'Versions', 'None yet');
@@ -892,7 +893,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toPart(p, 'versions');
         assert.deepEqual([await lines(p), (await groups(p))[3], (await parts(p))[1]], [[{ none: 'Could not be read' }], ['footage', 'Folders', null, true], ['versions', 'Version Folders', null, true]], 'and neither it nor its group has a count');
         await toPart(p, 'claude-code');
-        assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`]]);
+        assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`]]);
         assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]]]);
         await look(p, 'switches-16-no-work-folders-read');
         assert.deepEqual([d.acts, d.refused, p.errors], [[], [], []]);
