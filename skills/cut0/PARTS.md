@@ -88,7 +88,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   somebody is by how they look (`P1`), never by a name you guess. The person's own words stand over yours.
 - **Find what is funny between people**: it is seldom in one clip. First the evening: each clip a search gives says which
   `happening` it is of, and `cut0://happenings/<project>/<happening>` has all that was filmed around it, in order.
-  `cut0://pairs/<project>/<happening>` gives leads there: something said, and what came otherwise. Then one clock:
+  `cut0://pairs/<project>/<happening>` gives leads there: something said, and what came otherwise. What
+  belongs together weeks apart is in `cut0://links/<project>?asset=<clip>&t=<second>`: what could come next, and why. Then one clock:
   `cut0://range/<asset>/<in>-<out>?view=clock` shows which word and which movement fall on the same instant. Then look at the
   pictures of those seconds yourself. Then ask the person whether it is one. A lead, a laugh, a quote or a file name is never
   a joke that was found: do not offer it as one, and say what you have not looked at.

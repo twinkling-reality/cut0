@@ -542,6 +542,40 @@ rule was changed for them, 10 of 24 planted pairs came back and none of 30 plant
 1,200 clips at random gives about 30 pairs by chance, most of them a warning and then the very thing. So an empty answer is
 not that there is nothing, and a full one is no list of jokes.
 
+## Links between moments
+
+A question is answered three weeks later. A thing comes back. Somebody is missing from every picture until the last one.
+`cut0://links/<project>` puts such moments together across the whole footage, and with `?asset=&t=` it says what could come next
+after a second, or what set it up.
+
+| Kind | What makes it |
+|---|---|
+| `cause` | A vow, a warning or a bet and the very thing done later, a [pair to look at](#something-said-and-what-came-otherwise), a set-up and pay-off somebody sent, or the last words before a sudden movement and a splash or a crash at once |
+| `joke` | The same words again with a laugh, or something said that comes up again where people laugh |
+| `answer` | A question and, in a later clip, something said or seen about the same thing |
+| `missing` | Somebody who is with the others for the first time, after at least three happenings without them |
+| `back` | A thing or a line that comes up again |
+| `person`, `place` | The same one at least seven days apart |
+| `shape`, `movement` | People stand in the same places of the picture, or the camera is led the same way at about the same speed |
+
+Words count by how rare they are in this film. A word that many happenings have, and about 1,500 everyday ones such as "table" or
+"crowd", make no link alone. What lies far apart in time and is rare comes first.
+
+**What it costs.** A clip is held beside each other clip once, and what was compared stays. A new clip among 1,000 is 1,000 comparisons.
+For 1,000 made-up clips all 499,500 took 7 seconds on one Mac, in turns of at most 0.4 seconds, after the copies of clips were found,
+which cut0 does anyway. It begins when somebody first asks for links and only runs when nothing else is to be done. The answer itself
+is made in about 0.3 seconds when something in the film changed, else in a few milliseconds.
+
+**What it misses.** On a made-up half year of 77 clips all ten planted links came back, eight of them among the first eleven, with three
+of the first ten not planted. The rules were made on that set. On a set written without sight of the rules, and only measured on, one of
+ten came back, and seven of the first ten were not planted. People say a thing in other words the second time, and ordinary code does not
+see that "not a single puncture" and a wheel in a ditch are one story.
+
+So where the owner has turned on Describe on This Mac, the model on this Mac is asked about the pairs that have a little in common, words
+alone, at most two for each clip and none twice. With a stand-in that is never wrong, six of those ten came back, which is the most that
+way can give. How often the real model is right was not measured. What it says is marked as a guess by the model. Nor was it measured on
+real pictures how alike two of them must be to be one place.
+
 ## What happens when in a clip
 
 `cut0://seconds/<project>/<clip>?long=3` says which few seconds of a clip one would take for a place so long, each with why, and what
