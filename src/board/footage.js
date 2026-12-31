@@ -21,13 +21,13 @@ let F = null;
 export const footageOpen = () => !!F;
 
 // `film` and `runs` give the main screen's film and runs, `goPart` chooses a part there, `see` goes to any thing on it, `nameOf` names the chats, `ask` opens the panel of the one button. `open` is the heading it opens at, or a technique ({ group, id, cell }).
-export async function openFootage({ api, project, title, film, runs, goPart, see, nameOf, ask, open = 'clips', closed = () => {} }) {
+export async function openFootage({ api, project, title, film, runs, goPart, see, nameOf, ask, questions, open = 'clips', closed = () => {} }) {
   if (F || !project) return;
   const me = F = { page: null };
   await Promise.all(['page', 'library', 'breakdown', 'techniques'].map(sheet));
   if (F !== me) return;
   const page = me.page = openPage({ name: 'footage-page', label: 'Footage', here: 'footage', title, order: ORDER, closed: () => { F = null; closed(); } });
-  me.clips = page.add(clipsRoom(page, { api, project, film, runs, goPart, see, nameOf, ask, onHeld: () => me.seen.readAgain() }));
+  me.clips = page.add(clipsRoom(page, { api, project, film, runs, goPart, see, nameOf, ask, questions, onHeld: () => me.seen.readAgain() }));
   me.seen = page.add(breakdownRoom(page, { api, project, openClips: (who) => { page.lend(me.clips, 'clips'); me.clips.narrowTo(who); page.draw(); } }));
   me.made = page.add(techniquesRoom(page, { api, project, title, nameOf }));
   const technique = typeof open === 'object' ? open : null;
