@@ -43,6 +43,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { recordUnderHold } from '../holds.mjs';
 import { inferProjectRoot } from '../sent-films.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
+import { oncePerMoment } from './same-moment.mjs';
 import { wordsLeft } from '../words-read.mjs';
 import { collectReferencedMedia } from '../work-folders/referenced-media.mjs';
 
@@ -815,6 +816,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     finalList = deduped;
   }
 
+  // In the short list an agent chooses from, one moment has one place, however many files it lies in.
+  if (opts.short) finalList = oncePerMoment(store, project, prof.clips, finalList);
   const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
   const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null });
@@ -850,7 +853,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     sort: sortMode,
     ...(visualHits ? { visual_search: { query: opts.visual_q ?? null, model: visualHits.model, indexed_frames: visualHits.indexed_frames } } : {}),
     total_ranges: matches.length,
-    total_clips: new Set(matches.map((m) => m.asset)).size,
+    total_clips: new Set((opts.short ? finalList : matches).map((m) => m.asset)).size,
     count: outMatches.length,
     ...(asked?.asks ? { asked: asAsked } : {}),
     ...(asked?.words.length ? { words: { clips_with: Object.fromEntries(asked.words.map((w) => [w.said, w.clips])), ...(asked.words.some((w) => !w.clips) && !ways ? { common_here: asked.common() } : {}) } } : {}),
@@ -867,7 +870,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set((opts.short ? finalList : matches).map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {
