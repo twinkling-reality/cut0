@@ -47,6 +47,7 @@ const wrongs = (r) => [
   r.broke && `broke: ${r.broke}`,
   // What is chosen already and is pressed again has nothing to show.
   r.asks && !r.changed && (r.writes || !r.chosen) && `shows nothing within ${SOON_MS} ms while ${r.writes ? 'it is sent' : 'something is read'}`,
+  r.writes && r.turns && !r.turned && 'keeps its old state until cut0 has answered',
   r.doubled && 'is sent twice',
   r.writes && !r.told && 'was refused, and nothing says so',
   r.writes && r.busy?.length && `still works after the answer: ${r.busy.join(', ')}`,

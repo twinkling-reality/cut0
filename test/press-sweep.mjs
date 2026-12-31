@@ -93,13 +93,15 @@ const WIRE = String.raw`(() => {
     const turns = role === 'switch' || e.tagName === 'SELECT' || role === 'radio' || e.hasAttribute('aria-pressed') || e.type === 'checkbox' || e.type === 'radio';
     e.focus?.({ preventScroll: true });
     fill(e); await wait(30);
+    const stateOf = () => { const at = e.isConnected ? e : wire.controls().find((x) => x.key === key)?.e; return at ? ['aria-checked', 'aria-pressed', 'aria-selected'].map((a) => at.getAttribute(a)).join() + (at.tagName === 'SELECT' ? at.value : at.checked ?? '') : 'gone'; };
+    const stood = stateOf();
     const was = wire.look();
     const held = document.activeElement === e;
     wire.sent.length = 0; wire.asked.length = 0; wire.hold = true;
     const t = performance.now();
     if (!doPress(e)) { wire.hold = false; return { ...c, e: undefined, skipped: true }; }
     await wait(${SOON_MS} - 5);
-    const now = wire.look();
+    const now = wire.look(); const turned = stateOf() !== stood;
     const ms = performance.now() - t;
     const asked = wire.asked.map((x) => x.slice(0, 120));
     // Pictures come into the places they have: what only asks for them waits for nothing.
@@ -110,7 +112,7 @@ const WIRE = String.raw`(() => {
     if (writes && !turns && e.isConnected) { doPress(e); await wait(20); }
     const doubled = wire.sent.length - new Set(wire.sent).size;
     const body = wire.sent[0]?.slice(0, 260) ?? null;
-    return { key, name: c.name, still, chosen, turns, asks, asked, writes, changed, ms: Math.round(ms), doubled, body, held };
+    return { key, name: c.name, still, chosen, turns, turned, asks, asked, writes, changed, ms: Math.round(ms), doubled, body, held };
   };
   // The same press on the way to another one: nothing is looked at.
   wire.tap = async (key) => { const c = wire.controls().find((x) => x.key === key); if (!c) return false; wire.hold = true; fill(c.e); doPress(c.e); await wait(30); await wire.go('refuse'); await wait(120); return true; };
