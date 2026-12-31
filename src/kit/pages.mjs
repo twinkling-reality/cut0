@@ -142,12 +142,13 @@ export function dropPages(folder, begins) {
 // line is begun for it, together: true where its stills are not to be parted by the end of a line; size: how large the stills are, where every clip brings its times; said(t): what stands on a still in place
 // of its second; shown(t): which second of its media a still shows, where the input is another movie, and knew: what is held
 // back of that media; name: what the pages are called, all-1.jpg, all-2.jpg.
+// source(t): { media, at } in place of shown, where the stills of one input are of several media.
 // atOnce: how many stills are read at the same time. until: the moment by which it is to end: what is not made by then is made the next time it is asked for.
 // Gives { pages: [{ file, from, to, stills }], left: how many are still to be made, every_s, one_in, size }.
 export async function pagesOf(clips, folder, { name = 'all', until = Infinity, most = MOST_PAGES, size = null, atOnce = AT_ONCE } = {}) {
   const all = clips.map((c, n) => ({ ...c, n })); const chosen = size ? { list: all.map((clip) => ({ clip, times: clip.times })), size, every_s: null, one_in: 1 } : choose(all, { most }); const laid = layPages(chosen.list, { size: chosen.size }); const kept = readKept(folder);
   const files = laid.map((page, i) => {
-    const cells = page.rows.flatMap((r) => r.cells); const shows = []; for (const c of cells) { const at = c.clip.shown?.(c.t) ?? c.t; const last = shows.at(-1); if (last?.[0] === c.clip.media) last[1].push(at); else shows.push([c.clip.media, [at], c.clip.knew ?? c.clip.hold ?? null]); }
+    const cells = page.rows.flatMap((r) => r.cells); const shows = []; for (const c of cells) { const { media, at } = c.clip.source?.(c.t) ?? { media: c.clip.media, at: c.clip.shown?.(c.t) ?? c.t }; const last = shows.at(-1); if (last?.[0] === media) last[1].push(at); else shows.push([media, [at], c.clip.knew ?? c.clip.hold ?? null]); }
     const key = crypto.createHash('sha256').update(JSON.stringify([MADE_BY, chosen.size, page.rows.map((r) => [r.y, r.h, r.cells.map((c) => [c.clip.media, c.clip.label, c.clip.key ?? null, c.t, c.x, c.w])])])).digest('hex').slice(0, 16);
     return { file: `${name}-${i + 1}.jpg`, page, shows, key, from: cells[0].clip.label, to: cells.at(-1).clip.label, stills: cells.length };
   });

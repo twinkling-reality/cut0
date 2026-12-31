@@ -1,4 +1,5 @@
-// `cut0 kit look --clip` (src/kit/close.mjs) in a made-up film: several clips in one start, and nothing of what the person holds back on any of it, whichever copy of a clip it is held on.
+// `cut0 kit look --clip` and `--file` (src/kit/close.mjs) in a made-up film: several clips in one start, any video file, dark stills made
+// readable, and nothing of what the person holds back on any of it, whichever copy of a clip it is held on and whatever file shows it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -40,13 +41,33 @@ test('several clips come in one start, each with its own seconds, on one page', 
   assert.match(await refused('--clip', 'nobody.mp4'), /No clip of this film is called nobody\.mp4/); assert.match(await refused('--clip', 'white.mp4:9-12'), /is 8 s long/);
 });
 
-test('what is held back of one copy is on no sheet of the other', async () => {
-  await seen('--clip', 'gray.mp4');
+test('a sheet of any video file, of which nothing is written down, says what cut0 does not know', async () => {
+  const events = () => d.store.db.prepare('SELECT count(*) AS n FROM events').get().n; const was = events();
+  const r = await seen('--file', path.join(film, 'unknown.mp4'), '--from', '1', '--to', '3'); assert.deepEqual([r.from_s, r.to_s, r.times.length], [1, 3, 2]); assert.ok(fs.statSync(r.sheet).size > 1000);
+  assert.match(r.line, /cut0 does not know what is in unknown\.mp4, so it cannot tell whether the person holds back anything in it\./); assert.equal(events(), was);
+  assert.match(await refused('--file', path.join(film, 'none.mp4')), /is not there/); assert.match(await refused('--file', path.join(film, 'song.m4a')), /is not a video/);
+  // Also where cut0 has no film, and where it is not said which: what cut0 knows of a clip holds in any folder.
+  const at = (...more) => new Promise((done) => { execFile(process.execPath, [path.join(ROOT, 'bin/cut0.mjs'), 'kit', 'look', path.join(film, 'elsewhere'), '--json', ...more], { encoding: 'utf8' }, (e, stdout, stderr) => done({ code: e?.code ?? 0, stdout, stderr })); }); fs.mkdirSync(path.join(film, 'elsewhere'));
+  const alone = await at('--file', path.join(film, 'unknown.mp4'), '--data', path.join(film, 'no-data')); assert.equal(alone.code, 0, alone.stderr); assert.match(JSON.parse(alone.stdout).line, /does not know what is in/);
+  await hold(ids.red, true); const kept = await at('--file', clip('red.mp4'), '--data', d.dataDir); assert.equal(kept.code, 2, kept.stdout); assert.match(kept.stderr, /holds back all of/);
+});
+
+test('what is held back of one copy is on no sheet of the other, nor of a cut or another file that shows it', async () => {
+  const made = JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'bin/cut0.mjs'), 'kit', 'preview', film, '--name', 'cut-1', '--project', 'film', '--data', d.dataDir, '--json'], { encoding: 'utf8' })).preview.path;
+  const to = path.join(film, 'cuts', 'cut-1.mp4'); execFileSync(process.execPath, [path.join(ROOT, 'bin/cut0.mjs'), 'kit', 'export', film, '--to', to, '--res', '720p', '--project', 'film', '--data', d.dataDir], { encoding: 'utf8' });
+  const again = path.join(film, 'another-name.mp4'); fs.copyFileSync(clip('gray.mp4'), again);
+  const whole = await seen('--file', made); assert.equal(whole.times.length, 6); assert.doesNotMatch(whole.line, /does not know|cannot tell/);
+  // Seconds 2 to 4 of the clip stand from 3 to 4 s in the cut.
   await hold(ids['gray-small'], [[2, 4]]);
   for (const name of ['gray.mp4', 'gray-small.mp4']) { const r = await seen('--clip', name); assert.ok(r.times.length >= 6 && r.times.every((t) => t < 2 || t >= 4), `${name}: ${r.times}`); assert.match(r.line, /What the person holds back in it is left out/); }
+  for (const file of [made, to]) { const r = await seen('--file', file); assert.ok(r.times.length === 6 && r.times.every((t) => t < 3 || t >= 4), `${file}: ${r.times}`); assert.match(r.line, /What the person holds back in it is left out/); }
+  const other = await seen('--file', again); assert.ok(other.times.every((t) => t < 2 || t >= 4), `the same clip under another name: ${other.times}`); assert.equal(other.asset ?? null, null);
   // The pages from before the hold are gone.
   const kept = JSON.parse(fs.readFileSync(path.join(film, 'frames', 'look', '.pages.json'), 'utf8')); assert.ok(!Object.values(kept).some((p) => p.shows.some(([m, times]) => [ids.gray, ids['gray-small']].includes(m) && times.some((t) => t >= 2 && t < 4))));
   assert.match(await refused('--clip', 'gray:2-4'), /holds back all of that stretch/);
   await hold(ids.gray, true);
   for (const name of ['gray.mp4', 'gray-small.mp4', ids.gray, ids['gray-small']]) assert.match(await refused('--clip', name), /No clip of this film is called/, name);
+  assert.match(await refused('--file', again), /holds back all of/); assert.ok((await seen('--file', made)).times.every((t) => t < 2 || t >= 4));
+  // Lists that were written into since say nothing of the cut that was made before.
+  fs.appendFileSync(path.join(film, 'film/v1/OPENING.tsv'), '\n'); assert.match((await seen('--file', made)).line, /does not know what is in cut-1\.mp4/);
 });
