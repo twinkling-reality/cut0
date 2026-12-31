@@ -16,7 +16,7 @@ import { clipsOut } from './clips-out.mjs';
 import { madeTables } from './link-verdicts.mjs';
 
 // What was made by other rules than these is no set any more: it is made anew.
-export const RULES = 2;
+export const RULES = 3;
 const WORKER = new URL('./links-worker.mjs', import.meta.url); const HEAP_MB = 3072; const THREAD_MS = 600000;
 // The next set waits so many times as long as the last one took: a chat that writes all the time keeps no thread busy with it. After one that failed, longer.
 const REST_TIMES = 8; const MOST_REST_MS = 300000; const FAILED_REST_MS = 60000;

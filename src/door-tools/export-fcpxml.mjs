@@ -13,7 +13,7 @@ import { ASK_AFTER } from '../rulings.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { MINUTE_S, smallFirstOf } from '../first-minute.mjs';
-import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
+import { beforeLaid, heardInVersion, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { resolveCutList } from './cut-list.mjs';
 import { short, plural } from './views.mjs';
 import { fileAt } from '../links.mjs';
@@ -248,7 +248,8 @@ export function createExportTool({
       const pics = withCutList ? resolvedCutList.spine.filter((x) => x.kind === 'clip' || x.kind === 'gap').map((c) => (c.kind === 'clip' && c.in !== undefined ? { asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber(), why: c.note } : { in_s: 0, out_s: readTime(c.duration)?.toNumber() ?? 0 }))
         : ranges.filter((r) => getAsset(r.asset)?.type !== 'audio').map((r, i) => ({ ...r, ...(base ? { theirs: true } : { why: its[i]?.asset === r.asset ? its[i].why : null }) }));
       const songs = withCutList ? resolvedCutList.connected.filter((c) => c.role === 'music' && c.asset).map((c) => ({ asset: c.asset.id, name: null, at_s: c.at_s ?? null })) : [];
-      const told = toldTo(beforeLaid(store, a.project, graph.reader())(from(pics), songs), { files: false, head: 'Against it, and nothing is held up by it', how: 'A cut_list says it in the note of each clip, a version in the note of its ranges' });
+      const heard = withCutList ? resolvedCutList.connected.filter((c) => c.role !== 'music' && (c.lane < 0 || c.role === 'dialogue') && c.asset && c.in !== undefined && Number.isFinite(c.at_s)).map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), at_s: c.at_s, end_s: c.at_s + seconds(c.out).toNumber() - seconds(c.in).toNumber() })) : isOf ? heardInVersion(store, store.getBranch(isOf.id)) : [];
+      const told = toldTo(beforeLaid(store, a.project, graph.reader())(from(pics), songs, { heard }), { files: false, head: 'Against it, and nothing is held up by it', how: 'A cut_list says it in the note of each clip, a version in the note of its ranges' });
       // A whole film whose first minute has no yes: said, with the call that shows that minute. Not of the owner's own timeline.
       const all = from(pics); const small = base ? null : smallFirstOf(store, a.project, all, { id: isOf?.id ?? null, reader: graph.reader(), of: isOf ? { branch: isOf.id } : { ranges: all.filter((s) => s.at_s < MINUTE_S).map((s) => ({ asset: s.asset, in: round6(s.in_s), out: round6(s.out_s) })) } });
       return { reply: { ...(told?.unlooked ? { unlooked: told.unlooked } : {}), ...(told ? { before: told.before } : {}), ...(small ? { first_minute: small } : {}) }, line: [told?.line, small].filter(Boolean).map((l) => `\n${l}`).join('') };

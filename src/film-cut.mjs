@@ -33,7 +33,7 @@ import { noReason, reasonOf } from './says-why.mjs';
 import { listIn, reasonIn, sameRows } from './kit/versions.mjs';
 import { keptAmong, keptInFilm } from './kept-in-film.mjs';
 import { OWNER_READER } from './footage/common.mjs';
-import { beforeLaid, seenBy, shotsOfCut } from './before-laid.mjs';
+import { beforeLaid, heardInVersion, seenBy, shotsOfCut } from './before-laid.mjs';
 import { LONG_S, firstMinute, firstMinuteOrigin, rowsOfCut } from './first-minute.mjs';
 import { songsInCut } from './as-agreed.mjs';
 import { forAll } from './loved.mjs';
@@ -174,7 +174,7 @@ export function createFilmCut({ store, followed = null }) {
     const said = saidOf(project, tl, film.replies ?? [], (n) => from.cut(n));
     // The words about a shot it lost stand with that shot, and so does the reply to them.
     const repliedIn = (x) => said.find((n) => n.reply && (n.id === x.id || x.said?.includes(n.id)));
-    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut })(withWhys(from, project, film, shotsOfCut(tl)), songsInCut(store, project, tl), { self: [film.name] });
+    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut })(withWhys(from, project, film, shotsOfCut(tl)), songsInCut(store, project, tl), { self: [film.name], heard: tl.voices });
     return {
       project,
       newest: current,
@@ -361,7 +361,8 @@ export function createFilmCut({ store, followed = null }) {
     const standsOn = (v, full = false) => {
       const start = v.play?.from_s ?? 0; const shots = v.shots.map((s, i) => ({ asset: s.asset, in_s: s.in, out_s: s.out, at_s: round6((s.in_s ?? 0) - start), why: s.note ?? s.file?.why ?? null, n: s.index ?? s.n ?? i + 1 }));
       const songs = v.list ? songsInCut(store, project, { parts: [{ list: v.list, start_s: 0 }], fps: v.fps, clip_of: from.clipOf }, labels) : v.song ? [{ asset: v.song, name: null, at_s: null }] : [];
-      return toldOfIt(before(shots, songs, { self: [...v.cuts, ...v.made] }), full ? undefined : 0);
+      const heard = v.play ? from.cut(v.play.cut).voices.map((x) => ({ ...x, at_s: x.at_s - start, end_s: x.end_s - start })) : v.made[0] ? heardInVersion(store, store.getBranch(v.made[0])) : [];
+      return toldOfIt(before(shots, songs, { self: [...v.cuts, ...v.made], heard }), full ? undefined : 0);
     };
     return {
       project,
