@@ -1205,7 +1205,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     }
     if ((m = /^cut0:\/\/links\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; try { proj = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'uri', fix: 'links address is cut0://links/<project>[?asset=<clip>&t=<second>&kind=joke].' }); }
-      const out = { uri, ...tellLinks(store, proj, parseLinks(new URLSearchParams(m[2] ?? '')), { ...reader(), lane: calling.getStore() ?? null }) }; compareLinks?.(proj); return out;
+      return tellLinks(store, proj, parseLinks(new URLSearchParams(m[2] ?? '')), { ...reader(), lane: calling.getStore() ?? null }).then((out) => { compareLinks?.(proj); return { uri, ...out }; });
     }
     if (uri.startsWith('cut0://coverage/')) {
       const qIdx = uri.indexOf('?');
