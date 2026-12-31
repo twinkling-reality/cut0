@@ -101,7 +101,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     add({ blocking: again.findings.some((f) => f.key === x.key && f.blocking), source: 'cut', check: 'duplicate_footage', at_s: x.at[1].film_in_s, part: x.at[1].part, says: twiceSaid(x), clips: [x.at[0].asset] });
   }
 
-  for (const x of comesAgain(shotsOfCut(tl).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => canonicalOf.get(id) ?? id)) add({ ...comesBack(x), part: x.at[1].part ?? null });
+  for (const x of comesAgain(shotsOfCut(tl).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => canonicalOf.get(id) ?? id, tl.voices)) add({ ...comesBack(x), part: x.at[1].part ?? null });
 
   const keeps = keptInFilm(store, project, tl, { agent: true, root });
   for (const x of keeps.lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });

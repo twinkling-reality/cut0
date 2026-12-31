@@ -55,7 +55,7 @@ import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { createStoryChecks } from './continuity.mjs';
 import { keepsOf } from './keeps.mjs';
-import { beforeLaid, seenBy, shotsOfVersion } from './before-laid.mjs';
+import { beforeLaid, heardInVersion, seenBy, shotsOfVersion } from './before-laid.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
@@ -181,7 +181,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // What stands against a version (before-laid.mjs): what nobody looked at, and the lines the person sees.
   const against = beforeLaid(store, project, reader, { root: liveManifest?.root ?? null });
   const standsOn = (list, branch) => {
-    const out = against(shotsOfVersion(store, list?.length ? { ranges: list } : branch), branch?.song?.asset ? [{ asset: branch.song.asset, name: null, at_s: null }] : [], { self: branch ? [branch.id] : [] }); const seen = seenBy(out, { most: 0 });
+    const out = against(shotsOfVersion(store, list?.length ? { ranges: list } : branch), branch?.song?.asset ? [{ asset: branch.song.asset, name: null, at_s: null }] : [], { self: branch ? [branch.id] : [], heard: list?.length ? [] : heardInVersion(store, branch) }); const seen = seenBy(out, { most: 0 });
     return out ? { ...(out.unlooked ? { unlooked: { shots: out.unlooked.shots, of: out.unlooked.of } } : {}), ...(seen.lines.length ? { before: seen } : {}) } : {};
   };
   let top = film.root;

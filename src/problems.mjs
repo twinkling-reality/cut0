@@ -4,7 +4,7 @@
 // this is where they are put together, so an agent asks once and the answers cannot disagree.
 // checked says of each source whether it ran: a source that could not is never read as "nothing wrong".
 import { Refusal } from './refusal.mjs';
-import { shotsOfVersion } from './before-laid.mjs';
+import { heardInVersion, shotsOfVersion } from './before-laid.mjs';
 import { comesAgain, timesSaid } from './clip-comes-again.mjs';
 import { formatClock } from './clock.mjs';
 import { copyIndexOf } from './copies.mjs';
@@ -84,7 +84,7 @@ export function problemsOf(store, project, version, { reader, limit = null, inWo
     }
   };
   // A clip that comes back again and again within seconds: with no rule, as it may be meant.
-  for (const x of comesAgain(shotsOfVersion(store, store.getBranch(version)).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => copiesOf().get(id) ?? id)) add(comesBack(x));
+  for (const x of comesAgain(shotsOfVersion(store, store.getBranch(version)).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => copiesOf().get(id) ?? id, heardInVersion(store, store.getBranch(version)))) add(comesBack(x));
   ask('movie', () => {
     const m = readExportChecks(store, project, { version }, reader);
     for (const f of m.findings.filter((x) => OF_MOVIE.has(x.kind))) add({ blocking: MOVIE_MUST.has(f.kind), source: 'movie', check: f.kind, at_s: f.at_s, says: f.sentence });

@@ -128,7 +128,7 @@ export function knowledge(store, project, { root, files: clips, reading = false 
   }
   // When a clip was taken, by the clock of its camera: { day, time }, or null. Nothing is told of one the person keeps to themselves.
   let profiles = null; const taken = (name) => { const { clip: c } = clip(name); if (!c || c.hold === true) return null; profiles ??= projectClipProfiles(store, project, reader).clips; const p = profiles.get(c.media); return p?.day ? { day: p.day, time: String(p.taken_time ?? p.day) } : null; };
-  return { project, root, taken, files, names, reading, shared, by_id, clip, song, before: (shots, songs) => beforeLaid(store, project, reader, { root })(shots, songs), asksOut: (list) => askedOutInFiles(store, project, list), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
+  return { project, root, taken, files, names, reading, shared, by_id, clip, song, before: (shots, songs, more) => beforeLaid(store, project, reader, { root })(shots, songs, more), asksOut: (list) => askedOutInFiles(store, project, list), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
 }
 
 // Where a song goes quiet again: a part of it well under the one before.
