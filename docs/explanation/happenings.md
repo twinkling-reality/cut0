@@ -73,26 +73,35 @@ count, and the lines add to them only people the faces know by the same name.
 ## What only you can tell
 
 Some things are in neither the picture nor the words: why everybody laughs, what a joke is about, who the man in the red hat is.
-cut0 asks you those, one short question at a time, with the clip playing beside it. It asks only about what it knows that it does
-not know:
+cut0 asks you those, one short question at a time, with the clip playing beside it. It asks what a friend who edits this film would
+ask, and only where your answer changes what goes into the film:
 
 | It asks | When |
 | --- | --- |
-| What others need to know to get a joke, or to understand a moment | A [moment](media.md#moments) says that one has to know something first |
-| What is funny | Somebody laughs, the seconds were seen in motion, and no line and no turn comes before it |
-| What is said | A line is unsure, and it matters: a laugh or a turn is at it, the film plays it, or you kept it |
-| Who somebody is | Somebody without a name is in three happenings or more |
-| Whether there is a story to a thing | It comes back in three happenings or more, on several days |
+| What others need to know to get a joke, or to understand a moment | A [moment](media.md#moments) is a joke, or nothing in it brings its turn about, and what has to be known first is something of its own: a name, something that happened earlier, or a rule. "They are friends" is none |
+| What is said | A line stands right before a laugh of several people, or brings a turn about, and at least two words that say something are still unsure after cut0 heard it a second time. A line of everyday words is never asked about |
+| What is funny | Several people laugh for a second and a half or longer, the seconds were seen in motion, and no line and no turn comes before it |
+| Who somebody is | Somebody without a name is in one of a hundred happenings and in three at least, or in the cut and in another happening too. Whoever only passes by is not asked about |
+| Whether there is a story to a thing | Somebody who looked said that it comes back, and it does so as often |
 | What an agent wrote | It added a range fact of the kind `question`: the label is the question, `value` may have `quote` and up to three `answers` |
 
-A clip has one question at most, and the same question about several clips is asked once. What the film plays comes first, then what
-you kept. No more than five are offered in half a day. Nothing is asked about what is held back.
+Whether several people laugh is told by their voices where cut0 can tell those apart, and else by how many are in the picture: three
+or more. That is a guess, and it only decides whether you are asked.
+
+All but the last are asked only of clips that are worth something: the cut plays them, you kept them, they are the best of their
+happening, or somebody does something because of what turns in them. At most ten questions are open for a film, and of one kind no
+more than four. What the film plays comes first, then what you kept. No more than five are offered in half a day, and the number you
+see is the number of those. Where nothing is worth asking you are asked nothing.
+
+A clip has one question at most, and a question is about one clip and its copies. It is about several clips only where one person or
+one thing is in all of them, with the clearest clip first, or where an agent asked the same of several. The same words in two clips
+are two moments. Nothing is asked about what is held back.
 
 Your answer stands with the clip as your words, with the time, in every film that uses the same file. The clip then counts as
 Confirmed by You, unless the question was about a person or a thing. Agents have it as `person_says` with the clip, the moment and
 the happening, and a search finds it. An answer about spoken words is as private as those words, and a name as private as a name:
-an agent that may not have them is told only that you answered. While a question is open agents read it as `waits_for_person`, with
-the line that they are not to guess at it. One you skipped comes back only once something new is known of it.
+an agent that may not have them is told only that you answered. While a question is offered to you agents read it as `waits_for_person`,
+with the line that they are not to guess at it. One you skipped comes back only once something new is known of it.
 
 ## Who may see what
 
