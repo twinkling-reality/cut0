@@ -1,6 +1,7 @@
 // The links between moments across the whole footage (src/story-links.mjs), asked for as an agent asks. How many planted ones come back
 // and at which rank among everyday things, what could come after a clip and what speaks against it, that nothing said or held back shows,
 // that no two clips are held beside each other twice, and what the model on this Mac, a stand-in here, is asked and what is made of it.
+import { numberOf } from '../src/clip-numbers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +58,7 @@ test('sets written by somebody who did not know the rules: what words alone find
 
 test('what could come after a second, and what set it up, each with seconds and why', async () => {
   const pan = plant('the frying pan'); const next = await read(`cut0://links/year?asset=${pan.from[0]}&t=3`); const [x] = next.next; assert.equal(x.asset, pan.to); assert.ok(x.in_s <= 5 && x.out_s >= 5); assert.match(x.why, /31 days later/); assert.ok(x.here[0] <= 3.1 && x.here[1] > 3); assert.deepEqual(next.before, []);
+  assert.deepEqual((await read(`cut0://links/year?asset=#${numberOf(d.store, 'year', pan.from[0])}&t=3`)).next, next.next, 'by the number of the clip too');
   const back = await read(`cut0://links/year?asset=${pan.to}&t=5`); assert.equal(back.before[0].asset, pan.from[0]); assert.match(back.before[0].said, /frying pan/); assert.ok(!back.next.some((y) => y.asset === pan.from[0]), 'what it led to does not come before it');
   const gnome = plant('the gnome'); const off = await read(`cut0://links/year?asset=${gnome.from[0]}&t=11.5`); assert.ok(!off.next.some((y) => y.asset === gnome.to)); assert.ok(off.elsewhere_in_clip.next >= 1);
   const end = await read(`cut0://links/year?asset=${plant('missing until the end').to}`); const kinds = end.before.concat(end.next).map((y) => y.kind); assert.ok(kinds.includes('missing')); await read('cut0://links/year?asset=a0000000000000000', 404);
