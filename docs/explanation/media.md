@@ -254,6 +254,7 @@ Accelerate and no trained model, after SoundAnalysis has listened to it. The sou
 | Observation | What it holds |
 | --- | --- |
 | `music.tempo` | The tempo in BPM, its confidence (0 to 1), the tempo curve `[[t, bpm], ...]` where it changes and the meter (3 or 4), or why there is no tempo (`no_beat`). A summary of the whole file: not kept while any part of the file is held. |
+| `music.heard` | The level of the whole song and of its voice alone every 0.05 s, and how much each second is like singing or talking ([where a song is sung](#where-a-song-is-sung)). What is held back is silent in what is heard, and not told. |
 | `music.beats` | Beats and downbeats in seconds, and the meter; the downbeats are a guess at the bar. Under a held range, the beats inside it are dropped, and so is the meter. |
 | `music.section` | One range per section, covering the music, each with a confidence and its level in dBFS. |
 | `music.phrase` | Musical phrase starts (4- or 8-bar harmonic/novelty phrase boundaries snapped to downbeats with `bars`, `downbeat_index`, and confidence). |
@@ -389,6 +390,14 @@ songs it has not met, and how clearly the cue picks a place in the bar does not 
 correlation with downbeat F is 0.28, and the songs where it is clearest average about half
 right), so no number for it is given out. The tempo is off by an octave at 60 and 200 BPM, 7/8
 and sparse acoustic music give no beats, and meter changes and tempo jumps are often missed.
+
+### Where a song is sung
+
+`cut0-voice song` (`native/cut0-voice.swift`) takes the voice out of the song with AUSoundIsolation, which is part of macOS, and gives the level of the whole and of the voice alone twenty times a second, and what SoundAnalysis takes each second for. Only those numbers are kept, as `music.heard` of a file and `listen.song` of a page. A song of three minutes takes about three seconds. A song that was in the film before this is heard when somebody first asks for it.
+
+`src/song-cutter.mjs` reads them. A line is where the voice is within 20 dB of the whole and 24 dB of its own loud passages, and a rest of 0.35 s ends it. The band is what is left without the voice, so that somebody who begins to sing is no band that comes in: it is in at full force where it steps up by 3 dB and is then for four seconds within 2.5 dB of its loudest. A hole is 12 dB under what was before for 0.3 to 6 s, with the band back after it.
+
+Measured on songs made here with a voice of this Mac laid over them at known seconds. In five songs with a voice that talks, all 179 lines were found and one that is none, and half of them begin within 0.04 s and end within 0.11 s of where they were laid. A voice that sings long notes over a full band is harder: in two such songs with 100 lines, half begin within 0.08 s in the one and 0.33 s in the other. Where a line begins just after the full band comes in, the first hit of the band is taken for voice, and the line seems to begin up to half a second early. In three songs without a voice, 3 to 7 short stretches of a violin or a synthesizer were taken for one: where little of a song is like a voice and SoundAnalysis hears none, the lines are said as `perhaps` and whether somebody sings as not known. A voice made by a synthesizer is not heard as one, so a song with a voice changed beyond that is not told. No real song was used for this.
 
 ### A song at another length
 

@@ -81,6 +81,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
+import { songAsked, songsTold, songTold } from './door-tools/song.mjs';
 import { fitsAsked, fitsTold } from './door-tools/fits.mjs';
 import { happeningsForAgent } from './door-tools/happenings.mjs';
 import { askedOf, whereElse } from './where-else.mjs';
@@ -1128,6 +1129,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let [proj, cut] = [];
       try { [proj, cut] = [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null]; } catch { throw new Refusal({ field: 'uri', fix: 'film-shape address is cut0://film-shape/<project> or cut0://film-shape/<project>/<cut>.' }); }
       return filmShape.read(proj, cut, { owner: false, seen, shown, lane: calling.getStore() ?? null }).then((r) => ({ uri, ...r }));
+    }
+    if (uri.startsWith('cut0://song/') && filmCut?.songs) {
+      const { project, song, at } = songAsked(uri); const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      return song === null ? songsTold(uri, filmCut.songs.songs(project, reader)) : filmCut.songs.of(project, song, reader).then((s) => songTold(uri, s, at));
     }
     if (uri.startsWith('cut0://fits/') && filmCut?.fits) return filmCut.fits.at({ ...fitsAsked(uri), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }).then((a) => fitsTold(uri, a));
     if (uri.startsWith('cut0://repeats/')) {
