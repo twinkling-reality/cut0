@@ -678,7 +678,8 @@ function count() {
 const WAIT_ROWS = 4;
 const WAIT_UNDER = 34;
 function waitPlaces(W, H) {
-  const lay = placesOf(W, H);
+  // Where the page has them now: what is known of the clips stands over them.
+  const lay = L?.lay ?? placesOf(W, H);
   const { grid, cols, cw } = lay;
   const high = Math.round((cw * 9) / 16);
   const pitch = high + GAP + WAIT_UNDER;

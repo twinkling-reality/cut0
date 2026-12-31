@@ -20,6 +20,7 @@
 import { h, fill, sawBy, toLines } from './view.js';
 import { frameOf, frameBar, frameLine, filmTitle, viewsRow } from './frame.js';
 import { sheet, lost } from './live.js';
+import { waiting } from './waiting.js';
 import { stillsKeeper, clipAsk } from './grid.js';
 import { icon } from './icons.js';
 import { calmNow } from './motion.js';
@@ -36,6 +37,7 @@ export function closeStory() {
   const me = P;
   if (!me) return;
   P = null;
+  me.wait.done();
   me.path.stop();
   me.player.end();
   me.pictures.stop();
@@ -117,6 +119,7 @@ export async function openStory({ api, project, title, connect = () => {}, film 
   me.keys = h('div', {});
   me.said = h('p', { class: 'sp-said', role: 'status' });
   me.el = h('section', { class: 'cut sp', 'aria-label': 'Story' }, me.top, h('div', { class: 'sp-page' }, me.names, me.own, me.card, me.pool, me.side), me.said, me.keys);
+  me.wait = waiting(me.el, waitPlaces);
   // Asked for while the page's looks are still on their way.
   const asked = askAll(me);
   await Promise.all([sheet('cut'), sheet('story-page')]);
@@ -166,6 +169,7 @@ async function read(asked = askAll(P)) {
   me.there = there.wrong ? null : !!there.there;
   const first = !me.ready;
   me.ready = true;
+  me.wait.done();
   settle(first);
   look(false);
   draw();
@@ -833,6 +837,16 @@ function shownStories() {
   return own.flatMap((s) => [s, ...stories.filter((x) => x.state === 'yours' && x.from === s.id)]);
 }
 
+// What stands in while it is read (waiting.js): the story's name and its card, what happened under it, and the one in hand.
+function waitPlaces(W, H) {
+  if (small()) return [{ line: [20, 58, W * 0.3] }, { line: [20, 78, W * 0.55] }, { pic: [10, 110, W - 20, 150] }, { line: [20, 282, W * 0.4] }, ...[0, 1, 2].map((k) => ({ pic: [10 + k * 118, 310, 110, 62] }))];
+  const { names, card, pool, side } = layStory(W, H, { own: true });
+  return [
+    { line: [names.x, names.y, 90] }, { line: [names.x, names.y + 20, 220] }, { pic: [card.x, card.y, card.w, card.h] },
+    { line: [pool.x, pool.y, 150] }, ...Array.from({ length: Math.max(0, Math.floor((pool.w + 8) / 134)) }, (_, k) => ({ pic: [pool.x + k * 134, pool.y + 30, 126, 71] })),
+    { pic: [side.x, side.y, side.w, side.h] },
+  ];
+}
 function draw() {
   const me = P;
   if (!me?.el.isConnected) return;
@@ -843,6 +857,7 @@ function draw() {
   me.own.hidden = !own;
   // Until it is known what there is, nothing stands there that would be another thing a moment later.
   me.el.classList.toggle('waits', !me.ready);
+  me.wait.draw();
   me.el.classList.toggle('bare', !storyNow() && !me.begins);
   me.el.classList.toggle('small', phone);
   me.el.classList.toggle('playing', !!me.plays);
@@ -1187,9 +1202,11 @@ function drawShows() {
 function drawSaid() {
   const me = P;
   const bare = !momentsNow().length;
-  const text = me.wrong ?? (bare ? '' : workingWords() ?? '');
+  // Where nothing could be read, the page says why in its place, with the way to try again.
+  const unread = me.ready && !!me.wrong && !me.happenings.length;
+  const text = unread ? '' : me.wrong ?? (bare ? '' : workingWords() ?? '');
   me.said.textContent = text;
-  me.said.classList.toggle('fault', !!me.wrong);
+  me.said.classList.toggle('fault', !!me.wrong && !unread);
   if (me.lay) Object.assign(me.said.style, { left: `${me.lay.fr.left}px`, top: `${me.lay.fr.barTop + 2}px` }); else Object.assign(me.said.style, { left: '', top: '' });
 }
 function drawKeys() {
