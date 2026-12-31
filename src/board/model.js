@@ -122,7 +122,8 @@ function versionOf(o, made) {
     file: exportOf(o.export),
     // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.
     broke: brokeWords(o.keeps, str(o.branch) ?? o.id),
-    unlooked: obj(o.unlooked) && num(o.unlooked.shots) > 0 ? { shots: num(o.unlooked.shots), of: num(o.unlooked.of) } : null,
+    // What stands against it (before-laid.mjs), three lines at most.
+    stands: (Array.isArray(obj(o.before)?.lines) ? o.before.lines : []).map((l) => str(obj(l)?.text)).filter(Boolean).slice(0, 3),
   };
 }
 // The shot a question is about, or the few, as one thing to play (question-media.mjs).

@@ -215,3 +215,5 @@
 .chapters .plane.first .first-said.fault, .chapters .ask-by.said { color: var(--fault); }
 /* A line said in the panel (refused, or missing) stands whole, at the size of a sentence. */
 .chapters .ask-by.said { font-size: var(--text-size); line-height: var(--text-line); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.chapters .facts-rows [data-row="Warnings"] > dd { display: block; }
+.chapters .facts-rows .facts-stands { display: block; }

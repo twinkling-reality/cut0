@@ -14,7 +14,7 @@ import { versionResultsOf } from '../version-results.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { createNamedClips } from '../named-clips.mjs';
 import { listed } from '../agent-loop/words.mjs';
-import { unlookedShots } from '../happenings.mjs';
+import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
 import { postAt } from '../links.mjs';
@@ -30,11 +30,16 @@ export const rulesIn = (told) => (told ? { standing: told.list, ...(told.left ? 
 // The questions a chat took back in a call, said first.
 export const tookBack = ({ withdraw: ids }) => (ids?.length ? `Took back ${listed(ids)}: nobody is asked ${ids.length === 1 ? 'it' : 'them'} any more. ` : '');
 
-const assetOfRange = (r) => (typeof r === 'object' && r ? (r.asset ?? null) : typeof r === 'string' ? (/^cut0:\/\/(?:range|asset)\/([^/?#]+)/.exec(r)?.[1] ?? null) : null);
-export const unlookedOfBranches = (store, project, branchIds, reader) => {
-  const assets = branchIds.flatMap((id) => (store.getBranch(id)?.ranges ?? []).map(assetOfRange).filter(Boolean));
-  return assets.length ? unlookedShots(store, project, assets, reader) : null;
-};
+// What stands against the versions an agent offers (before-laid.mjs): { reply, line }, the reply's `before` by the id of each.
+export function againstVersions(store, project, ids, reader) {
+  const of = beforeLaid(store, project, reader); const before = {}; const lines = []; const unlooked = { shots: 0, of: 0, clips: 0 }; let shots = 0;
+  for (const id of ids ?? []) {
+    const b = store.getBranch(id); const its = shotsOfVersion(store, b); if (!its.length) continue; shots += its.length;
+    const told = toldTo(of(its, b.song?.asset ? [{ asset: b.song.asset, name: null, at_s: null }] : []), { files: false, how: 'Say it in the note of its range', head: `Against ${id}, and nothing is held up by it` });
+    if (told) { before[id] = told.before; lines.push(told.line); for (const k of ['shots', 'clips']) unlooked[k] += told.unlooked?.[k] ?? 0; }
+  }
+  return { reply: { ...(unlooked.shots ? { unlooked: { ...unlooked, of: shots } } : {}), ...(lines.length ? { before } : {}) }, line: lines.map((l) => `\n${l}`).join('') };
+}
 
 // The asks an answer leaves open, or null: a shot the owner asked back is back only when a version plays
 // it (shot-back.mjs).

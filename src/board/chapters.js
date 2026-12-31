@@ -867,7 +867,7 @@ function factsOf(st, ch, on) {
     ['You Said', noteOn(st, ch, v, said, on)],
     // Of the one in the film, what it lost of his: where he picked it himself it waits nowhere, and is said here.
     ['Changed', own ? v.broke?.[1] : once(measuredWords(againstOf(st, ch, v)))],
-    ['Footage', v.unlooked?.shots > 0 ? `${v.unlooked.shots} of ${v.unlooked.of} ${v.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : null],
+    ['Warnings', v.stands.length ? v.stands.map((t) => h('span', { class: 'facts-stands', text: t })) : null],
     ['Technique', found.join(', ') || (claimed.length ? `${claimed.join(', ').replace(/, ([^,]*)$/, ' and $1')}, its agent says` : null)],
   ].filter(([, t]) => t);
   return [

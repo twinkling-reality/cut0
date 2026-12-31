@@ -55,7 +55,7 @@ import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { createStoryChecks } from './continuity.mjs';
 import { keepsOf } from './keeps.mjs';
-import { unlookedChecker } from './happenings.mjs';
+import { beforeLaid, seenBy, shotsOfVersion } from './before-laid.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
@@ -178,15 +178,11 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
   const storyChecks = checked ? createStoryChecks(store, readStore, project, { reader, film, branches }) : { forVersion: () => null };
   const keepsView = keepsOf(store).viewFor(project, reader);
-  const unlooked = unlookedChecker(store, project, reader);
-  const unlookedAssets = (list, refBranch) => {
-    const ids = (list?.length ? list : []).map((r) => (typeof r === 'object' && r ? (r.asset ?? null) : typeof r === 'string' ? (/^cut0:\/\/(?:range|asset)\/([^/?#]+)/.exec(r)?.[1] ?? null) : null)).filter(Boolean);
-    if (!ids.length && refBranch) {
-      const fshots = versionShotsOf(store).shownBy(refBranch.id)?.shots ?? [];
-      for (const s of fshots) if (s.asset) ids.push(s.asset);
-    }
-    const u = ids.length ? unlooked(ids) : null;
-    return u ? { shots: u.shots, of: u.of } : null;
+  // What stands against a version (before-laid.mjs): what nobody looked at, and the lines the person sees.
+  const against = beforeLaid(store, project, reader, { root: liveManifest?.root ?? null });
+  const standsOn = (list, branch) => {
+    const out = against(shotsOfVersion(store, list?.length ? { ranges: list } : branch), branch?.song?.asset ? [{ asset: branch.song.asset, name: null, at_s: null }] : [], { self: branch ? [branch.id] : [] }); const seen = seenBy(out, { most: 0 });
+    return out ? { ...(out.unlooked ? { unlooked: { shots: out.unlooked.shots, of: out.unlooked.of } } : {}), ...(seen.lines.length ? { before: seen } : {}) } : {};
   };
   let top = film.root;
   if (scene !== null) {
@@ -387,7 +383,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       // What it breaks of what the owner keeps, or that it holds it (keeps.mjs); left out when nothing
       // he keeps reaches it.
       ...(kept ? { keeps: kept } : {}),
-      ...((u) => (u ? { unlooked: u } : {}))(held ? null : unlookedAssets(o.list, refBranch)),
+      ...(held ? {} : standsOn(o.list, refBranch)),
       reasons: o.reasons(steps, told),
       ...(o.plays ?? {}),
     };

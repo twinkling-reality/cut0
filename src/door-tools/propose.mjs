@@ -19,7 +19,7 @@ import { queryRangeFacts } from '../range-facts.mjs';
 import { validateStoryPlanInput, storyPlanAdvisory } from '../story-plan.mjs';
 import { isRangeFactInput } from '../range-facts-store.mjs';
 import { offered, offeredLine } from './stories.mjs';
-import { short, plural, rulesIn, tookBack, stillOpen, measuredReply, doneOf, unlookedOfBranches } from './views.mjs';
+import { short, plural, rulesIn, tookBack, stillOpen, measuredReply, doneOf, againstVersions } from './views.mjs';
 
 const PROPOSE_MANY_MAX = 50;
 const DIRECT_CLAIM_FIELDS = ['subject', 'asset', 'in', 'out', 'predicate', 'value', 'confidence', 'basis', 'how', 'evidence', 'supersedes', 'class'];
@@ -366,7 +366,7 @@ export function createProposeTools({
     const checked = checks.run(a.project, checks.rangesOf(ids, records));
     const measured = measuredReply(store, a.project, graph.reader(), records);
     const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
-    const unlookedMany = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
+    const against = againstVersions(store, a.project, records.branches, graph.reader());
     const counts = [
       ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
       ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
@@ -383,9 +383,9 @@ export function createProposeTools({
       ...rulesIn(standing),
       ...(checked.checks && checked.ranges ? { checks: checked } : {}),
       ...(planAdv ? { advisories: [planAdv] } : {}),
-      ...(unlookedMany ? { unlooked: { shots: unlookedMany.shots, of: unlookedMany.of, clips: unlookedMany.clips } } : {}),
+      ...against.reply,
       ...measured.reply,
-      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${tookItems} item${tookItems === 1 ? '' : 's'} in ${a.project}.${leftOut.length ? ` Not written: ${leftOut.length} of ${a.items.length}, each with its reason in left_out. Put ${leftOut.length === 1 ? 'it' : 'them'} right and send ${leftOut.length === 1 ? 'it' : 'them'} alone.` : ''}${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedMany ? ` ${unlookedMany.agentLine}` : ''}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
+      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${tookItems} item${tookItems === 1 ? '' : 's'} in ${a.project}.${leftOut.length ? ` Not written: ${leftOut.length} of ${a.items.length}, each with its reason in left_out. Put ${leftOut.length === 1 ? 'it' : 'them'} right and send ${leftOut.length === 1 ? 'it' : 'them'} alone.` : ''}${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${against.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
     };
   }
 
@@ -445,7 +445,7 @@ export function createProposeTools({
     const checked = checks.run(a.project, checks.rangesOf(ids, records));
     const measured = measuredReply(store, a.project, graph.reader(), records);
     const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
-    const unlookedOne = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
+    const against = againstVersions(store, a.project, records.branches, graph.reader());
     const open = hasAsks ? stillOpen(store, a.answers_asks) : null;
     let criticHolds = null;
     if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
@@ -475,8 +475,8 @@ export function createProposeTools({
       ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
     ];
     return {
-      ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(storyPlanRecorded ? { story_plan_event: storyPlanRecorded } : {}), ...(storiesMade ? { stories: storiesMade } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...(planAdv ? { advisories: [planAdv] } : {}), ...(unlookedOne ? { unlooked: { shots: unlookedOne.shots, of: unlookedOne.of, clips: unlookedOne.clips } } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedOne ? ` ${unlookedOne.agentLine}` : ''}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
+      ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(storyPlanRecorded ? { story_plan_event: storyPlanRecorded } : {}), ...(storiesMade ? { stories: storiesMade } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...(planAdv ? { advisories: [planAdv] } : {}), ...against.reply, ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${against.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
     };
   }
 

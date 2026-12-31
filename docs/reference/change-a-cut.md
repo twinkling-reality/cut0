@@ -65,6 +65,26 @@ as it was there, wherever that picture goes; where two stand side by side that d
 
 What is held back by the person comes back by none of these lines, and a shot that shows some of it already shows no more of it. No cut that was sent is ever changed.
 
+## Before it is made
+
+Every answer that lays a cut, offers a version, writes an export or makes a preview says what stands against it (`src/before-laid.mjs`).
+Nothing is held up by it.
+
+> 3 of 40 shots have no cause given (V4 at 0:22, V9 at 0:41, V30 at 2:10): nothing says why they follow the one before.
+> 12 of 40 shots come from clips never seen in motion (V2 at 0:08 and 11 more).
+> They said no to the song Blue Water: "too sweet" (4 July, t85).
+
+- **No cause given** is what is counted, never "no cause". A cause is given where the line of a shot says why it is there after its bar, in
+  words that say more than "next" or "transition"; where one moment that was found in a clip holds both shots; or where the clip goes on where
+  it stopped. `V5: | she heard the bark` gives one to a shot that is laid, and moves nothing. The first shot follows none and needs none.
+- **Never seen in motion** counts the videos of which nobody looked at the seconds that play with four pictures a second or more
+  ([Seen in motion](../explanation/media.md)). A photo is not counted.
+- **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or
+  more of their shots are here again by the same seconds. Each has their own words and the day. What only sounds alike is not counted.
+
+`--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
+`turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
+
 ## The proof
 
 `cut0 kit lay --name`, `preview` and `send` hold the new movie against the cut that was sent last:

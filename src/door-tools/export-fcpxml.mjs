@@ -12,7 +12,7 @@ import { seconds, readTv, readRangeUri, rateOf, isProjectRate } from '../time.mj
 import { ASK_AFTER } from '../rulings.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { checkShape } from '../door-filter.mjs';
-import { unlookedShots } from '../happenings.mjs';
+import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { resolveCutList } from './cut-list.mjs';
 import { short, plural } from './views.mjs';
 import { fileAt } from '../links.mjs';
@@ -239,14 +239,26 @@ export function createExportTool({
       ...(info.not_carried ? { not_carried: info.not_carried } : {}),
     } : {};
     const lost = framedAs.not_carried?.length ? ` ${framedAs.not_carried.length === 1 ? 'One thing' : `${framedAs.not_carried.length} things`} Final Cut cannot take from this file: see not_carried.` : '';
+    // What stands against it before it is made: said, and nothing is held up by it (before-laid.mjs). The clips of the owner's own timeline
+    // are theirs, so nobody is asked why one follows the other there.
+    const standsAgainst = () => {
+      const from = (list) => { let at = 0; return list.flatMap((x, i) => { const s = { ...x, at_s: round6(at), n: i + 1 }; at += x.out_s - x.in_s; return x.asset ? [s] : []; }); };
+      const its = isOf ? shotsOfVersion(store, store.getBranch(isOf.id)) : [];
+      const pics = withCutList ? resolvedCutList.spine.filter((x) => x.kind === 'clip' || x.kind === 'gap').map((c) => (c.kind === 'clip' && c.in !== undefined ? { asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber(), why: c.note } : { in_s: 0, out_s: readTime(c.duration)?.toNumber() ?? 0 }))
+        : ranges.filter((r) => getAsset(r.asset)?.type !== 'audio').map((r, i) => ({ ...r, ...(base ? { theirs: true } : { why: its[i]?.asset === r.asset ? its[i].why : null }) }));
+      const songs = withCutList ? resolvedCutList.connected.filter((c) => c.role === 'music' && c.asset).map((c) => ({ asset: c.asset.id, name: null, at_s: c.at_s ?? null })) : [];
+      const told = toldTo(beforeLaid(store, a.project, graph.reader())(from(pics), songs), { files: false, head: 'Against it, and nothing is held up by it', how: 'A cut_list says it in the note of each clip, a version in the note of its ranges' });
+      return told ? { reply: { ...(told.unlooked ? { unlooked: told.unlooked } : {}), before: told.before }, line: `\n${told.line}` } : { reply: {}, line: '' };
+    };
     if (a.dry_run === true) {
       await turn();
+      const told = standsAgainst();
       const checked = checks.run(a.project, ranges, { whole: true, ...over });
       const what = base ? `the owner's timeline (base ${base.id}) with ${plural(made.info.edits, 'edit')}` : `${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps`;
       return {
         dry_run: true, written: false, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, ...framedAs }),
-        ...(checked.checks ? { checks: checked } : {}),
-        line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${lost}${checks.line(checked)}`,
+        ...(checked.checks ? { checks: checked } : {}), ...told.reply,
+        line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${lost}${checks.line(checked)}${told.line}`,
       };
     }
     const dir = path.join(exportDir, a.project);
@@ -268,7 +280,7 @@ export function createExportTool({
     await fsp.rename(part, file);
     await turn();
     const checked = checks.run(a.project, ranges, { whole: true, ...over });
-    const unlookedExp = unlookedShots(store, a.project, ranges.map((r) => r.asset), graph.reader());
+    const told = standsAgainst();
     const link = fileAt(origin, ev.ref);
     const opens = isOf ? `It is the file of ${isOf.id} ("${short(isOf.label)}"), and the owner finds it there (${link}).`
       : `The owner opens it from the board (${link}).${Number.isInteger(ctx.budget?.exports) ? '' : ' It is the file of no version: give version ("b12") and it stands with that one.'}`;
@@ -277,8 +289,8 @@ export function createExportTool({
       return {
         id: ev.ref, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), base: base.id, base_version: base.base_version, ...(parentBranch ? { parent: parentBranch } : {}), edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
-        ...(unlookedExp ? { unlooked: { shots: unlookedExp.shots, of: unlookedExp.of, clips: unlookedExp.clips } } : {}),
-        line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}${unlookedExp ? ` ${unlookedExp.agentLine}` : ''}`,
+        ...told.reply,
+        line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}${told.line}`,
       };
     }
     return {
@@ -286,8 +298,8 @@ export function createExportTool({
       ...(withCutList ? { connected: info.connected?.length ?? 0, transitions: info.transitions ?? 0, markers: info.markers ?? 0 } : {}),
       warnings: info.warnings, ...framedAs, sha256: sha,
       ...(checked.checks ? { checks: checked } : {}),
-      ...(unlookedExp ? { unlooked: { shots: unlookedExp.shots, of: unlookedExp.of, clips: unlookedExp.clips } } : {}),
-      line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${lost}${checks.line(checked)}${unlookedExp ? ` ${unlookedExp.agentLine}` : ''}`,
+      ...told.reply,
+      line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${lost}${checks.line(checked)}${told.line}`,
     };
   }
 

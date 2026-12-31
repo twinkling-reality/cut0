@@ -22,6 +22,7 @@ import { createControls } from './cut-controls.js';
 import { icon } from './icons.js';
 import { opensLonger } from './more.js';
 import { createStory } from './cut-story.js';
+import { standsCard, warnings } from './cut-stands.js';
 import { stamp, unlike } from './cut-said.js';
 import { createVersions, cutName, differsWords, inWords, namesOf, whyOf } from './cut-versions.js';
 
@@ -118,7 +119,8 @@ export async function openCut({ api, project, title, read, front = () => true, p
   me.branch = h('div', { class: 'cut-branch' });
   me.side = h('aside', { class: 'cut-side' });
   me.cuts = h('div', { class: 'cut-menu', hidden: '' });
-  me.page = h('div', { class: 'cut-page' }, me.player, me.strip, me.branch, me.side, me.cuts);
+  me.stands = h('div', { class: 'cut-menu cut-stands', role: 'group', 'aria-label': 'Warnings', hidden: '' });
+  me.page = h('div', { class: 'cut-page' }, me.player, me.strip, me.branch, me.side, me.cuts, me.stands);
   me.el = h('section', { class: 'cut', 'aria-label': title || project }, me.top, me.page, me.keys);
   await sheet('cut');
   if (C !== me) return;
@@ -437,7 +439,7 @@ function commands() {
 }
 function run(id) {
   if (!C) return;
-  if (id === 'back' && C.menu) { C.menu = false; return draw(); }
+  if (id === 'back' && (C.menu || C.standsOpen)) { C.menu = false; C.standsOpen = null; return draw(); }
   if (id === 'back' && C.other) return backToCut();
   if (id === 'back' && storyOn() && C.story.inPlaces) return C.story.close();
   if (id === 'down') return nextVersion(1);
@@ -468,7 +470,7 @@ function onKey(ev) {
   else if (id === 'parts') C.parts()?.();
   else if (id === 'say') C.side.querySelector('.cut-field')?.focus();
   else if (id === 'like') like();
-  else if (id === 'back' && (C.menu || C.hand !== null)) run('back');
+  else if (id === 'back' && (C.menu || C.standsOpen || C.hand !== null)) run('back');
   else if (commands().some((c) => c.id === id)) run(id);
 }
 
@@ -499,13 +501,13 @@ export function draw() {
   // Before it begins what this cut is, stopped on a shot why that one is there. On a phone what it is, on a line of its own
   // that stays, so that the picture does.
   const baseTold = o ? me.other.wrong ?? (!me.other.url ? me.other.waits ?? 'Being Made' : me.other.note ?? (waysOpen() || phone() ? '' : o.why)) : why && !phone() ? `Shot ${s.index}: ${why}` : phone() || (me.at < 0.05 && me.video.paused) ? cut.told ?? broughtIn(me.read.cuts.find((c) => c.name === cut.name)) : '';
-  const cutUnlooked = !o && !why && cut.unlooked?.shots > 0 ? `${cut.unlooked.shots} of ${cut.unlooked.of} ${cut.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : '';
+  const warned = warnings(standsNow());
   fill(me.player.firstChild, [
     o ? h('button', { class: 'cut-name', type: 'button', 'data-act': 'back', title: `Back to ${low(cutName(cut.name))} (Esc)`, onclick: () => run('back') }, icon('back'), h('span', { text: `${me.other.part}, ${inWords(o)}` }))
       : me.read.cuts.length < 2 && !me.held ? h('span', { class: 'cut-name', text: cutName(cut.name) })
-      : h('button', { class: 'cut-name', type: 'button', 'data-act': 'cuts', 'aria-haspopup': 'true', 'aria-expanded': String(me.menu), onclick: () => { me.menu = !me.menu; draw(); } }, h('span', { text: cutName(cut.name) }), icon('down')),
+      : h('button', { class: 'cut-name', type: 'button', 'data-act': 'cuts', 'aria-haspopup': 'true', 'aria-expanded': String(me.menu), onclick: () => { me.menu = !me.menu; me.standsOpen = null; draw(); } }, h('span', { text: cutName(cut.name) }), icon('down')),
     opensLonger(h('button', { class: 'cut-told', type: 'button', text: baseTold, onclick: (ev) => ev.currentTarget.classList.toggle('all') }), 'all'),
-    ...(cutUnlooked ? [h('span', { class: 'cut-unlooked', text: cutUnlooked })] : []),
+    ...(warned ? [h('button', { class: 'cut-warned', type: 'button', 'data-act': 'stands', 'aria-expanded': String(!!me.standsOpen), text: warned, onclick: () => { me.standsOpen = me.standsOpen ? null : 'none'; me.menu = false; draw(); } })] : []),
     h('span', { class: 'cut-clock', text: clockText() })], `${o ? o.id : cut.name} ${me.hand}`);
   me.controls.draw({ there: o ? !!me.other.url : !!cut.video_url });
   drawFlip();
@@ -522,6 +524,7 @@ export function draw() {
   box(me.side, lay.side ?? {});
   drawSide();
   drawCuts(lay);
+  drawStands(lay);
   if (lay.phone) { me.keys.hidden = true; } else { me.keys.hidden = false; frameBar(me.keys, lay.fr, commands(), run); }
   me.pictures.askSoon();
   place();
@@ -690,6 +693,18 @@ function follow() {
 const broughtIn = ({ changed: x }) => (x.first ? 'First cut' : !x.shots ? 'The same shots' : `${x.shots} new ${x.shots === 1 ? 'shot' : 'shots'} in ${x.parts.length > 2 ? `${x.parts.length} parts` : x.parts.join(' and ')}`);
 const card = ({ key, img, line, under, press: go }) => h('div', { class: 'cut-card', ...key },
   h('button', { class: 'cut-open', type: 'button', onclick: go }, h('span', { class: 'cut-still' }, img), h('span', { class: 'cut-words' }, h('span', { class: 'cut-line', text: line }), h('span', { class: 'cut-under', text: under }))));
+// What stands against what plays (cut-stands.js), under the press that says how much it is.
+const standsNow = () => (C.other ? otherNow() : C.read.cut)?.before ?? null;
+function drawStands(lay) {
+  const me = C;
+  const before = standsNow();
+  if (!before) me.standsOpen = null;
+  me.stands.hidden = !me.standsOpen;
+  if (!me.standsOpen) return;
+  const by = me.player.querySelector('.cut-warned')?.getBoundingClientRect(); const page = me.page.getBoundingClientRect();
+  Object.assign(me.stands.style, lay.phone || !by ? { left: '10px', right: '10px', top: `${(by?.bottom ?? page.top) - page.top + 4}px` } : { left: 'auto', right: `${page.right - by.right}px`, top: `${by.bottom - page.top + 4}px` });
+  fill(me.stands, standsCard(before, { open: me.standsOpen, turn: (kind) => { me.standsOpen = kind ?? 'none'; draw(); }, go: (t) => { if (me.other) { me.video.pause(); goShare((t + INTO) / span()); draw(); } else { me.video.pause(); seek(t + INTO); take(shotAt(me.at)); } } }), `stands ${me.standsOpen} ${me.other?.id ?? me.read.cut.name}`);
+}
 // The cuts, the newest first, under the name of the one that plays.
 function drawCuts(lay) {
   const me = C;
@@ -706,7 +721,7 @@ function drawCuts(lay) {
     h('span', { text: 'Review' }), me.held.checks ? h('span', { class: 'cut-under', text: `${me.held.checks} ${me.held.checks === 1 ? 'check' : 'checks'}` }) : null) : []), 'cuts');
 }
 // A press beside them closes them. What was pressed is kept for the keys.
-function away(ev) { if (C) C.pressed = ev.target.closest?.('button') ?? null; if (C?.menu && !ev.target.closest?.('.cut-menu, [data-act="cuts"]')) { C.menu = false; draw(); } }
+function away(ev) { if (C) C.pressed = ev.target.closest?.('button') ?? null; if ((C?.menu || C?.standsOpen) && !ev.target.closest?.('.cut-menu, [data-act="cuts"], [data-act="stands"]')) { C.menu = false; C.standsOpen = null; draw(); } }
 
 // What they said of what plays, each at its time; a shot they like stands there with a heart, what they said of it or
 // not. One the newest cut lost stands first, with its picture, and goes to the cut that had it.

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { ffmpeg } from '../media.mjs';
 import { SENT_NOTE, readProjectFormat, readFilmManifest, listSentFilms } from '../work-folders/project-format.mjs';
 import { loadFilmTableUses, findRepeats } from '../repeat-finder.mjs';
-import { unlookedShots } from '../happenings.mjs';
+import { beforeLaid, shotsOfCut, toldTo } from '../before-laid.mjs';
 import { compareSentFilms } from '../sent-compare.mjs';
 import { refusal, saidTooMuch } from './declared-words.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
@@ -480,7 +480,8 @@ async function previewIn(rootDir, {
   // A laugh or an answer that a piece cuts off: to look at before they see it.
   const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }) : null;
   const laughs = lists ? laughsInLists(store, project, await partsHeard(lists, absRoot), { fps: lists.fps, clipOf: clipOfRow(store, project, absRoot), reader: createGraphDoor({ store }).reader() }) : null;
-  const unlooked = timeline ? unlookedShots(store, project, (timeline.shots ?? []).filter((s) => s.kind === 'pic' && s.asset).map((s) => s.asset)) : null;
+  // Shots with no cause given or never seen in motion, and cuts they said no to: songs and moments are said above.
+  const stands = timeline ? toldTo(beforeLaid(store, project, createGraphDoor({ store }).reader(), { root: absRoot })(shotsOfCut(timeline)), { skip: ['song', 'moment'], head: 'Against it, and nothing is held up by it', how: 'Say why in the note of its row' }) : null;
   const ruleFailures = repeats.status === 'fail' ? repeats.findings : [];
 
   // The parts of which nobody said in a sentence what happens in them, and the names that were asked for before, which are
@@ -597,7 +598,7 @@ async function previewIn(rootDir, {
     sent: sentSnapshot,
     ...(lacks.length ? { lacks } : {}),
     ...(without.length ? { without_reason: without.map((n) => n.part) } : {}),
-    ...(unlooked ? { unlooked: { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } } : {}),
+    ...(stands ? { ...(stands.unlooked ? { unlooked: stands.unlooked } : {}), before: stands.before } : {}),
     line: [
       "Built ",
       cutName,
@@ -629,7 +630,7 @@ async function previewIn(rootDir, {
       words ? `\n${words}: look at that yourself.` : '',
       without.length ? `\n${askFirst(without, cutName)}` : '',
       [!sent || undone?.back ? undone?.line : null, undone && notYetLine(undone)].filter(Boolean).map((x) => `\n${x}`).join(''),
-      unlooked ? `\n${unlooked.agentLine}` : '',
+      stands ? `\n${stands.line}` : '',
     ].join(''),
   };
 }

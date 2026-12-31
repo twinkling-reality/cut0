@@ -33,9 +33,11 @@ import { noReason, reasonOf } from './says-why.mjs';
 import { listIn, reasonIn, sameRows } from './kit/versions.mjs';
 import { keptAmong, keptInFilm } from './kept-in-film.mjs';
 import { OWNER_READER } from './footage/common.mjs';
-import { unlookedChecker } from './happenings.mjs';
+import { beforeLaid, seenBy, shotsOfCut } from './before-laid.mjs';
+import { songsInCut } from './as-agreed.mjs';
 import { forAll } from './loved.mjs';
-import { inferProjectRoot, partsKept, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
+import { songNames } from './story-plan.mjs';
+import { clipOfRow, inferProjectRoot, partsKept, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
 import { begunIn } from './work-folders/begun.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 
@@ -86,7 +88,7 @@ export function createFilmCut({ store, followed = null }) {
     const files = new Map();
     const mediaOf = (name, clean) => { const f = films.find((x) => x.name === name); return f && root ? resolveSentFilmMediaInRoot(root, f, format, { clean }) : null; };
     return {
-      root, films, current, kept: keptOf(project),
+      root, films, current, kept: keptOf(project), clipOf: clipOfRow(store, project, root),
       cut(name) { if (!read.has(name)) read.set(name, readSentFilmTimeline(store, project, { name, root, lists: true })); return read.get(name); },
       file(name) { if (!files.has(name)) files.set(name, mediaOf(name, true)?.path ?? null); return files.get(name); },
       // Where its film is played from (`base`): without a clock in it, and for a phone the lighter copy. Its time is in it, since
@@ -135,6 +137,16 @@ export function createFilmCut({ store, followed = null }) {
       .sort((a, b) => (a.t ?? -1) - (b.t ?? -1));
   }
 
+  // What stands against a cut or a version (before-laid.mjs), as the page has it. most: how many places of each kind go along.
+  const toldOfIt = (out, most) => { const seen = seenBy(out, { most }); return seen ? { ...(out.unlooked ? { unlooked: { shots: out.unlooked.shots, of: out.unlooked.of } } : {}), ...(seen.lines.length ? { before: seen } : {}) } : {}; };
+  // The shots of a cut with why each is there: its own list says it, else the version of the same shots.
+  function withWhys(from, project, film, shots) {
+    if (shots.every((s) => s.why)) return shots;
+    const whys = new Map(); const { playing } = madeIn(project);
+    for (const p of partsOf(from, project, film)) { const list = playing(p); p.shots.forEach((s, k) => whys.set(s.index, s.note ?? whyAt(project, list, k))); }
+    return shots.map((s) => ({ ...s, why: s.why ?? whys.get(s.n) ?? null }));
+  }
+
   const told = (project) => !!store.db.prepare("SELECT 1 FROM happening_acts WHERE project = ?1 AND act = 'look' UNION ALL SELECT 1 FROM story_ways WHERE project = ?1 AND status = 'standing' LIMIT 1").get(project);
   function read(project, name) {
     checkProjectId(project, 'project');
@@ -152,13 +164,13 @@ export function createFilmCut({ store, followed = null }) {
     const said = saidOf(project, tl, film.replies ?? [], (n) => from.cut(n));
     // The words about a shot it lost stand with that shot, and so does the reply to them.
     const repliedIn = (x) => said.find((n) => n.reply && (n.id === x.id || x.said?.includes(n.id)));
-    const unlooked = unlookedChecker(store, project, OWNER_READER)(tl.shots.filter((s) => s.kind === 'pic' && s.asset).map((s) => s.asset));
+    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut })(withWhys(from, project, film, shotsOfCut(tl)), songsInCut(store, project, tl), { self: [film.name] });
     return {
       project,
       newest: current,
       cut: {
         name: film.name, told: film.told ?? null, date: film.date ?? null, duration_s: tl.duration_s, video_url: from.url(tl.video_url, film.name, false), small_url: from.url(tl.video_url, film.name, true),
-        ...(unlooked ? { unlooked: { shots: unlooked.shots, of: unlooked.of } } : {}),
+        ...toldOfIt(before),
         parts: tl.parts.map(({ name: n, start_s, end_s }) => ({ name: n, start_s, end_s })),
         shots: tl.shots.map((s) => ({
           index: s.index, part: s.part, kind: s.kind, media: s.media, asset: s.asset, in_s: s.film_in_s, out_s: s.film_out_s,
@@ -207,7 +219,7 @@ export function createFilmCut({ store, followed = null }) {
       laid.set(at, { key, parts: tl.parts.filter((p) => p.end_s > p.start_s).map((p) => ({
         key: listKey(p.name), name: p.name, from_s: p.start_s, to_s: p.end_s, url: tl.video_url, list: p.list, fps: tl.fps,
         shots: tl.shots.filter((s) => s.part === p.name && near(s.film_in_s - s.rec_in / tl.fps, p.start_s) && s.asset && s.src_in_s !== null && s.src_out_s > s.src_in_s)
-          .map((s) => ({ asset: canonicalOf.get(s.asset) ?? s.asset, in: s.src_in_s, out: s.src_out_s, index: s.index, at_s: middle(s), in_s: s.film_in_s, out_s: s.film_out_s, rec_in: s.rec_in })),
+          .map((s) => ({ asset: canonicalOf.get(s.asset) ?? s.asset, in: s.src_in_s, out: s.src_out_s, index: s.index, note: s.note || null, at_s: middle(s), in_s: s.film_in_s, out_s: s.film_out_s, rec_in: s.rec_in })),
       })) });
     }
     return laid.get(at).parts;
@@ -229,7 +241,7 @@ export function createFilmCut({ store, followed = null }) {
       });
       long = placed ? Math.max(...shots.map((s) => s.out_s)) : null;
     } else {
-      try { shots = shotsOfVersion(store, project, b.id).shots.map((s, i) => ({ asset: typeof s.clip === 'string' ? s.clip : s.clip?.asset ?? null, in: s.source_in_s, out: s.source_out_s, n: i + 1, in_s: s.film_in_s, out_s: s.film_out_s })); }
+      try { shots = shotsOfVersion(store, project, b.id).shots.map((s, i) => ({ asset: typeof s.clip === 'string' ? s.clip : s.clip?.asset ?? null, in: s.source_in_s, out: s.source_out_s, n: i + 1, in_s: s.film_in_s, out_s: s.film_out_s, note: b.ranges?.[(s.index ?? i + 1) - 1]?.note ?? null })); }
       catch (e) { if (!(e instanceof Refusal)) throw e; }
     }
     shots = shots.filter((s) => s.asset && Number.isFinite(s.in) && s.out > s.in).map((s) => ({ ...s, clip: s.asset, asset: canonicalOf.get(s.asset) ?? s.asset }));
@@ -288,7 +300,7 @@ export function createFilmCut({ store, followed = null }) {
           v.whys.push({ text: facts?.why ?? from.films.find((f) => f.name === c.cut)?.whys?.[c.name] ?? null });
         }
         for (const m of madeFor(project, now, seen, byScene, named)) {
-          const v = put({ shots: m.shots, long_s: m.long_s, mix: listFacts(m.file?.list, m.file?.frame > 0 ? 1 / m.file.frame : now.fps)?.mix ?? null, date: m.time, tried: !!m.file?.tried, list: m.file?.list ?? null, fps: m.file?.frame > 0 ? 1 / m.file.frame : now.fps });
+          const v = put({ shots: m.shots, long_s: m.long_s, mix: listFacts(m.file?.list, m.file?.frame > 0 ? 1 / m.file.frame : now.fps)?.mix ?? null, date: m.time, tried: !!m.file?.tried, song: m.branch.song?.asset ?? null, list: m.file?.list ?? null, fps: m.file?.frame > 0 ? 1 / m.file.frame : now.fps });
           v.made.push(m.id);
           v.times.push(m.time);
           if (v.made.length === 1 && m.time) v.date = m.time;
@@ -334,8 +346,13 @@ export function createFilmCut({ store, followed = null }) {
     const read = (file) => { try { return file ? fs.readFileSync(file, 'utf8') : null; } catch { return null; } };
     const working = (part, v) => { const [now, its] = [read(lists && listIn(lists, part)), read(v.list)]; return now !== null && its !== null && sameRows(now, its); };
     const wanted = (part, v, id) => (id ? { wanted: id, ...(working(part, v) ? { working: true } : {}) } : { wanted: null });
-    const unlooked = unlookedChecker(store, project, OWNER_READER);
-    const uOf = (v) => { const u = unlooked(v.shots.map((s) => s.asset)); return u ? { unlooked: { shots: u.shots, of: u.of } } : {}; };
+    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut }); const labels = songNames(store, project);
+    // What stands against a version, in lines; of the one that plays also where.
+    const standsOn = (v, full = false) => {
+      const start = v.play?.from_s ?? 0; const shots = v.shots.map((s, i) => ({ asset: s.asset, in_s: s.in, out_s: s.out, at_s: round6((s.in_s ?? 0) - start), why: s.note ?? s.file?.why ?? null, n: s.index ?? s.n ?? i + 1 }));
+      const songs = v.list ? songsInCut(store, project, { parts: [{ list: v.list, start_s: 0 }], fps: v.fps, clip_of: from.clipOf }, labels) : v.song ? [{ asset: v.song, name: null, at_s: null }] : [];
+      return toldOfIt(before(shots, songs, { self: [...v.cuts, ...v.made] }), full ? undefined : 0);
+    };
     return {
       project,
       name: of,
@@ -345,8 +362,8 @@ export function createFilmCut({ store, followed = null }) {
         return {
           name: now.name, made: own.made, cuts: own.cuts,
           // The film's own: why it is so, and what it came from.
-          own: { duration_s: round6(own.long_s), shots: own.shots.length, date: own.date, first: own.first, picture: pictures.get(own), ...uOf(own), ...wordsOf(own, own), ...wanted(now.name, own, saidTo(own, now, said, names).find((n) => n.wants && !n.done)?.id) },
-          others: all.filter((v) => v !== own).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? ''))).map((v) => ({ ...against(from, now, v, said, names), picture: pictures.get(v), first: v.first, ...uOf(v), ...wordsOf(v, own), ...wanted(now.name, v, saidTo(v, now, said, names).find((n) => n.wants && !n.done)?.id), ...(v === playing || (playing && v === playing.parent) ? shotsIn(project, v, own) : {}) })),
+          own: { duration_s: round6(own.long_s), shots: own.shots.length, date: own.date, first: own.first, picture: pictures.get(own), ...standsOn(own), ...wordsOf(own, own), ...wanted(now.name, own, saidTo(own, now, said, names).find((n) => n.wants && !n.done)?.id) },
+          others: all.filter((v) => v !== own).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? ''))).map((v) => ({ ...against(from, now, v, said, names), picture: pictures.get(v), first: v.first, ...standsOn(v, v === playing), ...wordsOf(v, own), ...wanted(now.name, v, saidTo(v, now, said, names).find((n) => n.wants && !n.done)?.id), ...(v === playing || (playing && v === playing.parent) ? shotsIn(project, v, own) : {}) })),
           // What an agent has begun to make of it, and is not there yet.
           making: making.filter((x) => listKey(x.part) === now.key).map(({ part, from: f, ...x }) => { const v = f && all.find((y) => (f.branch && y.made.includes(f.branch)) || (f.kind === 'cut' && y.cuts.includes(f.name))); return { ...x, from: !v ? null : v === own ? 'film' : idOf(v) }; }),
         };
