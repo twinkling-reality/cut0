@@ -542,12 +542,15 @@ function pictureAt(ask, where, { like = null, clip = null } = {}) {
   const now = img ?? old?.img ?? (like && me.pictures.pick([like], `${where} like`, false)?.img) ?? null;
   if (img) me.shown.set(where, { img });
   if (now || !clip) return now;
-  if (old?.clip === clip) return old.poster;
-  const poster = h('img', { alt: '', src: `/media/asset/${clip}/poster`, onerror: (ev) => ev.currentTarget.remove() });
-  me.shown.set(where, { poster, clip });
+  if (old?.clip === clip && (old.poster || Date.now() < old.again)) return old.poster;
+  // One that is not made yet leaves its place empty, and is asked for again when the row is drawn some seconds later.
+  const mine = { clip, poster: h('img', { alt: '', src: `/media/asset/${clip}/poster`, onerror: (ev) => { ev.currentTarget.remove(); Object.assign(mine, { poster: null, again: Date.now() + POSTER_AGAIN_MS }); } }) };
+  const { poster } = mine; me.shown.set(where, mine);
   return poster;
 }
 const pick = (id, where, clip = null) => pictureAt({ movie: id }, where, { clip });
+
+const POSTER_AGAIN_MS = 4000;
 
 // The whole cut in one row: each part, and in it each shot, as long as it plays.
 function drawStrip(lay) {
