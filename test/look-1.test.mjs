@@ -324,7 +324,19 @@ test('the blue and its tint are named only on the parts that mark where he is', 
       if (sel !== ':root') assert.doesNotMatch(m[2], /#1e69fe|#ecf0f8/i, `${f}: ${sel} names the blue by value`);
     }
   }
-  assert.deepEqual(uses.sort(), ['board.css: :is(#chosen-band, .chosen-band) uses --here-tint', 'board.css: .frame-view-bar uses --here', 'board.css: .grp-strip.open .grp-bar.here uses --here',
+  assert.deepEqual(uses.sort(), [
+    // What is chosen out of several, and what is on: one colour for both, on every page.
+    'board.css: .reading-choice.on .frame-key uses --here',
+    'board.css: :is([aria-checked=true] > .switch-sign, .switch-sign.on) uses --here',
+    'chapters.css: .chapters .ask-choice.on .frame-key uses --here',
+    'library.css: button.lib-looked.on uses --here',
+    'settings.css: .settings .st-scope-btn.on uses --here',
+    'settings.css: .settings .st-seg-btn.on uses --here',
+    'settings.css: .settings .st-choice.on .frame-key uses --here',
+    'settings.css: .page.small .st-choice.on uses --here',
+    'shown.css: .cut.small.shown .reading-choice.on uses --here',
+    'techniques.css: .techniques .tq-choice.on .frame-key uses --here',
+    'board.css: :is(#chosen-band, .chosen-band) uses --here-tint', 'board.css: .frame-view-bar uses --here', 'board.css: .grp-strip.open .grp-bar.here uses --here',
     // On a phone, the heading that is open, over what it holds.
     'page.css: .page.small .pg-at > .grp-bar uses --here',
     // On a phone, the page he is on; on a cut, where it plays, and the version in hand.

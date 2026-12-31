@@ -50,6 +50,7 @@
   /* What is pressed has the corner of a key cap, whatever its height. Colour says one thing each: --here what is chosen or on,
      --ink the one thing to do, --button every other press. */
   --corner: 6px;
+  --name-ring: #1e69fe; /* the ring in cut0's own name, the same in light and dark */
   --switch-knob: #ffffff;
   --switch-knob-on: #ffffff;
 
@@ -75,7 +76,7 @@
     --here-tint: #1b273d;
     --fault: #fb923c;
     --switch-knob: #f1f2f2;
-    --switch-knob-on: #141515;
+    --switch-knob-on: #f1f2f2;
     color-scheme: dark;
   }
 }
@@ -123,7 +124,7 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .waits :is(.only-title, .only-line) { margin-top: 12px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .waits .only-title:has(+ .only-line) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .only-letters { fill: var(--ink); }
-.only-ring { fill: #1e69fe; fill-rule: evenodd; }
+.only-ring { fill: var(--name-ring); fill-rule: evenodd; }
 .only-band { fill: #0045c8; }
 .only-frame { fill: #111212; animation: only-lit 1s steps(1, end) infinite; }
 .only-frame:nth-of-type(5) { animation-delay: -0.8s; }

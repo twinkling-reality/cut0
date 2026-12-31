@@ -17,7 +17,7 @@
 .settings .st-scope-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* What the rows under it have in common, as a word over them. */
 .settings .st-group { flex: none; margin-top: 14px; margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 600; letter-spacing: 0; color: var(--ink-3); }
-.settings .st-scope-wrap + .st-group { margin-top: 0; }
+.settings .st-scope-wrap + .st-group, .settings .st-group:first-child { margin-top: 0; }
 .settings .st-scope-note { margin: 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0; color: var(--ink-3); }
 .settings .st-row { display: flex; align-items: center; flex: none; gap: var(--row); width: var(--w); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
 .settings .st-row-hit { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }

@@ -1156,7 +1156,7 @@ function drawRows(lay, part, cur) {
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const filmLabel = projectOf()?.title ?? S.title ?? 'This Film';
   // As long for the one as for the other, so that no row moves from one to the other.
-  const scopeNote = S.scope === 'all' ? 'Applies to every film without a choice of its own, new ones too.' : 'A choice made here replaces All Films for this film.';
+  const scopeNote = S.scope === 'all' ? 'Applies to every film without its own choice.' : 'A choice made here replaces All Films for this film.';
   const scopeBar = part.key === 'permissions'
     ? h('div', { class: 'st-scope-wrap' },
       h('div', { class: 'st-scope', role: 'group', 'aria-label': 'Permissions scope' },
