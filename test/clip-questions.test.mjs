@@ -50,6 +50,7 @@ test('an answer stands with the clip as their words: on their page, for an agent
   // Spoken words are told once the person shares them, and that there is an answer before.
   let told = await read(`cut0://asset/${c.kettle}`); assert.equal(told.waits_for_person, undefined); assert.equal(told.person_says[0].words_kept, true); assert.doesNotMatch(JSON.stringify(told), /cattle/); assert.match(told.known, /confirmed by a person/); assert.doesNotMatch(told.known, /not confirmed/);
   await share('share.speech', true); told = await read(`cut0://asset/${c.kettle}`); assert.equal(told.person_says[0].said, RIGHT); assert.equal(told.person_says[0].quote, UNSURE);
+  assert.deepEqual((await read(`cut0://seconds/lake/${c.kettle}`)).person_says, [`What is said: ${RIGHT}`], 'and with the seconds of it');
   const found = await ask('find', { project: 'lake', phrasings: ['cattle on the boat'] }); assert.match(JSON.stringify(found), /cattle/, 'found by their words'); assert.ok(JSON.stringify(found).includes(c.kettle));
   // The other film never heard the line itself.
   const later = await marked(c.kettle, 'later'); assert.equal(later.known.person, true); assert.equal(later.answers[0].said, RIGHT); assert.deepEqual((await page('later')).questions, []);

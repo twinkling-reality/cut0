@@ -79,8 +79,8 @@ export function tellSeconds(store, project, id, { long = LONG, most = PIECES, li
   if (asset.type !== 'video') throw new Refusal({ field: 'clip', fix: `${id} is ${asset.type === 'image' ? 'a photo' : 'sound alone'}: only a video has seconds to choose from.` });
   const written = seenByClip(store, project, reader).get(id) ?? null; const clip = readClip(store, project, id, { reader, hold, written });
   // What is seen in it goes first where it is not told at a second further on. A word of the model on this Mac stands with the movement it was asked about.
-  const at = clip ? seenAt(clip) : []; const bare = (t) => t.replace(/[.\s]+$/, ''); const { seen, looked_at } = seenTold(store, project, reader)(id);
-  const who = { ...(seen && written.by !== 'local' && !seen.what.split('; ').every((t) => at.some((x) => bare(x.what) === bare(t))) ? { seen } : {}), ...(looked_at === false ? { looked_at } : {}) };
+  const at = clip ? seenAt(clip) : []; const bare = (t) => t.replace(/[.\s]+$/, ''); const { seen, looked_at, person_says } = seenTold(store, project, reader)(id);
+  const who = { ...(person_says ? { person_says } : {}), ...(seen && written.by !== 'local' && !seen.what.split('; ').every((t) => at.some((x) => bare(x.what) === bare(t))) ? { seen } : {}), ...(looked_at === false ? { looked_at } : {}) };
   const ask = `ingest {"project": "${project}", "layer": "follow", "assets": ["${id}"]}`;
   if (!clip) return { project, clip: id, lasts_s: r2(Number(asset.duration) || 0), ...who, take: [], happens: [], line: `Nothing was measured of this clip yet: ${who.seen ? 'which seconds of it to take' : 'what happens in it'} is not known${who.seen ? '' : ', which is not that nothing does'}.`, next: `cut0://coverage/${project}` };
   const film = playedIn(store, project, null, reader); const use = film.uses.get(id); const used = use?.ranges ?? [];
