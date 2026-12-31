@@ -82,6 +82,9 @@ const full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => !empt
 
 // A version's checks as counts. What each one says is at checks_read.
 const checksOut = (c) => (c ? { count: c.count, ...(c.findings?.length ? { kinds: tally(c.findings, (f) => f.check ?? f.kind ?? 'other') } : {}) } : c);
+// What stands against a version, as counts: things turned down or doubted that are in it, shots with no cause given, shots never seen in motion.
+const AGAINST = { said: 'turned_down_or_doubted', cause: 'no_cause_given', still: 'never_seen_in_motion' };
+const againstOut = (b) => (b.lines ? Object.fromEntries(b.lines.map((l) => [AGAINST[l.kind] ?? l.kind, l.count])) : b);
 const eachOption = (story, choiceOf) => {
   const scene = (s) => ({ ...s, choices: (s.choices ?? []).map((c) => choiceOf(c, s.id)), ...(s.children ? { children: s.children.map(scene) } : {}) });
   return { ...story, film: scene(story.film), earlier: (story.earlier ?? []).map(scene), unplaced: (story.unplaced ?? []).map((c) => choiceOf(c, null)) };
@@ -112,7 +115,7 @@ export function storyForAgent(story, { budget = BUDGET.story } = {}) {
   const kept = shortStories.get(story);
   if (kept) return kept;
   const { project } = story;
-  const counted = eachOption(story, (c) => (c.options ? { ...c, options: c.options.map((o) => ({ ...o, ...(o.checks ? { checks: checksOut(o.checks) } : {}) })) } : c));
+  const counted = eachOption(story, (c) => (c.options ? { ...c, options: c.options.map((o) => ({ ...o, ...(o.checks ? { checks: checksOut(o.checks) } : {}), ...(o.before ? { before: againstOut(o.before) } : {}) })) } : c));
   let out = { ...counted, checks_read: `cut0://problems/${project}/<version>` };
   if (tokensOf(out) > budget) {
     const whole = eachOption(out, slimChoice);

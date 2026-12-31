@@ -150,9 +150,9 @@ export function toldTo(out, { files = true, how = 'Say of each why it follows th
 // most: so many places of each kind go along; none of them with 0.
 export function seenBy(out, { most = MOST_PLACES } = {}) {
   if (!out) return null; const { cause, still, said } = out; const kinds = (says) => said.filter((x) => x.says === says).length; const [no, unsure] = [kinds('no'), kinds('unsure')]; const lines = [];
-  if (said.length) lines.push({ kind: 'said', text: said.length === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
-  if (cause.none) lines.push({ kind: 'cause', text: `${cause.none} of ${shots_(cause.of)} with no cause given` });
-  if (still.shots) lines.push({ kind: 'still', text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion` });
+  if (said.length) lines.push({ kind: 'said', count: said.length, text: said.length === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
+  if (cause.none) lines.push({ kind: 'cause', count: cause.none, text: `${cause.none} of ${shots_(cause.of)} with no cause given` });
+  if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion` });
   const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : 'This moment');
   if (!most) return { lines };
   return { lines, places: [
