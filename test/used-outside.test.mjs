@@ -106,6 +106,13 @@ test('what they pick of a part since then stands beside it', async () => {
   assert.match(line, /made outside cut0, by the list of its pieces, and what its parts have had since/);
 });
 
+test('a GoPro clip counts under the other name the camera gives it, and for a name nobody knows the nearest ones are said', async () => {
+  const add = (id, file) => f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id, path: file, type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25' } });
+  add('a0000000000008801', '/cards/small/GL010532.mp4'); add('a0000000000008802', '/cards/rest/Last_Trip__GX010533.mp4');
+  const r = await handOver('--name', 'lake-v3', '--list', put('gopro.txt', pieces(['GX010532.MP4', 1, 3], ['GX010533.MP4', 2, 4], ['lamp.mov', 5, 15])));
+  assert.match(r.out, /3 pieces of 2 clips cut0 knows/); assert.match(r.out, /1 piece was not counted: GX010533\.MP4\./); assert.match(r.out, /name it so: GX010533\.MP4: \/cards\/rest\/Last_Trip__GX010533\.mp4\./);
+});
+
 test('what is refused says why, and nothing is kept', async () => {
   const none = await handOver('--name', 'lake-v9', '--list', put('a.txt', pieces(['boat.mov', 1, 2])));
   assert.match(none.err, /cut0 finds no film called lake-v9 here\. Say where it is: --file renders\/lake-v9\.mp4\./);

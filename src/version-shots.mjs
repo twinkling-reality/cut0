@@ -273,6 +273,10 @@ function createVersionShots(store) {
     }
     return starts.get(base);
   }
+  // A GoPro writes one recording twice under one number: GX010532.MP4, or GH, and beside it a small one, GL010532. Where cut0 holds
+  // the one and a shot names the other it is the same clip, second for second.
+  const GOPRO_TWIN = /^g([xhl])(\d{6})$/;
+  const twinsOf = (stem, called) => { const m = GOPRO_TWIN.exec(stem); return m ? ['x', 'h', 'l'].filter((k) => k !== m[1]).flatMap((k) => (called.get(`g${k}${m[2]}`) ?? []).map((c) => ({ ...c, named: `G${m[1].toUpperCase()}`, as: `G${k.toUpperCase()}` }))) : []; };
   // The clips that have a file's name under another type of file of the same kind: a camera's original,
   // x.mov, that cut0 holds as x.mp4, converted for the edit. [{ own, asset, held, end }] as clipsCalled gives
   // them, with the type cut0 has and the last second a range of it may have.
@@ -281,15 +285,25 @@ function createVersionShots(store) {
     const base = path.basename(String(name).trim()).toLowerCase().normalize('NFC');
     if (!others.has(base)) {
       const kind = kindOf(path.extname(base));
-      others.set(base, !kind ? [] : (called.get(stemOf(base)) ?? []).flatMap((c) => {
+      const same = called.get(stemOf(base)) ?? [];
+      others.set(base, !kind ? [] : (same.length ? same : twinsOf(stemOf(base), called)).flatMap((c) => {
         const a = store.getAsset(c.asset);
         if (a?.type !== kind) return [];
         // Half a frame past the end is still the end, as a file that rounds its times writes it.
-        const end = kind === 'image' ? Infinity : (readTime(a.duration_exact ?? a.duration)?.toNumber() ?? 0) + 0.5 / (readTime(a.rate)?.toNumber() || 1000);
-        return [{ own: c.own, asset: c.asset, held: path.extname(c.path).toLowerCase(), end }];
+        // The small one of a GoPro's two ends a few frames before the other.
+        const end = kind === 'image' ? Infinity : (readTime(a.duration_exact ?? a.duration)?.toNumber() ?? 0) + (c.as ? 0.1 : 0.5 / (readTime(a.rate)?.toNumber() || 1000));
+        return [{ own: c.own, asset: c.asset, held: c.as ?? path.extname(c.path).toLowerCase(), ...(c.named ? { named: c.named } : {}), end }];
       }));
     }
     return others.get(base);
+  }
+  // The files whose names come nearest to one that no clip has: with the same name of the camera in them, or its GoPro twin, and
+  // something before or after it. Only what to look at: nothing is matched by it. [path], for a person's own folder.
+  function nearNames(project, name, most = 3) {
+    const { called } = clipsOf(project); const stem = stemOf(path.basename(String(name).trim()).toLowerCase().normalize('NFC')); const core = /[a-z]{2,5}[_-]?\d{4,8}/.exec(stem)?.[0]; if (!core) return [];
+    const g = GOPRO_TWIN.exec(core); const cores = g ? ['x', 'h', 'l'].map((k) => `g${k}${g[2]}`) : [core]; const out = new Map();
+    for (const list of called.values()) for (const c of list) { const s = stemOf(path.basename(c.path).toLowerCase().normalize('NFC')); if (!out.has(c.asset) && cores.some((k) => new RegExp(`(?:^|[^a-z0-9])${k}(?![0-9])`).test(s))) out.set(c.asset, c.path); }
+    return [...out.values()].slice(0, most);
   }
   // Whether a range lies in such a clip: the name is all that says it is the same one.
   const holds = (c, times) => c.end === Infinity || (!!times && timed(times) && times.in < c.end && times.out <= c.end);
@@ -298,7 +312,7 @@ function createVersionShots(store) {
   function otherType(project, base, times) {
     const hits = othersCalled(project, base);
     if (new Set(hits.map((c) => c.asset)).size > 1) return { more: true };
-    return hits.length && holds(hits[0], times) ? { asset: hits[0].asset, named: path.extname(base), held: hits[0].held } : null;
+    return hits.length && holds(hits[0], times) ? { asset: hits[0].asset, named: hits[0].named ?? path.extname(base), held: hits[0].held } : null;
   }
   const clipOf = (project, media, times = null) => clipMatch(project, media, times).asset ?? null;
   // Every file of a project that has a name, whole or without its ending, as { own, asset }: the clip it
@@ -849,7 +863,7 @@ function createVersionShots(store) {
   return {
     sync, versions, revision: () => revision,
     timesFrom, savedIn, savedOf, timeIn, timeOf, setAside, filmsOf, filmAt, movedAt,
-    clipMatch, clipOf, clipInLists, listsFrom, startsOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
+    clipMatch, clipOf, clipInLists, listsFrom, startsOf, clipsCalled, othersCalled, nearNames, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.
     stateOf: (event) => stateAt({ event }),

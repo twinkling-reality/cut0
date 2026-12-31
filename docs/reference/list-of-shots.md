@@ -45,7 +45,9 @@ boat.mov	8	10
 rope.mov	0:02	0:05.5
 ```
 
-`file` is the file's name, or its whole path where two clips have one name. `from` and `to` are places in the clip, in seconds or as a clock.
+`file` is the file's name, or its whole path where two clips have one name. A GoPro clip may go by either name the camera gives it: `GX010532.MP4`
+is taken for the small `GL010532.mp4` where cut0 has only that one. For a name cut0 does not know, the answer gives the files whose names come nearest.
+ `from` and `to` are places in the clip, in seconds or as a clock.
 `film_from` and `film_to` may stand beside them, in seconds of the film, and then its shots stand where they play.
 
 `cut0 kit used . --name lake-v2 --list used.tsv` keeps it as `film/v1/sent/lake-v2/USED.tsv`, and cut0 reads that as the version
