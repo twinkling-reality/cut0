@@ -41,6 +41,16 @@ test('several clips come in one start, each with its own seconds, on one page', 
   assert.match(await refused('--clip', 'nobody.mp4'), /No clip of this film is called nobody\.mp4/); assert.match(await refused('--clip', 'white.mp4:9-12'), /is 8 s long/);
 });
 
+test('a very dark still says so, and with --lift its dark parts are lighter, its light ones as they were, and it is marked', async () => {
+  const as = await seen('--clip', 'night.mp4:1-2'); assert.equal(as.very_dark, 1); assert.match(as.line, /1 still is very dark\. --lift shows the dark parts lighter\./);
+  const up = await seen('--clip', 'night.mp4:1-2', '--lift'); assert.equal(up.lifted, 1); assert.notEqual(up.sheet, as.sheet); assert.match(up.line, /"Lifted" stands on it/);
+  // The still begins under the line of the clip's name: its dark part lies at the left below, its light at the right below.
+  const [dark, lamp, corner] = [[20, 140], [250, 150], [255, 32]]; const at = (f, [x, y]) => lightAt(f, x, y, 30, 12);
+  assert.ok(at(up.sheet, dark) > at(as.sheet, dark) + 40, `${at(as.sheet, dark)} to ${at(up.sheet, dark)}`); assert.ok(Math.abs(at(up.sheet, lamp) - at(as.sheet, lamp)) <= 3, `${at(as.sheet, lamp)} to ${at(up.sheet, lamp)}`);
+  const word = (f) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', f, '-vf', `crop=60:18:${corner[0]}:${corner[1]},format=gray`, '-f', 'rawvideo', '-']).filter((x) => x > 200).length; assert.ok(word(up.sheet) > 20 && word(as.sheet) === 0, `${word(up.sheet)} ${word(as.sheet)}`);
+  const light = await seen('--clip', 'white.mp4:1-2', '--lift'); assert.equal(light.lifted, undefined); assert.match(light.line, /No still is dark enough for --lift to change it/);
+});
+
 test('a sheet of any video file, of which nothing is written down, says what cut0 does not know', async () => {
   const events = () => d.store.db.prepare('SELECT count(*) AS n FROM events').get().n; const was = events();
   const r = await seen('--file', path.join(film, 'unknown.mp4'), '--from', '1', '--to', '3'); assert.deepEqual([r.from_s, r.to_s, r.times.length], [1, 3, 2]); assert.ok(fs.statSync(r.sheet).size > 1000);

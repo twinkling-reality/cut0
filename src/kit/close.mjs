@@ -125,8 +125,8 @@ async function whatIs(store, project, dir, file) {
 
 const RANGE = /^(.+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/;
 // clips: names, each with seconds of its own where they stand after it (NAME:5-14); file: a path; from, to: the seconds where one alone is
-// asked for. store, project: null where cut0 has no such film, and then only a file can be looked at.
-export async function closeIn(store, project, dir, { clips = [], file = null, from = null, to = null, stills = null } = {}) {
+// asked for. lift: dark stills are made readable. store, project: null where cut0 has no such film, and then only a file can be looked at.
+export async function closeIn(store, project, dir, { clips = [], file = null, from = null, to = null, stills = null, lift = false } = {}) {
   if (stills !== null && !(Number.isInteger(stills) && stills >= 1 && stills <= MOST_CLOSE)) throw new Said(`--stills is how many, 1 to ${MOST_CLOSE}.`);
   const second = (v, k) => { if (v === null) return null; const n = Number(v); if (!(Number.isFinite(n) && n >= 0)) throw new Said(`With --clip or --file, --${k} is a second of it, as 12.5.`); return n; };
   const several = clips.length + (file ? 1 : 0) > 1; if (clips.length > MOST_AT_ONCE) throw new Said(`--clip is given ${clips.length} times, and ${MOST_AT_ONCE} is the most at once.`);
@@ -169,16 +169,17 @@ export async function closeIn(store, project, dir, { clips = [], file = null, fr
   const frames = path.join(dir, 'frames'); const folder = path.join(store ? sheetFolder(store, frames) : path.resolve(frames), 'look'); if (store) dropHeld(folder, heldOf);
   const list = shown.map((s) => s.clip); const size = ['large', 'middle'].find((k) => layPages(list.map((clip) => ({ clip, times: clip.times })), { size: k }).length === 1) ?? 'large'; const one = shown.length === 1 ? shown[0] : null;
   const what = one ? `${one.x.file ? `file-${crypto.hash('sha256', one.clip.key).slice(0, 10)}` : `clip-${one.x.clip}`}-${r2(one.a)}-${r2(one.b)}-${one.n}` : `clips-${crypto.hash('sha256', JSON.stringify(shown.map((s) => [s.clip.media, s.clip.key, s.a, s.b, s.n]))).slice(0, 10)}`;
-  const { pages } = await pagesOf(list, folder, { name: what, size });
+  const { pages } = await pagesOf(list, folder, { name: `${what}${lift ? '-lifted' : ''}`, size, light: lift ? 'lift' : 'tell' });
   if (!pages.length) throw new Said(`No picture could be had of ${shown.map((s) => s.x.said).join(', ')}.`);
-  const files = pages.map((p) => p.file); const allowed = !!store && !!project && store.settingOf(project, FRAMES) === true;
+  const files = pages.map((p) => p.file); const dark = pages.reduce((n, p) => n + (p.dark ?? 0), 0); const allowed = !!store && !!project && store.settingOf(project, FRAMES) === true;
   const where = `${files.join(' ')}`; const told = one ? `${plural(one.times.length, 'still')} of ${one.name}, ${span(one.times)}: ${where}`
     : `Stills of ${shown.length}, each under its name, with the second on each still: ${where}\n${shown.map((s) => `${s.name}: ${plural(s.times.length, 'still')}, ${span(s.times)}`).join('\n')}`;
   const back = shown.filter((s) => s.clip.hold?.some(([p, q]) => p < s.b && q > s.a));
   return {
     project, ...(one ? { ...(one.x.file ? { file: one.x.real } : { asset: one.x.clip }), from_s: one.a, to_s: one.b, sheet: files[0], times: one.times } : { clips: shown.map((s) => ({ ...(s.x.file ? { file: s.x.real } : { asset: s.x.clip }), name: s.name, from_s: s.a, to_s: s.b, times: s.times })), sheets: files }),
-    ...(faults.length ? { not_shown: faults } : {}),
+    ...(dark ? { [lift ? 'lifted' : 'very_dark']: dark } : {}), ...(faults.length ? { not_shown: faults } : {}),
     line: [told, back.length ? `What the person holds back in ${one ? 'it' : back.map((s) => s.name).join(', ')} is left out.` : null, ...notes,
+      dark ? (lift ? `${plural(dark, 'still')} ${dark === 1 ? 'was' : 'were'} very dark and ${dark === 1 ? 'is' : 'are'} shown lighter: "Lifted" stands on ${dark === 1 ? 'it' : 'each'}.` : `${plural(dark, 'still')} ${dark === 1 ? 'is' : 'are'} very dark. --lift shows the dark parts lighter.`) : lift ? 'No still is dark enough for --lift to change it.' : null,
       ...faults, allowed ? null : FRAMES_ASK].filter(Boolean).join('\n'),
   };
 }
