@@ -320,6 +320,6 @@ test('a page that opens while cut0 is not there, or is slow, says that and goes 
   await p.tab.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await p.tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.slow = true; ${GONE}` });
   await p.tab.navigate(`${f.d.origin}/`);
-  assert.deepEqual(await p.wait(PAGE), { title: 'cut0 is busy', line: 'This page goes on by itself.', button: null, more: null, copy: null });
+  assert.deepEqual(await p.wait(PAGE), { title: 'cut0 is busy', line: null, button: null, more: null, copy: null });
   assert.deepEqual(p.errors, []);
 });

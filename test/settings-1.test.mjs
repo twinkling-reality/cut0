@@ -127,7 +127,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       // Right: from where the Breakdown's large picture starts to the frame's right edge.
       assert.ok(Math.abs(mine.detail.x - theirs.large.x) < 0.5 && Math.abs(mine.detail.y - theirs.large.y) < 0.5, `${size}: the chosen setting starts where the Breakdown's large picture does`);
       assert.ok(Math.abs(mine.detail.x + mine.detail.w - (mine.bar.x + mine.bar.w)) < 0.5, `${size}: and ends at the frame's right edge`);
-      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.first.x, mine.detail.x, mine.detail.x + mine.detail.w], [69, 245, 273, 710, 1311], 'the three boxes at 1380 wide');
+      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.first.x, mine.detail.x, mine.detail.x + mine.detail.w], [35, 211, 239, 710, 1345], 'the three boxes at 1380 wide');
       await p.close();
     }
 

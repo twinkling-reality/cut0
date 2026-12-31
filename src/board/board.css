@@ -111,8 +111,14 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
    The Mac app draws the same at the same place before there is a page (App.swift Logo), so that one goes over into the other. */
 .only.waits { --name: clamp(200px, 26vw, 340px); left: 0; right: 0; top: calc(42% - var(--name) * 0.1817); align-items: center; padding: 0 16px; text-align: center; }
 .only-runs { display: block; width: var(--name); height: calc(var(--name) * 0.3633); overflow: visible; }
-.waits .only-title { margin-top: 32px; font-size: var(--text-size); line-height: var(--text-line); font-weight: 500; letter-spacing: var(--text-track); }
-.waits .only-line { margin-top: 4px; font-variant-numeric: tabular-nums; }
+/* One technique in a few words, another after a while; the light that goes over them says that it is at work. */
+.only-tip { min-height: var(--text-line); margin-top: 28px; }
+.only-tip > b { margin-right: 3px; font-weight: 600; }
+.only-tip > span { background: linear-gradient(100deg, var(--ink-3) 42%, var(--ink) 50%, var(--ink-3) 58%) 100% 0 / 300% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: only-shine 2.4s linear infinite; }
+@keyframes only-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+/* Under that at most one small word: how far it is, or that it is busy; what else its heading says is for a reader of the page. */
+.waits :is(.only-title, .only-line) { margin-top: 12px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.waits .only-title:has(+ .only-line) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .only-letters { fill: var(--ink); }
 .only-ring { fill: #1e69fe; fill-rule: evenodd; }
 .only-band { fill: #0045c8; }
@@ -127,7 +133,7 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .only-through .only-runs { animation: only-near 340ms cubic-bezier(0.5, 0, 0.9, 0.5) forwards; transform-origin: 87.4% 49.8%; }
 @keyframes only-near { to { transform: scale(7); } }
 @keyframes only-gone { 35% { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .only-frame { animation: none; } .only-frame:nth-of-type(6) { fill: #fcfdfd; } .only-through { display: none; } }
+@media (prefers-reduced-motion: reduce) { .only-frame { animation: none; } .only-frame:nth-of-type(6) { fill: #fcfdfd; } .only-through { display: none; } .only-tip > span { background: none; color: var(--ink-2); animation: none; } }
 @media (prefers-reduced-motion: reduce) { .only-action, .only-more { transition: none; } .only-action:active { transform: none; } }
 .plane { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .items { position: absolute; inset: 0; }

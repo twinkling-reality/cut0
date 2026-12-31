@@ -195,7 +195,7 @@ const tilesAre = (tl, w, size, why) => {
   const rows = new Map();
   for (const x of tl.tiles) { const r = rows.get(rowOf(x)) ?? { y: x.y, tall: 0 }; r.tall = Math.max(r.tall, x.pic.h); rows.set(rowOf(x), r); }
   for (const [r, { y }] of rows) if (!r) near(y, 8, `${size}: the first row at the top (${why})`, 0.6); else if (rows.has(r - 1)) near(y, rows.get(r - 1).y + rows.get(r - 1).tall + under, `${size}: row ${r} under the one before it (${why})`, 0.6);
-  assert.deepEqual([cols, cw], w === 1380 ? [4, 86] : [3, 77], `${size}: as many across and as large as the Breakdown's (${why})`);
+  assert.deepEqual([cols, cw], w === 1380 ? [4, 95] : [3, 86], `${size}: as many across and as large as the Breakdown's (${why})`);
   assert.equal(tl.rows, 0, `${size}: no rows beside the pictures (${why})`);
   for (const x of tl.tiles) {
     near(x.x, 8 + (x.i % cols) * (cw + 12), `${size}: picture ${x.i} across (${why})`, 0.6);
@@ -405,7 +405,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       near(pic.words.x, libWide.words.x, `${size}: the words where the Library's are`);
       near(pic.words.y, libWide.words.y, `${size}: the words at the Library's height`);
       near(pic.words.w, libWide.words.w, `${size}: the words as wide as the Library's`);
-      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.line.x + 8, Math.round(pic.box.x), Math.round(pic.box.x + pic.box.w), pic.box.y], [69, 257, 273, 710, 1311, 60], 'the boxes at 1380 by 800, 12 beside the list for its scroll bar');
+      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.line.x + 8, Math.round(pic.box.x), Math.round(pic.box.x + pic.box.w), pic.box.y], [35, 223, 239, 710, 1345, 60], 'the boxes at 1380 by 800, 12 beside the list for its scroll bar');
 
       // The top line: the film's name alone. What was found is counted under its headings on the left.
       const total = expected.findings.length + expected.gaps.length + expected.beat_sync.off_beat_cuts.length;

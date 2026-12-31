@@ -16,7 +16,7 @@ const FOLD = { share: 0.155, least: 36, most: 48 };
 const ROWS = { gain: 1.1 };
 // Under the open row: the lines, then at least this much for the versions and what is known, then a gap
 // to the row after it.
-const OPEN = { lines: 36, content: 260, most: 340 };
+const OPEN = { lines: 36, content: 280, most: 340 };
 // The versions: `gap` apart, the card of what is known `beside` them; a step smaller than the parts, as
 // long as two lines of words stand under a picture. `known`: what that card needs to be read under them.
 const VERS = { gap: 14, beside: 28, facts: 400, factsLeast: 320, share: 0.35, least: 112, reads: 176, step: 0.75, known: 170 };

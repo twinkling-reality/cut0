@@ -28,6 +28,7 @@ import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { madeTechniques, serveTechniques, STAND, STOOD } from './techniques-made.mjs';
 import { tmpDir } from './helpers.mjs';
+import { frameOf } from '../src/board/frame.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -165,9 +166,7 @@ function noOverlap(boxes, W, H, size) {
 // The frame's numbers at a window (frame.js), the Library's three boxes in it (library.js), and
 // the Breakdown's pictures across in the middle one (breakdown.js: four, three in a narrow window).
 function boxesAt(W, H) {
-  const left = Math.round(0.05 * W);
-  const line = Math.round(Math.max(44, 0.05 * H));
-  const barTop = H - Math.round(0.08 * H) - 22;
+  const { left, line, barTop } = frameOf(W, H);
   const mid = Math.round(W / 2);
   const groupsW = Math.round(Math.min(200, Math.max(176, 0.12 * W)));
   const gx = left + groupsW + 28;

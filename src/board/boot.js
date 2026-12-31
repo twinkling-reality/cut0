@@ -40,11 +40,31 @@
     setTimeout(() => over.remove(), 1000);
     document.body.append(over);
   };
+  // Under it one line on a technique, another every TURN_MS, by the clock (message-page.mjs has the same). Its words are in the
+  // first page (index.html data-lines), so they need no answer of cut0's.
+  const TURN_MS = 6000;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let next = 0;
+  const tell = () => {
+    clearTimeout(next);
+    const all = document.querySelector('[data-lines]')?.content.children ?? [];
+    const at = document.querySelector('#board > .only.waits .only-tip');
+    if (!at || !all.length) return;
+    const line = all[Math.floor(Date.now() / TURN_MS) % all.length];
+    if (at.textContent !== line.textContent) {
+      if (at.textContent && !calm.matches) at.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+      at.replaceChildren(...[...line.childNodes].map((n) => n.cloneNode(true)));
+    }
+    next = setTimeout(tell, TURN_MS - (Date.now() % TURN_MS) + 20);
+  };
   const see = new MutationObserver((all) => {
+    tell();
     const was = all.flatMap((m) => [...m.removedNodes]).find((n) => n.nodeType === 1 && n.matches('.only.waits'));
     if (was) through(was);
   });
   // This runs before the page is read to its end, and its place may not be there yet.
   const watch = () => { const at = document.getElementById('board'); if (at) see.observe(at, { childList: true }); return !!at; };
-  if (!watch()) { const wait = new MutationObserver(() => { if (watch()) wait.disconnect(); }); wait.observe(root, { childList: true, subtree: true }); }
+  const told = () => { if (document.querySelector('[data-lines]')) { tell(); return true; } return false; };
+  let watched = watch();
+  if (!(told() && watched)) { const wait = new MutationObserver(() => { watched ||= watch(); if (told() && watched) wait.disconnect(); }); wait.observe(root, { childList: true, subtree: true }); }
 })();

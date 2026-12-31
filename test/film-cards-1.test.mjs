@@ -62,7 +62,8 @@ test('once what stands in the open place is known, the rows after it follow at t
 });
 
 test('a row that fits whole beside the open one is not folded', () => {
-  const m = map(8, 1728, 1000);
+  const m = map(6, 1300, 1000);
+  assert.equal(m.rows, 2);
   openRow(m, 1);
   assert.ok(m.items.every((r) => !r.folded));
 });

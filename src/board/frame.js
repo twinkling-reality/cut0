@@ -119,7 +119,7 @@ export function message({ title, line = null, strong = null, copy = null, action
     const b = ev.currentTarget;
     try { await navigator.clipboard.writeText(copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousSibling); }
   };
-  return h('section', { class: `only${runs ? ' waits' : ''}` }, runs ? logoEl() : h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' }), h('h1', { class: 'only-title', text: title }),
+  return h('section', { class: `only${runs ? ' waits' : ''}` }, ...(runs ? [logoEl(), h('p', { class: 'only-tip' })] : [h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' })]), h('h1', { class: 'only-title', text: title }),
     line ? h('p', { class: 'only-line' }, before, strong && h('b', { text: strong }), after) : null,
     copy ? h('p', { class: 'only-copy' }, ...wordsWhole(copy)) : null,
     copy ? h('button', { class: 'only-action', type: 'button', text: 'Copy', onclick: copies }) : way('only-action', action), way('only-more', more));

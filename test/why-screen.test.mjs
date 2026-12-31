@@ -14,6 +14,7 @@ import { launchChrome, CHROME } from './cdp.mjs';
 import { tmpDir, makeMedia, startTestDaemon } from './helpers.mjs';
 import { madeTools } from './made-tools.mjs';
 import { DAEMON } from '../src/store.mjs';
+import { frameOf } from '../src/board/frame.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_WHY_SHOTS ?? null;
@@ -93,7 +94,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         const out = await open(chrome, `${d.origin}/`, size);
         const only = await out.wait(ONLY);
         assert.match(only.text, /^Sign in with a link/);
-        assert.deepEqual([only.at, only.name, only.look], [[Math.round(0.05 * size[0]), Math.round(0.225 * size[1])], true, '36px / 44px'], `${size}: at its place, with cut0's name`);
+        assert.deepEqual([only.at, only.name, only.look], [[frameOf(size[0], 800).left, Math.round(0.225 * size[1])], true, '36px / 44px'], `${size}: at its place, with cut0's name`);
         assert.deepEqual(await out.ev("return [document.querySelectorAll('.frame-line').length, document.querySelectorAll('.plane').length]"), [0, 0], 'no session: nothing of a film');
         await out.close();
         const p = await open(chrome, d.bootstrap, size);

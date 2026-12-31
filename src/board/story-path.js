@@ -107,8 +107,9 @@ export function jobsShown({ at, pw, ph }, wide, hand = -1, w = Infinity) {
   return out;
 }
 // Which of the places along the card a pointer at x is nearest to. They are those of a story that has the dragged one in
-// it, so that it is the same place whichever side the pointer came from.
-export const placeAt = (x, places) => places.reduce((best, p, i) => (Math.abs(p - x) < Math.abs(places[best] - x) ? i : best), 0);
+// it, so that it is the same place whichever side the pointer came from. Right between two it is the later one: it goes
+// between the two that stand there.
+export const placeAt = (x, places) => places.reduce((best, p, i) => (Math.abs(p - x) <= Math.abs(places[best] - x) + 0.5 ? i : best), 0);
 
 let ruler = null;
 export function wideOf(text, font) {

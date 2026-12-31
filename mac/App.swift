@@ -358,6 +358,76 @@ final class Logo: NSView {
   }
 }
 
+// Under the name while it runs: one technique in a few words, of those the page has (src/board/index.html data-lines), the
+// one whose turn it is by the clock (src/board/boot.js), with a light going over its words.
+final class Tip: NSView {
+  static let gap: CGFloat = 28, wide: CGFloat = 420, high: CGFloat = 18
+  private static let turn = 6.0
+  private let words = NSTextField(labelWithString: "")
+  private let light = CAGradientLayer()
+  private var lines: [(String, String)] = []
+  private var timer: Timer?
+  var runs = false { didSet { if runs != oldValue { run() } } }
+  override var isFlipped: Bool { true }
+
+  init() {
+    super.init(frame: .zero)
+    words.isSelectable = false
+    addSubview(words)
+    words.wantsLayer = true
+    light.startPoint = CGPoint(x: 0, y: 0.5)
+    light.endPoint = CGPoint(x: 1, y: 0.5)
+    light.colors = [0.64, 1, 0.64].map { CGColor(gray: 0, alpha: $0) }
+    light.locations = [0.42, 0.5, 0.58]
+    isHidden = true
+    guard let at = Bundle.main.resourceURL?.appendingPathComponent("engine/src/board/index.html"), let page = try? String(contentsOf: at, encoding: .utf8),
+      let find = try? NSRegularExpression(pattern: "<p class=\"only-tip\"[^>]*><b>([^<]+)</b> <span>([^<]+)</span></p>") else { return }
+    let ns = page as NSString
+    lines = find.matches(in: page, range: NSRange(location: 0, length: ns.length)).map { (ns.substring(with: $0.range(at: 1)), ns.substring(with: $0.range(at: 2))) }
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    words.frame = bounds
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    light.frame = CGRect(x: -2 * bounds.width, y: 0, width: 3 * bounds.width, height: bounds.height)
+    CATransaction.commit()
+  }
+  private func run() {
+    timer?.invalidate()
+    timer = nil
+    light.removeAllAnimations()
+    words.layer?.mask = nil
+    isHidden = !runs || lines.isEmpty
+    guard !isHidden else { return }
+    tell()
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    words.layer?.mask = light
+    let a = CABasicAnimation(keyPath: "transform.translation.x")
+    a.fromValue = 0
+    a.toValue = 2 * Tip.wide
+    a.duration = 2.4
+    a.repeatCount = .infinity
+    a.isRemovedOnCompletion = false
+    light.add(a, forKey: "shines")
+  }
+  private func tell() {
+    let now = Date().timeIntervalSince1970
+    let (name, does) = lines[Int(now / Tip.turn) % lines.count]
+    let middle = NSMutableParagraphStyle()
+    middle.alignment = .center
+    let look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(srgbRed: 17 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1), .paragraphStyle: middle]
+    let text = NSMutableAttributedString(string: "\(name) \(does)", attributes: look)
+    text.addAttribute(.font, value: NSFont.systemFont(ofSize: 13, weight: .semibold), range: NSRange(location: 0, length: (name as NSString).length))
+    words.attributedStringValue = text
+    timer = Timer.scheduledTimer(withTimeInterval: Tip.turn - now.truncatingRemainder(dividingBy: Tip.turn) + 0.02, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.tell() }
+    }
+  }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply {
   private var window: NSWindow!
   private var web: WKWebView!
@@ -376,6 +446,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private let copy = Copy()
   private var away = 0
   private let logo = Logo()
+  private let tip = Tip()
+  private var below: NSLayoutConstraint!
+  private static let quiet: TimeInterval = 4
+  private var since = Date.distantPast
+  private var wasWorking = false
+  private var slow: DispatchWorkItem?
   private let said = NSTextField(wrappingLabelWithString: "")
   private let under = NSStackView()
   private var space: NSLayoutConstraint!
@@ -468,14 +544,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     let all = NSView()
     cover = all
     for v in [web!, all] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; room.addSubview(v) }
-    for v in [logo, said, under, act] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; all.addSubview(v) }
+    for v in [logo, tip, said, under, act] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; all.addSubview(v) }
     // cut0's name stands where the page has it while it opens (src/board/board.css .only.waits), so that the page comes in under
     // it with nothing moving; the words, what stands under them and the button follow below, and stay where they are when one of
     // them comes or goes.
     let wide = logo.widthAnchor.constraint(equalTo: all.widthAnchor, multiplier: 0.26)
     wide.priority = .defaultHigh
+    below = said.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: Tip.gap)
     NSLayoutConstraint.activate([
-      said.centerXAnchor.constraint(equalTo: all.centerXAnchor), said.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 32),
+      said.centerXAnchor.constraint(equalTo: all.centerXAnchor), below,
+      tip.centerXAnchor.constraint(equalTo: all.centerXAnchor), tip.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: Tip.gap), tip.widthAnchor.constraint(equalToConstant: Tip.wide), tip.heightAnchor.constraint(equalToConstant: Tip.high),
       wide, logo.widthAnchor.constraint(greaterThanOrEqualToConstant: 200), logo.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
       logo.heightAnchor.constraint(equalTo: logo.widthAnchor, multiplier: Logo.shape), logo.centerXAnchor.constraint(equalTo: all.centerXAnchor),
       NSLayoutConstraint(item: logo, attribute: .centerY, relatedBy: .equal, toItem: all, attribute: .bottom, multiplier: 0.42, constant: 0),
@@ -577,6 +655,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   // What stands in the window while there is no page to show: one line, smaller ones under it, and the one
   // thing to do, if any.
   private func say(_ line: String, more: [String] = [], working: Bool = false, act title: String? = nil) {
+    if cover.isHidden { wasWorking = false }
     web.isHidden = true
     cover.isHidden = false
     said.stringValue = line
@@ -596,6 +675,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
     space.constant = more.isEmpty ? 0 : 8
     logo.runs = working
+    tip.runs = working
+    below.constant = working ? Tip.gap + Tip.high + 12 : Tip.gap
+    // While it works the name says so by itself; what it is at is said only when it takes long.
+    slow?.cancel()
+    slow = nil
+    if working {
+      if !wasWorking { since = Date() }
+      let show = DispatchWorkItem { [weak self] in self?.said.alphaValue = 1; self?.under.alphaValue = 1 }
+      slow = show
+      (said.alphaValue, under.alphaValue) = (0, 0)
+      let left = Self.quiet - Date().timeIntervalSince(since)
+      if left > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: show) } else { show.perform() }
+    } else { (said.alphaValue, under.alphaValue) = (1, 1) }
+    said.font = .systemFont(ofSize: working ? NSFont.smallSystemFontSize : NSFont.systemFontSize)
+    wasWorking = working
     act.isHidden = title == nil
     act.title = title ?? ""
   }
@@ -610,6 +704,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
     cover.isHidden = true
     logo.runs = false
+    tip.runs = false
     web.isHidden = false
     window.makeFirstResponder(web)
   }
