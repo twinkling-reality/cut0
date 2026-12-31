@@ -22,6 +22,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { clipsOut } from './clips-out.mjs';
+import { facesUpTo, facesWere } from './faces-read.mjs';
 import { entryAgain, entryPlain, profileMarks, profilesMade, profilesThere, projectClipProfiles, putProfiles } from './footage/profile-cache.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { madeTables } from './link-verdicts.mjs';
@@ -34,7 +35,7 @@ const WORKER = new URL('./kept-over-worker.mjs', import.meta.url); const HEAP_MB
 // A film with fewer clips is read in one go before anybody notices.
 export const LARGE = 150;
 // Read on by cut0 itself after a start: up to so many clips something was found in since, and so many events.
-const FEW_CLIPS = 12; const FEW_EVENTS = 20000;
+const FEW_CLIPS = 60; const FEW_EVENTS = 20000;
 const CLIPS_A_STEP = 25; const STEP_MS = 30;
 
 const TABLE = `CREATE TABLE IF NOT EXISTS kept_over (project TEXT NOT NULL, what TEXT NOT NULL, part TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (project, what, part));
@@ -116,6 +117,7 @@ export function* takeUp(store, project, kinds, mark, { anyway = false } = {}) {
     for (let at = ''; ;) { const [row] = parts.all(project, t.name, at, 1); if (!row) break; at = row.part; value = t.disk.add(value, open(row.value)); yield; }
     if (value !== null) t.put(store, project, { id: head.id, hash: head.hash, value });
   }
+  if (kinds.some((k) => !profilesThere(store, project, k))) facesWere(store, project, head.faces);
   if (!anyway && !little(store, project, head)) return false;
   for (const kind of kinds) {
     if (profilesThere(store, project, kind) || !has(kind)) continue; const what = clipsOf(kind); const entries = new Map(); const { marks } = head.kinds[kind];
@@ -156,7 +158,7 @@ export function keepClocks(store, project, key, { cameras, at }) {
 // In the thread, after everything was asked for once: { rows: [[what, part, value]], gone: [[what, part]] } a few at a time, the head last.
 export function putDown(store, project, kinds, mark, give) {
   const { db } = store; const at = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get(); const had = headOf(store, project, mark);
-  const head = { mark, ...at, out: outOf(store, project), marks: profileMarks(store, project), things: [], kinds: { ...had?.kinds } };
+  const head = { mark, ...at, out: outOf(store, project), faces: facesUpTo(store, project), marks: profileMarks(store, project), things: [], kinds: { ...had?.kinds } };
   // Until all of it is there nothing says that it is.
   give(had ? { gone: [[HEAD, '']] } : { all: true });
   for (const t of keptOver()) {
@@ -191,7 +193,7 @@ function write(store, project, { all = false, rows = [], gone = [] }, from) {
 
 // ---------- who asks ----------
 
-async function inSteps(steps, signal = null) {
+export async function inSteps(steps, signal = null) {
   let t = performance.now();
   for (;;) { const x = steps.next(); if (x.done) return x.value; if (performance.now() - t > STEP_MS) { await turn(); if (signal?.aborted) return true; t = performance.now(); } }
 }

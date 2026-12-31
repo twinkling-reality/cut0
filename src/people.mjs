@@ -25,6 +25,7 @@
 // a wrong one.
 import crypto from 'node:crypto';
 import { checkFace } from './presence-store.mjs';
+import { facesAnd, facesUpTo } from './faces-read.mjs';
 import { Refusal } from './refusal.mjs';
 import { overlaps } from './holds.mjs';
 import { forgettable } from './newest.mjs';
@@ -336,7 +337,7 @@ const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.free
 function mark(store, project) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
   return [
-    of("SELECT MAX(event) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file', 'meta.taken')", project),
+    of(facesAnd(['fcp.file', 'meta.taken']), project, facesUpTo(store, project)),
     of('SELECT MAX(event) AS m, COUNT(*) AS c FROM holds'), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM assets'),
     of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project),
   ].join('|');

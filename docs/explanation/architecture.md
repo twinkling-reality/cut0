@@ -53,6 +53,10 @@ the film that is asked for next is taken up from it again. Soon after a start th
 last is read before anybody asks, and the others only while a third of that memory is not in use yet. The app
 for the Mac gives cut0 an eighth of the memory of a Mac with 32 GB or more, 8 GB at most.
 
+While the readers of faces are at a film of 150 clips or more, the faces they bring are grouped into people
+together, every ten minutes and once they are through. What the owner says of somebody, and what is held
+back, counts at once.
+
 A clip that is held back takes its rows out of the table with the very event that says so. A change of
 what is shared takes out the rows of every agent, and a clip that leaves the film takes out those of the
 whole film. This also holds for what is written while cut0 is off. Every clip's holds are looked at once

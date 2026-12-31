@@ -11,7 +11,7 @@ import { signalsOf, rankMoments } from '../moments.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { presenceOfProject } from '../presence.mjs';
 import { partedSteps, readHappenings, seenByClip } from '../happenings.mjs';
-import { asKind, filmReady, lookedOver, readyAhead } from '../kept-over.mjs';
+import { asKind, filmReady, inSteps, lookedOver, readyAhead } from '../kept-over.mjs';
 import { checkRowsSteps } from '../continuity.mjs';
 import { wordsReady } from '../footage/query.mjs';
 import { linesSteps } from '../happenings/search.mjs';
@@ -58,13 +58,15 @@ export function* piecesOf(store, project, reader = OWNER_READER) {
 
 // What is known of a film as this chat may have it, there to be asked (door.mjs readerIn: how it reads).
 export async function readyFor(store, project, { kind, reader, run }) {
-  await lookedAtFirst(store, project); await filmReady(store, project, kind); await lookedOver(store, project, (s, p) => piecesOf(s, p, reader()), { key: kind, run });
+  await lookedAtFirst(store, project); await filmReady(store, project, kind); await lookedOver(store, project, (s, p) => piecesOf(s, p, reader()), { key: kind, run }); await grouped(store, project);
 }
+// Who is who, where faces were read since: grouped here with others answered in between, and not by the answer that needs it.
+async function grouped(store, project) { try { await inSteps(peopleSteps(store, project)); } catch { /* said by whoever asks for it */ } }
 
 export async function readInTurns(store, p, project) {
   // The list of the films is made of what is known of each.
   const films = p === `${HERE}films` ? store.db.prepare('SELECT id FROM projects').all().map((r) => r.id) : [project];
-  try { for (const id of films) { await lookedAtFirst(store, id); await filmReady(store, id); await lookedOver(store, id, piecesOf); } } catch { /* said by the route */ }
+  try { for (const id of films) { await lookedAtFirst(store, id); await filmReady(store, id); await lookedOver(store, id, piecesOf); await grouped(store, id); } } catch { /* said by the route */ }
   const list = NEEDS[p.slice(HERE.length).split('/')[0]];
   if (!list || !project || !store.getProject(project)) return;
   for (const read of list) {

@@ -5,6 +5,7 @@ import { laughWindows } from './laughs.mjs';
 import { facesSeen } from './retakes.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
 import { facesOfProject } from '../faces.mjs';
+import { facesAnd, facesUpTo } from '../faces-read.mjs';
 import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { filmUsesByAsset } from '../moments.mjs';
 import { forgettable, found, keptTurn } from '../newest.mjs';
@@ -58,7 +59,7 @@ function profileWmStmt(db) {
     (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scene_changes WHERE project = ?) AS scene_changes,
     (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM branches WHERE project = ?) AS branches,
     (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM precedents WHERE project = ? AND kind = 'pick') AS picks`);
-  const faceObs = db.prepare("SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) AS k FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')");
+  const faceObs = db.prepare(facesAnd(['fcp.file']));
   const entry = { turn, base, faceObs };
   profileWmStmts.set(db, entry);
   return entry;
@@ -71,7 +72,7 @@ function readProfileWatermarks(store, project, facesEnabled) {
   const obsKey = `${last}:${count}`;
   const st = profileWmStmt(db);
   const r = st.base.get(project, project, project, project, project, project, project, project, project);
-  const faceKey = facesEnabled ? (st.faceObs.get(project)?.k ?? '0:0') : '0:0';
+  const faceKey = facesEnabled ? Object.values(st.faceObs.get(project, facesUpTo(store, project))).join(':') : '0:0';
   return {
     obs,
     obsKey,
