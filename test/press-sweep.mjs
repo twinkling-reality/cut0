@@ -11,8 +11,8 @@ const ALIKE = 3;
 // In the page before its own scripts. `wire.hold`: what is asked of cut0 waits until `wire.go('refuse' | 'pass')`.
 const WIRE = String.raw`(() => {
   const real = window.fetch;
-  // A read of the board is told no for as long as it is unread, from the page's first one where the window is called so.
-  const wire = window.wire = { hold: false, held: [], sent: [], asked: [], unread: window.name === 'unread' };
+  // own: what one page reads itself, from its first read on, by the name of the window: slow: it is not answered, no: it is refused.
+  const wire = window.wire = { hold: false, held: [], sent: [], asked: [], own: /^(slow|no):(.+)$/.exec(window.name) };
   const writes = (u, o) => (o?.method ?? 'GET') === 'POST' && /^\/api\/(owner|session\/logout)/.test(u) && !/\/(stream|look)$/.test(u);
   const no = () => new Response(JSON.stringify({ error: 'refused', line: 'Made up for a test.' }), { status: 422, headers: { 'content-type': 'application/json' } });
   window.fetch = (u, o) => {
@@ -20,8 +20,9 @@ const WIRE = String.raw`(() => {
     if (!at.startsWith('/api/') || at.includes('/stream') || at === '/api/session/status') return real(u, o);
     const write = writes(at, o);
     if (write) wire.sent.push(at + ' ' + (o.body ?? ''));
-    if (wire.unread && !write && at.startsWith('/api/board/') && !at.startsWith('/api/board/state')) return Promise.resolve(no());
-    if (!wire.hold) return real(u, o);
+    const own = !write && wire.own && new RegExp('^/api/board/(' + wire.own[2] + ')').test(at) ? wire.own[1] : null;
+    if (own === 'no') return Promise.resolve(no());
+    if (!wire.hold && !own) return real(u, o);
     wire.asked.push(at + ' ' + (o?.body ?? ''));
     return new Promise((ok, bad) => { wire.held.push((how) => { if (how === 'refuse' && write) ok(no()); else real(u, o).then(ok, bad); }); });
   };

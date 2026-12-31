@@ -128,17 +128,32 @@ test('of a choice pressed several times the last one is saved, one at a time, an
   assert.deepEqual(r, { seen: [1, 2, 3], sent: [1, 3, 4], most: 1, value: 3, saved: 3, no: [false, 'Made up.'], at: 3 });
 });
 
-test('a page that could not be read says so, and is read again by one press', { skip, timeout: 200000 }, async () => {
+// What each page reads itself: that alone is slow or refused, the film it is a page of is there.
+const OWN = { footage: 'media|breakdown', sent: 'sent-films', 'face-check': 'faces/', 'clip-questions': 'clip-questions', story: 'story/' };
+const opened = async (view, how) => {
+  await p.tab.navigate('about:blank');
+  await p.ev(`window.name = '${how}:${OWN[view]}'`);
+  await p.tab.navigate(`${film.d.origin}/?project=${P}&view=${view}`);
+  await p.wait("return !!document.querySelector('.frame-title')?.checkVisibility()", 15000);
+};
+test('a page has its frame while it is read, and one that could not be read says so and is read again by one press', { skip, timeout: 300000 }, async () => {
   const wrong = [];
-  for (const view of ['footage', 'sent', 'face-check', 'clip-questions', 'story']) {
-    await p.tab.navigate('about:blank');
-    await p.ev("window.name = 'unread'");
-    await p.tab.navigate(`${film.d.origin}/?project=${P}&view=${view}`);
-    const again = "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Try Again' && b.checkVisibility())";
-    if (!(await p.wait(`return !!${again}`, 12000).catch(() => false))) { wrong.push(`${view}: no way to try again`); continue; }
-    if (!(await p.ev('return /Made up for a test|could not/.test(document.body.innerText)'))) wrong.push(`${view}: does not say what is wrong`);
-    await p.ev(`wire.unread = false; window.name = ''; ${again}.click();`);
+  const again = "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Try Again' && b.checkVisibility())";
+  for (const view of Object.keys(OWN)) {
+    await opened(view, 'slow');
+    if (!(await p.wait('return wire.held.length > 0', 12000).catch(() => false))) wrong.push(`${view}: its own read is another one now`);
+    await pause(600);
+    const at = await p.ev(`return { sign: [...document.querySelectorAll('.wait > i, .wait-lines > i')].filter((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().height > 4).length > 1, no: !!${again}, text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 300) }`);
+    if (!at.sign) wrong.push(`${view}: nothing says that it is read: ${at.text}`);
+    if (at.no) wrong.push(`${view}: Try Again before anything was wrong`);
+    await opened(view, 'no');
+    if (!(await p.wait(`return !!${again}`, 12000).catch(() => false))) { wrong.push(`${view}: no way to try again: ${await p.ev("return document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)")}`); continue; }
+    if (await p.ev("return document.body.innerText.includes('The film could not open')")) wrong.push(`${view}: the film was refused, not the page`);
+    const said = await p.ev("return document.body.innerText.split('Made up for a test.').length - 1");
+    if (said !== 1) wrong.push(`${view}: says ${said} times what is wrong`);
+    await p.ev(`wire.own = null; window.name = ''; ${again}.click();`);
     if (!(await p.wait(`return !${again}`, 12000).catch(() => false))) wrong.push(`${view}: not read again`);
   }
+  await p.ev("window.name = ''");
   assert.deepEqual(wrong, []);
 });
