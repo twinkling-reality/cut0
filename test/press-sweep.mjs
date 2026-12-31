@@ -12,7 +12,7 @@ const ALIKE = 3;
 const WIRE = String.raw`(() => {
   const real = window.fetch;
   // own: what one page reads itself, from its first read on, by the name of the window: slow: it is not answered, no: it is refused.
-  const wire = window.wire = { hold: false, held: [], sent: [], asked: [], own: /^(slow|no):(.+)$/.exec(window.name) };
+  const wire = window.wire = { hold: false, reads: 0, last: 0, held: [], sent: [], asked: [], own: /^(slow|no):(.+)$/.exec(window.name) };
   const writes = (u, o) => (o?.method ?? 'GET') === 'POST' && /^\/api\/(owner|session\/logout)/.test(u) && !/\/(stream|look)$/.test(u);
   const no = () => new Response(JSON.stringify({ error: 'refused', line: 'Made up for a test.' }), { status: 422, headers: { 'content-type': 'application/json' } });
   window.fetch = (u, o) => {
@@ -22,7 +22,8 @@ const WIRE = String.raw`(() => {
     if (write) wire.sent.push(at + ' ' + (o.body ?? ''));
     const own = !write && wire.own && new RegExp('^/api/board/(' + wire.own[2] + ')').test(at) ? wire.own[1] : null;
     if (own === 'no') return Promise.resolve(no());
-    if (!wire.hold && !own) return real(u, o);
+    wire.last = performance.now();
+    if (!wire.hold && !own) { wire.reads++; return real(u, o).finally(() => { wire.reads--; wire.last = performance.now(); }); }
     wire.asked.push(at + ' ' + (o?.body ?? ''));
     return new Promise((ok, bad) => { wire.held.push((how) => { if (how === 'refuse' && write) ok(no()); else real(u, o).then(ok, bad); }); });
   };
@@ -76,6 +77,8 @@ const WIRE = String.raw`(() => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Until two looks 80 ms apart are the same, or it never stands still: a film that plays.
   wire.still = async (ms = 700) => { let was = wire.look().join('\n'); for (const t = performance.now(); performance.now() - t < ms;) { await wait(50); const is = wire.look().join('\n'); if (is === was) return true; was = is; } return false; };
+  // What the page still reads because of the press before is no answer to the next one: that is pressed once nothing was asked for a while.
+  wire.settled = async (most = 3000) => { for (const t = performance.now(); performance.now() - t < most && (wire.reads || performance.now() - wire.last < 200);) await wait(20); };
   const fill = (e) => { if (e.matches(FIELD) && !e.value) { e.value = 'Made up'; e.dispatchEvent(new Event('input', { bubbles: true })); } };
   const doPress = (e) => {
     if (e.matches(FIELD)) { e.focus({ preventScroll: true }); const goes = e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })); if (goes && e.form) e.form.requestSubmit(); return true; }
@@ -87,6 +90,7 @@ const WIRE = String.raw`(() => {
     if (!c) return null;
     const { e } = c;
     reach(e);
+    await wire.settled();
     const still = await wire.still();
     const chosen = ['aria-current', 'aria-selected', 'aria-pressed', 'aria-checked'].some((a) => ['true', 'page'].includes(e.getAttribute(a))) || /\b(on|chosen|here|chosen-band)\b/.test(e.className);
     const role = e.getAttribute('role');
