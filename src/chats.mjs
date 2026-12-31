@@ -18,6 +18,8 @@
 //     everywhere    the chats made for no film, which hear of all of them: the same of each
 //     elsewhere     the chats with a key that works that write only in another film: { lane, title,
 //                   role, film }, film its title
+//     allowed       what a chat may because the person typed yes in it (said-yes.mjs): [{ lane, name, at }],
+//                   and left out where there is none
 //     unknown_keys  { times, last }: calls with a key cut0 never made, counted and nothing more
 //
 // Kept in <data>/chats.json: names of lanes, counts and times. No key or any part of one is kept,
@@ -45,7 +47,7 @@ const timeOf = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ?
 const isLane = (v) => { try { return checkLane(v) === v; } catch { return false; } };
 const timesOf = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 
-export function createChats({ store, dataDir, keyDir = null, log = () => {}, now = () => Date.now(), writeMs = WRITE_MS, most = MOST }) {
+export function createChats({ store, dataDir, keyDir = null, allowed = () => [], log = () => {}, now = () => Date.now(), writeMs = WRITE_MS, most = MOST }) {
   const file = path.join(dataDir, FILE);
   const kept = new Map(); // lane: { heard, refused: { times, first, last } | null }
   const unknown = { times: 0, last: null };
@@ -133,7 +135,8 @@ export function createChats({ store, dataDir, keyDir = null, log = () => {}, now
       });
     }
     for (const list of [chats, everywhere]) list.sort((a, b) => b.connected.localeCompare(a.connected) || b.lane.localeCompare(a.lane, 'en', { numeric: true }));
-    return { project, chats, everywhere, elsewhere, unknown_keys: { ...unknown } };
+    const may = allowed(project);
+    return { project, chats, everywhere, elsewhere, unknown_keys: { ...unknown }, ...(may.length ? { allowed: may } : {}) };
   }
 
   return {

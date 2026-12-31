@@ -961,6 +961,7 @@ export function createClaudeCode({
     // The own title of the session with this lane, or null.
     titleOfLane: (lane) => Object.entries(state.titles).find(([session, x]) => x?.title && laneOf(session) === lane)?.[1].title ?? null,
     skipWorkingFolder,
+    skips: skipped,
     // The answer for one board path, or undefined when the path is not one of these.
     route(p, q) {
       if (p === '/api/board/claude-code') return status();

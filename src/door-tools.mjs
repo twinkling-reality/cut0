@@ -17,7 +17,7 @@ import { NO_POST_FILE, createBoardLaneTools } from './door-tools/board-lane.mjs'
 export { NO_POST_FILE, SPLIT_EDIT_LINE, short };
 
 export function createDoorTools({
-  store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
+  store, ingest, saidYes = null, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, filmCut = null, loopTiming = {}, log = () => {},
 }) {
@@ -59,7 +59,7 @@ export function createDoorTools({
   const boardLaneTools = createBoardLaneTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, addFolder,
     graph, need, sameLane, env, hourAgo, boundOf, filmsOf, carries, filmCut, log,
-    loop, onlyFilm, filmOf, heardOf, views,
+    loop, onlyFilm, filmOf, heardOf, views, saidYes,
   });
 
   tools = {

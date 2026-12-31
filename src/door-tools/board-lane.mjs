@@ -32,15 +32,19 @@ export const NO_POST_FILE = 'a post takes a video, still or sound file only from
 export function createBoardLaneTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, addFolder,
   graph, need, sameLane, env, hourAgo, boundOf, filmsOf, carries, filmCut, log,
-  loop, onlyFilm, filmOf, heardOf, views,
+  loop, onlyFilm, filmOf, heardOf, views, saidYes = null,
 }) {
   const { checkModel, resolveModel } = views;
 
   // Moments, for the chats of a film the owner lets look for them (agent.moments): which clips, and the stop, and nothing else.
   function mayLookForMoments(ctx, a) {
     need(ctx, 'propose'); store.needProject(a.project);
-    if (store.settingOf(a.project, 'agent.moments') !== true) throw new Refusal({ field: 'agent.moments', fix: 'the owner has not turned this on for this film. Only they can, in cut0: Settings, Permissions, "Find Moments".' }, 403);
     const bad = unknownFields(a, ['project', 'layer', 'assets', 'stop'], { what: 'looking for moments' }); if (bad.length) throw new Refusal(bad);
+    if (store.settingOf(a.project, 'agent.moments') === true) return;
+    const said = saidYes?.may(ctx.lane, a.project, 'agent.moments') ?? null; if (said === true) return;
+    const AT = 'in cut0: Settings, Permissions, "Find Moments"';
+    throw new Refusal({ field: 'agent.moments', fix: said ? `${said.why ? `${said.why} ` : ''}A yes they type in this chat is enough. End your message to them with exactly this, word for word and with nothing after it: ${said.question} When they typed yes, send this same call again: cut0 looks for their answer itself. They can also turn it on ${AT}.`
+      : `the owner has not turned this on for this film. Only they can, ${AT}. With "Allow by Chat" on, in the same place, a yes they type in the chat is enough.` }, 403);
   }
 
   // Describe Clips, for the one chat the owner lets start it (vlm.start_chat): as his own press does, only the clips no cloud

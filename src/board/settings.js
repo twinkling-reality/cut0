@@ -53,14 +53,14 @@ import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
-  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'agent.moments': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'agent.moments': 'boolean', 'chat.yes': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.cloud_model': ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   'vlm.stills_max': { min: 1, max: 20 }, 'vlm.start_chat': 'string', 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
-  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false, 'agent.moments': false,
+  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false, 'agent.moments': false, 'chat.yes': false,
   'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'vlm.start_chat': '', 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
@@ -134,6 +134,8 @@ const SWITCH = (v) => (v ? 'On' : 'Off');
 const NO_CHAT = 'None';
 const chatsHere = () => [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].filter((c) => /^chat-\d+$/.test(c.lane));
 const chatCalled = (lane) => { const c = chatsHere().find((x) => x.lane === lane); return c ? chatName(c) : calledBy(lane); };
+// What a chat may because of a yes typed in it, with the day (said-yes.mjs).
+const allowedFacts = (scope) => (scope === 'film' ? (S.d.chats?.allowed ?? []).slice(-4).map((x) => ['Allowed', dots(chatCalled(x.lane), SETTING[x.name]?.label ?? x.name, dayOf(x.at))]) : []);
 const SPEECH_LINE = 'Agents can search what is said in your footage. The words leave this Mac.';
 const SETTING = {
   'share.speech': { label: 'Spoken Words', value: SWITCH },
@@ -146,6 +148,7 @@ const SETTING = {
   'share.frames_day': { label: 'Most in a day', value: (v) => plural(v, 'picture') },
   'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
   'agent.moments': { label: 'Find Moments', value: SWITCH },
+  'chat.yes': { label: 'Allow by Chat', value: SWITCH },
   'look.here': { label: 'Describe clips by itself', value: SWITCH },
   'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
   'vlm.cloud_model': { label: 'Model', value: modelOf },
@@ -835,6 +838,7 @@ function groupsOf() {
     { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
     stillsRow(permScope),
     { ...settingRow('agent.moments', [['Who', permScope === 'all' ? 'The chats connected to each film' : 'The chats connected to this film'], ['Where', 'On this Mac alone']], permOpts), sentence: 'When you ask for it, a chat has this Mac look at clips in motion for what turns a scene.' },
+    { ...settingRow('chat.yes', [['Covers', SETTING['agent.moments'].label], ['Never', 'What costs money, leaves this Mac or deletes'], ...allowedFacts(permScope)], permOpts), sentence: 'When you type yes in a chat, that is enough. cut0 looks for your answer in the chat itself.' },
     settingRow('presence.say', [], permOpts),
   ];
   const savedProfiles = S.d.profiles?.profiles ?? [];

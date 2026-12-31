@@ -185,7 +185,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         await toPart(p, 'permissions');
         // The two that send stills never stand together, and have other names.
         const rows = (await lines(p)).map((l) => [l.name, l.value]);
-        assert.deepEqual([rows.length, rows[4], rows[5], rows[6]], [9, ['Send still pictures to agents', 'Off'], ['Play footage in chats', 'Off'], ['Let Claude describe clips from stills', 'Off']], size);
+        assert.deepEqual([rows.length, rows[4], rows[5], rows[6]], [10, ['Send still pictures to agents', 'Off'], ['Play footage in chats', 'Off'], ['Let Claude describe clips from stills', 'Off']], size);
         await toRow(p, 'share.frames');
         let r = await right(p);
         assert.deepEqual([r.value, r.sentence, r.facts], ['Off', LINE, ALWAYS], `${size}: off, with no limits and nothing sent`);

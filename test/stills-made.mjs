@@ -58,8 +58,8 @@ beforeEach(() => { for (const f of ['asked', 'started', 'wait', 'limit', 'accoun
 
 // Runs fn on such a film ("ferry") in a cut0 of its own. x.d is that cut0, which x.again() quits and starts anew on the same data,
 // with what fn writes in between.
-export async function film(fn) {
-  const opts = { dataDir: tmpDir('stills-made-data'), claudeProjects: path.join(W.dir, 'no-chats'), agent: { command: [process.execPath, path.join(W.bin, 'claude.mjs')] } };
+export async function film(fn, more = {}) {
+  const opts = { dataDir: tmpDir('stills-made-data'), claudeProjects: path.join(W.dir, 'no-chats'), agent: { command: [process.execPath, path.join(W.bin, 'claude.mjs')] }, ...more };
   const x = { d: await startTestDaemon('stills-made', opts), clip: () => W.made };
   const dir = path.join(W.dir, `film-${++W.films}`); fs.mkdirSync(dir);
   // Takes a clip into a film: a file of its own there.

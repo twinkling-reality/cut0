@@ -38,7 +38,8 @@ import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
-import { createClaudeCode } from './claude-code/connector.mjs';
+import { createClaudeCode, defaultRoot } from './claude-code/connector.mjs';
+import { createSaidYes } from './said-yes.mjs';
 import { createWorkFolders } from './work-folders/follower.mjs';
 import { createRunner } from './runner.mjs';
 import { createStream } from './stream.mjs';
@@ -442,13 +443,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
-  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  // A yes typed in a chat, for what the owner lets one be enough for (said-yes.mjs).
+  const saidYes = createSaidYes({ store, dataDir: realData, root: claudeRoot ?? defaultRoot(), skip: claudeCode.skips, log });
+  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
-  const chats = createChats({ store, dataDir: realData, keyDir: realKeys, log });
+  const chats = createChats({ store, dataDir: realData, keyDir: realKeys, allowed: saidYes.told, log });
   const agentWork = createAgentWork({ store, titleOf: claudeCode.titleOfLane, called: (project) => offers.called(project), pictures: (project) => ingest.pictures(project) });
   // A chat's key is kept for its hooks alone, once the owner turns them on (agent-loop/chat-keys.mjs).
   const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });

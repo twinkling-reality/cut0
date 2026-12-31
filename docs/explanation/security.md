@@ -127,6 +127,24 @@ had before.
 - The browser's prompt names the site, not the action. The board page should show the exact events
   being signed next to the button.
 
+## A yes typed in a chat
+
+You may be away from this Mac and still talk to a chat on it, from a phone. With **Allow by Chat** on (`chat.yes`: Settings, Permissions, off
+until you turn it on), a yes you type there is enough for what is free, stays on this Mac and can be undone. That is Find Moments and nothing
+else so far. What costs money, sends anything away, deletes, or shows what is private stays a press of yours in cut0.
+
+cut0 never takes the chat's word for it. The chat is given a question with a code in it and puts it to you at the end of a message. When it asks
+again, cut0 looks for that question in Claude Code's own record of the chats on this Mac, and takes the answer only where the first message after
+it is marked by Claude Code as typed by you and is a plain yes. A message from another chat, the result of a tool, a page an agent read and a "yes, but"
+are none. A question is open for a day.
+
+What the yes gives is that one thing, to that chat, in that film. It is kept as a yes in a chat, never as an action of yours, and Settings lists it
+under Allow by Chat. It ends when you turn off Allow by Chat or the thing itself, or disconnect the chat. For this cut0 reads the chats
+written to since the question was given out, on this Mac alone, and keeps none of their words. A folder it is told never to read is left out.
+
+A program of yours that writes into Claude Code's own files could forge such an answer, as it could read the lead's token: this guards against
+a chat that is mistaken or misled, not against a program that means harm.
+
 ## Lanes and scopes
 
 Every agent works as a lane, and the lane comes from its token. The daemon stores only the token's

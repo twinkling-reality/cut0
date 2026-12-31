@@ -107,7 +107,7 @@ export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filte
   .map(([r, how]) => [r, BOUND.writes.routes.includes(r) ? 'write' : how === 'tool' || how === 'mcp' ? 'tool' : 'read']));
 
 export function createDoor({
-  store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, heavy = openGate,
+  store, ingest, saidYes = null, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, heavy = openGate,
   // A timeline worked on for an export or a base, on a thread of its own.
   thread = (job) => heavy.answer({ kind: 'a timeline' }, () => onThread(job)),
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log, thread }), listener = null,
@@ -476,6 +476,7 @@ export function createDoor({
   }
 
   const { tools, readUri, loop, filmOf } = createDoorTools({
+    saidYes,
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
     exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, filmCut, loopTiming, log,
