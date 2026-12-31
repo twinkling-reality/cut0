@@ -25,6 +25,7 @@ import { applyLearnedKept } from './learned-kept.mjs';
 import { applyStoryPlan } from './story-plan-store.mjs';
 import { applyStoryWay } from './stories-store.mjs';
 import { applyHappening } from './happenings/store.mjs';
+import { applyClipAnswer } from './clip-questions/store.mjs';
 import { COLS, NUMBERED, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
 import { OUT, folderIn, folderOut, settleAll, show } from './clips-out.mjs';
 
@@ -589,6 +590,9 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'happening':
       applyHappening(db, ev, p);
+      break;
+    case 'clip_answer':
+      applyClipAnswer(db, ev, p);
       break;
     case 'setting': {
       const target = ev.project ?? ALL_FILMS;
