@@ -344,7 +344,7 @@ button. It goes on by itself to the address it was opened with.
 | It says | When |
 | --- | --- |
 | Sign in to cut0 | Nobody is signed in in this browser. Sign in opens a window on this Mac with a number, and the page shows the same one: Allow there signs this browser in ([how that is kept safe](../explanation/security.md#signing-in-on-this-mac)). With a passkey enrolled, that comes first. Another way goes on to the next. |
-| Sign in with a link | The last way, and the only one where cut0 may open no window: the whole line for Terminal that prints a [one-time link](cli.md#board-link). |
+| Sign in with a link | The last way, and the only one where cut0 may open no window: Copy Command copies the whole line for Terminal that prints a [one-time link](cli.md#board-link), and Show Command shows it. Back goes to the first way, where there is another; where the Mac app is, Open In App stands there. |
 | cut0 is not running, cut0 is busy, cut0 is starting | Nothing answers, with how this cut0 is started again: by itself where it is the Mac's service, else the whole line for Terminal, as it was when this browser was last signed in; it takes the call and says nothing; it still reads its log, with how much of it is read, in percent. |
 | The page could not open, The film could not open | cut0 answered with a refusal, and its reason where it gave one. |
 | There is no page here | The address names no page of cut0's. |

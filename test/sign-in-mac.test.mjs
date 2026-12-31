@@ -211,7 +211,7 @@ test('an address cut0 has no page for is a page to a person and a word to a prog
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const PAGE = `const e = document.querySelector('#board > .only'); if (!e || e.hasAttribute('data-opening')) return null; const t = (s) => e.querySelector(s)?.textContent ?? null;
-  return { title: t('.only-title'), line: t('.only-line'), button: t('.only-action'), more: t('.only-more'), copy: t('.only-copy') };`;
+  return { title: t('.only-title'), line: t('.only-line'), button: t('.only-action'), more: t('.only-more:not(.only-see)'), copy: t('.only-copy') };`;
 
 test('on the page: one press, the number of the window, and on to the address it was opened with', { skip, timeout: 300000 }, async (t) => {
   const dir = tempDir('ask-page');
@@ -236,7 +236,7 @@ test('on the page: one press, the number of the window, and on to the address it
   // The link from Terminal, as the whole line.
   await p.press('.only-more');
   const link = await p.ev(PAGE);
-  assert.deepEqual([link.title, link.line, link.button, link.more], ['Sign in with a link', 'Run this in Terminal and open the link it prints.', 'Copy', null]);
+  assert.deepEqual([link.title, link.line, link.button, link.more], ['Sign in with a link', 'This browser is not signed in. Run a command in Terminal, then open the link it prints.', 'Copy Command', 'Back']);
   assert.match(link.copy, /^\S*node \S*bin\/cut0\.mjs board-link --keys \S+$/);
   // From the first moment too, while the window is open and may not be seen: what it ends with says nothing here.
   mac.quiet();
@@ -301,7 +301,7 @@ test('a page that opens while cut0 is not there, or is slow, says that and goes 
   await p.wait("return document.querySelector('#board .card.part')");
   // Here before: the line that starts this one, whole. It names the port, the data folder and the keys.
   await p.wait("return localStorage.getItem('cut0.started')");
-  const again = { title: 'cut0 is not running', line: 'Run this in Terminal and this page goes on by itself.', button: 'Copy', more: null };
+  const again = { title: 'cut0 is not running', line: 'Run a command in Terminal and this page goes on by itself.', button: 'Copy Command', more: null };
   await p.tab.navigate(`${f.d.origin}/`);
   const { copy, ...said } = await p.wait(PAGE);
   assert.deepEqual(said, again);
