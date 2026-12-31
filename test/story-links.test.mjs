@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { beforeLaid } from '../src/before-laid.mjs';
+import { beforeLaid, seenBy } from '../src/before-laid.mjs';
 import { checkShape } from '../src/door-filter.mjs';
 import { relayBatchVerdicts } from '../src/door-tools/relay-verdicts.mjs';
 import { createGraphDoor } from '../src/door-graph.mjs';
 import { createLinks } from '../src/ingest/handlers/links.mjs';
 import { leftToMark, markSome } from '../src/link-marks.mjs';
 import { askOf, judgeSome, leftToJudge, verdictFrom } from '../src/link-words.mjs';
+import { againstOut } from '../src/read-budget.mjs';
 import { DAEMON, agentActor } from '../src/store.mjs';
 import { joinsOf, linksOf } from '../src/story-links.mjs';
 import { mint, ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
@@ -78,6 +79,12 @@ test('two shots laid one after the other are asked about, a cause only the right
   // Such a link is a cause between two shots of a cut before it is laid, where it is likely and in its order (before-laid.mjs).
   const none = (...shots) => beforeLaid(d.store, 'year', createGraphDoor({ store: d.store }).reader())(shots.map((s, i) => ({ ...s, why: null, at_s: i * 6 }))).cause.none;
   assert.ok(x.sure >= 0.5, String(x.sure)); assert.deepEqual([none(a, b), none(b, a), none(a, { asset: plant('the padlock').to, in_s: 0, out_s: 9 })], [0, 1, 1]);
+});
+
+test('before the first set is there, how many shots have no cause given is no number an agent is told', () => {
+  const { store } = d; store.createProject(DAEMON, { id: 'none', title: 'Made up' }); const ids = [8600, 8601].map((n) => madeClip(store, 'none', { n, at: dayAt(n - 8590), seen: ['a hill', 2] })); const reader = createGraphDoor({ store }).reader(); assert.equal(joinsOf(store, 'none', reader).known, false);
+  const out = beforeLaid(store, 'none', reader)(ids.map((asset, i) => ({ asset, in_s: 0, out_s: 4, why: null, at_s: i * 4 }))); assert.ok(out.cause.none); assert.equal(againstOut(seenBy(out)).no_cause_given, 'not known yet');
+  const joined = beforeLaid(store, 'year', reader)([plant('the gnome').from[0], plant('the splash').to].map((asset, i) => ({ asset, in_s: 0, out_s: 1, why: null, at_s: i * 4 }))); assert.equal(againstOut(seenBy(joined)).no_cause_given, 1);
 });
 
 test('one more clip is held beside each other one once, and it stops and goes on between two', async () => {
