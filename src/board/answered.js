@@ -52,7 +52,7 @@ if (typeof addEventListener === 'function') for (const type of ['click', 'change
 }, true);
 
 // Whether the page changed by a press: seen until it was drawn once more, each thing as it was before the press beside what
-// it is after it. A page that draws itself again as it was has answered nothing.
+// it is after it. A page that draws itself again as it was has answered nothing, nor has one where nobody sees it.
 const nodesOf = (list) => [...list].map((n) => n.outerHTML ?? n.data).join('');
 function differs(seen) {
   const was = new Map();
@@ -67,8 +67,9 @@ function differs(seen) {
       if (!of.has(r.attributeName)) of.set(r.attributeName, r.oldValue);
     }
   }
-  for (const [n, of] of was) if (n.isConnected) for (const [name, old] of of) if (old !== (name ? n.getAttribute(name) : n.data)) return true;
-  for (const [el, { gone, come }] of boxes) if (el.isConnected && nodesOf(gone) !== nodesOf(come)) return true;
+  const seenNow = (n) => (n instanceof Element ? n : n.parentElement)?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  for (const [n, of] of was) if (n.isConnected && seenNow(n)) for (const [name, old] of of) if (old !== (name ? n.getAttribute(name) : n.data)) return true;
+  for (const [el, { gone, come }] of boxes) if (el.isConnected && seenNow(el) && nodesOf(gone) !== nodesOf(come)) return true;
   return false;
 }
 function watch(mine) {

@@ -487,11 +487,13 @@ async function say(text = draftNow().trim(), about = true) {
   me.wrong = null;
   drawSide();
   const at = about ? { ...(me.story ? { story: me.story } : {}), ...(me.hand ? { happening: me.hand } : {}) } : {};
-  try { await me.api.act([{ op: 'ask_agent', project: me.project, text, ...at }]); me.asked = { text, time: new Date().toISOString(), happening: about ? me.hand : null }; if (about) me.drafts.delete(place); } catch (e) { me.wrong = e?.line ?? 'cut0 could not be reached. Nothing was sent.'; }
+  let sent = false;
+  try { await me.api.act([{ op: 'ask_agent', project: me.project, text, ...at }]); sent = true; me.asked = { text, time: new Date().toISOString(), happening: about ? me.hand : null }; if (about) me.drafts.delete(place); } catch (e) { me.wrong = e?.line ?? 'cut0 could not be reached. Nothing was sent.'; }
   if (P !== me) return;
   me.sending = false;
   draw();
-  storyChanged();
+  // What was refused changed nothing, and why stays there.
+  if (sent) storyChanged();
 }
 
 // ---------- play ----------

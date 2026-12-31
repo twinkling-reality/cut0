@@ -452,11 +452,13 @@ async function choice(id, value, ops) {
     if (list.length) await me.api.act(list, { shown: true });
     if (C === me) { await rereadCut(); await readVersions(); }
   });
-  if (going) return;
+  // Whoever pressed first says how it ended.
+  if (going) return false;
   const out = await over;
-  if (C !== me || out.ok) return;
+  if (C !== me || out.ok) return out.ok;
   me.wrong = await notSaved(out.error);
   if (C === me) draw();
+  return false;
 }
 
 // The commands: what can be done now, and one way back.
@@ -995,6 +997,7 @@ function treeOf(part) {
   const called = (id) => { const n = byId(id); return !n || n.cuts.includes(newest) ? { in: 'in the film', of: 'the film' } : { in: `in ${inWords(n)}`, of: inWords(n) }; };
   const pictureOf = (n) => (n.making ? pictureOf(byId(n.from) ?? nodes[0]) : n);
   return {
+    picks: (n) => picks(part?.name, n),
     part: part?.name ?? '', nodes, names: cuts.map((c) => c.name), newest, hand: me.other?.id ?? 'film',
     picture: (n) => { const of = pictureOf(n); return pictureAt(of.picture, `version ${part?.name} ${n.id}`, { clip: of.clip }); },
     differs: (n, direct) => differsWords(n, direct, called),
@@ -1003,21 +1006,27 @@ function treeOf(part) {
 const goPart = (p) => { C.hand = null; seek(p.start_s + INTO); draw(); };
 
 // One of them is chosen for the next cut, and taken back with the same press or with one on the one in the film.
+// The round of each of a part's versions stands as pressed at once; what is saved is the last one pressed.
+const nextOf = (part) => `next ${part}`;
+const picks = (part, n) => { const id = nextOf(part); return C.wins.going(id) ? C.wins.at(id, null) === n.id : !!n.wanted; };
 async function choose(o) {
   const me = C;
   const part = partNow();
   if (!part) return;
-  const all = nodesOf(part.name);
-  const before = all.map((x) => x.wanted).filter(Boolean);
-  const back = !!o.wanted || o.cuts.includes(me.read.newest);
-  if (back && !before.length) return;
+  const wantedIn = () => nodesOf(part.name).filter((x) => x.wanted);
+  const back = picks(part.name, o) || o.cuts.includes(me.read.newest);
+  if (back && !wantedIn().length && !me.wins.going(nextOf(part.name))) return;
   me.chose = me.sent = null;
   const from = o.at ? `${o.at.cut}${o.called ? ` (${o.called})` : ''}` : o.tried && o.called ? o.called : inWords(o);
-  const done = await write([back
-    ? { op: 'precedent', project: me.project, kind: 'reversal', scope: 'item', supersedes: before, text: 'Not this one after all.' }
-    : { op: 'precedent', project: me.project, kind: 'note', scope: 'item', text: `Use ${part.name}${o.at ? ' from ' : ': '}${from}.`, origin: o.at ? `watch:${o.at.cut}:${stamp(o.at.from_s, o.at.from_s)}` : `made:${o.made[0]}`, ...(before.length ? { supersedes: before } : {}) }]);
+  const done = await choice(nextOf(part.name), back ? null : o.id, (id) => {
+    const is = wantedIn();
+    const before = is.map((x) => x.wanted);
+    if (id === null) return before.length ? [{ op: 'precedent', project: me.project, kind: 'reversal', scope: 'item', supersedes: before, text: 'Not this one after all.' }] : [];
+    if (is.length === 1 && is[0].id === id) return [];
+    return [{ op: 'precedent', project: me.project, kind: 'note', scope: 'item', text: `Use ${part.name}${o.at ? ' from ' : ': '}${from}.`, origin: o.at ? `watch:${o.at.cut}:${stamp(o.at.from_s, o.at.from_s)}` : `made:${o.made[0]}`, ...(before.length ? { supersedes: before } : {}) }];
+  });
   if (!done || C !== me) return;
-  const stays = all.find((n) => n.cuts.includes(me.read.newest));
+  const stays = nodesOf(part.name).find((n) => n.cuts.includes(me.read.newest));
   if (back && stays) me.chose = me.agent?.there ? `Your agent keeps ${inWords(stays)} in the next cut.` : `The next cut keeps ${inWords(stays)}.`;
   draw();
 }
