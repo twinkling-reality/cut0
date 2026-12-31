@@ -23,6 +23,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
 // What is asked of voices beyond the words: built as the other is, by the first clip that needs it.
 export const VOICE_SOURCE = path.join(HERE, '..', 'native', 'cut0-voice.swift');
+// CoreML lays a copy of its models, 200 MB and more, into the temporary folder for each program that reads faces, and a program that is
+// killed leaves them there. They carry its number, so what it left is taken away once it has ended. Gives how many.
+export async function modelsLeft(pid, dir = os.tmpdir()) {
+  if (!Number.isInteger(pid)) return 0;
+  const own = new RegExp(`^onnxruntime-[0-9A-Fa-f-]{36}-${pid}-`); const left = (await fsp.readdir(dir)).filter((n) => own.test(n));
+  for (const n of left) await fsp.rm(path.join(dir, n), { recursive: true, force: true });
+  return left.length;
+}
 export const FACES_REID_SCRIPT = path.join(HERE, '..', 'native', 'faces-reid.py');
 
 export function findOnnxPython() {
@@ -557,6 +565,7 @@ export function createExtractor({
       }
     });
     proc.on('close', (code) => {
+      modelsLeft(proc.pid).catch(() => {});
       if (reidProc === proc) {
         reidProc = null;
         const pending = reidQueue;
