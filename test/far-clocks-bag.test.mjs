@@ -59,5 +59,8 @@ test('a yes to the one sure moment is where the search goes on from, and one mor
     const off = () => Math.max(...mine.map((c) => Math.abs(Date.parse(d.store.listObservations({ project: 'yes', asset: c.id, name: 'meta.taken', full: true })[0].value.time) / 1000 - c.real))); const [q] = (await boardGet(d, '/api/board/clip-questions?project=yes')).json.questions; assert.equal(q.clips.length, 2); await ownerPost(d, 'clip_answer', { project: 'yes', question: q.key, text: 'Yes' });
     const before = off(); assert.ok(before > 60 && before < 1800, `minutes off far from it: ${before} s`); const how = async () => (await boardGet(d, '/api/board/clocks?project=yes')).json.cameras[0].how; assert.match(await how(), /How fast this clock runs is not known/);
     await d.clockWork.look('yes'); assert.ok(off() < 10, `${off()} s`); assert.match(await how(), /^You said when one of its clips was filmed\. 2 clips .* The clock (gains|loses) \d+(\.\d)? s a day\./); assert.equal(await d.clockWork.look('yes'), 0);
+    // What lies outside the days of the pairs says so, and only that.
+    const now = mine.map((c) => ({ start: c.start, rests: d.store.listObservations({ project: 'yes', asset: c.id, name: 'meta.taken', full: true })[0].value.rests })); const heard = now.filter((x) => x.rests === 'heard').map((x) => x.start); const [lo, hi] = [Math.min(...heard), Math.max(...heard)];
+    const rest = now.filter((x) => x.rests !== 'heard'); assert.ok(rest.some((x) => x.start < lo) && rest.some((x) => x.start > hi)); for (const x of rest) assert.equal(x.rests, x.start > lo && x.start < hi ? 'between' : 'beyond');
   } finally { await d.stop(); }
 });

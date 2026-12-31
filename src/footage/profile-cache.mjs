@@ -126,6 +126,18 @@ export function profileCacheStats(store, project, reader = OWNER_READER) {
   return slot ? { ...slot.stats, cached_assets: slot.perAsset.size } : null;
 }
 
+// When a clip was filmed: as its newest record says, else its file. written: the time its file was written, asked for only where nothing else is said.
+function whenFilmed(a, taken, written) {
+  const time = taken?.value?.time ?? taken?.value?.day ?? a.taken ?? a.created ?? null;
+  return {
+    taken_time: time,
+    taken_source: taken?.value?.time ? 'meta.taken' : (a.taken ? 'asset.taken' : (a.created ? 'container.created' : null)),
+    day: taken?.value?.day ?? dayOf(time),
+    ...(taken?.value?.said && taken.value.rests ? { clock: { said: taken.value.said.time, source: taken.value.said.from, moved_s: taken.value.moved_s, rests: taken.value.rests } } : {}),
+    ...(time ? {} : { file_written: written() }),
+  };
+}
+
 export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const isOwner = !!reader.owner;
   const visKey = profileKind(reader, project);
@@ -289,6 +301,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
 
   // Determine exact set of dirty assets whose per-asset derived facts must be (re)computed.
   const dirtyAssets = new Set();
+  // Clips whose clock was put right (clock-said.mjs) and of which nothing else is new: hundreds at once, and only when they were filmed is another.
+  const retimed = new Set();
   const liveIds = new Set();
   if (cold) {
     pc.perAsset.clear();
@@ -300,9 +314,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     // Assets with new observations since pc.obsMaxEv
     if (pc.obsKey !== wm.obsKey) {
       const changedObs = db.prepare(
-        "SELECT DISTINCT about_asset AS asset FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND about_asset IS NOT NULL",
+        "SELECT about_asset AS asset, min(actor = 'cut0.clock') AS clock FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND about_asset IS NOT NULL GROUP BY about_asset",
       ).all(pc.obsMaxEv, project);
-      for (const r of changedObs) dirtyAssets.add(r.asset);
+      for (const r of changedObs) (r.clock ? retimed : dirtyAssets).add(r.asset);
     }
     for (const a of assets) {
       liveIds.add(a.id);
@@ -407,12 +421,21 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     }
   }
 
-  for (const aid of dirtyAssets) {
+  const again = [...retimed].filter((id) => !dirtyAssets.has(id) && pc.perAsset.has(id));
+  for (let i = 0; i < again.length; i += 500) {
+    const chunk = again.slice(i, i + 500);
+    for (const r of db.prepare(`SELECT id, event, time, run, extractor, asset, in_s, out_s, name, class, value FROM observations
+      WHERE project = ? AND asset IN (${chunk.map(() => '?').join(',')}) AND name IN ('meta.taken', 'meta.file') ORDER BY CAST(substr(run, 2) AS INTEGER), event`).iterate(project, ...chunk)) {
+      if (!obsByAsset.has(r.asset)) obsByAsset.set(r.asset, new Map());
+      obsByAsset.get(r.asset).set(r.name, [r]);
+    }
+  }
+
+  for (const aid of [...dirtyAssets, ...again]) {
     const a = pc.assetById.get(aid);
     if (!a) { pc.perAsset.delete(aid); continue; }
     const hold = heldOf(a.id);
     if (hold === true) { pc.perAsset.delete(aid); continue; }
-    pc.stats.assets_built += 1;
     const dur = Number(a.duration) || 0;
     const am = obsByAsset.get(a.id) ?? new Map();
 
@@ -426,6 +449,14 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       const safe = isOwner ? obj : underHold(obj, hold, muted);
       return safe ? { ...safe, runMeta: runsIdx.byId.get(r.run) ?? null } : null;
     };
+    const written = () => readOne('meta.file')?.value?.written ?? null;
+    if (!dirtyAssets.has(aid)) {
+      const prev = pc.perAsset.get(aid);
+      const { clock: _clock, file_written: _written, ...rest } = prev.clip;
+      pc.perAsset.set(aid, { ...prev, clip: { ...rest, ...whenFilmed(a, readOne('meta.taken'), written) } });
+      continue;
+    }
+    pc.stats.assets_built += 1;
     const readMany = (name) => {
       const list = am.get(name) ?? [];
       const out = [];
@@ -927,8 +958,6 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const camVal = camObs?.value ?? null;
     const device = [camVal?.make, camVal?.model].filter(Boolean).join(' ') || null;
     const named = device ?? cameraInName(device ? null : db.prepare("SELECT path FROM asset_paths WHERE project = ? AND asset = ? AND path LIKE '/%' ORDER BY event LIMIT 1").get(project, a.id)?.path.split('/').at(-1));
-    const takenTime = takenObs?.value?.time ?? takenObs?.value?.day ?? a.taken ?? a.created ?? null;
-    const takenDay = takenObs?.value?.day ?? dayOf(takenTime);
     const placeCell = isOwner ? cellOf(placeObs?.value) : null;
     const placeNamed = placeCell ? (placeNameMap.get(placeCell)?.name ?? null) : null;
     const filmUse = filmUses.get(a.id) ?? null;
@@ -939,11 +968,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       device,
       named_device: named, // by the file, or by how that camera calls its files
       inferred_device: named ?? (a.codec && a.width && a.height ? `${a.codec} ${a.width}x${a.height}${a.plan?.interlaced ? ' interlaced' : ''}` : null),
-      taken_time: takenTime,
-      taken_source: takenObs?.value?.time ? 'meta.taken' : (a.taken ? 'asset.taken' : (a.created ? 'container.created' : null)),
-      day: takenDay,
-      ...(takenObs?.value?.said && takenObs.value.rests ? { clock: { said: takenObs.value.said.time, source: takenObs.value.said.from, moved_s: takenObs.value.moved_s, rests: takenObs.value.rests } } : {}),
-      ...(takenTime ? {} : { file_written: readOne('meta.file')?.value?.written ?? null }),
+      ...whenFilmed(a, takenObs, written),
       ...(isOwner ? { place_cell: placeCell, place_name: placeNamed } : {}),
       in_film: !!filmUse,
       film_seconds: filmUse ? round2(filmUse.s) : 0,

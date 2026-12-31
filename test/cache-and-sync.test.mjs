@@ -98,6 +98,18 @@ test('per-asset profile cache survives unrelated writes and rebuilds only dirty 
   assert.ok(prof.clips.get(clipA).seen.some((x) => x.label === 'mountain'));
 });
 
+test('a clip whose clock was put right is told its other time without reading it anew, and says what a full read says', () => {
+  const at = (time) => d.store.observe(d.store.startRun(extractorActor('clock', 'cut0 clock', '1'), 'proj', { params: {} }), [{ name: 'meta.taken', about: { asset: clipA }, value: { time, day: time?.slice(0, 10) ?? null, said: { time: '2019-01-01T10:00:00', from: 'meta.taken' }, moved_s: 5, rests: 'heard' } }]);
+  // Another store has nothing kept of it: that is a full read.
+  const same = () => { const [now, anew] = [d.store, Object.create(d.store)].map((s) => projectClipProfiles(s, 'proj')); assert.deepEqual([...now.clips], [...anew.clips]); assert.deepEqual(now.measuredFacts, anew.measuredFacts); assert.deepEqual([...now.audioEnvs.keys()], [...anew.audioEnvs.keys()]); return now.clips.get(clipA); };
+  projectClipProfiles(d.store, 'proj'); const was = profileCacheStats(d.store, 'proj').assets_built;
+  at('2026-02-03T04:05:06'); const c = same(); assert.equal(c.taken_time.slice(0, 16), '2026-02-03T04:05'); assert.equal(c.clock.rests, 'heard'); assert.ok(c.seen.some((x) => x.label === 'mountain'));
+  at(null); same(); assert.equal(profileCacheStats(d.store, 'proj').assets_built, was);
+  // With anything else that is new of it, all of it is read.
+  at('2026-02-04T04:05:06'); d.store.observe(d.store.startRun(extractorActor('vision', 'test', '7'), 'proj', { asset: clipA, params: {} }), [{ name: 'vision.frames', value: { frames: [{ t: 1.0, labels: [['river', 0.9]], aesthetics: 0.4 }] } }]);
+  assert.ok(same().seen.some((x) => x.label === 'river')); assert.equal(profileCacheStats(d.store, 'proj').assets_built, was + 1);
+});
+
 test('local DSP audio-envelope cross-correlation recovers sub-second sync despite camera clock drift', async () => {
   // Deterministic acoustic event waveform (distinct sharp transient peaks + dynamic contours at 50 ms step).
   const step = 0.05;
