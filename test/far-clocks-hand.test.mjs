@@ -8,7 +8,7 @@ import { boardGet, mint, ownerPost, startTestDaemon, tool } from './helpers.mjs'
 
 let d; let token; let clips; let mine; let phone; let none;
 before(async () => {
-  d = await startTestDaemon('far-clocks-hand', { workFolders: false, claudeCode: false, fcpWatch: false, clocks: false }); await d.ingest.stop();
+  d = await startTestDaemon('far-clocks-hand', { workFolders: false, claudeCode: false, fcpWatch: false, clockMs: 3600000 }); await d.ingest.stop();
   clips = putSeason(d.store, 'film', season(6, [{ cam: 'Phone', clips: 5, zone: true }, { cam: 'GoPro', clips: 3, share: 0, off: (t) => 1931 * DAY + 5 * 3600 + (6 * (t - T0)) / DAY }], { days: 30 }), { zone: '+02:00' }); mine = clips.filter((c) => c.cam === 'GoPro').sort((a, b) => a.real - b.real); phone = clips.filter((c) => c.cam === 'Phone');
   none = 'a00000000000000ff'; d.store.recordAsset(extractorActor('probe', 'made', '1'), 'film', { id: none, path: '/made-up/film/x/one.mov', type: 'video', probe: { type: 'video', bytes: 5, width: 1920, height: 1080, duration: 9, duration_exact: '9', rate: '25', codec: 'h264' } });
   token = await mint(d, 'cutter', ['read', 'propose']);
@@ -50,4 +50,16 @@ test('the same moment in a clip of another camera is enough, from the person as 
 test('what names no camera, or is no clip of the film, is refused with why', async () => {
   assert.match(JSON.stringify(await own('camera_clock', { clip: none, filmed: '2024-05-03T10:00' }, 404)), /names its camera/); await own('camera_clock', { clip: mine[0].id, filmed: 'noon' }, 422); await own('camera_clock', { clip: mine[0].id }, 422); await own('camera_clock', { clip: mine[0].id, filmed: '2024-05-03T10:00', leave: true }, 422);
   await own('camera_clock', { clip: mine[0].id, at_s: 0, same: { asset: mine[1].id, at_s: 0 } }, 422);
+});
+test('one pair alone moves nothing and becomes a question with both clips, and a yes to it moves the camera', { timeout: 120000 }, async () => {
+  const all = putSeason(d.store, 'one', season(44, [{ cam: 'Phone', clips: 5, zone: true }, { cam: 'GoPro', clips: 3, share: 0.012, off: (t) => 1931 * DAY + 5 * 3600 + (6 * (t - T0)) / DAY }], { days: 30 }), { zone: '+02:00' }).filter((c) => c.cam === 'GoPro'); const far = () => Math.max(...all.map((c) => Math.abs(Date.parse(d.store.listObservations({ project: 'one', asset: c.id, name: 'meta.taken', full: true })[0]?.value.time ?? 0) / 1000 - c.real)));
+  assert.equal(await d.clockWork.look('one'), 0); assert.ok(far() > 1000 * DAY); const [q] = (await get('/api/board/clip-questions?project=one')).questions; assert.equal(q.question, 'Is this the same moment, filmed by two cameras?'); assert.equal(q.clips.length, 2); assert.equal(q.asked_by, null); assert.match(q.about, /^The clock of GoPro may be off\. If you say yes: GoPro \u00b7 \d+ clips move by 1,931 days and 5 hours\.$/);
+  await own('clip_answer', { project: 'one', question: q.key, text: 'Yes' }); assert.ok(far() < 200, `${far()} s`);
+});
+test('of a clock that was set again on the way the person says the part nothing was heard of, and what was found of the other stays', { timeout: 120000 }, async () => {
+  const reset = T0 + 15 * DAY; const all = putSeason(d.store, 'two', season(5, [{ cam: 'Phone', clips: 5, zone: true }, { cam: 'GoPro', clips: 3, share: 0.1, off: (t) => (t < reset ? 1931 * DAY + 5 * 3600 + (6 * (t - T0)) / DAY : 2900 * DAY) }], { days: 30 }), { zone: '+02:00' }).filter((c) => c.cam === 'GoPro');
+  const value = (c) => d.store.listObservations({ project: 'two', asset: c.id, name: 'meta.taken', full: true })[0]?.value; const off = (list) => Math.max(...list.map((c) => Math.abs(Date.parse(value(c)?.time ?? 0) / 1000 - c.real))); const [two, one] = [all.filter((c) => c.real < reset), all.filter((c) => c.real >= reset)];
+  await d.clockWork.look('two'); assert.ok(off(one) < 10); assert.ok(two.every((c) => !value(c)), 'what nothing was heard of is not taken along'); const c = two[4]; await own('camera_clock', { project: 'two', clip: c.id, filmed: wall(c.real) }); assert.ok(off(two) < 200 && off(one) < 10, `${off(two)} s and ${off(one)} s`); assert.ok(one.every((x) => value(x).rests !== 'person') && two.every((x) => value(x).rests === 'person'));
+  const [line] = (await get('/api/board/clocks?project=two')).cameras; assert.match(line.line, new RegExp(`^GoPro \u00b7 (${two.length} clips moved by 1,931 days and 5 hours, ${one.length} clips moved by 2,900 days|${one.length} clips moved by 2,900 days, ${two.length} clips moved by 1,931 days and 5 hours)$`)); assert.match(line.how, /^You said when one of its clips was filmed\. \d+ clips heard the same as clips of Made Phone/);
+  assert.equal(await d.clockWork.look('two'), 0, 'a new search leaves both'); assert.ok(off(all) < 200); await own('camera_clock', { project: 'two', clip: c.id, take_back: true }); assert.ok(off(one) < 10 && two.every((x) => !value(x)?.time));
 });

@@ -10,7 +10,11 @@
 import path from 'node:path';
 import { DAEMON, extractorActor } from './refusal.mjs';
 import { cameraInName, numberIn } from './camera-name.mjs';
+import { photoTimes } from './clock-photos.mjs';
+import { OWNER_READER } from './footage/common.mjs';
 import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
+import { projectClipProfiles } from './footage/profile-cache.mjs';
+import { timesOf } from './footage/together.mjs';
 
 const folded = new WeakMap();
 // All of it: { found: { event, cameras }, sets: Map camera -> [{ event, clip, add_s, of }], leaves: Map camera -> event }.
@@ -51,16 +55,22 @@ export function filesSaid(store, project) {
 
 const DAY_S = 86400; const NEAR_S = DAY_S / 2;
 const filmsOf = (files) => files.filter((f) => f.type !== 'image' && f.named && f.start !== null && !f.own.beside);
-// The settings of one camera as the owner's words say: each clip they named is right, and the others go with it.
+// Which of the settings a file was filmed under. A photo is not among their clips, and goes by its number where two of them lie over each other.
+function settingAt(settings, f) {
+  const near = settings.filter((s) => f.start >= s.from_s - DAY_S && f.start <= s.to_s + DAY_S); if (f.type !== 'image') return settings.find((s) => (s.clips ? s.clips.includes(f.asset) : near.includes(s))) ?? null;
+  return near.length < 2 ? near[0] ?? null : near.find((s) => s.n && s.n[0] === f.count && f.n >= s.n[1] && f.n <= s.n[2]) ?? null;
+}
+// The settings of one camera as the owner's words say: each clip they named is right, and those filmed under the same setting go with it.
 function byHand(sets, mine, span, found) {
   const by = new Map(mine.map((f) => [f.asset, f])); const steady = found?.settings.map((s) => s.per_day_s).find((k) => k) ?? null; const points = sets.flatMap((s) => { const a = by.get(s.clip); return a ? [{ a, add: s.add_s, z: 12, slices: 9 }] : []; });
-  return settingsBy(points, mine, span, steady).map((s) => ({ ...kept(s), hand: true }));
+  const was = found?.settings ?? []; const under = Map.groupBy(mine, (f) => settingAt(was, f)); return [...under].flatMap(([s, clips]) => { const here = points.filter((p) => clips.includes(p.a)); return here.length ? settingsBy(here, clips, span, steady).map((x) => ({ ...kept(x, true), hand: true })) : s ? [s] : []; });
 }
 const r1 = (x) => Math.round(x * 10) / 10; const r3 = (x) => Math.round(x * 1000) / 1000; const MOST_ON = 12;
 // A setting as it is written down: which times of the camera it is for, the line, and the pairs it rests on, the strongest first.
-export function kept(s) {
+export function kept(s, each = s.by === 'count') {
+  const counts = new Set(s.clips.map((c) => c.count)); const ns = s.clips.map((c) => c.n).filter((n) => Number.isFinite(n));
   const starts = s.clips.map((c) => c.start); const on = s.pairs.filter((p) => p.b).toSorted((p, q) => q.z - p.z);
-  return { from_s: Math.min(...starts), to_s: Math.max(...starts), ...(s.by === 'count' ? { clips: s.clips.flatMap((c) => c.files ?? [c.asset]) } : {}), t0: Math.round(s.t0), first_s: Math.round(s.first_s), last_s: Math.round(s.last_s), add_s: r1(s.add_s), per_day_s: r3(s.per_day_s), off_s: r1(s.off_s), ...(s.ends ? { ends: true } : {}), ...(s.unsure ? { unsure: true } : {}),
+  return { from_s: Math.min(...starts), to_s: Math.max(...starts), ...(each ? { clips: s.clips.flatMap((c) => c.files ?? [c.asset]) } : {}), ...(each && counts.size === 1 && ns.length === s.clips.length ? { n: [s.clips[0].count, Math.min(...ns), Math.max(...ns)] } : {}), t0: Math.round(s.t0), first_s: Math.round(s.first_s), last_s: Math.round(s.last_s), add_s: r1(s.add_s), per_day_s: r3(s.per_day_s), off_s: r1(s.off_s), ...(s.ends ? { ends: true } : {}), ...(s.unsure ? { unsure: true } : {}),
     pairs: s.pairs.length, at: s.pairs.map((p) => Math.round(p.a.start)).sort((a, b) => a - b), ...(on.length ? { beside: [...new Set(on.map((p) => p.b.cam))], on: on.slice(0, MOST_ON).map((p) => [p.a.asset, r1(p.a_s), p.b.asset, r1(p.b_s)]) } : {}) };
 }
 // What stands of each camera: Map camera -> { by: 'sound' | 'person', settings, event }.
@@ -74,31 +84,31 @@ export function clocksStanding(store, project, more = null) {
 // Which setting a file falls under, what it is moved by, and what that rests on: a pair of its own day, or that it lies between pairs or beyond them.
 export function correctionOf(standing, f) {
   const c = standing.get(f.cam); if (!c || f.start === null || !f.named || f.own?.beside) return null;
-  const s = c.settings.find((x) => (x.clips ? x.clips.includes(f.asset) : f.start >= x.from_s - DAY_S && f.start <= x.to_s + DAY_S)); if (!s) return null;
-  const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: c.by === 'person' ? 'person' : near <= NEAR_S ? 'heard' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
+  const s = settingAt(c.settings, f); if (!s) return null;
+  const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: s.hand ? 'person' : near <= NEAR_S ? 'heard' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
 }
 
 // ---------- the time of each clip ----------
 
 const LOOSE_S = 2; // a line that moved by less is the same
 export const ACTOR = extractorActor('clock', 'cut0 clock', '1');
-// The record each file should have as its newest, where that is another than it has: [{ about, name, value }].
-export function timesToWrite(store, project, { now = Date.now() } = {}) {
-  const standing = clocksStanding(store, project); const out = [];
-  for (const f of filesSaid(store, project)) {
-    if (!f.own) continue; const c = f.type === 'image' ? null : correctionOf(standing, f); const time = c && movedOn(f.own.time, c.add_s);
+// The record each file should have as its newest, where that is another than it has: [{ about, name, value }]. Of the photos once the films have theirs.
+export function timesToWrite(store, project, { photos = false, now = Date.now() } = {}) {
+  const standing = clocksStanding(store, project); const out = []; const files = filesSaid(store, project); const list = files.filter((f) => f.own && (f.type === 'image') === photos); if (!list.length) return out;
+  const pictures = photos ? photoTimes(files, new Map(timesOf(store, project, projectClipProfiles(store, project, OWNER_READER), OWNER_READER, true).items.flatMap((x) => x.files.map((y) => [y.asset.id, { start: x.start, dur: x.dur }]))), (f) => correctionOf(standing, f)) : null;
+  for (const f of list) {
+    const c = photos ? pictures.get(f.asset) : correctionOf(standing, f); const time = photos ? c?.time : c && movedOn(f.own.time, c.add_s);
     // A clip that comes from tomorrow was not filmed with the clock as it stood then.
-    if (time && (c.by === 'person' || Date.parse(time) <= now + DAY_S * 1000)) {
+    if (time && (c.rests === 'person' || Date.parse(time) <= now + DAY_S * 1000)) {
       const was = f.now?.said ? f.now : null; if (was && was.rests === c.rests && Math.abs(Date.parse(was.time) - Date.parse(time)) <= LOOSE_S * 1000) continue;
-      out.push({ name: 'meta.taken', about: { asset: f.asset }, value: { time, day: time.slice(0, 10), said: f.own, moved_s: Math.round(c.add_s), rests: c.rests } });
+      out.push({ name: 'meta.taken', about: { asset: f.asset }, value: { time, day: time.slice(0, 10), said: f.own, moved_s: Math.round(c.moved_s ?? c.add_s), rests: c.rests } });
     } else if (f.now?.said && f.now.time !== (f.own.from === 'meta.taken' ? f.own.time : null)) out.push({ name: 'meta.taken', about: { asset: f.asset }, value: f.own.from === 'meta.taken' ? { time: f.own.time, day: f.own.day ?? f.own.time.slice(0, 10), said: f.own } : { time: null, day: null, said: f.own } });
   }
   return out;
 }
 // Writes them down. Gives how many.
 export function writeTimes(store, project) {
-  const list = timesToWrite(store, project); if (!list.length) return 0;
-  store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return list.length;
+  return [false, true].reduce((n, photos) => { const list = timesToWrite(store, project, { photos }); if (list.length) store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return n + list.length; }, 0);
 }
 // What a search found. Of a camera the owner has spoken of nothing is looked for, and what was found of it before is kept for when they take that back.
 export const foundClocks = (store, project, list) => { const { found, sets } = clockActs(store, project); const was = found.cameras; const cameras = [...list, ...was.filter((c) => sets.has(c.camera) && !list.some((x) => x.camera === c.camera))]; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };
