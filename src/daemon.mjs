@@ -34,6 +34,7 @@ import { createExtractor } from './extract.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupsApart, scheduleBackups } from './backup.mjs';
 import { createPlayCopies, createSpace } from './space.mjs';
+import { createSmallCopies } from './small-copies.mjs';
 import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
@@ -363,11 +364,14 @@ async function startOn(servers, opts, hold, say = () => {}) {
   });
   // The playback copies, put away while nobody plays them, and what cut0 takes on this Mac (space.mjs).
   const copies = createPlayCopies({ store, dataDir: realData, dir: path.join(realData, 'proxies'), log });
-  const space = createSpace({ store, dataDir: realData, backupDir, copies });
+  // The small ones stills are taken from, kept and put away with them (small-copies.mjs).
+  const small = createSmallCopies({ store, dataDir: realData, heavy, log, ...(opts.smallMs ? { everyMs: opts.smallMs } : {}) });
+  const kept = { old: (ms) => [...copies.old(ms), ...small.old(ms)], putAway: (o) => { const [a, b] = [copies.putAway(o), small.putAway(o)]; return { ...a, copies: a.copies + b.copies, bytes: a.bytes + b.bytes }; } };
+  const space = createSpace({ store, dataDir: realData, backupDir, copies: kept });
   // The page waits a moment for one that has to be made again, as for one that loads. false: it takes longer.
   const copyHere = (id) => Promise.race([copies.here(id).then(() => true, () => true), new Promise((r) => { setTimeout(r, COPY_WAIT_MS, false).unref(); })]);
   const ingest = createIngest({
-    agent, heavy, copies,
+    agent, heavy, copies, small,
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait, ...(opts.again ? { again: opts.again } : {}),
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
@@ -442,7 +446,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // What the address an agent hands the person names now (links.mjs).
   const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
-  const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
+  const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, small: small.dir, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   // A yes typed in a chat, for what the owner lets one be enough for (said-yes.mjs).
   const saidYes = createSaidYes({ store, dataDir: realData, root: claudeRoot ?? defaultRoot(), skip: claudeCode.skips, log });
   const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
@@ -672,7 +676,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opened.size > 5000) opened.clear();
     return p;
   };
-  const mediaRoots = () => [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.allFolders(), ...footage];
+  const mediaRoots = () => [ingest.dirs.proxies, small.dir, ingest.dirs.posters, path.join(realData, 'store'), ...store.allFolders(), ...footage];
 
   // What the board shows of a post: media by URL, never by path.
   const postBy = (lane) => (lane === 'owner' ? { owner: true } : { lane, ...(store.roleOfLane(lane) ?? { role: null, name: null, mark: null }) });
@@ -772,6 +776,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await backupMaker.stop();
     upkeep?.stop();
     copies.stop();
+    await small.stop();
     leaveRoom();
     making.abort();
     // A listen first: its page closes while its tap still holds the sound.
@@ -825,12 +830,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opts.fcpBases !== false) door.bases.start();
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
+    small.start();
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
-    upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: copies.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
+    upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: kept.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
     isUp = true;
     syncLiveStatus();
     statusTimer = setInterval(syncLiveStatus, opts.statusMs ?? 2500);
@@ -845,7 +851,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, madeWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
-    get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, passkeys,
+    get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, small, passkeys,
     get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),
     stop: cleanup,

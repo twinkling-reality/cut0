@@ -17,6 +17,7 @@ import { ALSO, HOW } from '../happenings/form.mjs';
 import { sheetsOf } from '../happenings/write.mjs';
 import { groupsOf, lineOf, readHappenings } from '../happenings.mjs';
 import { waysLine } from '../stories-next.mjs';
+import { smallCopyOf } from '../small-copies.mjs';
 import { asChat, hasChat } from './as-chat.mjs';
 import { word } from './command-words.mjs';
 import { filesIn } from './files-in.mjs';
@@ -56,7 +57,7 @@ function mediaOf(store, project, dir) {
   const media = (id) => {
     if (kept.has(id)) return kept.get(id); const hold = heldOf(id); let out = null;
     if (hold !== true) for (const f of [id, ...(by.get(id)?.files ?? [])]) {
-      const a = store.getAsset(f); if (!a) continue; const small = a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null; const input = (hold ? null : small) ?? pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); if (!input) continue;
+      const a = store.getAsset(f); if (!a) continue; const small = hold ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const input = small ?? pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); if (!input) continue;
       const turned = Math.abs(Math.round(Number(a.rotation) || 0)) % 180 === 90; out = { media: id, input, file: here.get(f) ?? here.get(id) ?? null, hold, width: turned ? a.height : a.width, height: turned ? a.width : a.height }; break;
     }
     kept.set(id, out); return out;

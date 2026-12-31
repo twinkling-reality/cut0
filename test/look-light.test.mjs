@@ -4,8 +4,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir, startTestDaemon, ownerPost, bearer, mint, request, probe, tool } from './helpers.mjs';
-import { ffmpeg } from '../src/media.mjs';
+import { tmpDir, startTestDaemon, ownerPost, bearer, boardGet, mint, request, probe, tool, waitFor } from './helpers.mjs';
+import { ffmpeg, run } from '../src/media.mjs';
 import { rgbOf } from '../src/on-chip.mjs';
 
 const only = { skip: process.platform === 'darwin' ? false : 'the chip is a Mac\'s' };
@@ -14,7 +14,7 @@ const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
 const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r.json; };
 // Eight seconds, each a little lighter than the one before; the left third stays red, so that the way up is seen.
 const LIGHT = [40, 60, 80, 100, 120, 140, 160, 180];
-let d; let id; let lane;
+let d; let id; let lane; const ids = {};
 before(async () => {
   if (only.skip) return;
   const footage = path.join(dir, 'footage'); fs.mkdirSync(footage);
@@ -22,10 +22,14 @@ before(async () => {
   const graph = `${LIGHT.map((l, i) => `color=0x${l.toString(16).padStart(2, '0').repeat(3)}:s=1920x1080:r=30:d=1[c${i}]`).join(';')};${LIGHT.map((_, i) => `[c${i}]`).join('')}concat=n=${LIGHT.length},drawbox=x=0:y=0:w=iw/3:h=ih:color=0xc02020:t=fill,format=p010le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv`;
   await ffmpeg([...QUIET, '-f', 'lavfi', '-i', graph, '-f', 'lavfi', '-i', 'sine=f=440:r=48000:d=8', '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-b:v', '12M', '-g', '60', '-tag:v', 'hvc1', '-c:a', 'aac', flat]);
   await ffmpeg([...QUIET, '-display_rotation', '-90', '-i', flat, '-c', 'copy', path.join(footage, 'PHONE_0042.MOV')]);
-  d = await startTestDaemon('look-light', { fcpWatch: false, fcpBases: false, claudeCode: false, workFolders: false, backup: false, pollMs: 20, dataDir: path.join(dir, 'data') });
+  // One whose rate varies, and one that is no larger than a small copy would be.
+  await ffmpeg([...QUIET, '-f', 'lavfi', '-i', "testsrc2=s=1920x1080:r=30:d=4,format=yuv420p,select='not(eq(mod(n\\,7)\\,3)+between(n\\,40\\,52))'", '-fps_mode', 'passthrough', '-enc_time_base', '1:600', '-c:v', 'h264_videotoolbox', '-b:v', '8M', '-g', '60', path.join(footage, 'varies.mov')]);
+  await ffmpeg([...QUIET, '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=2,format=yuv420p', '-c:v', 'h264_videotoolbox', '-b:v', '2M', path.join(footage, 'little.mp4')]);
+  d = await startTestDaemon('look-light', { fcpWatch: false, fcpBases: false, claudeCode: false, workFolders: false, backup: false, pollMs: 20, smallMs: 200, dataDir: path.join(dir, 'data') });
   ok(await ownerPost(d, 'ingest', { project: 'film', title: 'Film', folder: footage }), 201);
   await d.ingest.idle();
-  [{ id }] = d.store.listAssets('film', { type: 'video' });
+  for (const a of d.store.listAssets('film', { type: 'video' })) ids[path.parse(d.store.assetPaths(a.id)[0].path).name] = a.id;
+  id = ids.PHONE_0042;
   lane = await mint(d, 'cutter', ['read', 'propose', 'post']);
 });
 after(async () => { await d?.stop(); });
@@ -57,4 +61,43 @@ test('a preview, its first picture and the stills an agent gets come off the chi
   const light = [];
   for (const [i, c] of got.content.filter((x) => x.type === 'image').entries()) { const f = path.join(dir, `still-${i}.jpg`); fs.writeFileSync(f, Buffer.from(c.data, 'base64')); const t = await told(f); assert.ok(t.upright, `still ${i}`); light.push(t.light); }
   assert.ok(light.length === 3 && light[0] < light[1] && light[1] < light[2], light.join());
+});
+
+const small = (k) => path.join(dir, 'data', 'small', `${ids[k]}.mp4`);
+const packets = async (file) => (await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file])).stdout.trim().split('\n').map((l) => l.split(',')).map(([t, k]) => ({ t: Number(t), key: k.startsWith('K') })).sort((a, b) => a.t - b.t);
+test('each clip gets a small copy by itself: 640 long, upright, silent, a key frame every 15, each picture at its own second', only, async () => {
+  await d.small.idle();
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'data', 'small')).sort(), [ids.PHONE_0042, ids.varies].map((x) => `${x}.mp4`).sort(), 'none of the little one');
+  for (const [k, wide, high] of [['PHONE_0042', 360, 640], ['varies', 640, 360]]) {
+    const { streams } = await probe(small(k)); assert.equal(streams.length, 1); assert.deepEqual([streams[0].width, streams[0].height, streams[0].color_transfer ?? 'bt709'], [wide, high, 'bt709'], k);
+    const [mine, its] = [await packets(small(k)), await packets(d.store.assetPaths(ids[k])[0].path)];
+    assert.equal(mine.length, its.length, `${k}: every picture of it`);
+    mine.forEach((p, i) => assert.ok(Math.abs(p.t - its[i].t) < 0.0006, `${k}: picture ${i} is at ${p.t}, not ${its[i].t}`));
+    const keys = mine.flatMap((p, i) => (p.key ? [i] : [])); assert.ok(keys.every((n, i) => !i || n - keys[i - 1] <= 15), keys.join());
+  }
+  for (const [i, l] of [1, 4, 7].entries()) { const t = await told(small('PHONE_0042'), ['-ss', String(l + 0.5)]); assert.ok(t.upright && (!i || t.light > 60), JSON.stringify(t)); }
+});
+
+test('the stills an agent gets are taken from it, at the very seconds the clip itself gives', only, async () => {
+  const ask = { project: 'film', asset: ids.varies, in: 0.4, out: 3.6, count: 5 }; const times = (r) => JSON.parse(r.content[0].text).frames.map((f) => f.at_s);
+  const from = await mcp('look_at_frames', ask); assert.equal(from.isError, false, JSON.stringify(from).slice(0, 300));
+  const was = small('varies'); fs.renameSync(was, `${was}.kept`); fs.writeFileSync(was.replace('.mp4', '.away'), '');
+  // The clip itself is read while it is away, and it is made again, as it was wanted.
+  const own = await mcp('look_at_frames', ask);
+  assert.deepEqual(times(from), times(own)); assert.notEqual(from.content[2].data, own.content[2].data);
+  await waitFor(() => fs.existsSync(was)); fs.rmSync(`${was}.kept`);
+});
+
+test('it goes with 30 days in which nobody looked at it, and with a hold on its clip, and counts as a playback copy', only, async () => {
+  const file = small('varies'); const st = fs.statSync(file); await d.small.idle();
+  const { bytes } = ok(await boardGet(d, '/api/board/space')); assert.ok(bytes.copies >= st.size);
+  fs.utimesSync(file, (Date.now() - 31 * 86400e3) / 1000, st.mtimeMs / 1000);
+  assert.equal(d.small.putAway().copies, 1); assert.equal(fs.existsSync(file), false);
+  await new Promise((r) => { setTimeout(r, 900); }); await d.small.idle();
+  assert.equal(fs.existsSync(file), false, 'not made again while nobody wants it');
+  ok(await ownerPost(d, 'hold', { asset: id, hold: [[2, 4]] }), 201);
+  assert.equal(fs.existsSync(small('PHONE_0042')), false); await d.ingest.idle(); await d.small.idle();
+  assert.equal(fs.existsSync(small('PHONE_0042')), false, 'and none is made of it');
+  const got = await mcp('look_at_frames', { project: 'film', asset: id, in: 1, out: 6, count: 6 }); const facts = JSON.parse(got.content[0].text);
+  assert.ok(facts.held_left_out > 0 && facts.frames.every((f) => f.at_s < 2 || f.at_s >= 4), JSON.stringify(facts.frames));
 });

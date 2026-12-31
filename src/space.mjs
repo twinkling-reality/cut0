@@ -158,7 +158,7 @@ async function sizeOf(p) {
 }
 
 // What takes the room, in the order Settings shows it.
-const KIND = (name) => (name === 'proxies' ? 'copies' : name === 'models' ? 'models' : /^cut0\.db(-wal|-shm)?$/.test(name) ? 'record' : /\.db(-wal|-shm)?$|^cut0\.db\./.test(name) ? 'old_records' : 'rest');
+const KIND = (name) => (['proxies', 'small'].includes(name) ? 'copies' : name === 'models' ? 'models' : /^cut0\.db(-wal|-shm)?$/.test(name) ? 'record' : /\.db(-wal|-shm)?$|^cut0\.db\./.test(name) ? 'old_records' : 'rest');
 
 // Settings, This Mac: what cut0 takes, by kind, and what the owner can free now. Read again after a minute at the most.
 export function createSpace({ store, dataDir, backupDir, copies, now = () => Date.now(), onChange = () => {} }) {

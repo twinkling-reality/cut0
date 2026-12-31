@@ -15,7 +15,7 @@ import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { adopt } from './heavy/job.mjs';
 import { HEAD_BYTES, imageTypeOf } from './image-type.mjs';
-import { ON_CHIP, endsIt, faulty, picturesTo, shapeOf } from './on-chip.mjs';
+import { ON_CHIP, endsIt, faulty, halves, picturesTo, scaled, shapeOf } from './on-chip.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -1016,18 +1016,21 @@ export function proxyRate(m, outW, outH, fps, proxySize = '1080p') {
   return source ? Math.min(rate, Math.max(5e5, Math.round(source))) : rate;
 }
 
+export const SMALL = 640; const SMALL_RATE = 1_200_000; const SMALL_GOP = 14; // the encoder of the Mac puts one more between two
 // by: 'chip' decodes, makes small and turns on the chip; 'half' decodes on the processor and does the rest there, for HDR the chip
 // cannot decode; 'processor' does all of it but the encoding, and keeps HDR as flat as it lies in the file.
+// proxySize 'small': a copy to take stills from (small-copies.mjs), every picture at its own time and a key frame each 15.
 function videoArgs(src, out, m, { by, proxySize = '1080p' }) {
   const p = m.plan ?? {};
+  const small = proxySize === 'small';
   const long = Math.max(m.width, m.height);
-  const maxDim = proxySize === '720p' ? 1280 : 1920;
+  const maxDim = small ? SMALL : proxySize === '720p' ? 1280 : 1920;
   const scale = long > maxDim ? maxDim / long : 1;
   const outW = even(m.width * scale);
   const outH = even(m.height * scale);
   // Interlaced sources are deinterlaced one frame per field, so 60i stays 59.94p.
   const fps = (m.fps || 30) * (p.interlaced && by === 'processor' ? 2 : 1);
-  const rate = proxyRate(m, outW, outH, fps, proxySize);
+  const rate = small ? SMALL_RATE : proxyRate(m, outW, outH, fps, proxySize);
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   let vf;
   // HDR or 10-bit is tone mapped to SDR Rec. 709 on the GPU. What is SDR already keeps its colours.
@@ -1041,7 +1044,8 @@ function videoArgs(src, out, m, { by, proxySize = '1080p' }) {
     const turned = Math.abs(m.rotation) === 90 || Math.abs(m.rotation) === 270;
     const codedW = turned ? outH : outW;
     const codedH = turned ? outW : outH;
-    vf = [`scale_vt=w=${codedW}:h=${codedH}${sdr}`];
+    // By halves first: the chip leaves out lines where it makes a picture much smaller at once.
+    vf = [...(small ? scaled(halves(turned ? { width: m.height, height: m.width } : m, SMALL / 2)) : []), `scale_vt=w=${codedW}:h=${codedH}${sdr}`];
     if (m.rotation === -90 || m.rotation === 270) vf.push('transpose_vt=dir=clock');
     else if (m.rotation === 90 || m.rotation === -270) vf.push('transpose_vt=dir=cclock');
     else if (Math.abs(m.rotation) === 180) vf.push('transpose_vt=dir=reversal');
@@ -1055,7 +1059,8 @@ function videoArgs(src, out, m, { by, proxySize = '1080p' }) {
   const audioRate = proxySize === '720p' ? '128k' : '160k';
   const audioArgs = Number.isInteger(m.soundStream) ? ['-c:a', 'aac', '-b:a', audioRate, '-ac', '2'] : ['-an'];
   args.push(...inputOf(src), '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
-    '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
+    ...(small ? ['-fps_mode', 'passthrough', '-enc_time_base', 'demux'] : []),
+    '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(small ? SMALL_GOP : Math.max(1, Math.round(fps / 2))),
     ...audioArgs, '-movflags', '+faststart', '-f', 'mp4', out);
   return args;
 }
@@ -1225,7 +1230,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxy
       const flat = !(m.plan?.hdr || m.plan?.deep);
       const shape = flat && !m.plan?.interlaced ? await shapeOf(m.path, m.plan?.video ?? 0) : null;
       const ways = !flat ? ['chip', 'half', 'processor'] : shape?.square && shape.brought === 'nv12' ? ['chip', 'processor'] : ['processor'];
-      const probed = await soundInfoOf(m);
+      const probed = proxySize === 'small' ? { index: null } : await soundInfoOf(m);
       let soundStream = probed.index;
       if (probed.undecodable) noDecoder = true;
       const encodeVideo = async (stream) => {

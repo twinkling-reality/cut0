@@ -46,7 +46,7 @@ const COUNT_EVERY_MS = 15 * 60 * 1000;
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit, pollMs = 5000, cores, loadOf,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
-  doctor = {}, agent = null, heavy = openGate, sideBySide, again = {}, copies = null,
+  doctor = {}, agent = null, heavy = openGate, sideBySide, again = {}, copies = null, small = null,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
@@ -152,6 +152,7 @@ export function createIngest({
   // After a hold is added or let go, what was made with the old one is made again; after a release the file is
   // measured again, since nothing was measured inside what was held.
   function holdChanged(asset, { released = false } = {}) {
+    small?.changed(asset);
     // A clip that is out of its film too: it is as held when it is back.
     for (const p of store.assetPaths(asset, null, { ever: true })) {
       if (released) { api.reanalyse(p.project, asset); continue; }

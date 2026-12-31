@@ -447,6 +447,17 @@ A project's media comes with facets by day, device, place, kind, held state, use
 sequence and observation type, each also a filter. One asset's whole record comes in one call: its
 details, observations, claims, the owner's words, steps, links, posts, timeline uses and jobs.
 
+## The small copy stills are taken from
+
+Every clip longer than 960 on its longer side gets a small copy to look at (`src/small-copies.mjs`): 640 on the longer side, no sound,
+a key frame every 15 pictures, about 1.2 Mb/s, in `small/` of the data folder. cut0 makes them in the background, one at a time, on the
+chip and through the gate for heavy work. `look_at_frames` and the picture pages of `cut0 kit` read it instead of the clip, and
+read the clip where there is none. Each picture in it is at the second it has in the clip, also where the rate varies. HDR is made SDR in it.
+
+A clip with anything held back has none: the copy goes when something is held, and is made again when nothing is any more. A copy
+nobody looked at for 30 days is put away with the playback copies, and is made again after somebody wanted it. They count as
+playback copies in Settings. A clip whose picture begins later than its sound has none, as its seconds would not be those of the clip.
+
 ## Frame lookup
 
 Frame lookup takes a screenshot, a photo of the screen, or one frame, and finds the clip it shows,

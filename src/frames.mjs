@@ -23,6 +23,7 @@ import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, inputOf, withQos, withReadCheck } from './media.mjs';
 import { pictures } from './on-chip.mjs';
+import { smallCopyOf } from './small-copies.mjs';
 import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
@@ -66,7 +67,7 @@ export const FRAMES_TOOL = {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const dayOf = (ms) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 
-export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = () => [], log = () => {}, now = () => Date.now(), heavy = openGate }) {
+export function createFrames({ store, dataDir, fileFor, small = null, pathOf = null, roots = () => [], log = () => {}, now = () => Date.now(), heavy = openGate }) {
   const file = path.join(dataDir, 'frames-sent.jsonl');
   const making = new Map(); // a project's pictures being made now
   const waiting = new Map(); // an answer's id: its pictures, until the MCP side takes them
@@ -168,7 +169,8 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
 
     making.set(project, (making.get(project) ?? 0) + open.length);
     try {
-      const source = fileFor(clip.id);
+      // From the small copy where there is one: every picture in it is at the second it has in the clip.
+      const copy = small && smallCopyOf(store, clip.id, small); const source = copy ? { path: copy } : fileFor(clip.id);
       if (!source) throw new Refusal({ field: 'asset', fix: `cut0 cannot read the file of ${clip.id} now: the disk it is on may not be connected. Say so to the owner.` }, 409);
       const made = new Map(); // by the time each is at, so two times on one frame give it once
       let late = times.length - open.length;

@@ -4,7 +4,7 @@ Settings, This Mac, "Storage Used" says how much cut0 takes on your Mac and what
 
 | What | What it is | What keeps it small |
 | --- | --- | --- |
-| Playback copies | Small films of the clips a browser cannot play as they are, such as HDR and HEVC from a phone | One that was not played for 30 days goes by itself |
+| Playback copies | Small films of the clips a browser cannot play as they are, such as HDR and HEVC from a phone, and a smaller one of each clip for looking at stills, about 9 MB a minute | One that was not used for 30 days goes by itself |
 | Backups | [The nights and those made by hand](back-up-and-restore.md) | Each is packed to about a sixth, seven nights are kept, one made by hand for 30 days |
 | Models | What finds faces, looks and words on this Mac | Nothing: `cut0 doctor` names each and what it is for |
 | Record of your films | Every decision and measurement | Nothing: it is what the backups are of |
