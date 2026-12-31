@@ -147,7 +147,7 @@ export function createPlayback({ st, root, api, draw, gone, setRead, rereadSoon,
         const exp = Number(new URL(x?.url ?? '/', location.href).searchParams.get('exp')) || null;
         if (status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) st.stills.set(id, { status, url: x.url, exp });
         else if (status !== 'ready' && st.stills.get(id)?.status !== 'ready') st.stills.set(id, { status, url: null, exp: null, why: typeof x?.why === 'string' ? x.why : null });
-        stillLater.set(id, Date.now() + (status === 'ready' ? 0 : status === 'pending' ? 250 : status === 'waiting' ? 1000 : status === 'none' || status === 'refused' ? 60000 : 15000));
+        stillLater.set(id, x?.final === true ? Infinity : Date.now() + (status === 'ready' ? 0 : status === 'pending' ? 250 : status === 'waiting' ? 1000 : status === 'none' || status === 'refused' ? 60000 : 15000));
       });
     } catch (e) {
       if (gone(e)) { stillsBusy = false; return; }
