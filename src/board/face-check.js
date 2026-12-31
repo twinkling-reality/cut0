@@ -142,7 +142,7 @@ function draw() {
   if (!me.data) {
     kids.push(h('p', { class: 'fc-sub', text: 'Loading face samples...' }));
   } else if (!me.data.enabled) {
-    kids.push(h('p', { class: 'fc-sub', text: me.data.line || 'Find faces is off for this film.' }));
+    kids.push(h('p', { class: 'fc-sub', text: me.data.line || 'Find Faces is off for this film.' }));
   } else if (!samples.length) {
     kids.push(h('p', { class: 'fc-sub', text: 'No unlabelled passing face samples found.' }));
   } else {

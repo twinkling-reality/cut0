@@ -31,7 +31,7 @@ import { openGate } from './heavy/gate.mjs';
 
 export const FRAMES = 'share.frames';
 // The settings as the owner's Settings names them.
-export const FRAMES_AT = 'Settings, Permissions, "Send still pictures to agents"';
+export const FRAMES_AT = 'Settings, Permissions, "Still Pictures"';
 // What an agent asks the person, once, before it looks at a still that was made on this Mac.
 export const FRAMES_ASK = `Look at one only when the person allows it. Ask once, in one sentence: "May I look at still pictures of your footage? In cut0: ${FRAMES_AT.replaceAll('"', '')}."`;
 export const A_CALL = 12;

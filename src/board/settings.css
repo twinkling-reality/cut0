@@ -11,26 +11,22 @@
 /* Permissions scope bar: This Film (by title) or All Films. */
 .settings .st-scope-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: var(--gap); }
 .settings .st-scope { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
-.settings .st-scope-btn { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.settings .st-scope-btn { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 28px; padding: 0 12px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
 .settings .st-scope-btn:hover { background: var(--hair); color: var(--ink); }
-.settings .st-scope-btn.on { background: var(--ink); color: var(--page); }
+.settings .st-scope-btn.on { background: var(--here); color: var(--page); }
 .settings .st-scope-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* What the rows under it have in common, as a word over them. */
+.settings .st-group { flex: none; margin-top: 14px; margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 600; letter-spacing: 0; color: var(--ink-3); }
+.settings .st-scope-wrap + .st-group { margin-top: 0; }
 .settings .st-scope-note { margin: 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0; color: var(--ink-3); }
 .settings .st-row { display: flex; align-items: center; flex: none; gap: var(--row); width: var(--w); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
-.settings .st-row.has-sub { height: auto; min-height: 40px; padding: 4px 8px; align-items: flex-start; }
 .settings .st-row-hit { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
 .settings .st-row-hit:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
-.settings .st-row-text { display: flex; flex-direction: column; min-width: 0; width: 100%; }
-.settings .st-row-sub { margin-top: 2px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: normal; }
 .settings .st-own { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
 .settings .st-own.mark { flex: none; max-width: none; color: var(--ink-2); }
 .settings .st-own.refused { color: var(--ink); font-weight: 600; }
-/* Beside a name with a line under it, on the name's own line: the line under it keeps its width whatever stands there. */
-.settings .st-row.has-sub > .st-own { position: absolute; right: 42px; top: 7px; max-width: 45%; }
 /* A phone has the room for the setting's name alone: which film it is stands over the rows. */
 .page.small .st-own:not(.mark) { display: none; }
-.page.small .st-row.has-sub > .st-own { top: 11px; }
-.settings .st-row.has-sub > .st-switch { margin-top: 1px; }
 /* Pressed, and not in yet; and one whose setting is not read yet, which stands as neither. */
 .settings .st-switch[aria-busy=true] > .switch-sign { opacity: 0.6; }
 .settings .st-switch:disabled > .switch-sign { cursor: default; }
@@ -46,7 +42,7 @@
 .settings .st-detail > .st-edit-bar, .settings .st-facts dd > .st-edit-bar { width: 100%; justify-content: flex-start; margin-top: 2px; }
 .settings .st-edit-bar > .st-field { flex: 1 1 0; width: auto; min-width: 0; margin: 0; }
 .settings .st-edit-bar > .st-field.number { flex: 0 0 72px; width: 72px; }
-.settings .st-save { flex: none; height: 24px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--ink); color: var(--page); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: opacity 150ms ease-out; }
+.settings .st-save { flex: none; height: 24px; padding: 0 12px; border: 0; border-radius: var(--corner); background: var(--ink); color: var(--page); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: opacity 150ms ease-out; }
 .settings .st-save:hover { opacity: 0.85; }
 .settings .st-save:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* The row that adds one stands apart from those that are there, its words in ink. */
@@ -78,18 +74,18 @@
 .settings .st-done { z-index: 1; left: 10px; right: 10px; bottom: 56px; padding: 6px 8px; border-radius: 10px; background: var(--page); }
 .settings .st-saved.compact { justify-content: space-between; margin: 0; }
 /* The way to another film's settings, beside the film's name. */
-.st-film-pick { flex: none; height: 24px; margin-block: -1px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.st-film-pick { flex: none; height: 24px; margin-block: -1px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
 .st-film-pick:hover { background: var(--hair); }
 .st-film-pick:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-saved-text, .settings .st-own-text { color: var(--ink-2); }
-.settings .st-inline-btn { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: background-color 150ms ease-out; }
+.settings .st-inline-btn { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: background-color 150ms ease-out; }
 .settings .st-inline-btn:hover { background: var(--hair); }
 .settings .st-inline-btn:disabled { opacity: 0.5; cursor: default; }
 .settings .st-inline-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-seg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.settings .st-seg-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; }
+.settings .st-seg-btn { height: 24px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; }
 .settings .st-seg-btn:hover { background: var(--hair); color: var(--ink); }
-.settings .st-seg-btn.on { background: var(--ink); color: var(--page); }
+.settings .st-seg-btn.on { background: var(--here); color: var(--page); }
 .settings .st-seg-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-num-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -128,7 +124,7 @@
 .settings .st-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-3); cursor: pointer; }
 .settings .st-choice .frame-label { color: inherit; }
 .settings .st-choice.on { color: var(--ink); }
-.settings .st-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.settings .st-choice.on .frame-key { background: var(--here); color: var(--page); }
 /* A folder's switches while they are changed: label and value rows at the head of its facts,
    each switch's choice where a value stands and its sentence under that. Layout only: a name
    on the line its choice, its sentence or its value begins on; 8 over and under a sentence, none
@@ -154,11 +150,10 @@
 @supports (corner-shape: squircle) { .settings .st-field { corner-shape: squircle; border-radius: 12px; } }
 /* On a phone a line takes a finger. */
 .page.small :is(.st-row, .st-rest, .st-none) { height: 44px; }
-.page.small .st-row.has-sub { height: auto; min-height: 52px; padding: 8px; }
-.page.small :is(.st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn) { height: 32px; border-radius: 16px; padding: 0 14px; }
+.page.small :is(.st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn) { height: 32px; border-radius: var(--corner); padding: 0 14px; }
 @media (prefers-reduced-motion: reduce) { .settings :is(.st-scope-btn, .st-save, .st-inline-btn) { transition: none; } }
-.page.small .st-choice { height: 44px; padding: 0 20px; border-radius: 22px; background: var(--button); color: var(--ink); }
-.page.small .st-choice.on { background: var(--ink); color: var(--page); }
+.page.small .st-choice { height: 44px; padding: 0 20px; border-radius: var(--corner); background: var(--button); color: var(--ink); }
+.page.small .st-choice.on { background: var(--here); color: var(--page); }
 .page.small .st-choice > .frame-key { display: none; }
 .page.small .st-choice > .frame-label { font-size: var(--text-size); letter-spacing: var(--text-track); text-transform: none; }
 .page.small .st-choices { gap: 8px; }

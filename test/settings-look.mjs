@@ -64,7 +64,7 @@ const PARTS = "return [...document.querySelectorAll('.pg-groups .grp-row')].map(
 // What stands in the fault colour in the left list, in order.
 const FAULTS = "return [...document.querySelectorAll('.pg-groups *')].filter((e) => !e.children.length && getComputedStyle(e).color === 'rgb(194, 65, 12)').map((e) => [e.closest('[data-section], [data-row]').dataset.section ?? e.closest('[data-row]').dataset.row, e.textContent]);";
 // The middle box, line by line: a row, the count of the rows not shown, or what a part with no rows says.
-const LINES = `return [...document.querySelector('.st-rows').children].filter((e) => !e.matches('.st-scope-wrap, .st-saved')).map((e) => (
+const LINES = `return [...document.querySelector('.st-rows').children].filter((e) => !e.matches('.st-scope-wrap, .st-saved, .st-group')).map((e) => (
   e.matches('.st-row') ? { row: e.dataset.row, name: e.querySelector('.st-name').textContent, value: e.querySelector('.st-value')?.textContent ?? '', absent: !!e.querySelector('.st-value.absent'), chosen: e.classList.contains('chosen'), ...(e.querySelector('.st-value.fault') ? { fault: true } : {}) }
   : e.matches('.st-rest') ? { rest: e.textContent } : { none: e.textContent }));`;
 // The chosen setting: what its row says, and what the right adds to it. Its field and its choices stand in the row
@@ -141,8 +141,8 @@ export const TEXTS = `${rectJs}
 
 // The design sheet (src/board/style.html) on everything Settings draws: what is outside
 // its two text sizes, three weights, three inks, the fault colour on a word or a value that says what is wrong (and the ground, on the cap of the choice it is on),
-// letter spacings, fills and edges; any gradient fill or shadow, so any blue; a key cap not at 5; a field not 24 high
-// with a corner of half its height (8 where the browser draws no squircle); any other corner.
+// letter spacings, fills and edges; any gradient fill or shadow, so any blue but on what is chosen; a key cap not at 5; a field not 24 high
+// with a corner of half its height (8 where the browser draws no squircle); a button with another corner than 6; any other corner.
 const SHEET = `const root = document.querySelector('.settings-page');
   const INKS = ['17,18,18', '69,71,71', '106,107,107', '246,246,246'];
   const FILLS = ['246,246,246', '237,237,237', '234,235,235', '226,226,226', '17,18,18'];
@@ -162,7 +162,7 @@ const SHEET = `const root = document.querySelector('.settings-page');
       const track = cs.letterSpacing === 'normal' ? 0 : Math.round(parseFloat(cs.letterSpacing) * 100) / 100;
       if (![-0.13, 0.66, 0.78, 0].includes(track) && !(track === -0.11 && e.matches('.grp-strip > .grp-count'))) out.push('letter spacing ' + track + ' on ' + c);
     }
-    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
+    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here, .st-scope-btn.on, .st-seg-btn.on, .st-choice.on, .st-choice.on .frame-key') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
     if (/gradient/.test(cs.backgroundImage)) out.push('gradient on ' + c);
     if (cs.boxShadow !== 'none') out.push('shadow on ' + c);
     if (cs.textShadow !== 'none') out.push('text shadow on ' + c);
@@ -170,9 +170,9 @@ const SHEET = `const root = document.querySelector('.settings-page');
     const corner = parseFloat(cs.borderTopLeftRadius) || 0;
     if (e.matches('.frame-key')) { if (corner !== 5) out.push('key cap corner ' + corner); }
     else if (e.matches('.st-field')) { if (r.height !== 24 || corner !== (CSS.supports('corner-shape: squircle') ? 12 : 8)) out.push('field ' + r.height + ' high, corner ' + corner); }
-    else if (e.matches('.only-action')) { if (r.height !== 32 || corner !== 16) out.push('button ' + r.height + ' high, corner ' + corner); }
-    else if (e.matches('.st-scope-btn')) { if (r.height !== 28 || corner !== 14) out.push('scope button ' + r.height + ' high, corner ' + corner); }
-    else if (e.matches('.st-save, .st-inline-btn, .st-seg-btn')) { if (r.height !== 24 || corner !== 12) out.push('pill button ' + r.height + ' high, corner ' + corner); }
+    else if (e.matches('.only-action')) { if (r.height !== 32 || corner !== 6) out.push('button ' + r.height + ' high, corner ' + corner); }
+    else if (e.matches('.st-scope-btn')) { if (r.height !== 28 || corner !== 6) out.push('scope button ' + r.height + ' high, corner ' + corner); }
+    else if (e.matches('.st-save, .st-inline-btn, .st-seg-btn')) { if (r.height !== 24 || corner !== 6) out.push('button ' + r.height + ' high, corner ' + corner); }
     else if (corner) out.push('corner ' + corner + ' on ' + c);
   }
   return out;`;

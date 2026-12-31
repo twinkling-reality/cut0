@@ -51,7 +51,7 @@ nobody types its path:
   place does not give that name. That last one answers 404 with this fix, and no refusal names a
   path:
 
-  > cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.
+  > cut0 does not know this folder's place yet: turn on Read Chats for it, or give the folder's full path.
 
 There is no terminal command for it: the Claude Code connector has none either, and both are
 switched from the board.

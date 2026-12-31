@@ -67,7 +67,7 @@ export const scanned = (files, jobs = {}, { status = 'done', failed = 0, closed 
 // So many failed jobs of one cause, on so many clips.
 export const stepsOf = (n, why, { clips = n, error = null, kind = 'proxy', saw = null } = {}) => Array.from({ length: n }, (_, i) => ({ id: `made-up-${kind}-${why}-${i}`, ref: `a${String(i % clips).padStart(16, '0')}`, kind, why, error, saw: saw && JSON.stringify(saw), name: `clip ${(i % clips) + 1}.mov` }));
 // What the switch by a Claude Code folder's name answers (404) when cut0 has no place for it, word for word.
-export const NO_PLACE = 'cut0 does not know this folder\'s place yet: turn on Read its chats for it, or give the folder\'s full path.';
+export const NO_PLACE = 'cut0 does not know this folder\'s place yet: turn on Read Chats for it, or give the folder\'s full path.';
 // What the work folders read says is wrong, in the follower's own words (work-folders/follower.mjs
 // FOLDER_PROBLEM, version-file.mjs, checks.mjs).
 export const WRONG = { gone: 'the folder is gone, or is no longer a folder', file: 'it has no shots', movie: 'the movie of ferry chase v2: the sound stops 2 s before the picture ends' };

@@ -58,7 +58,7 @@ test('it is off, and stays off whatever else the owner turns on', async () => {
   const t = (await chat.list()).find((x) => x.name === 'look_at_frames');
   assert.equal(t.description.split(/(?<=\.) /).length, 2, 'two sentences');
   assert.match(t.description, /call show_footage instead/);
-  const say = refused(await look({ asset: count }), /Settings, Permissions, "Send still pictures to agents"/);
+  const say = refused(await look({ asset: count }), /Settings, Permissions, "Still Pictures"/);
   assert.equal(say.trim().split('\n').length, 1, say);
   for (const name of ['share.speech', 'share.private', SWITCH, 'agent.film_parts']) {
     await set(name, true);

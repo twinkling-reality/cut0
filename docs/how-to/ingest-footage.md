@@ -305,7 +305,7 @@ These are options of `cut0 serve`:
   filmed, how loud it is, what is heard and said in it, and the beats of the songs, which come first. Two at a time go
   on, as a Mac with much open has a high load and free cores, and one at a time while 90 percent of the cores' time or
   more is in use. The other steps go on behind them, two at once in all while cores are free and one while they are not,
-  where Jobs at once is two or more. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
+  where Parallel Jobs is two or more. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
   background gets next to nothing on a Mac that fills up, and would keep the places until it has room again.
   A song is listened to right away, before the small copies of the clips are made: a cut is laid on its beats.
   What is said in the clips is read while the small copies are made too, one step at a time, so that the copies keep

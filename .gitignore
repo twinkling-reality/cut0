@@ -16,3 +16,4 @@ __pycache__/
 
 # What Node writes down of itself when it is asked to or breaks off. It holds the environment of whoever ran it.
 report.*.json
+mac/.built/

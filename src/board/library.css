@@ -68,7 +68,7 @@
 .library .lib-asked.lib-wrong { color: var(--fault); }
 .library .lib-made { align-self: start; margin: 8px 0 0; text-align: left; font-size: var(--text-size); line-height: var(--text-line); }
 /* The one thing to do is a pill in ink, as in the panel (one-place.css). */
-.library .lib-do { align-self: start; box-sizing: border-box; min-height: 32px; margin: 12px 0 4px; padding: 7px 20px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font: inherit; font-weight: var(--name-weight); cursor: pointer; }
+.library .lib-do { align-self: start; box-sizing: border-box; min-height: 32px; margin: 12px 0 4px; padding: 7px 20px; border: 0; border-radius: var(--corner); background: var(--ink); color: var(--card); font: inherit; font-weight: var(--name-weight); cursor: pointer; }
 .library .lib-do:not(:disabled):hover { opacity: 0.85; }
 .library .lib-do:disabled { opacity: 0.5; cursor: default; }
 .library .lib-moments { display: flex; gap: 6px; margin-top: var(--gap); flex-wrap: nowrap; overflow: hidden; padding-bottom: 6px; }
@@ -96,10 +96,10 @@
 .library .lib-rename { flex: none; width: 100%; margin: -3px 0; }
 
 /* Scene look-through count and thin bar beside the clip count on Footage. */
-.lib-looked { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: 400 var(--label-size)/var(--label-line) var(--face); letter-spacing: var(--text-track); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lib-looked { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: 400 var(--label-size)/var(--label-line) var(--face); letter-spacing: var(--text-track); font-variant-numeric: tabular-nums; white-space: nowrap; }
 button.lib-looked { cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; }
 button.lib-looked:hover { background: var(--hair); }
-button.lib-looked.on { background: var(--ink); color: var(--card); }
+button.lib-looked.on { background: var(--here); color: var(--card); }
 button.lib-looked.on:hover { opacity: 0.9; }
 button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .lib-looked.done { background: none; padding: 0; color: var(--ink-3); }

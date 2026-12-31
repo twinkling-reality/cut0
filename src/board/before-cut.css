@@ -12,7 +12,7 @@
 .before-clip:hover::after { opacity: 0.14; }
 .before .before-clip:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
 /* A part that is made has its name on it, as the shot that plays has. */
-.before .before-named { display: block; position: absolute; left: 12px; bottom: 12px; z-index: 1; box-sizing: border-box; max-width: calc(100% - 25px); height: 32px; padding: 0 12px; line-height: 32px; border-radius: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.before .before-named { display: block; position: absolute; left: 12px; bottom: 12px; z-index: 1; box-sizing: border-box; max-width: calc(100% - 25px); height: 32px; padding: 0 12px; line-height: 32px; border-radius: var(--corner); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
 .before .cut-told:not(.fault) { -webkit-line-clamp: 1; }
 .before .cut-told.all { -webkit-line-clamp: none; }
 .before .cut-told.fault { color: var(--fault); }
@@ -82,7 +82,7 @@
 .before-ask > .cut-told { display: -webkit-box; -webkit-line-clamp: 3; max-height: 54px; }
 .before-ask > .cut-told.all { max-height: none; margin: 0; padding: 0; background: none; }
 .before-next { flex: none; display: flex; align-items: center; height: 36px; padding: 0 2px; }
-.before-go { height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font-weight: var(--name-weight) !important; cursor: pointer; transition: opacity 120ms ease-out; }
+.before-go { height: 32px; padding: 0 16px; border: 0; border-radius: var(--corner); background: var(--ink); color: var(--card); font-weight: var(--name-weight) !important; cursor: pointer; transition: opacity 120ms ease-out; }
 .before .before-go { color: var(--card); }
 .before-go:hover { opacity: 0.86; }
 .before .cut-field { padding-left: 10px; }
@@ -123,13 +123,13 @@
 .cut.small :is(.story-part, .line-song) .line-out { width: 44px; margin-right: -10px; }
 .cut.small .line-found > .cut-comment { padding: 13px 8px; }
 .cut.small .before-next { height: 48px; }
-.cut.small .before-go { height: 44px; border-radius: 22px; }
+.cut.small .before-go { height: 44px; border-radius: var(--corner); }
 .cut.small .before-taught { height: 44px; }
 .cut.small.before .cut-head { height: 44px; }
 .cut.small.before .cut-name { min-height: 44px; }
 /* What they say next is lowest here too. */
 .cut.small.before .cut-say { order: 5; margin-top: 14px; }
 /* A picture is what is pressed, so its name stays as small as in a window. */
-.cut.small.before .before-named { min-width: 0; height: 32px; border-radius: 16px; }
+.cut.small.before .before-named { min-width: 0; height: 32px; border-radius: var(--corner); }
 @supports (corner-shape: squircle) { .cut:not(.small) .line-field { corner-shape: squircle; border-radius: 12px; } .story-part.moving { corner-shape: squircle; border-radius: 18px; } }
 @media (prefers-reduced-motion: reduce) { .line-field, .line-out, .line-move > .icon, .before-clip::after, .before-go, .before .cut-say, .line-parts > .story-part { transition: none !important; } }

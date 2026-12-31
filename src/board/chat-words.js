@@ -9,7 +9,7 @@ export const NOT_YET = 'Not heard from yet';
 export const DISCONNECTED = 'Disconnected';
 export const NOT_CONNECTED = 'Not connected';
 export const UNTITLED = 'Untitled chat';
-export const ADD = 'Connect a chat';
+export const ADD = 'Connect Chat';
 export const numbered = (n) => `Chat ${n}`;
 // What the film's chats are called by their program, as the story read gives it ({ lane: name }).
 let programs = new Map();

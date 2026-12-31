@@ -46,7 +46,7 @@ async function film(chrome, name) {
   // owner's act alone, with its key kept here. `byHand`: the page is not asked what it says first.
   const connect = async ({ byHand = false } = {}) => {
     if (!byHand) {
-      await corner('Connect a chat');
+      await corner('Connect Chat');
       await p.key('j', 600);
       assert.deepEqual(await p.ev("return [document.querySelector('.place .place-question')?.textContent, document.querySelector('.place-words p')?.textContent]"), ['No chat is connected to this film.', 'Use cut0 for this film.']);
       await p.key('Esc', 400);
@@ -68,7 +68,7 @@ test('a chat that is connected moves the film on by itself, at its first call', 
     await f.close();
     // One connected from a terminal, with no title and no role, says nothing until it calls.
     const g = await film(chrome, 'newcomer-terminal');
-    await g.corner('Connect a chat');
+    await g.corner('Connect Chat');
     const { token } = (await request(`${g.d.api}/api/tokens`, { method: 'POST', headers: bearer(g.d.leadToken), body: { lane: 'editor', project: PROJECT } })).json;
     assert.equal((await tool(g.d, token, 'lane_resume')).status, 200);
     await g.p.wait("return !!document.querySelector('.before .cut-field')");

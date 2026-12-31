@@ -40,7 +40,7 @@ export function whereElse(store, project, { clips = [], at = null, person = null
   if (clips.length > MOST_CLIPS_ASKED) throw new Refusal({ field: 'clip', fix: `name at most ${MOST_CLIPS_ASKED} clips the person is in.` });
   if (at !== null && (clips.length !== 1 || !Number.isFinite(at) || at < 0)) throw new Refusal({ field: 'at_s', fix: 'at_s is a second of the one clip named with clip.' });
   if (store.settingOf(project, 'vision.faces') !== true) {
-    return { project, enabled: false, people: [], line: 'Nobody can be told apart: finding faces is off for this film. The owner turns it on in Settings, Find faces.' };
+    return { project, enabled: false, people: [], line: 'Nobody can be told apart: finding faces is off for this film. The owner turns it on in Settings, Find Faces.' };
   }
   const ctx = createProjectContext(store, project, reader);
   const plays = versionShotsOf(store);

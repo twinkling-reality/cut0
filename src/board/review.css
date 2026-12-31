@@ -92,7 +92,7 @@
 .review .rv-check { display: flex; align-items: center; gap: var(--row); min-height: 32px; margin-top: 4px; color: var(--ink-2); }
 .review .rv-check > input { margin: 0; accent-color: var(--ink); }
 .review .rv-acts { display: flex; flex-wrap: wrap; gap: var(--row); margin-top: var(--gap); }
-.review .rv-act { height: 28px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: var(--text-track); cursor: pointer; }
+.review .rv-act { height: 28px; padding: 0 14px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; letter-spacing: var(--text-track); cursor: pointer; }
 .review .rv-act:hover { background: var(--hair); }
-.page.small .rv-act { height: 44px; padding: 0 18px; border-radius: 22px; }
+.page.small .rv-act { height: 44px; padding: 0 18px; border-radius: var(--corner); }
 .page.small :is(.rv-select, .rv-check) { height: 44px; }

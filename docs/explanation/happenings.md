@@ -47,7 +47,7 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
 
 ## Where nobody looks
 
-With `look.here` on (Settings, This Mac, "Describe clips by itself"), the model on this Mac fills the same form: the
+With `look.here` on (Settings, This Mac, "Describe on This Mac"), the model on this Mac fills the same form: the
 strongest clip of each happening first, so that all of the film is known early, then two more of each, then the rest. It works
 while nothing else is to be done and the Mac has room, one clip at a time, and lets the model go whenever something else waits.
 What it writes says that it is the model's, a happening it wrote of still counts as not looked at, and what an agent or you

@@ -126,7 +126,7 @@ test('a clip whose job takes more memory than it may: stopped, said where the fo
   const p = (await folder('made')).ingest.problems.find((x) => x.why === 'job-memory');
   assert.equal(p.ready, false, JSON.stringify(p));
   assert.match(p.line, /^\d+ tasks? (was stopped because it|were stopped because they) took too much memory\.$/);
-  assert.equal(p.fix, 'Change Memory per job in Settings, This Mac.');
+  assert.equal(p.fix, 'Change Memory per Job in Settings, This Mac.');
   // The owner allows more: the folder offers to try it again, and it goes through.
   lim.job_memory_gb = 2;
   heavyTools(false);

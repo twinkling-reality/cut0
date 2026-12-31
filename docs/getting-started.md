@@ -88,9 +88,9 @@ node bin/cut0.mjs ingest --project my-film --title "My film" --folder /path/to/f
 `my-film` is the film's id, which other commands ask for. `node bin/cut0.mjs status` lists the id of
 each film, those made on the board too.
 
-## 5. Connect a chat
+## 5. Connect Chat
 
-The page now says "Connect a chat". Press `J`: what opens has Connect Claude, where Claude Code is on this Mac, or else
+The page now says "Connect Chat". Press `J`: what opens has Connect Claude, where Claude Code is on this Mac, or else
 the line to say in your chat, "Use cut0 for this film." Say it there in the folder of your film, and press Connect on
 the question that then stands on the page. There is nothing to paste and nothing to restart.
 

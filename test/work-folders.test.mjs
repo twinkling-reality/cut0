@@ -1848,7 +1848,7 @@ test('the switch takes a path or a Claude Code name, never both, and checks a pa
     assert.deepEqual([e?.name, e?.status, e?.problems], ['Refusal', 404, [{ field: 'claude_code_folder', fix: NO_PLACE }]]);
     assert.ok(!e.message.includes(work));
   }
-  assert.equal(NO_PLACE, "cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.");
+  assert.equal(NO_PLACE, "cut0 does not know this folder's place yet: turn on Read Chats for it, or give the folder's full path.");
   // Both, or a name that is no name.
   const both = refusalOf(() => validateWorkFolder({ project: 'film', folder: work, claude_code_folder: folderNameOf(work), on: true }, { placeOf: () => work }));
   assert.deepEqual([both.status, both.problems[0].field], [422, 'claude_code_folder']);

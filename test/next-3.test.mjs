@@ -97,10 +97,10 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await p.type(`'${media}'`);
       await p.key('Return');
       await until('ready');
-      await corner('Connect a chat');
+      await corner('Connect Chat');
       await p.wait("return document.querySelectorAll('.before-clip img').length === 3", 40000);
       const there = await look();
-      assert.deepEqual([there.count, there.story, there.next, there.out, there.panel], ['3 clips', ['What is it about?', 'Add a part', 'Add a song'], 'Connect a chat', 0, null], `${at}: his own pictures, how many, the story to write, and what comes next`);
+      assert.deepEqual([there.count, there.story, there.next, there.out, there.panel], ['3 clips', ['What is it about?', 'Add a part', 'Add a song'], 'Connect Chat', 0, null], `${at}: his own pictures, how many, the story to write, and what comes next`);
       const projects = (await boardGet(d, '/api/board/state')).json.projects;
       assert.deepEqual(projects.map((x) => [x.id, x.title]), [['only-notes', 'Only notes']], `${at}: one film`);
       await p.key('j', 900);
@@ -195,7 +195,7 @@ test('with ffmpeg missing the empty place tries the folder again, and goes on on
     assert.deepEqual([(await look()).told, (await look()).cmds], [`Not tried. ${s.told}`, ['J Try again']], 'what is wrong and its fix stay there');
     tools.put('ffmpeg');
     await p.key('j');
-    await corner('Connect a chat');
+    await corner('Connect Chat');
     await p.wait("return document.querySelectorAll('.before-clip img').length > 0", 90000);
     await until('ready', 90000);
     // That it still goes through the folder may stand there a moment; then nothing does, as nothing is wrong any more.

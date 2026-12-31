@@ -32,7 +32,7 @@ page, which then says "Connect your chat". It says what a yes means, and has a s
   this Mac.
 
 Press Connect, and all of it is done. Not now leaves the chat as it
-is: Settings, Chats, Connect a chat keeps a Connect for it. Nothing is on before that press, and no agent can press it for
+is: Settings, Chats, Connect Chat keeps a Connect for it. Nothing is on before that press, and no agent can press it for
 you. The chat goes on by itself after it: there is no path to type, no line to paste and nothing to restart. The
 command it runs meanwhile, `cut0 kit begin`, waits for that press, keeps each wish of the message you wrote it, and gives it all
 it needs for a first cut on one page: what to ask you, every clip, the songs, pages of stills, and what is still being read.
@@ -148,7 +148,7 @@ On that page each plays large, its chosen seconds or the whole clip, and beside 
 is in the film, and why it is shown. The agent is told what you answered already, so that it does not ask twice.
 
 An agent can also ask for still pictures for its own eyes (`look_at_frames`). Those go to whoever runs its
-model, so that is another switch, Send still pictures to agents (`share.frames`), off until you turn it
+model, so that is another switch, Still Pictures (`share.frames`), off until you turn it
 on for the film. cut0 counts every picture and keeps to a limit a day. Both are
 [settings](../reference/owner-actions.md#settings), and [Pictures and sound in a
 chat](../explanation/security.md#pictures-and-sound-in-a-chat) says what leaves, when and to whom.
@@ -169,7 +169,7 @@ same folder, with `hooks remove` behind it when the chat's hooks are on.
 
 ## Your chats on the board
 
-Settings, Chats, Connect a chat opens them all; the button at the top right of every page shows those at work.
+Settings, Chats, Connect Chat opens them all; the button at the top right of every page shows those at work.
 Each chat is one row: its name, what it
 does now in its own words, and since when. Those at work stand first. Press a row for what it made today, to
 see that in the film, or to ask the chat something. Settings for this chat opens its switches, and Disconnect,

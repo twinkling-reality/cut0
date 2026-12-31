@@ -927,13 +927,13 @@ function drawEmpty() {
   else if (sent) line = me.there === false ? 'Your agent hears it once a chat is connected.' : 'Your agent has been asked.';
   else if (!told) {
     line = 'Nobody has looked at what was filmed yet.';
-    acts = [me.there === false ? act('connect', 'Connect a chat', true, () => me.connect()) : act('look', 'Ask your agent to look through it', true, () => say('Look through what was filmed, and write down what happens in each part of it.', false))];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Ask your agent to look through it', true, () => say('Look through what was filmed, and write down what happens in each part of it.', false))];
   } else if (me.happenings.some((x) => !x.title)) {
     line = 'Not all of it has been looked at yet.';
-    acts = [me.there === false ? act('connect', 'Connect a chat', true, () => me.connect()) : act('look', 'Ask your agent to look through the rest', true, () => say('Look through what is left of what was filmed, and write down what happens in each part of it.', false)), act('begin', 'Begin a story yourself', false, () => { me.begins = true; draw(); })];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Ask your agent to look through the rest', true, () => say('Look through what is left of what was filmed, and write down what happens in each part of it.', false)), act('begin', 'Begin a story yourself', false, () => { me.begins = true; draw(); })];
   } else {
     line = 'Your agent has not offered a story.';
-    acts = [me.there === false ? act('connect', 'Connect a chat', true, () => me.connect()) : act('offer', 'Ask for two or three', true, () => say('Offer me two or three ways to tell this film.', false)), act('begin', 'Begin one yourself', false, () => { me.begins = true; draw(); })];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('offer', 'Ask for two or three', true, () => say('Offer me two or three ways to tell this film.', false)), act('begin', 'Begin one yourself', false, () => { me.begins = true; draw(); })];
   }
   fill(box, [h('p', { text: line }), acts.length ? h('div', { class: 'sp-acts' }, ...acts) : null], line);
 }

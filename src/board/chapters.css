@@ -134,7 +134,7 @@
 .chapters .facts-note:hover > .goes { color: var(--ink); }
 .chapters .facts-note:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .chapters .facts-acts { display: flex; gap: var(--row); padding: var(--gap) 0; border-top: 1px solid var(--hair); }
-.chapters .act { display: inline-flex; align-items: center; height: 32px; padding: 0 16px; text-decoration: none; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 120ms ease-out; }
+.chapters .act { display: inline-flex; align-items: center; height: 32px; padding: 0 16px; text-decoration: none; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 120ms ease-out; }
 .chapters .act:hover { background: var(--hair); }
 .chapters .act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 
@@ -190,7 +190,7 @@
 .chapters .ask-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-3); cursor: pointer; }
 .chapters .ask-choice .frame-label { color: inherit; }
 .chapters .ask-choice.on { color: var(--ink); }
-.chapters .ask-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.chapters .ask-choice.on .frame-key { background: var(--here); color: var(--page); }
 /* What it may cost belongs to the field: 4 over it, as the who line stands over its answer. */
 .chapters .chapter-ask .ask-cost { flex: none; margin-bottom: -8px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
 /* 6. The field, lowest: the Library's search field, the model that will answer at its right end. */

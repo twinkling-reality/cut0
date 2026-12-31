@@ -37,7 +37,7 @@
 .ln-question, .learned .ln-name, .ln-lesson > h3 { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }
 .ln-question > .ln-small { margin-left: 12px; font-size: var(--label-size); font-weight: 400; color: var(--ink-3); }
 .learned .ln-line { margin-top: 2px; max-width: 64ch; color: var(--ink-2); user-select: text; -webkit-user-select: text; }
-.ln-keep, .ln-set { height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
+.ln-keep, .ln-set { height: 32px; padding: 0 16px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
 .ln-set { height: 26px; margin-top: 6px; padding: 0 10px; }
 .ln-keep:hover, .ln-set:hover { background: var(--hair); }
 .ln-fault { color: var(--fault); }

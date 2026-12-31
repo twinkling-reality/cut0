@@ -50,7 +50,7 @@ export function stoppedAt() {
 
 // The limits the owner can change, by their names in Settings, This Mac. How many programs a job may run
 // is no setting.
-export const SET_IN = Object.freeze({ memory: 'Memory per job', time: 'Time per job' });
+export const SET_IN = Object.freeze({ memory: 'Memory per Job', time: 'Time per Job' });
 // What a person reads of a job that was stopped: the reason, and where its limit is changed if it can be.
 export const plainly = (e) => (e?.over ? `Stopped: ${e.message}.${SET_IN[e.over.why] ? ' Change it in Settings, This Mac.' : ''}` : null);
 

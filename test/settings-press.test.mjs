@@ -50,7 +50,7 @@ async function permissions({ project = PROJECT, width = 1380, height = 800, slow
 test('three quick presses on three rows: each shows at once, no row moves, all three are saved, and it says for which film', { skip, timeout: 120000 }, async () => {
   const p = await permissions();
   const names = ['share.speech', 'share.frames', 'vlm.cloud'];
-  assert.deepEqual([(await at(p, 'share.speech')).says, await p.ev("return document.querySelector('.st-scope-note').textContent")], ['film', 'For film alone. No other film changes.']);
+  assert.deepEqual([(await at(p, 'share.speech')).says, await p.ev("return document.querySelector('.st-scope-note').textContent")], [null, 'A choice made here replaces All Films for this film.']);
   const ys = await Promise.all(names.map(async (n) => (await at(p, n)).y));
   // How long after the press the switch stands turned: measured in the page.
   const ms = await p.ev(`const out = []; for (const n of ${JSON.stringify(names)}) { const t = performance.now(); document.querySelector('.st-row[data-row="' + n + '"] > .st-switch').click(); while (document.querySelector('.st-row[data-row="' + n + '"] > .st-switch').getAttribute('aria-checked') !== 'true') await new Promise(requestAnimationFrame); out.push(performance.now() - t); } return out;`);
@@ -101,10 +101,10 @@ test('a refusal goes back and says why; a second press while the first is on its
 test('for All Films it asks first where words, names or pictures leave, and the film is another one with one choice', { skip, timeout: 120000 }, async () => {
   const p = await permissions({ slow: 1000 });
   await p.press('[data-scope=all]', 100);
-  assert.equal((await at(p, 'share.private')).says, 'All Films');
+  assert.equal((await at(p, 'share.private')).says, null);
   const y = (await at(p, 'chat.pictures')).y;
   await p.press('.st-row[data-row="share.private"] > .st-switch', 150);
-  assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-ask p, .st-ask button')].map((e) => e.textContent)"), ['Turn on "Read private words, names and notes" for All Films?', 'Agents can then read private words, names and notes. They leave this Mac. Opens 2 films.', 'Cancel', 'Turn On']);
+  assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-ask p, .st-ask button')].map((e) => e.textContent)"), ['Turn on "Names and Notes" for All Films?', 'Agents can then read private words, names and notes. They leave this Mac. Opens 2 films.', 'Cancel', 'Turn On']);
   assert.deepEqual([(await at(p, 'share.private')).on, (await at(p, 'chat.pictures')).y], [false, y]);
   await shot(p, 'permissions-all-films');
   await p.key('Escape');
@@ -126,7 +126,7 @@ test('for All Films it asks first where words, names or pictures leave, and the 
   await p.ev("const e = document.querySelector('.st-film-pick'); e.value = 'winter'; e.dispatchEvent(new Event('change'));");
   assert.deepEqual(await p.ev("return [document.querySelector('.st-rows').textContent, document.querySelectorAll('.st-switch').length]"), ['Opening Winter', 0]);
   await p.wait(`return document.querySelector('.st-scope-btn.on')?.textContent === 'Winter' && ${sw('share.speech')}?.disabled === false`, 40000);
-  assert.equal((await at(p, 'share.speech')).says, 'Winter');
+  assert.equal((await at(p, 'share.speech')).says, null);
   assert.deepEqual(p.errors, []);
   await p.tab.send('Page.close').catch(() => {});
 });

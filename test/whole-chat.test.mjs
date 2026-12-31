@@ -62,7 +62,7 @@ test('a rule broken and heard, two clips shown, the person\'s answer in cut0 hea
 
   // Its own eyes are another switch: off, and not turned on by the one above.
   const frames = { project: P, asset: ids.wave, in: 4, out: 6, count: 2 };
-  assert.match((await terminal.call('look_at_frames', frames)).content[0].text, /Settings, Permissions, "Send still pictures to agents"/);
+  assert.match((await terminal.call('look_at_frames', frames)).content[0].text, /Settings, Permissions, "Still Pictures"/);
   await f.owned('setting', { name: 'share.frames', value: true });
   const seen = await terminal.call('look_at_frames', frames);
   assert.equal(seen.content.filter((x) => x.type === 'image').length, 2);

@@ -36,9 +36,9 @@ test('a place in Settings that cut0 names in words has its address before it', (
   assert.equal(withPlaces(line, APP, 'island-trip'), 'Turn it on in cut0: cut0://at/island-trip/settings/permissions, or Settings, Permissions, "Spoken Words".');
   assert.equal(withPlaces(line, WEB, 'island-trip'), line);
   assert.equal(withPlaces(line, APP, null), line);
-  const json = JSON.stringify({ content: [{ text: JSON.stringify({ where: 'Settings, Permissions, "Play footage in chats"', fix: 'Change it in Settings, This Mac.' }) }] });
+  const json = JSON.stringify({ content: [{ text: JSON.stringify({ where: 'Settings, Permissions, "Play in Chats"', fix: 'Change it in Settings, This Mac.' }) }] });
   const out = JSON.parse(JSON.parse(withPlaces(json, APP, 'winter')).content[0].text);
-  assert.deepEqual(out, { where: 'cut0://at/winter/settings/permissions, or Settings, Permissions, "Play footage in chats"', fix: 'Change it in cut0://at/winter/settings/this-mac, or Settings, This Mac.' });
+  assert.deepEqual(out, { where: 'cut0://at/winter/settings/permissions, or Settings, Permissions, "Play in Chats"', fix: 'Change it in cut0://at/winter/settings/this-mac, or Settings, This Mac.' });
 });
 
 test('the app is there only for a cut0 of the person\'s own, on the port the app shows', () => {

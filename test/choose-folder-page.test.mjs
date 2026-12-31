@@ -84,7 +84,7 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Wrong trip']], ['Wrong trip']], at);
         assert.ok(!(await p.ev('return document.documentElement.outerHTML')).includes(m.dir), `${at}: no path on the page`);
         // The wrong one: one key takes it out again, with no question, and the next one gives the film its name.
-        assert.deepEqual([(await first()).next, (await first()).corner], ['Connect a chat', ['Z Take out']], at);
+        assert.deepEqual([(await first()).next, (await first()).corner], ['Connect Chat', ['Z Take out']], at);
         await p.key('z');
         await p.wait("return document.querySelector('#board').dataset.first === 'nothing'", 20000);
         assert.deepEqual([(await first()).name, (await first()).here, (await first()).corner, await m.folders('wrong-trip')], ['Your footage', ['J Add footage'], [], []], at);
@@ -93,7 +93,7 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         await p.key('j');
         await p.wait("return document.querySelector('#board').dataset.first === 'ready'", 60000);
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Made-up trip']], ['Made-up trip']], at);
-        assert.deepEqual([await p.ev("return document.querySelector('.before .frame-title').textContent"), (await first()).next, (await first()).corner], ['Made-up trip', 'Connect a chat', ['Z Take out']], at);
+        assert.deepEqual([await p.ev("return document.querySelector('.before .frame-title').textContent"), (await first()).next, (await first()).corner], ['Made-up trip', 'Connect Chat', ['Z Take out']], at);
         // Anything else he does, and it is gone: the folder is taken out in Settings from then on.
         await p.key('w', 400);
         assert.deepEqual((await first()).corner, [], at);

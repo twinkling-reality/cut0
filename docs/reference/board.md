@@ -481,7 +481,7 @@ The panel holds one thing at a time:
   still waits. A connection that waits stands first, and is answered here too. A rule an agent suggests is no
   question: it is in Settings, under Suggested.
 - **Who works now**, with the field, when nothing waits.
-- **Your chats**, from Settings, Chats, Connect a chat, and by itself while no chat hears you. One row each, those
+- **Your chats**, from Settings, Chats, Connect Chat, and by itself while no chat hears you. One row each, those
   at work first: the part it works on as a picture, its name, what it does in its own words, and since when. A
   press opens the row: its last steps, then Show it in the film and Ask it, with Stop for what cut0 started
   itself, and Settings for this chat, where its switches and Disconnect are. One that does not hear you says Not

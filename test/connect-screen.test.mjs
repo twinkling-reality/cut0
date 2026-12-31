@@ -55,7 +55,7 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       assert.deepEqual((await groups(p)).map((g) => g[1]), ['General', 'Permissions', 'Runs', 'Folders', 'Analysed', 'Chats', 'This Mac', 'Film rules'], size);
       await toPart(p, 'chats');
       const rows = await chats(p);
-      assert.deepEqual([rows.length, rows[0], rows[1], rows.at(-2), rows.at(-1)], [9, ['chats:share.speech', 'Spoken Words', 'Off'], ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '8 more', ['chat-add', 'Connect a chat', '']], size);
+      assert.deepEqual([rows.length, rows[0], rows[1], rows.at(-2), rows.at(-1)], [9, ['chats:share.speech', 'Spoken Words', 'Off'], ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '8 more', ['chat-add', 'Connect Chat', '']], size);
       await toRow(p, 'chat:chat-14');
       assert.deepEqual(await switches(p), [
         [WAKE, 'On', 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.'],

@@ -23,7 +23,7 @@ export const SOURCE = 'work-folder';
 export const previewId = (id) => `v${crypto.createHash('sha256').update(`${SOURCE}\0${id}`).digest('hex').slice(0, 16)}`;
 const MAX_PATH = 1024;
 // What the owner is told when a folder named by its Claude Code name has no place cut0 knows.
-export const NO_PLACE = "cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.";
+export const NO_PLACE = "cut0 does not know this folder's place yet: turn on Read Chats for it, or give the folder's full path.";
 
 export { realFolder } from '../ingest/place.mjs';
 

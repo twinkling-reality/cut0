@@ -64,7 +64,7 @@
 .shown-speech-words > b { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); }
 .shown-speech-words > .shown-speech-wrong { color: var(--fault); }
 .shown-speech-saved { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
-.shown .shown-speech-undo { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); cursor: pointer; }
+.shown .shown-speech-undo { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); cursor: pointer; }
 .shown-speech-undo:hover { background: var(--hair); }
 
 /* On a phone the clips go by under the picture, and his answer and his note stay over the pages at the foot. */
@@ -84,6 +84,6 @@
 .cut.small.shown .shown-facts { order: 1; }
 .cut.small.shown .cut-foot { padding-top: 8px; }
 .cut.small.shown .cut-field { padding-left: 14px; }
-.cut.small.shown .reading-choice { min-height: 44px; align-items: center; justify-content: center; border-radius: 22px; }
+.cut.small.shown .reading-choice { min-height: 44px; align-items: center; justify-content: center; border-radius: var(--corner); }
 .cut.small.shown .frame-key { display: none; }
-.cut.small.shown .reading-choice.on { background: var(--ink); color: var(--page); }
+.cut.small.shown .reading-choice.on { background: var(--here); color: var(--page); }

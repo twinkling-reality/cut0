@@ -493,8 +493,8 @@ does. See [Runs](../reference/runs.md#what-leaves-the-mac).
 
 ### Stills of clips
 
-A pass that describes clips can send stills of them to Claude. It is off until you turn on "Let Claude
-describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said
+A pass that describes clips can send stills of them to Claude. It is off until you turn on "Describe
+with Claude" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said
 and where you start it:
 
 - **What leaves:** small stills of a clip, 768 pixels at most on the longer side, with their times and the

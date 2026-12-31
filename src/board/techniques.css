@@ -157,7 +157,7 @@
 .techniques .tq-choice:hover { color: var(--ink); }
 .techniques .tq-choice:hover .frame-key { background: var(--hair); }
 .techniques .tq-choice.on { color: var(--ink); }
-.techniques .tq-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.techniques .tq-choice.on .frame-key { background: var(--here); color: var(--page); }
 .techniques .tq-choice:disabled { color: var(--ink-3); cursor: default; }
 /* Where they do not fit one line: one under another, as a question's answers stand on the film. */
 .techniques .tq-choices.stood { flex-direction: column; align-items: flex-start; }
@@ -166,4 +166,4 @@
 .techniques .tq-field { flex: none; width: 100%; }
 /* On a phone a line takes a finger. */
 .page.small :is(.tq-line, .tq-more, .tq-choice, .craft-more, .craft-try) { height: 44px; }
-.page.small .craft-try { border-radius: 22px; }
+.page.small .craft-try { border-radius: var(--corner); }

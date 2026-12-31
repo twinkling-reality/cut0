@@ -47,6 +47,9 @@
   --row: 8px;
   --gap: 12px;
   --block: 24px;
+  /* What is pressed has the corner of a key cap, whatever its height. Colour says one thing each: --here what is chosen or on,
+     --ink the one thing to do, --button every other press. */
+  --corner: 6px;
   --switch-knob: #ffffff;
   --switch-knob-on: #ffffff;
 
@@ -93,7 +96,7 @@ p { margin: 0; }
 .only-line b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .only-copy { margin-top: 24px; max-width: 60em; user-select: all; -webkit-user-select: all; }
 .whole { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: top; }
-.only-action { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; text-decoration: none; margin-top: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); letter-spacing: inherit; cursor: pointer; transition: background-color 200ms ease-out, transform 120ms ease-out; }
+.only-action { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; text-decoration: none; margin-top: 32px; padding: 0 16px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); letter-spacing: inherit; cursor: pointer; transition: background-color 200ms ease-out, transform 120ms ease-out; }
 .only-action:hover { background: var(--hair); }
 .only-action:active { transform: scale(0.97); }
 .only-more { margin-top: var(--gap); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
@@ -169,7 +172,7 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .frame-line-left.says > :not(.frame-title, .frame-said) { display: none; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
-.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
+.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
@@ -177,7 +180,7 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
    letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. Play (chapters.js,
    library.js) looks the same, as wide as its word. */
 .frame-line > .frame-views { margin-left: auto; }
-:is(.place-button, .play-button) { flex: none; box-sizing: border-box; height: 28px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
+:is(.place-button, .play-button) { flex: none; box-sizing: border-box; height: 28px; padding: 0 12px; border: 0; border-radius: var(--corner); background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
 .place-button { width: 152px; }
 :is(.place-button, .play-button):hover { box-shadow: var(--lift-over); }
 .place-button.connect { background: var(--ink); color: var(--page); }
@@ -191,7 +194,7 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .icon { display: block; flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .icon > .solid { fill: currentColor; stroke: none; }
 /* What lies on a picture that plays: smoked glass, under the signs of a player. */
-.cut-glass { display: flex; align-items: center; height: 40px; border-radius: 20px; background: rgb(22 24 26 / 0.62); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16); pointer-events: auto; transition: opacity 160ms ease-out, translate 160ms ease-out; }
+.cut-glass { display: flex; align-items: center; height: 40px; border-radius: var(--corner); background: rgb(22 24 26 / 0.62); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16); pointer-events: auto; transition: opacity 160ms ease-out, translate 160ms ease-out; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .cut-glass { background: rgb(22 24 26 / 0.84); } }
 @media (prefers-reduced-transparency: reduce) { .cut-glass { background: rgb(22 24 26 / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 .cut-glass.picture-play { width: 40px; padding: 0; border: 0; color: #fff; cursor: pointer; }
@@ -376,10 +379,10 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .reading-plan, .reading-answers { list-style: none; margin: 0 0 var(--gap); padding: 0; }
 .reading-answers { display: flex; flex-direction: column; gap: 6px; }
 /* An answer is a button as wide as the card, its key at its left end. */
-.reading-choice { box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 32px; padding: 5px 16px 5px 5px; border: 0; border-radius: 16px; background: var(--button); font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
-.reading-choice .frame-key { flex: none; min-width: 22px; border-radius: 11px; background: var(--card); }
+.reading-choice { box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 32px; padding: 5px 16px 5px 5px; border: 0; border-radius: var(--corner); background: var(--button); font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
+.reading-choice .frame-key { flex: none; min-width: 22px; border-radius: var(--corner); background: var(--card); }
 .question.answered .reading-choice { width: auto; }
-.reading-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.reading-choice.on .frame-key { background: var(--here); color: var(--page); }
 .reading-choice:not(:disabled):hover { background: var(--hair); }
 .reading-choice:disabled { cursor: default; }
 .reading-choice:disabled, .reading-answers.quiet .frame-key { color: var(--ink-3); }
@@ -408,12 +411,12 @@ button.said-of:hover, .said-more:hover { text-decoration-color: currentColor; }
 .has-more::after { content: 'More'; position: absolute; right: 0; bottom: 0; padding-left: 28px; background: linear-gradient(90deg, transparent, var(--under, var(--card)) 20px); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 /* On or off, the same on every page and in the ink of what is chosen: clear pill track and high-contrast knob
    in both light and dark modes. Paired with a real <button role="switch"> (.st-switch or .place-turn). */
-.switch-sign { position: relative; display: inline-block; flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--rule); cursor: pointer; transition: background-color 150ms ease-out; }
-.switch-sign::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--switch-knob); transition: translate 150ms ease-out, background-color 150ms ease-out; }
+.switch-sign { position: relative; display: inline-block; flex: none; width: 28px; height: 16px; border-radius: 4px; background: var(--rule); cursor: pointer; transition: background-color 150ms ease-out; }
+.switch-sign::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 2px; background: var(--switch-knob); transition: translate 150ms ease-out, background-color 150ms ease-out; }
 :is(.place-turn:hover > .switch-sign, .st-switch:hover > .switch-sign, .switch-sign:hover) { background: var(--sign); }
-:is([aria-checked=true] > .switch-sign, .switch-sign.on) { background: var(--ink); }
+:is([aria-checked=true] > .switch-sign, .switch-sign.on) { background: var(--here); }
 :is([aria-checked=true] > .switch-sign, .switch-sign.on)::after { translate: 12px 0; background: var(--switch-knob-on); }
-.st-switch { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px; margin: -4px; border: 0; border-radius: 12px; background: none; color: inherit; cursor: pointer; }
+.st-switch { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px; margin: -4px; border: 0; border-radius: var(--corner); background: none; color: inherit; cursor: pointer; }
 .st-switch:disabled { opacity: 0.5; cursor: default; }
 .st-switch:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .switch-sign, .switch-sign::after { transition: none; } }

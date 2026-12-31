@@ -653,7 +653,7 @@ test('who, what and where is in the film, and how much', { skip, timeout: 900000
           assert.deepEqual(await p.ev(commands), ['groups:Groups']);
           await p.shot(name);
         } else if (name === '18-no-faces') {
-          assert.equal(await p.ev(empty), 'Find faces is off: Settings, Permissions');
+          assert.equal(await p.ev(empty), 'Find Faces is off: Settings, Permissions');
           await p.shot(name);
         } else if (name === '19-no-places') {
           assert.equal(await p.ev(empty), 'No places found in the film');

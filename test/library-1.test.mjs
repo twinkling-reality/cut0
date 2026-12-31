@@ -322,7 +322,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       await q.close();
     }
 
-    // The empty set: Find faces is off (Settings), so PEOPLE says so plainly.
+    // The empty set: Find Faces is off (Settings), so PEOPLE says so plainly.
     const bare = madeLibrary();
     bare.presence = { ...bare.presence, vision_faces_enabled: false, film: { ...bare.presence.film, people: [] }, unused: { ...bare.presence.unused, people: [] } };
     for (const c of bare.clips) {
@@ -339,7 +339,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
         // An empty heading carries no count; what is in it says why.
         assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-strip[data-section=people] .grp-count');"), null, 'an empty heading carries no count');
         await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=people]').click();");
-        await p.wait("return document.querySelector('.bd-empty')?.textContent === 'Find faces is off: Settings, Permissions'");
+        await p.wait("return document.querySelector('.bd-empty')?.textContent === 'Find Faces is off: Settings, Permissions'");
         await p.shot(`${w}x${h}-7-empty`);
         await p.close();
       }

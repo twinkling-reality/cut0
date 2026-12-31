@@ -41,5 +41,5 @@
 /* What can be done: its words alone, along the foot over the pages' names. */
 .page.small .pg-commands { left: 18px !important; right: 18px !important; top: auto !important; bottom: calc(56px + env(safe-area-inset-bottom, 0px)) !important; height: 44px !important; gap: var(--row); overflow-x: auto; scrollbar-width: none; }
 .page.small .pg-commands .frame-key { display: none; }
-.page.small .pg-commands .frame-command { height: 44px; padding: 0 16px; border-radius: 22px; background: var(--button); color: var(--ink); }
+.page.small .pg-commands .frame-command { height: 44px; padding: 0 16px; border-radius: var(--corner); background: var(--button); color: var(--ink); }
 .page.small .pg-commands .frame-label { font-size: var(--text-size); letter-spacing: var(--text-track); text-transform: none; }

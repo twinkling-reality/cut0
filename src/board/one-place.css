@@ -62,7 +62,7 @@
 .place-speech { border-top: 1px solid var(--hair); }
 .place-asked .place-speech { margin: 8px 0; padding-top: 2px; }
 .place-speech-saved { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
-.place-undo { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); font-weight: var(--name-weight); cursor: pointer; }
+.place-undo { height: 24px; padding: 0 10px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); font-weight: var(--name-weight); cursor: pointer; }
 .place-undo:hover { background: var(--hair); }
 .place-undo:disabled { opacity: 0.5; cursor: default; }
 /* Claude, connected for every chat by one press: the last line of his chats until it is. */
@@ -96,7 +96,7 @@
 .place-fault { margin-top: var(--gap); color: var(--fault); }
 .place-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row); margin-top: 16px; }
 /* One button everywhere: round ends, in ink for the one thing to do and grey for the rest. */
-.place-act { box-sizing: border-box; min-height: 32px; padding: 7px 16px; border: 0; border-radius: 16px; background: var(--button); font-weight: var(--name-weight) !important; transition: background-color 200ms ease-out, transform 120ms ease-out; }
+.place-act { box-sizing: border-box; min-height: 32px; padding: 7px 16px; border: 0; border-radius: var(--corner); background: var(--button); font-weight: var(--name-weight) !important; transition: background-color 200ms ease-out, transform 120ms ease-out; }
 .place-act:hover { background: var(--hair); }
 .place-act:active { transform: scale(0.97); }
 .place-act:disabled { opacity: 0.5; cursor: default; }
@@ -134,4 +134,4 @@
 .place-field::placeholder { color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { .place-act { transition: none; } .place .icon { transition: none; } .place-act:active { transform: none; } }
 /* A finger needs more room than a pointer. */
-@media (pointer: coarse) { .place-act { min-height: 44px; padding-inline: 20px; border-radius: 22px; } }
+@media (pointer: coarse) { .place-act { min-height: 44px; padding-inline: 20px; border-radius: var(--corner); } }

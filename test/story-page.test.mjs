@@ -518,7 +518,7 @@ test('every state says what there is and what can be done, and nothing lies over
 
   // Nothing looked at: pictures by day, no titles, and the one thing to do. No chat is connected here.
   await be({ stories: [], trip: { seen: () => 'not yet' } });
-  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Nobody has looked at what was filmed yet.'], ['Connect a chat']]);
+  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Nobody has looked at what was filmed yet.'], ['Connect Chat']]);
   assert.match((await words('.sp-title'))[0], /^Mon 1 Jun, \d\d:\d\d$/);
   assert.equal((await words('.sp-cell')).length, 12);
   await everywhere('nothing looked at');
@@ -531,7 +531,7 @@ test('every state says what there is and what can be done, and nothing lies over
 
   // Looked at, and no story: they begin one by pressing what happened in the order they want.
   await be({ stories: [] });
-  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Your agent has not offered a story.'], ['Connect a chat', 'Begin one yourself']]);
+  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Your agent has not offered a story.'], ['Connect Chat', 'Begin one yourself']]);
   await everywhere('no story');
   await press('.sp-empty [data-act="begin"]');
   for (const id of ['hp7', 'hp2', 'hp5']) { await press(`.sp-cell[data-happening="${id}"]`); await pause(200); }

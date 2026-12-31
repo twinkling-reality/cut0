@@ -133,7 +133,7 @@ test('Phase 1 live board UI works at desktop (1280x800) and phone (390x844) with
     });
     assert.equal(rel.status, 201, rel.text);
 
-    // Find faces is on; two people come back in thirteen clips and one is seen in a single one, in passing: the
+    // Find Faces is on; two people come back in thirteen clips and one is seen in a single one, in passing: the
     // letters are for those, the check is of this one.
     await ownerPost(d, 'setting', { project: 'demo', name: 'vision.faces', value: true });
     // The clips themselves are looked through first: what is really in them would else take the place of the two made up here.

@@ -219,14 +219,13 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
         count: sws.length,
         allButtons: sws.every((e) => e.tagName === 'BUTTON' && e.getAttribute('role') === 'switch'),
         allVisible: sws.every((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
-        speechText: document.querySelector('.st-row[data-row="share.speech"]')?.textContent ?? '',
+        speechOver: document.querySelector('.st-row[data-row="share.speech"]')?.previousElementSibling?.textContent,
         scopeButtons: [...document.querySelectorAll('.st-scope-btn')].map((e) => [e.dataset.scope, e.textContent, e.getAttribute('aria-pressed')]),
       };`);
     assert.equal(swInfo.count, 10);
     assert.equal(swInfo.allButtons, true);
     assert.equal(swInfo.allVisible, true);
-    assert.match(swInfo.speechText, /Spoken Words/);
-    assert.match(swInfo.speechText, /The words leave this Mac\./);
+    assert.equal(swInfo.speechOver, 'Shared with Agents · Leaves This Mac', 'said over it before it is pressed');
     assert.deepEqual(swInfo.scopeButtons, [['film', 'A made-up reel', 'true'], ['all', 'All Films', 'false']]);
 
     // One click on Spoken Words switch saves immediately, shows Saved + Undo, and never touches share.private.
@@ -286,7 +285,7 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
     // Chats page: Spoken Words real switch right at top + live switch on chat detail!
     await toPart(p, 'chats');
     await p.wait("return !!document.querySelector('.st-switch[data-turn=\"chats:share.speech\"]')");
-    assert.match(await p.ev("return document.querySelector('.st-row[data-row=\"chats:share.speech\"]')?.textContent ?? ''"), /The words leave this Mac\./);
+    assert.match(await p.ev("return document.querySelector('.st-row[data-row=\"chats:share.speech\"]')?.previousElementSibling?.textContent ?? ''"), /Leaves This Mac$/);
     await p.ev("document.querySelector('.st-row[data-row=\"chat:chat-1\"]').click()");
     await p.wait("return !!document.querySelector('.st-detail .st-switch[role=\"switch\"]')");
     await p.ev("document.querySelector('.st-detail .st-switch[role=\"switch\"]').click()");

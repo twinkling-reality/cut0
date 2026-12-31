@@ -73,7 +73,7 @@ the dollars are what it would have cost.
   `plan.paid` what it cost and what is left for the change. Each has one line for a person in `short`.
   On the film it stands over the ask box as soon as Tab turns it to cut0's own agent: "Claude answers,
   on your account, at most $5".
-- To set the limit of a project, in whole dollars from 1 to 100: Settings, Runs, "Most a run may cost",
+- To set the limit of a project, in whole dollars from 1 to 100: Settings, Runs, "Cost Limit",
   which shows what your runs really cost beside it, or
 
   ```text

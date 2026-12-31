@@ -78,8 +78,8 @@ const LAYERS = [
   ['loudness', 'Loudness', ['video', 'audio']],
   ['music', 'Beats', ['audio', 'video']],
   ['segment', 'Moments', ['video', 'audio']],
-  ['meta', 'Camera and date', ['video', 'image', 'audio']],
-  ['prints', 'Frame lookup', ['video', 'image']],
+  ['meta', 'Camera and Date', ['video', 'image', 'audio']],
+  ['prints', 'Frame Lookup', ['video', 'image']],
 ];
 // A part of up to WHOLE rows is shown whole; a longer one shows WINDOW of them and the count of the rest.
 const WHOLE = 8;
@@ -136,39 +136,41 @@ const chatsHere = () => [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere 
 const chatCalled = (lane) => { const c = chatsHere().find((x) => x.lane === lane); return c ? chatName(c) : calledBy(lane); };
 // What a chat may because of a yes typed in it, with the day (said-yes.mjs).
 const allowedFacts = (scope) => (scope === 'film' ? (S.d.chats?.allowed ?? []).slice(-4).map((x) => ['Allowed', dots(chatCalled(x.lane), SETTING[x.name]?.label ?? x.name, dayOf(x.at))]) : []);
+// Over what agents get to see: said before a press, since a press alone turns it on.
+const SHARED = 'Shared with Agents · Leaves This Mac';
 const SPEECH_LINE = 'Agents can search what is said in your footage. The words leave this Mac.';
 const SETTING = {
   'share.speech': { label: 'Spoken Words', value: SWITCH },
-  'share.private': { label: 'Read private words, names and notes', value: SWITCH },
-  'agent.film_parts': { label: 'Change the film\'s parts and versions', value: SWITCH },
-  'vision.faces': { label: 'Find faces', value: SWITCH },
+  'share.private': { label: 'Names and Notes', value: SWITCH },
+  'agent.film_parts': { label: 'Edit Film Parts', value: SWITCH },
+  'vision.faces': { label: 'Find Faces', value: SWITCH },
   // The names cut0 says in a chat itself (frames.mjs FRAMES_AT, chat-view.mjs SWITCH_AT).
-  'share.frames': { label: 'Send still pictures to agents', value: SWITCH },
-  'share.frames_call': { label: 'Most in one go', value: (v) => plural(v, 'picture') },
-  'share.frames_day': { label: 'Most in a day', value: (v) => plural(v, 'picture') },
-  'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
+  'share.frames': { label: 'Still Pictures', value: SWITCH },
+  'share.frames_call': { label: 'Stills per Request', value: (v) => plural(v, 'picture') },
+  'share.frames_day': { label: 'Stills per Day', value: (v) => plural(v, 'picture') },
+  'chat.pictures': { label: 'Play in Chats', value: SWITCH },
   'agent.moments': { label: 'Find Moments', value: SWITCH },
   'chat.yes': { label: 'Allow by Chat', value: SWITCH },
-  'look.here': { label: 'Describe clips by itself', value: SWITCH },
-  'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
+  'look.here': { label: 'Describe on This Mac', value: SWITCH },
+  'vlm.cloud': { label: 'Describe with Claude', value: SWITCH },
   'vlm.cloud_model': { label: 'Model', value: modelOf },
   'vlm.stills_max': { label: 'Stills per Clip', value: (v) => `${v} at Most` },
   'vlm.cap_usd': { label: 'Spending Limit', value: (v) => `$${v} per Film` },
   'vlm.start_chat': { label: 'Chat That May Start', value: (v) => (v ? chatCalled(v) : NO_CHAT) },
-  'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
-  'run.cost_max_usd': { label: 'Most a run may cost', value: (v) => `$${v}` },
-  'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
-  'run.start_after_s': { label: 'A planned run starts', value: (v) => (Number(v) > 0 ? `After ${span(v)}` : 'When you say go') },
-  'run.critic': { label: 'Check versions before showing them', value: SWITCH },
-  'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
-  'run.model_routing': { label: 'Models by phase', value: (v) => (v === 'tiered' ? 'Fast ask and plan' : 'Same model') },
-  'reasons.before_pick': { label: 'Show agents\' reasons before I pick', value: SWITCH },
-  'presence.say': { label: 'Tell agents who and what is in a version', value: SWITCH },
+  'run.provider': { label: 'Allowed Providers', value: (v) => (v === 'anthropic' ? 'Anthropic Only' : 'Any Provider') },
+  'run.cost_max_usd': { label: 'Cost Limit', value: (v) => `$${v}` },
+  'run.versions_max': { label: 'Version Limit', value: (v) => String(v) },
+  'run.start_after_s': { label: 'Run Start', value: (v) => (Number(v) > 0 ? `After ${span(v)}` : 'Manual') },
+  'run.critic': { label: 'Check Versions', value: SWITCH },
+  'run.keep_awake': { label: 'Keep Mac Awake', value: SWITCH },
+  'run.model_routing': { label: 'Model Routing', value: (v) => (v === 'tiered' ? 'Fast Planning' : 'Same Model') },
+  'reasons.before_pick': { label: 'Reasons Before Choice', value: SWITCH },
+  'presence.say': { label: 'People and Places', value: SWITCH },
   // This Mac (heavy/limits.mjs): of no film, set by an op of its own.
-  jobs_at_once: { label: 'Jobs at once', value: (v) => String(v) },
-  job_memory_gb: { label: 'Memory per job', value: (v) => `${v} GB` },
-  job_minutes: { label: 'Time per job', value: (v) => `${v} min` },
-  free_memory_gb: { label: 'Memory kept free', value: (v) => `${v} GB` },
+  jobs_at_once: { label: 'Parallel Jobs', value: (v) => String(v) },
+  job_memory_gb: { label: 'Memory per Job', value: (v) => `${v} GB` },
+  job_minutes: { label: 'Time per Job', value: (v) => `${v} min` },
+  free_memory_gb: { label: 'Free Memory', value: (v) => `${v} GB` },
 };
 // What is said with each limit, as facts.
 const MAC_SAYS = {
@@ -186,15 +188,15 @@ const LEAVES = {
   'vlm.cloud': 'Claude can then describe clips. Small stills go to Anthropic.',
 };
 // The three switches of a Claude Code folder, and what is said with the second and the third.
-const CHATS = 'Read its chats';
-const TYPED = 'Keep what I type';
+const CHATS = 'Read Chats';
+const TYPED = 'Keep Typed Words';
 const TYPED_LINE = 'Keeps the words you type in this folder\'s chats, as your own words. Nothing is sent anywhere.';
-const VERSIONS = 'Follow its version files';
+const VERSIONS = 'Follow Version Files';
 const VERSIONS_LINE = 'Reads the version files agents save in this folder. cut0 never writes there.';
 // What stands in the third's place on a folder whose path cut0 does not have, so it cannot be
 // switched there: the whole of it while its chats are not read, its second half once they are.
-const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder in Folders followed for versions.';
-const NO_PATH_ON_LINE = 'Add the folder in Folders followed for versions.';
+const NO_PATH_LINE = 'Turn on Read Chats first, or add the folder in Version Folders.';
+const NO_PATH_ON_LINE = 'Add the folder in Version Folders.';
 
 // The daemon's reason for a refusal in the screen's own words: each setting by its name here, each
 // value as the screen shows it, the film's id as "this film".
@@ -410,7 +412,7 @@ function shareOf(c) {
 //   layer      an analysed layer, which R queues again; `fresh` when it has no earlier results
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
-function settingRow(name, facts = [], { scope = 'film', key = name, sub = null, sentence = null, showAllOrigin = false } = {}) {
+function settingRow(name, facts = [], { scope = 'film', key = name, sentence = null } = {}) {
   const m = SETTING[name];
   const kind = ALLOWED[name];
   const v = settingOf(name, scope);
@@ -428,7 +430,7 @@ function settingRow(name, facts = [], { scope = 'film', key = name, sub = null, 
   const allImpact = scope === 'all' && kind === 'boolean' && v === true ? filmsOpenedLine(name) : null;
   return {
     key, name: m.label, value: S.d.state ? m.value(v) : '',
-    ...(sub ? { sub } : {}), ...(sentence ? { sentence } : {}),
+    ...(sentence ? { sentence } : {}),
     ...(own ? { ownChoice: own } : {}), ...(allImpact ? { allImpact } : {}),
     // Until the read is in, or when it failed, what is set is not known: it stands as neither on nor off.
     ...(S.d.state ? {} : { unknown: S.failed.has('state') ? 'Could not be read' : 'Reading' }),
@@ -619,7 +621,7 @@ function stillsNotes(on) {
 }
 // The row: on and off; the model, the two numbers and, where another model described some, which clips; and its start and stop.
 function stillsRow(scope = 'film') {
-  const r = settingRow(STILLS, stillsFacts(scope), { scope, showAllOrigin: true });
+  const r = settingRow(STILLS, stillsFacts(scope), { scope });
   const again = ['state', 'stills'];
   const s = stillsRead();
   r.most = 13;
@@ -665,7 +667,7 @@ function framesRow(scope = 'film') {
   const facts = [['Who may ask', 'This film\'s agents alone'], ['Never sent', 'Whole clips, sound, anything you hold back'], ...limits.map((n) => [SETTING[n].label, SETTING[n].value(settingOf(n, scope))])];
   if (s?.total) facts.push(['Sent', `${plural(s.today, 'picture')} today, ${s.total} in all`]);
   else if (s && on) facts.push(['Sent', 'None yet', true]);
-  const r = settingRow('share.frames', facts, { scope, showAllOrigin: true });
+  const r = settingRow('share.frames', facts, { scope });
   r.sentence = FRAMES_LINE;
   r.change.numbers = numbersOf(limits, scope);
   return r;
@@ -813,7 +815,7 @@ function groupsOf() {
     layers.push({
       key: `layer:${layer}`, layer, name: word, value: none ? `${inFiles(broke.clips)} failed` : share ?? (now ? `${now.assets} of ${inFiles(total)}` : 'Not yet'), absent: !none && (share ? share === 'None' : !now),
       fault, word: fault ? 'Failed' : null, why: broke?.why, fresh: !made.length, facts: facts.filter(Boolean),
-      blocked: layer === 'faces' && settingOf('vision.faces') !== true ? 'Find faces is off, so faces are not looked for again.' : null,
+      blocked: layer === 'faces' && settingOf('vision.faces') !== true ? 'Find Faces is off, so faces are not looked for again.' : null,
     });
   }
 
@@ -826,20 +828,26 @@ function groupsOf() {
 
   const permScope = S.scope === 'all' ? 'all' : 'film';
   const agents = [['Who', permScope === 'all' ? 'The agents of every film' : 'This film\'s agents, and those with no film']];
-  const permOpts = { scope: permScope, showAllOrigin: true };
-  // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
-  // one that sends none stands between them. Last what they are told, so no other row takes more presses.
+  const permOpts = { scope: permScope };
+  // By what a permission is about: what agents get to see, what they do, and what is looked for in the footage.
+  const under = (group, rows) => rows.map((r) => ({ ...r, group }));
   const permissions = [
-    settingRow('share.speech', agents, { ...permOpts, sub: SPEECH_LINE, sentence: SPEECH_LINE }),
-    settingRow('vision.faces', [['Where', 'On this Mac alone']], permOpts),
-    settingRow('share.private', agents, permOpts),
-    settingRow('agent.film_parts', agents, permOpts),
-    framesRow(permScope),
-    { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
-    stillsRow(permScope),
-    { ...settingRow('agent.moments', [['Who', permScope === 'all' ? 'The chats connected to each film' : 'The chats connected to this film'], ['Where', 'On this Mac alone']], permOpts), sentence: 'When you ask for it, a chat has this Mac look at clips in motion for what turns a scene.' },
-    { ...settingRow('chat.yes', [['Covers', SETTING['agent.moments'].label], ['Never', 'What costs money, leaves this Mac or deletes'], ...allowedFacts(permScope)], permOpts), sentence: 'When you type yes in a chat, that is enough. cut0 looks for your answer in the chat itself.' },
-    settingRow('presence.say', [], permOpts),
+    ...under(SHARED, [
+      settingRow('share.speech', agents, { ...permOpts, sentence: SPEECH_LINE }),
+      settingRow('share.private', agents, { ...permOpts, sentence: 'Agents can read private words, names and notes. They leave this Mac.' }),
+      framesRow(permScope),
+      settingRow('presence.say', [], { ...permOpts, sentence: 'Agents are told who and what is in a version.' }),
+    ]),
+    ...under('Agent Actions', [
+      settingRow('agent.film_parts', agents, { ...permOpts, sentence: 'Agents can change the film\'s parts and versions.' }),
+      { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
+      { ...settingRow('chat.yes', [['Covers', SETTING['agent.moments'].label], ['Never', 'What costs money, leaves this Mac or deletes'], ...allowedFacts(permScope)], permOpts), sentence: 'A yes you type in a chat counts as your approval. cut0 reads it in the chat itself.' },
+    ]),
+    ...under('Analysis', [
+      settingRow('vision.faces', [['Where', 'On this Mac alone']], { ...permOpts, sentence: 'Finds the faces in your footage and groups those of one person.' }),
+      { ...settingRow('agent.moments', [['Who', permScope === 'all' ? 'The chats connected to each film' : 'The chats connected to this film'], ['Where', 'On this Mac alone']], permOpts), sentence: 'A chat can have this Mac watch clips for the moment in which something changes.' },
+      stillsRow(permScope),
+    ]),
   ];
   const savedProfiles = S.d.profiles?.profiles ?? [];
   const profileRow = savedProfiles.length ? (() => {
@@ -850,11 +858,11 @@ function groupsOf() {
       cur.claude_config_dir ? ['Config folder', cur.claude_config_dir] : null,
       cur.agent ? ['Program', cur.agent] : null,
       cur.model ? ['Model', cur.model] : null,
-      cur.model_routing ? ['Routing', cur.model_routing === 'tiered' ? 'Fast ask and plan' : 'Same model'] : null,
+      cur.model_routing ? ['Routing', cur.model_routing === 'tiered' ? 'Fast Planning' : 'Same Model'] : null,
       cur.note ? ['Note', cur.note] : null,
     ].filter(Boolean) : [['Account', 'Default Claude Code sign-in']];
     return [{
-      key: 'agent-profile', name: 'Account profile', value: active ?? 'Default', absent: !active,
+      key: 'agent-profile', name: 'Account Profile', value: active ?? 'Default', absent: !active,
       sentence: pinned ? `Started with --profile ${pinned}; restart without --profile to switch here.` : 'Switches the account and model preset for runs without disconnecting chats.',
       facts,
       change: pinned ? null : {
@@ -919,7 +927,7 @@ function groupsOf() {
     const f = mine.get(x.name) ?? null;
     const switches = switchesOf(x, f);
     return {
-      key: `cc:${x.name}`, name: folderName(x.name), value: wrongOf(f)?.[0] ?? (x.skipped ? 'Never read' : x.on ? 'Followed' : f?.on ? 'Versions only' : 'Not followed'), fault: !!wrongOf(f), word: wrongOf(f)?.[1], absent: !!x.skipped && !wrongOf(f),
+      key: `cc:${x.name}`, name: folderName(x.name), value: wrongOf(f)?.[0] ?? (x.skipped ? 'Never Read' : x.on ? 'Followed' : f?.on ? 'Versions Only' : 'Not Followed'), fault: !!wrongOf(f), word: wrongOf(f)?.[1], absent: !!x.skipped && !wrongOf(f),
       // Why a folder is never read: the read's own sentence. Else what is wrong in it for its version files.
       sentence: typeof x.skipped === 'string' && x.skipped.trim() ? x.skipped.trim() : f ? problemLine(problemsOf(f)[0]) : null,
       facts: [x.sessions != null ? ['Sessions', String(x.sessions)] : null, x.on && x.since ? ['Since', dayOf(x.since)] : null, x.on && x.project && x.project !== S.project ? ['Film', 'Followed for another film'] : null,
@@ -934,7 +942,7 @@ function groupsOf() {
     facts: [['Path', f.folder], f.on && f.since ? ['Since', dayOf(f.since)] : null, ...versionFacts(f)],
     change: { kind: 'choice', options: ON_OFF, now: !!f.on, op: folderOp({ folder: f.folder }), again: ['wf'] },
   });
-  const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf'], aFolder('versions'));
+  const addFolder = addRow('wf-add', 'Add Folder', (t) => folderOp({ folder: t })(true), ['wf'], aFolder('versions'));
   const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
   // What he sets for a chat is said of the chat: its folder's switches stand in its row, in the words for one.
   const lanes = S.d.lanes?.lanes;
@@ -952,9 +960,9 @@ function groupsOf() {
   };
   const chats = chatsPart(S, { when: (t) => whenOf(t, now), none: noneOf('chats', ''), connect: () => S.connect(), folderOf, of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), work: l.work?.scene_name } : {}; } });
   const chatSpeech = S.d.state
-    ? settingRow('share.speech', [['Film', projectOf()?.title ?? S.title ?? 'This film']], { scope: 'film', key: 'chats:share.speech', sub: SPEECH_LINE, sentence: SPEECH_LINE, showAllOrigin: true })
+    ? settingRow('share.speech', [['Film', projectOf()?.title ?? S.title ?? 'This film']], { scope: 'film', key: 'chats:share.speech', sentence: SPEECH_LINE })
     : null;
-  if (chatSpeech) chats.rows = [chatSpeech, ...chats.rows];
+  if (chatSpeech) chats.rows = [{ ...chatSpeech, group: SHARED }, ...chats.rows.map((r) => ({ ...r, group: 'Connected Chats' }))];
   // The folders of no chat of the film stand with the footage.
   const taken = [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].map(folderAt).filter(Boolean);
   const ccRows = wrongFirst(ccAll.filter((x) => !taken.some((t) => t.x === x)).map(ccRow));
@@ -976,9 +984,9 @@ function groupsOf() {
     alone('permissions', 'Permissions', permissions),
     alone('runs', 'Runs', runs),
     { key: 'footage', title: 'Folders', parts: [
-      { key: 'folders', name: 'Footage folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
-      { key: 'versions', name: 'Folders followed for versions', read: 'wf', rows: wfRows, word: wordOf(wfRows), last: wf ? addFolder : null, none: noneOf('wf', '') },
-      { key: 'claude-code', name: 'Claude Code folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
+      { key: 'folders', name: 'Footage Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
+      { key: 'versions', name: 'Version Folders', read: 'wf', rows: wfRows, word: wordOf(wfRows), last: wf ? addFolder : null, none: noneOf('wf', '') },
+      { key: 'claude-code', name: 'Claude Code Folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
     ] },
     { key: 'analysed', title: 'Analysed', parts: [{ key: 'analysed', read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') }] },
     { key: 'chats', title: 'Chats', parts: [{ key: 'chats', read: 'chats', ...chats }] },
@@ -1003,7 +1011,7 @@ const STARTS = {
   footage: { reads: ['state', 'folders'], row: () => (S.d.folders?.folders?.length === 0 && !Object.values(projectOf()?.assets ?? {}).some(Boolean) ? 'folder-add' : null) },
   // Back from the check of the strangers, on its row.
   analysed: { reads: ['analyzers', 'strangers'], row: () => 'strangers' },
-  // On his newest chat, once they are in; with none yet, on Connect a chat.
+  // On his newest chat, once they are in; with none yet, on Connect Chat.
   chats: { reads: ['state', 'chats'], row: (groups) => { const rows = groups.find((g) => g.key === 'chats')?.parts[0].rows ?? []; return rows.find((r) => r.key.startsWith('chat:'))?.key ?? 'chat-add'; } },
 };
 function startAt(groups) {
@@ -1125,14 +1133,11 @@ function drawRows(lay, part, cur) {
   // What stands before a switch: how far the last press of it is, else, where it is of one film or of all, which.
   const besideEl = (r) => { const [text, state] = stateOf(r); return text ? h('span', { class: `st-own${state ? ` ${state}` : ''}`, 'data-state': r.key, role: state ? 'status' : null, text }) : null; };
   const switchRowEl = (r) => h('div', {
-    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${onItsWay(r) ? ' busy' : ''}${r.sub ? ' has-sub' : ''}`,
+    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${onItsWay(r) ? ' busy' : ''}`,
     'data-row': r.key,
     onclick: () => press(r),
   },
-  h('button', { type: 'button', class: 'st-row-hit', onclick: (ev) => { ev.stopPropagation(); press(r); } },
-    h('span', { class: 'st-row-text' },
-      h('span', { class: 'st-name', text: r.name }),
-      r.sub ? h('span', { class: 'st-row-sub', text: r.sub }) : null)),
+  h('button', { type: 'button', class: 'st-row-hit', onclick: (ev) => { ev.stopPropagation(); press(r); } }, h('span', { class: 'st-name', text: r.name })),
   besideEl(r),
   h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${['On', 'Off'].includes(r.value) ? ' told' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }),
   h('button', {
@@ -1151,7 +1156,7 @@ function drawRows(lay, part, cur) {
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const filmLabel = projectOf()?.title ?? S.title ?? 'This Film';
   // As long for the one as for the other, so that no row moves from one to the other.
-  const scopeNote = S.scope === 'all' ? 'For every film without its own choice, new ones too.' : `For ${filmLabel} alone. No other film changes.`;
+  const scopeNote = S.scope === 'all' ? 'Applies to every film without a choice of its own, new ones too.' : 'A choice made here replaces All Films for this film.';
   const scopeBar = part.key === 'permissions'
     ? h('div', { class: 'st-scope-wrap' },
       h('div', { class: 'st-scope', role: 'group', 'aria-label': 'Permissions scope' },
@@ -1171,7 +1176,7 @@ function drawRows(lay, part, cur) {
     fill(box, [
       scopeBar,
       from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
-      ...part.rows.slice(from, to).map(rowEl),
+      ...part.rows.slice(from, to).flatMap((r, i, all) => [r.group && r.group !== all[i - 1]?.group ? h('p', { class: 'st-group', text: r.group }) : null, rowEl(r)]),
       to < n ? rest(n - to, 'more', part.rows[to]) : null,
       !n && part.none ? h('p', { class: 'st-none', text: part.none }) : null,
       part.last ? rowEl(part.last) : null,
@@ -1383,7 +1388,7 @@ function commandsOf(r) {
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
   if (r && !r.unknown && !onItsWay(r)) {
-    if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
+    if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse Again' });
     else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
     else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
     if (r.out && !S.page.small) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
@@ -1710,7 +1715,8 @@ function stateOf(r) {
   const mark = S.marks.get(idOf(r, r.change));
   if (mark) return [mark, mark === 'Not Saved' ? 'mark refused' : 'mark'];
   if (r.unknown) return [r.unknown, 'mark'];
-  return [r.change.settingName ? whereOf(r.change.scope) : null, null];
+  // The scope over the rows says which film they are of: a row says only where this film differs from All Films.
+  return [r.ownChoice ? 'This Film' : null, null];
 }
 const whereOf = (scope, me = S) => (scope === 'all' ? 'All Films' : (me.d.state?.projects ?? []).find((p) => p.id === me.project)?.title ?? me.title ?? 'This Film');
 // What was saved and for which film: "On for Island Trip".

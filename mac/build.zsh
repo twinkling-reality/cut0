@@ -63,10 +63,22 @@ tag() { shasum -a 256 $1 | cut -c1-12 }
 READER=$R/tools/cut0-extract-$(tag $ROOT/native/cut0-extract.swift)
 VOICE=$R/tools/cut0-voice-$(tag $ROOT/native/cut0-voice.swift)
 LISTEN=$R/tools/cut0-listen-$(tag $ROOT/tools/listen/cut0-listen.swift)
-swiftc -O -target arm64-apple-macos26.0 $ROOT/native/cut0-extract.swift -o $READER
-swiftc -O -target arm64-apple-macos26.0 $ROOT/native/cut0-voice.swift -o $VOICE
-swiftc -O -target arm64-apple-macos13.0 $ROOT/tools/listen/cut0-listen.swift -o $LISTEN
-swiftc -O -target arm64-apple-macos26.0 $FLAGS $HERE/App.swift -o $APP/Contents/MacOS/cut0
+# Side by side. A build for this Mac alone keeps each by its source, its flags and its compiler, in mac/.built, and makes
+# only what changed; one for others is made whole.
+KEEP=$HERE/.built; [[ -z $OWN ]] && mkdir -p $KEEP
+made() { # <source> <where to> <flags>
+  local from=$1 to=$2; shift 2
+  if [[ -n $OWN ]]; then swiftc -O $@ $from -o $to; return; fi
+  local k=$KEEP/$( (cat $from; print -r -- $@; swiftc --version 2>/dev/null) | shasum -a 256 | cut -c1-24)
+  [[ -f $k ]] || { swiftc -O $@ $from -o $k.$$ && mv $k.$$ $k } || return 1
+  cp $k $to
+}
+P=()
+made $ROOT/native/cut0-extract.swift $READER -target arm64-apple-macos26.0 & P+=($!)
+made $ROOT/native/cut0-voice.swift $VOICE -target arm64-apple-macos26.0 & P+=($!)
+made $ROOT/tools/listen/cut0-listen.swift $LISTEN -target arm64-apple-macos13.0 & P+=($!)
+made $HERE/App.swift $APP/Contents/MacOS/cut0 -target arm64-apple-macos26.0 $FLAGS & P+=($!)
+for p in $P; do wait $p || { print -u2 "A program of the app could not be built."; exit 1; }; done
 # What is inside is signed first, the app last: its signature covers theirs.
 S=(codesign --force --options runtime --sign $SIGN)
 [[ $SIGN != - ]] && S+=(--timestamp)

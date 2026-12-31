@@ -171,7 +171,7 @@ test('the clips play where the film will be, and what comes next stands at the f
   await p.key('Escape');
   assert.deepEqual(await p.ev("return [document.querySelector('.before video').hidden, document.querySelectorAll('.before-clip').length]"), [true, 3]);
   // Nobody is connected: that is next. J does it.
-  assert.equal(await p.ev("return document.querySelector('.before-go').innerText"), 'Connect a chat');
+  assert.equal(await p.ev("return document.querySelector('.before-go').innerText"), 'Connect Chat');
   // An agent proposes a story: it says whose it is until he takes it.
   const token = await chat();
   assert.equal((await tool(d, token, 'propose', { project: 'made', story_plan: { premise: 'A week by the sea.', parts: [{ name: 'Arriving', role: 'Quiet' }] } })).status, 201);

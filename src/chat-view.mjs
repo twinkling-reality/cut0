@@ -50,7 +50,7 @@ import { formatClock } from './clock.mjs';
 
 export const SWITCH = 'chat.pictures';
 // The switch as the owner's Settings names it: every line that sends him there uses this.
-export const SWITCH_AT = 'Settings, Permissions, "Play footage in chats"';
+export const SWITCH_AT = 'Settings, Permissions, "Play in Chats"';
 export const MOST_SHOWN = 8;
 export const MOST_CLIPS = 40;
 export const TICKET_S = 20;

@@ -63,7 +63,7 @@ test('Settings: one group open, its parts set in, the chosen part alone in the m
       // A heading has no number: how many settings are under it tells nobody anything.
       const COUNTED = [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', null], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film rules', null]];
       const heads = (at) => COUNTED.map((x) => [...x, x[0] === at]);
-      const PARTS = { footage: [['folders', 'Footage folders', '4'], ['versions', 'Folders followed for versions', '2'], ['claude-code', 'Claude Code folders', '12']] };
+      const PARTS = { footage: [['folders', 'Footage Folders', '4'], ['versions', 'Version Folders', '2'], ['claude-code', 'Claude Code Folders', '12']] };
       // A group of one part: its heading open and its bar blue, nothing set in, and pressing it changes nothing.
       const strip = (key) => p.ev(`const e = document.querySelector('${heading(key)}'); const b = getComputedStyle(e.querySelector('.grp-bar')); return [e.classList.contains('open'), e.classList.contains('still'), getComputedStyle(e).cursor, b.width, b.backgroundColor, e.getAttribute('aria-expanded'), e.getAttribute('aria-current')];`);
       for (const [key] of COUNTED.filter(([k]) => k !== 'footage' && k !== 'work')) {
@@ -73,7 +73,7 @@ test('Settings: one group open, its parts set in, the chosen part alone in the m
         const before = await lines(p);
         await click(p, heading(key));
         assert.deepEqual([await openPart(p), await lines(p)], [key, before], `${size}: pressed again it stays`);
-        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), ['chats', 'analysed', 'permissions'].includes(key) ? 1 : 0, `${size}: ${key}, rows and only scope/more line where expected`);
+        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), { chats: 3, analysed: 1, permissions: 4 }[key] ?? 0, `${size}: ${key}, rows and only scope/more line where expected`);
         await look(p, `groups-${key}`);
       }
       assert.deepEqual(await strip('footage'), [false, false, 'pointer', '8px', 'rgb(140, 141, 141)', 'false', null], `${size}: a closed one reads as one that opens`);
@@ -170,7 +170,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
   const chrome = await launchChrome();
   const LINE = 'Agents get small stills of this film, which go to the company that runs their AI.';
   const ALWAYS = [['Who may ask', 'This film\'s agents alone'], ['Never sent', 'Whole clips, sound, anything you hold back']];
-  const limits = (go, today) => [['Most in one go', go], ['Most in a day', today]];
+  const limits = (go, today) => [['Stills per Request', go], ['Stills per Day', today]];
   const op = (name, value) => ({ op: 'setting', project: 'film', name, value });
   try {
     for (const [w, h] of SIZES) {
@@ -185,7 +185,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         await toPart(p, 'permissions');
         // The two that send stills never stand together, and have other names.
         const rows = (await lines(p)).map((l) => [l.name, l.value]);
-        assert.deepEqual([rows.length, rows[4], rows[5], rows[6]], [10, ['Send still pictures to agents', 'Off'], ['Play footage in chats', 'Off'], ['Let Claude describe clips from stills', 'Off']], size);
+        assert.deepEqual([rows.length, rows[2], rows.at(-1)], [10, ['Still Pictures', 'Off'], ['Describe with Claude', 'Off']], size);
         await toRow(p, 'share.frames');
         let r = await right(p);
         assert.deepEqual([r.value, r.sentence, r.facts], ['Off', LINE, ALWAYS], `${size}: off, with no limits and nothing sent`);
@@ -197,14 +197,14 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         assert.deepEqual([d.acts, (await right(p)).facts], [[op('share.frames', true)], [...ALWAYS, ...limits('12 pictures', '120 pictures'), ['Sent', 'None yet']]], `${size}: one op, and its limits are there`);
         await look(p, 'frames-2-on');
         // Its numeric limits have inline Change buttons + visible Save button.
-        await click(p, '[data-edit-num="Most in a day"]');
+        await click(p, '[data-edit-num="Stills per Day"]');
         await p.ev("document.querySelector('.st-field').select();");
         await p.type('40');
         await click(p, '.st-save');
         await rest();
         assert.deepEqual([d.acts.at(-1), (await right(p)).facts.slice(2, 4)], [op('share.frames_day', 40), limits('12 pictures', '40 pictures')]);
         // More than there may be is refused with the daemon's reason, the setting by its name here.
-        await click(p, '[data-edit-num="Most in one go"]');
+        await click(p, '[data-edit-num="Stills per Request"]');
         await p.ev("document.querySelector('.st-field').select();");
         await p.type('25');
         await click(p, '.st-save');
@@ -259,7 +259,7 @@ test('Settings: the most a run may cost stands in Runs with what runs really cos
         await p.type('101');
         await p.key('enter');
         await p.wait("return document.querySelector('.st-d-said')");
-        assert.deepEqual([(await right(p)).refused, (await right(p)).said], [true, 'Not changed. "Most a run may cost" is a whole number from 1 to 100.'], `${size}: refused in its own name`);
+        assert.deepEqual([(await right(p)).refused, (await right(p)).said], [true, 'Not changed. "Cost Limit" is a whole number from 1 to 100.'], `${size}: refused in its own name`);
         await p.key('enter');
         await p.ev("document.querySelector('.st-field').select();");
         await p.type('3');
@@ -291,7 +291,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'this-mac');
-        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Jobs at once', '10'], ['job_memory_gb', 'Memory per job', '8 GB'], ['job_minutes', 'Time per job', '120 min'], ['free_memory_gb', 'Memory kept free', '6 GB'], ['space', 'Space cut0 uses', '41 GB'], ['look.here', 'Describe clips by itself', 'Off'], ['browser', 'This browser', 'Signed in']], size);
+        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['space', 'Space cut0 uses', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This browser', 'Signed in']], size);
         const of = ['This Mac', '12 cores, 32 GB'];
         assert.deepEqual((await right(p)).facts, [['Covers', 'Analysis, previews, exports and cut0 run'], ['Default', '10'], of]);
         await look(p, 'mac-1-jobs');
@@ -325,7 +325,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const shows = (v) => p.wait(`return document.querySelector('.st-row[data-row="job_memory_gb"] .st-value')?.textContent === '${v}'`);
         await type('64');
         await p.wait("return document.querySelector('.st-d-said')");
-        assert.deepEqual([(await right(p)).refused, (await right(p)).said], [true, 'Not changed. "Memory per job" is a whole number from 1 to 32 on this Mac, or empty for the default.'], size);
+        assert.deepEqual([(await right(p)).refused, (await right(p)).said], [true, 'Not changed. "Memory per Job" is a whole number from 1 to 32 on this Mac, or empty for the default.'], size);
         await look(p, 'mac-2-refused');
         await type('12');
         await shows('12 GB');
@@ -341,7 +341,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         folder.made = scanned(40, { done: 237 }, { steps: stepsOf(3, 'job-memory', { saw: { limit: 8, took: 8.6 } }) });
         await reopen(p);
         await toPart(p, 'folders');
-        assert.deepEqual([(await right(p)).value, (await right(p)).facts], ['3 tasks stopped', [['Reason', '3 tasks were stopped because they took too much memory'], ['Fix', 'Change Memory per job in Settings, This Mac'], path]], size);
+        assert.deepEqual([(await right(p)).value, (await right(p)).facts], ['3 tasks stopped', [['Reason', '3 tasks were stopped because they took too much memory'], ['Fix', 'Change Memory per Job in Settings, This Mac'], path]], size);
         await look(p, 'mac-3-stopped');
         await toPart(p, 'this-mac');
         await toRow(p, 'job_memory_gb');
@@ -380,7 +380,7 @@ test('Settings: the stills of clips that may go to Claude: what is sent and what
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'permissions');
-        assert.deepEqual((await lines(p)).find((l) => l.row === 'vlm.cloud'), { row: 'vlm.cloud', name: 'Let Claude describe clips from stills', value: 'Off', absent: false, chosen: false }, `${size}: off when never set`);
+        assert.deepEqual((await lines(p)).find((l) => l.row === 'vlm.cloud'), { row: 'vlm.cloud', name: 'Describe with Claude', value: 'Off', absent: false, chosen: false }, `${size}: off when never set`);
         await toRow(p, 'vlm.cloud');
         await p.wait("return document.querySelectorAll('.st-facts dt').length > 8");
         // Each fact on one line, twelve at most.
@@ -615,7 +615,7 @@ test('Settings: the keys walk the parts and come round, and Settings opens where
       const q = await open(chrome, e.url, { width: w, height: h });
       await ready(q);
       await reopen(q, 'chats');
-      assert.deepEqual([await openPart(q), await chosen(q)], ['chats', 'chat-add'], `${size}: no chat yet: on Connect a chat`);
+      assert.deepEqual([await openPart(q), await chosen(q)], ['chats', 'chat-add'], `${size}: no chat yet: on Connect Chat`);
       await look(q, 'opened-at-chats-with-nothing');
       await reopen(q, 'footage');
       assert.deepEqual([await openPart(q), await chosen(q)], ['folders', 'folder-add'], `${size}: no footage yet: on Add footage`);
@@ -645,8 +645,9 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
     ['add footage', full(0), ['down', 3], 'folder-add', ['a'], 8],
     ['add footage, with Right and Return', full(0), ['down', 3], 'folder-add', ['enter'], 8],
     ['add footage on an empty film', none(), ['down', 3], 'folder-add', ['enter'], 4],
-    ['keep what I type', full(0), ['up', 4], FIRST_CC, ['sub:Keep what I type'], 6],
-    ['find faces', full(0), ['down', 1], 'vision.faces', ['space'], 4],
+    ['keep what I type', full(0), ['up', 4], FIRST_CC, ['sub:Keep Typed Words'], 6],
+    // Under Analysis since the permissions stand by what they are about, so further down than it was.
+    ['find faces', full(0), ['down', 1], 'vision.faces', ['space'], 9],
     ['read what is said', full(0), ['down', 1], 'share.speech', ['space'], 4],
     ['change the film\'s parts', full(0), ['down', 1], 'agent.film_parts', ['space'], 6],
     ['keep the Mac awake', full(0), ['down', 2], 'run.keep_awake', ['space'], 10],
@@ -679,7 +680,7 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
     const pointer = [
       ['add a folder for versions', full(0), [heading('footage'), part('versions'), '.st-row[data-row=wf-add]'], 3],
       ['add footage', full(0), [heading('footage'), '.st-row[data-row=folder-add]'], 3],
-      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '[data-sub-turn="Keep what I type"]'], 3],
+      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '[data-sub-turn="Keep Typed Words"]'], 3],
     ];
     for (const [what, m, road, was, more = 0] of pointer) {
       const d = await serveSettings(m);
