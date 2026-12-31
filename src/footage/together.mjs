@@ -68,7 +68,7 @@ export function clipsTimed(store, project, profiles, { includeInferred = true, a
     const own = Date.parse(when.time) / 1000;
     const env = [file, ...files].map((x) => profiles.audioEnvs.get(x.asset.id)).find(Boolean) ?? null;
     clips.push({
-      asset: id, c, file, files, by: when.by, loose, cam: `${file.device ?? file.inferred_device ?? 'unknown'}${loose ? LOOSE : ''}`, start: own, dur: Number(file.asset.duration) || 0, env,
+      asset: id, c, file, files, by: when.by, loose, cam: `${[file, ...files].map((x) => x.named_device).find(Boolean) ?? file.inferred_device ?? 'unknown'}${loose ? LOOSE : ''}`, start: own, dur: Number(file.asset.duration) || 0, env,
       day: asWritten && file.clock ? new Date(own * 1000).toISOString().slice(0, 10) : file.day ?? new Date(own * 1000).toISOString().slice(0, 10), zone: !file.zone_from && /[+-]\d{2}:?\d{2}$/.test(when.time), seen: new Set(c.seen.map((s) => s.label)),
     });
   }

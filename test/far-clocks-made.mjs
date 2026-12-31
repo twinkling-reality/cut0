@@ -61,14 +61,34 @@ export function season(seed, cams, { days = 120, words = true, talk = 0.8, each 
   clips.sort((a, b) => a.real - b.real); clips.forEach((c, i) => { c.n = i + 1; }); return clips;
 }
 
+// A second camera that lies in a bag most of the time: `clips` of it over four months, years off and losing some seconds a day, and three phones, of which one
+// names no zone. Seven moments are all it shares with them, of 3 to 92 seconds, with talk in three, and everything else it filmed while no phone did.
+export const SHARED = [3, 6, 9, 11, 18, 20, 92];
+export function bagged(seed, { clips: many = 440, days = 120, phones = 4, songs = 0, shared = SHARED, back = null, noise = 5 } = {}) {
+  const r = dice(seed); const long = 300 + Math.floor(r() * 2600); const drift = (2 + r() * 7) * (r() < 0.8 ? 1 : -1); const odd = Math.floor(r() * DAY); const off = back ?? ((t) => long * DAY + odd + (drift * (t - T0)) / DAY); const cams = ['Phone', 'Second', 'Third'];
+  const clips = season(seed + 7000, [{ cam: 'Phone', clips: phones, zone: true }, { cam: 'Second', clips: phones, share: 0.15, off: () => 0.4, zone: true }, { cam: 'Third', clips: phones, share: 0.15 }], { days, songs }); const at = [];
+  const free = (from, to) => clips.every((c) => c.real > to + 5 || c.real + c.dur < from - 5); const when = () => T0 + Math.floor(r() * days) * DAY + 3600 * (8 + r() * 12);
+  const put = (cam, real, seconds, heard, lacks) => { const start = Math.floor(real - lacks); const x = { asset: `b${String(at.length).padStart(5, '0')}`, cam, start, dur: seconds, day: new Date(start * 1000).toISOString().slice(0, 10), env: buildAudioEnvelope({ values: heard.values, step: STEP, t0: 0.4 }, null), zone: cam !== 'Third' && cam !== 'Bag', loose: false, named: true, music: false, said: heard.said, n: 0, count: 'c', real, curve: heard.values }; at.push(x); clips.push(x); };
+  // Weeks without any: the seven lie where they fall.
+  shared.forEach((lasts, i) => {
+    const talk = i % 2 === 0 && lasts > 8; let real = when(); const [before, after] = [4 + r() * 20, 4 + r() * 20]; const whole = before + lasts + after; while (!free(real, real + whole)) real = when(); const s = scene(r, whole + 2, { talk, words: talk }); const first = r() < 0.5; const cut = r() < 0.5;
+    // One begins and the other goes on, or one lies within the other.
+    const bag = cut ? [before, lasts + after] : [before, lasts]; const phone = cut ? [0, before + lasts] : [0, whole]; const [b, p] = first || lasts < 8 ? [bag, phone] : [[0, before + lasts], [before, lasts + after]]; const cam = cams[Math.floor(r() * 3)];
+    put('Bag', real + b[0], b[1], hears(r, s, b[0], b[1], { noise, deaf: 0.2 }), off(real)); put(cam, real + p[0], p[1], hears(r, s, p[0], p[1], { noise, deaf: 0.2 }), 0);
+  });
+  while (at.filter((c) => c.cam === 'Bag').length < many) { const real = when(); const seconds = 5 + r() * 40; if (!free(real, real + seconds)) continue; put('Bag', real, seconds, hears(r, scene(r, seconds, { talk: r() < 0.6 }), 0, seconds, { noise }), off(real)); }
+  clips.sort((a, b) => a.real - b.real); clips.forEach((c, i) => { c.n = i + 1; c.asset = `a${String(i).padStart(5, '0')}`; }); return { clips, drift, off };
+}
+
 // The same season as clips of a film in a store, as cut0 has them once it read them: a camera called GoPro writes its name nowhere but in that of its files,
+// and `as` says of a clip that a program `passed on` its file or it was `made smaller`, when no camera is named in it,
 // and its time as the creation time of the file alone; the others say both. zone: what a camera that names one writes.
 export function putSeason(store, project, clips, { zone = '+00:00' } = {}) {
   if (!store.getProject(project)) store.createProject(DAEMON, { id: project, title: 'A made-up season' }); const of = Object.fromEntries(['probe', 'meta', 'loudness', 'speech'].map((n) => [n, extractorActor(n, 'made', '1')])); const off = (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4))) * (zone[0] === '-' ? -60 : 60); const count = new Map(); const film = [...project].reduce((n, x) => (n * 31 + x.charCodeAt(0)) % 65536, 7).toString(16).padStart(4, '0');
   store.atomic(() => {
     for (const c of clips) {
-      const id = `a${film}${c.asset.slice(1).padStart(12, '0')}`; const gopro = c.cam === 'GoPro'; const n = (count.get(c.cam) ?? 0) + 1; count.set(c.cam, n); const time = new Date((c.start + (c.zone ? off : 0)) * 1000).toISOString().slice(0, 19) + (c.zone ? zone : 'Z');
-      const name = gopro ? `GX01${String(n).padStart(4, '0')}.MP4` : `${c.cam.replace(/\W/g, '')}_${String(n).padStart(4, '0')}.MOV`; c.id = id; c.name = name;
+      const id = `a${film}${c.asset.slice(1).padStart(12, '0')}`; const gopro = c.cam === 'GoPro' || !!c.as; const n = (count.get(c.cam) ?? 0) + 1; count.set(c.cam, n); const time = new Date((c.start + (c.zone ? off : 0)) * 1000).toISOString().slice(0, 19) + (c.zone ? zone : 'Z');
+      const name = c.as === 'passed on' ? `Last_Day__GX01${String(n).padStart(4, '0')}.mp4` : c.as === 'made smaller' ? `small ${n} of them.mp4` : gopro ? `GX01${String(n).padStart(4, '0')}.MP4` : `${c.cam.replace(/\W/g, '')}_${String(n).padStart(4, '0')}.MOV`; c.id = id; c.name = name;
       store.recordAsset(of.probe, project, { id, path: `/made-up/${project}/${c.cam.replace(/\W/g, '')}/${name}`, type: 'video', probe: { type: 'video', bytes: 1000 + Number(c.asset.slice(1)), width: 1920, height: 1080, duration: c.dur, duration_exact: String(c.dur), rate: '25', codec: 'h264', sound: { rate: 48000, channels: 2 }, ...(gopro ? { created: time } : {}) } });
       const about = { asset: id }; if (!gopro) store.observe(store.startRun(of.meta, project, { asset: id }), [{ name: 'meta.camera', about, value: { make: 'Made', model: c.cam } }, { name: 'meta.taken', about, value: { time, day: time.slice(0, 10) } }]);
       store.observe(store.startRun(of.loudness, project, { asset: id }), [{ name: 'loudness.momentary', about, value: { t0: 0.4, step: 0.05, unit: 'LUFS', values: c.curve.map((v) => Math.round(v * 100) / 100) } }]);

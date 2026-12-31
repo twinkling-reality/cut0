@@ -917,6 +917,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
 
     const camVal = camObs?.value ?? null;
     const device = [camVal?.make, camVal?.model].filter(Boolean).join(' ') || null;
+    const named = device ?? cameraInName(device ? null : db.prepare("SELECT path FROM asset_paths WHERE project = ? AND asset = ? AND path LIKE '/%' ORDER BY event LIMIT 1").get(project, a.id)?.path.split('/').at(-1));
     const takenTime = takenObs?.value?.time ?? takenObs?.value?.day ?? a.taken ?? a.created ?? null;
     const takenDay = takenObs?.value?.day ?? dayOf(takenTime);
     const placeCell = isOwner ? cellOf(placeObs?.value) : null;
@@ -927,7 +928,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       asset: a,
       duration_s: round2(dur),
       device,
-      inferred_device: device ?? cameraInName(device ? null : db.prepare("SELECT path FROM asset_paths WHERE project = ? AND asset = ? AND path LIKE '/%' ORDER BY event LIMIT 1").get(project, a.id)?.path.split('/').at(-1)) ?? (a.codec && a.width && a.height ? `${a.codec} ${a.width}x${a.height}${a.plan?.interlaced ? ' interlaced' : ''}` : null),
+      named_device: named, // by the file, or by how that camera calls its files
+      inferred_device: named ?? (a.codec && a.width && a.height ? `${a.codec} ${a.width}x${a.height}${a.plan?.interlaced ? ' interlaced' : ''}` : null),
       taken_time: takenTime,
       taken_source: takenObs?.value?.time ? 'meta.taken' : (a.taken ? 'asset.taken' : (a.created ? 'container.created' : null)),
       day: takenDay,

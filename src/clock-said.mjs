@@ -10,12 +10,14 @@
 import path from 'node:path';
 import { DAEMON, extractorActor } from './refusal.mjs';
 import { cameraInName, numberIn } from './camera-name.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { photoTimes } from './clock-photos.mjs';
 import { OWNER_READER } from './footage/common.mjs';
 import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { timesOf } from './footage/together.mjs';
 
+const DAY_S = 86400;
 const folded = new WeakMap();
 // All of it: { found: { event, cameras }, sets: Map camera -> [{ event, clip, add_s, of }], leaves: Map camera -> event }.
 export function clockActs(store, project) {
@@ -48,12 +50,17 @@ export function filesSaid(store, project) {
     const camera = newest.get(`meta.camera ${a.id}`); const file = paths.get(a.id); const name = path.basename(file); const cam = [camera?.make, camera?.model].filter(Boolean).join(' ') || cameraInName(name); const start = own && FORM.test(own.time ?? '') ? Date.parse(own.time) / 1000 : NaN;
     return { asset: a.id, type: a.type, cam, named: !!cam, dur: Number(a.duration) || 0, own, now, start: Number.isFinite(start) && start > 0 ? start : null, zone: /[+-]\d{2}:?\d{2}$/.test(own?.time ?? ''), name, folder: path.dirname(file), ...numberIn(name) };
   });
+  // A copy that was made smaller or passed on by a program names no camera any more: it is of the one that the same recording names elsewhere.
+  if (list.some((f) => f.type === 'video' && !f.named)) {
+    const { siblingsOf } = copyIndexOf(store, project); const by = new Map(list.map((f) => [f.asset, f]));
+    for (const f of list) { if (f.type !== 'video' || f.named || f.start === null) continue; const same = (siblingsOf.get(f.asset) ?? []).map((id) => by.get(id)).find((x) => x?.named && x.start !== null && Math.abs(x.start - f.start) < DAY_S); if (same) Object.assign(f, { cam: same.cam, named: true, n: same.n, count: same.count }); }
+  }
   if (head) cache.set(store.db, { head, project, list }); return list;
 }
 
 // ---------- which correction a clip has ----------
 
-const DAY_S = 86400; const NEAR_S = DAY_S / 2;
+const NEAR_S = DAY_S / 2;
 const filmsOf = (files) => files.filter((f) => f.type !== 'image' && f.named && f.start !== null && !f.own.beside);
 // Which of the settings a file was filmed under. A photo is not among their clips, and goes by its number where two of them lie over each other.
 function settingAt(settings, f) {

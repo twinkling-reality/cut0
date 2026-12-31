@@ -854,7 +854,9 @@ export function cameraOfStreams(tags = {}, streams = []) {
   const m = /^DJI[\s._-]*(.*)$/i.exec(enc);
   if (m) return { make: 'DJI', model: m[1] ? spaced(m[1]).slice(0, 120) : null };
   const dji = streams.some((s) => /^DJI\b/i.test(String(s.tags?.handler_name ?? '')) || ['djmd', 'dbgi'].includes(String(s.codec_tag_string ?? '').toLowerCase()));
-  return dji ? { make: 'DJI', model: null } : null;
+  if (dji) return { make: 'DJI', model: null };
+  // GoPro names itself in its streams' handler names ("GoPro AVC") and gives its firmware ("H21.01.01.10.00", "HD9.01.01.72.00").
+  return streams.some((s) => /^\s*GoPro\b/i.test(String(s.tags?.handler_name ?? ''))) || /^H(?:D\d|\d\d)\.\d\d\./.test(String(tags.firmware ?? '')) ? { make: 'GoPro', model: null } : null;
 }
 
 // What a movie or sound file says about itself, from ffprobe's format tags (and its streams, for a

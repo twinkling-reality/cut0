@@ -176,6 +176,16 @@ export function alikeAnywhere(mine, others, least) {
   }
   return out;
 }
+// Where one clip is alike to any of these when it is moved by within `half` seconds of add: the three best places beside each, [{ b, add, z }].
+export function alikeNear(a, others, add, half, least) {
+  const by = new Map(); const reach = half + PIECE * STEP_S;
+  for (const p of piecesOf(a.env)) {
+    const known = keptOf(p); const near = []; for (const b of others) for (const q of piecesOf(b.env)) { const d = b.start + q.at - a.start - p.at; if (Math.abs(d - add) <= reach) near.push({ b, q, d }); }
+    const todo = near.filter((x) => !known.has(x.q)); for (let i = 0; i < todo.length; i += 2) compare(p, todo[i].q, todo[i + 1]?.q ?? null, known);
+    for (const { b, q, d } of near) { const peaks = known.get(q); if (!peaks) continue; for (let x = 0; x < peaks.length; x += 2) { const at = d + peaks[x] * STEP_S; if (peaks[x + 1] >= least && Math.abs(at - add) <= half) { if (!by.has(b)) by.set(b, []); by.get(b).push({ b, add: at, z: peaks[x + 1] }); } } }
+  }
+  return [...by.values()].flatMap((list) => { const best = []; for (const x of list.sort((p, q) => q.z - p.z)) { if (best.length === 3) break; if (best.every((y) => Math.abs(y.add - x.add) > 1)) best.push(x); } return best; });
+}
 // How many comparisons that is.
 export const comparisons = (mine, others) => mine.reduce((s, a) => s + piecesOf(a.env).length, 0) * others.reduce((s, b) => s + piecesOf(b.env).length, 0);
 

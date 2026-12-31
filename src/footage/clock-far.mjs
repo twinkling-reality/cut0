@@ -12,7 +12,7 @@
 // A camera nothing agrees on stays as it is: a wrong correction is worse than none. What one strong pair alone says is a question for
 // the person and moves nothing, as the same song on two evenings fits as well.
 import { envelopeUnit } from './derived-audio.mjs';
-import { ALONE, FAR_S, alikeAnywhere, clocksOf, comparisons, differenceOf, heardTheSame, isClear, meet } from './clocks.mjs';
+import { ALONE, FAR_S, alikeAnywhere, alikeNear, clocksOf, comparisons, differenceOf, heardTheSame, isClear, meet } from './clocks.mjs';
 
 export const DAY_S = 86400;
 // No clock of a camera runs further off in a day than this.
@@ -98,6 +98,7 @@ export function offAt(line, t) {
 }
 // One pair for each clip of the camera: the strongest.
 const eachOnce = (list) => { const by = new Map(); for (const p of list) if (!(by.get(p.a)?.z >= p.z)) by.set(p.a, p); return [...by.values()]; };
+const weigh = (l) => eachOnce(l).reduce((s, p) => s + Math.min(p.z, 12), 0);
 function lay(list, steady) {
   const t = list.map((p) => p.a.start); const [first_s, last_s] = [Math.min(...t), Math.max(...t)]; const days = dayOf(last_s - first_s); const t0 = (first_s + last_s) / 2; let per_day_s = 0; let own = false;
   if ((list.length >= 3 && days >= APART_D) || (list.length === 2 && days >= FAR_APART_D)) {
@@ -109,7 +110,7 @@ function lay(list, steady) {
 const offOf = (l, p) => Math.abs(p.add - l.add_s - l.per_day_s * dayOf(p.a.start - l.t0));
 // The line most pairs lie on. steady: the drift the camera has in another setting, for pairs too close together to tell. { t0, first_s, last_s, add_s, per_day_s, pairs, off_s, weight } or null.
 export function lineThrough(pairs, steady = null) {
-  let best = null; const list = [...pairs].sort((p, q) => q.z - p.z).slice(0, MOST_PAIRS); const weigh = (l) => eachOnce(l).reduce((s, p) => s + Math.min(p.z, 12), 0);
+  let best = null; const list = [...pairs].sort((p, q) => q.z - p.z).slice(0, MOST_PAIRS);
   for (let i = 0; i < list.length; i += 1) for (let j = i; j < list.length; j += 1) {
     const [p, q] = [list[i], list[j]]; const days = dayOf(q.a.start - p.a.start); if (j > i && Math.abs(days) < APART_D) continue; const k = j > i ? (q.add - p.add) / days : steady ?? 0; if (Math.abs(k) > PER_DAY_S) continue;
     const on = list.filter((x) => Math.abs(x.add - p.add - k * dayOf(x.a.start - p.a.start)) <= OFF_S); const weight = weigh(on); if (!best || weight > best.weight) best = { on, weight };
@@ -128,6 +129,47 @@ function byChance(line, many, over) {
 }
 const CHANCE = 0.001;
 
+// ---------- one sure pair, and what lies around it ----------
+
+// A second camera is in the bag most of the time: a handful of moments in four months are all it shares with the others. Then one pair has to
+// be sure by itself, and the others are looked for within what a clock can have run since, on one line with it. How often chance gives
+// such a pair in this film is counted, not assumed: the same is looked for some days beside the truth, where nothing can be.
+const HOLDS_S = 2.5; const SHORT_S = 6; const LIKE_WORDS = 12; const MOST_ANCHORS = 4; const BESIDE_D = [-8, -5, -3, 3, 5, 8];
+// As pairAt, and where two clips have less than two slices in common the whole of it, held more strictly.
+function pairOrShort(a, b, add) {
+  const p = pairAt(a, b, add); if (p) return p; const m = meet({ start: a.start + add, env: a.env }, b, { within: 0.6 }); if (!m || m.common_s < SHORT_S || m.common_s >= SLICE_S * 2 || m.r < 0.45 || m.z < 5) return null;
+  const at = add + m.add; const from = Math.max(0, b.start - a.start - at); return { a, b, add: at, z: m.z, slices: 1, short: true, a_s: from, b_s: a.start + at + from - b.start };
+}
+const windowOf = (anchor, a) => 4 + PER_DAY_S * Math.abs(dayOf(a.start - anchor.a.start));
+function around(anchor, mine, others, off = 0) {
+  const out = []; const longest = Math.max(0, ...others.map((b) => endOf(b) - b.start));
+  for (const a of mine) {
+    if (a === anchor.a) continue; const half = windowOf(anchor, a); const add = anchor.add + off; const [from, to] = [a.start + add - half, endOf(a) + add + half]; let i = 0;
+    for (let hi = others.length; i < hi;) { const mid = (i + hi) >> 1; if (others[mid].start < from - longest) i = mid + 1; else hi = mid; }
+    const near = []; for (; i < others.length && others[i].start < to; i += 1) if (endOf(others[i]) > from) near.push(others[i]); if (!near.length) continue;
+    let best = null; for (const x of alikeNear(a, near, add, half, 4)) { const p = pairOrShort(a, x.b, x.add); if (p && !(best?.z >= p.z)) best = p; } if (best) out.push(best);
+  }
+  return out;
+}
+function anchored(pairs, mine, others) {
+  const sure = []; for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (p.z >= ALONE && p.slices >= 3 && !(p.a.music && p.b.music) && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && sure.length < MOST_ANCHORS) sure.push(p);
+  let best = null;
+  for (const anchor of sure) {
+    const found = around(anchor, mine, others); if (found.length < 2) continue; let chance = null;
+    const often = (z) => { chance ??= BESIDE_D.map((d) => around(anchor, mine, others, d * DAY_S).map((p) => p.z)); return (chance.flat().filter((x) => x >= z * 0.9).length + 0.5) / BESIDE_D.length; };
+    for (const p of found) {
+      if (Math.abs(dayOf(p.a.start - anchor.a.start)) < APART_D) continue; let on = [anchor, p]; let line = lay(on, (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start));
+      for (const within of [HOLDS_S * 1.6, HOLDS_S, HOLDS_S]) { on = [anchor, ...found.filter((x) => offOf(line, x) <= within)]; if (on.length < 3) break; line = lay(on, line.per_day_s); }
+      if (on.length < 3 || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = on.slice(1).toSorted((x, y) => y.z - x.z); let by = Infinity;
+      // How many lines through the sure pair chance lays with the first so many of these on it: the first of them makes the line, each other has to meet it.
+      for (let m = 1, meets = [], many = 1; m <= rest.length; m += 1) { meets.push(Math.min(1, HOLDS_S / windowOf(anchor, rest[m - 1].a))); many *= 1 / m; if (m >= 2) by = Math.min(by, sure.length * 2 * many * often(rest[m - 1].z) ** m * meets.toSorted((x, y) => x - y).slice(1).reduce((x, y) => x * y, 1)); }
+      if (by > CHANCE || (best && best.weight >= weigh(on))) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
+      best = { ...line, own: true, pairs: on, off_s: Math.max(...on.map((x) => offOf(line, x))), weight: weigh(on) };
+    }
+  }
+  return best;
+}
+
 // ---------- one camera ----------
 
 const sorted = (list) => list.toSorted((a, b) => a.start - b.start);
@@ -138,7 +180,7 @@ const inside = ([from, to], t) => t >= from - ROOM_S && t <= to + ROOM_S;
 // The pairs a camera has with the others, however far its clock is off: by the lines, which takes no time, and with `loud` by the loudness of
 // all of them, which takes most of a minute in a large film. far(clip): whether no other camera filmed when it says.
 function candidates(mine, others, far, loud) {
-  const seen = new Set(); const pairs = []; const put = (list) => { for (const c of list) { const key = `${c.a.asset} ${c.b.asset} ${Math.round(c.add / 3)}`; if (seen.has(key)) continue; seen.add(key); const p = pairAt(c.a, c.b, c.add); if (p) pairs.push(p); } };
+  const seen = new Set(); const pairs = []; const put = (list) => { for (const c of list) { const key = `${c.a.asset} ${c.b.asset} ${Math.round(c.add / 3)}`; if (seen.has(key)) continue; seen.add(key); const p = pairAt(c.a, c.b, c.add); if (p) pairs.push(c.words ? { ...p, words: c.words } : p); } };
   put(sameLines(mine, others).slice(0, MOST_CANDIDATES)); if (!loud) return pairs;
   for (const part of [mine.filter((c) => far(c)), mine.filter((c) => !far(c) && !c.known)]) {
     if (!part.length || new Set(pairs.filter((p) => part.includes(p.a)).map((p) => p.a)).size >= 6) continue;
@@ -177,13 +219,14 @@ function reaches(order, lines, span) {
   const back = (i, by = 3600) => order.by === 'count' && list[i + 1].start < list[i].start - by; const gap = (i) => list[i + 1].start - list[i].start;
   for (const r of runs) for (let i = r.from; i < r.to; i += 1) if (back(i)) return null;
   // The clips past its pairs belong to the line for as long as it puts them where the film was filmed, and up to where the clock went back by days.
-  const own = (r, i) => { const t = list[i].start; const add = offAt(r.line, t); return Math.abs(add) <= FAR_S || inside(span, t + add); };
+  // One that is off by minutes only goes on as far as its days do: what it wrote months away from them was written by another setting.
+  const own = (r, i, beside) => { const t = list[i].start; const add = offAt(r.line, t); return inside(span, t + add) || (Math.abs(add) <= FAR_S && Math.abs(t - list[beside].start) <= ROOM_S); };
   runs.forEach((r, k) => {
     const [before, after] = [runs[k - 1], runs[k + 1]];
-    while (r.from > 0 && !back(r.from - 1, DAY_S) && (!before || r.from - 1 > before.end) && own(r, r.from - 1)) r.from -= 1;
+    while (r.from > 0 && !back(r.from - 1, DAY_S) && (!before || r.from - 1 > before.end) && own(r, r.from - 1, r.from)) r.from -= 1;
     let last = list.length - 1;
     if (after) { let cut = null; for (let i = r.to; i < after.from; i += 1) if (back(i)) { cut = i; break; } else if (cut === null || gap(i) > gap(cut)) cut = i; last = cut; }
-    while (r.to < last && !back(r.to, DAY_S) && own(r, r.to + 1)) r.to += 1; r.end = after ? last : r.to;
+    while (r.to < last && !back(r.to, DAY_S) && own(r, r.to + 1, r.to)) r.to += 1; r.end = after ? last : r.to;
   });
   return runs.map((r) => ({ line: r.line, clips: list.slice(r.from, r.to + 1) }));
 }
@@ -208,6 +251,10 @@ export function settingsOf(mine, others, span, loud = false) {
       if (line.pairs.length < 2 && !(!aside.length && isFar(line) && good(line, near, list, all))) break;
       if (line.own) steady ??= line.per_day_s; lines.push(line); left = [...near, ...aside.filter((p) => offOf(line, p) > OFF_S)]; aside = [];
     }
+    // Where too few pairs were found to say it by themselves, the surest of them says where to look for others.
+    if (!lines.some((l) => l.own && l.pairs.length > 2)) {
+      const line = anchored(pairs, list, all); if (line) { const others_ = lines.filter((l) => l.pairs.length > 1 && Math.abs(offAt(line, l.t0) - l.add_s) > 3600); lines.splice(0, lines.length, line, ...others_); left = pairs.filter((p) => lines.every((l) => !l.pairs.includes(p) && offOf(l, p) > OFF_S)); aside = []; }
+    }
     // Beside settings that stand, one pair alone may tell of another one, which is for the person to say.
     left = [...left, ...aside]; const one = lines.length ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
     return !lines.length ? null : { lines, pairs: lines.reduce((s, l) => s + l.pairs.length, 0), off: Math.max(...lines.map((l) => median(l.pairs.map((p) => offOf(l, p))))) };
@@ -219,6 +266,7 @@ export function settingsOf(mine, others, span, loud = false) {
     const { pairs, of } = pairsNear(list.filter((c) => Math.abs(c.start - p.a.start) < DAY_S), others_, () => line.add_s, 3); return of - pairs.length <= 2;
   }
   const plain = read(false); let told = plain; let ends = false;
+  if (!plain || plain.pairs === 1) { const other = read(true); if (other?.pairs >= 3) { told = other; ends = true; } }
   if (plain && plain.off > 3) { const other = read(true); if (other && other.pairs >= Math.max(3, plain.pairs) && other.off < plain.off / 2) { told = other; ends = true; } }
   if (!told) return []; let lines = told.lines.map((l) => ({ ...l, pairs: l.pairs.map((p) => (ends ? { ...p, a: p.a.of } : p)) }));
   // Within the days of the others a far difference has to be said by three pairs, on two days.
@@ -268,11 +316,14 @@ export function farClocks(clips, { done = new Set() } = {}) {
   for (const [cam, list] of [...by].toSorted((p, q) => q[1].length - p[1].length)) {
     if (done.has(cam) || (placed.has(cam) && list.every((c) => settled.has(c.asset)))) continue; const mine = list.some((c) => here.has(c));
     const held = (all) => {
-      const others = all.filter((c) => c.cam !== cam); const those = list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)); const tell = (part) => { const by = settingsOf(part, others, span); return by.some((s) => !s.asks) ? by : settingsOf(part, others, span, true); }; const got = tell(those);
+      const others = all.filter((c) => c.cam !== cam); const those = list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)); const tell = (part) => { const by = settingsOf(part, others, span); if (by.some((s) => !s.asks)) return by; const more = settingsOf(part, others, span, true); return more.some((s) => !s.asks) || !by.length ? more : by; }; // what one pair said is not lost where the longer search says nothing
+      const got = tell(those);
       // What was not reached is looked at by itself, as the clock may have been set to something else, of which less is heard.
       const has = new Set(got.flatMap((s) => s.clips.map((c) => c.asset))); const rest = those.filter((c) => !c.known && !has.has(c.asset) && !(c.start >= span[0] - DAY_S && c.start <= span[1] + DAY_S)); const real = got.filter((s) => !s.asks); if (!real.length || !rest.length) return got.filter(worth);
       const more = tell(rest); return [...real, ...(more.length ? more : got.filter((s) => s.asks))].filter(worth);
-    }; let told = held([...settled.values()]); if (!told.length && unsure.some((c) => c.cam !== cam) && !mine) told = held(unsure).map((s) => ({ ...s, unsure: true })); if (!told.length) continue;
+    };
+    // A phone that names no zone and shares nothing with the others is one of them all the same, but what rests on such alone is less sure.
+    let told = held(mine ? [...settled.values()] : [...settled.values(), ...unsure.filter((c) => !settled.has(c.asset)).map((c) => ({ ...c, guess: true }))]).map((s) => (s.pairs.every((p) => p.b.guess) ? { ...s, unsure: true } : s)); if (told.some((s) => !s.unsure && !s.asks)) told = told.filter((s) => !s.unsure); if (!told.length) continue;
     const maybe = told.find((s) => s.asks); told = told.filter((s) => !s.asks); out.push({ camera: cam, clips: list.length, settings: told, ...(maybe ? { maybe } : {}) });
     for (const s of told) for (const c of s.clips) settled.set(c.asset, { ...c, start: c.start + offAt(s, c.start) - (s.ends ? c.dur : 0) });
   }
