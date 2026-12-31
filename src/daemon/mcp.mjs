@@ -6,6 +6,7 @@ import { handleMcp } from '../mcp.mjs';
 import { importBoard } from '../board-import.mjs';
 import { importFcp } from '../fcp/connector.mjs';
 import { attachJsonBuf, getJsonBuf, sendJson, withQos } from '../media.mjs';
+import { lookedAtFirst } from '../copies.mjs';
 import { APP, withPlaces } from '../links.mjs';
 import { readBody, readJson, fcpSource } from './http-utils.mjs';
 
@@ -57,6 +58,7 @@ export function createAgentRoutes({
       sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } });
       return true;
     }
+    await lookedAtFirst(store, filmOf(ctx, { uri: msg?.params?.uri, ...msg?.params?.arguments })).catch(() => {});
     const out = await handleMcp({ msg, headers: req.headers, door, ctx });
     if (out.body === undefined) { res.writeHead(out.status); res.end(); return true; }
     give(res, out.status, out.body, out.headers, ctx, { ...msg?.params?.arguments, uri: msg?.params?.uri });
@@ -89,12 +91,13 @@ export function createAgentRoutes({
     let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
     if (m && req.method === 'POST') {
       const asked = await readJson(req);
+      await lookedAtFirst(store, filmOf(ctx, asked)).catch(() => {});
       const out = await door.call(m[1], ctx, asked).catch((e) => { throw refusedAt(e, ctx, asked); });
       // an export that wrote nothing (a dry run, a base listed) has no id
       give(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out, {}, ctx, asked);
       return true;
     }
-    if (p === '/api/read' && req.method === 'GET') { const uri = url.searchParams.get('uri'); give(res, 200, await door.read(ctx, uri), {}, ctx, { uri }); return true; }
+    if (p === '/api/read' && req.method === 'GET') { const uri = url.searchParams.get('uri'); await lookedAtFirst(store, filmOf(ctx, { uri })).catch(() => {}); give(res, 200, await door.read(ctx, uri), {}, ctx, { uri }); return true; }
     if (p === '/api/tokens' && req.method === 'POST') {
       const made = door.mint(ctx, await bodyOf());
       chatKeys.made(made.lane, made.token);

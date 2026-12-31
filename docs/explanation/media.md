@@ -419,6 +419,8 @@ A song that lies in the film's work folder is no clip (`src/film-songs.mjs`, `sr
 
 Measured on songs made here with a voice of this Mac laid over them at known seconds. In five songs with a voice that talks, all 179 lines were found and one that is none, and half of them begin within 0.04 s and end within 0.11 s of where they were laid. A voice that sings long notes over a full band is harder: in two such songs with 100 lines, half begin within 0.08 s in the one and 0.33 s in the other. Where a line begins just after the full band comes in, the first hit of the band is taken for voice, and the line seems to begin up to half a second early. In three songs without a voice, 3 to 7 short stretches of a violin or a synthesizer were taken for one: where little of a song is like a voice and SoundAnalysis hears none, the lines are said as `perhaps` and whether somebody sings as not known. A voice made by a synthesizer is not heard as one, so a song with a voice changed beyond that is not told. No real song was used for this.
 
+Who sings with a band hardly pauses, and one line can then go on for half a minute. A line of more than 8 s is looked through for short dips of the voice, from 0.1 s on (`splitLong`). What counts for an end is how long the dip is, whether the whole sound goes down with it, whether the voice was already fading before it, and whether the next word begins on the beat on which most lines of the song begin. Each such end is said as `likely` or `perhaps`, and so is a short rest in which the whole sound does not go down, which may be a held note that was lost. Measured on 16 made songs in which breaths of 0.1 to 0.25 s part phrases of held words under a loud band (`test/song-breaths-made.mjs`), eight of them not used to fit the weights: rests alone found 128 of 282 ends of phrases, with the dips it is 213. Of 101 ends that were added, 85 lie between two phrases, 12 between two words of one and 4 inside a word. 20 of the 292 lines stay longer than 8 s, since no dip in them says enough.
+
 Of a cut that was sent, `cut0://problems` says from the same seconds where its songs are cut badly (`source: "songs"`): a song that begins, stops or jumps inside a sung line (`song_cut_in_line`), one that comes in 4.5 dB or more under what was heard right before it (`song_enters_quiet`), and one that stops where nothing of it ends (`song_stops_anywhere`). Each has its second in the cut and the nearest better one, in the cut and in the song. What is faded over a second is not cut, and a song 30 dB down is not heard. None of it holds a cut up. `checked.songs` says which songs were not listened to yet.
 
 `cut0://song/<film>?for=<part>` goes the other way, from a scene to its song (`src/song-for-scene.mjs`). Each song is tried from its beginning, from every pause between its lines and every section, with every full hit on every moment that counts, and so that one of its own stops is the end of the scene. The place that measures best is told. Four things count the same: hits, words, ending and energy. In a made scene that was cut to one of two songs from its second 39.68, that song came first and was laid from 39.66. Whether a person would like it there is another question, which nothing here answers.
@@ -595,18 +597,23 @@ after a second, or what set it up.
 | Kind | What makes it |
 |---|---|
 | `cause` | A vow, a warning or a bet and the very thing done later, a [pair to look at](#something-said-and-what-came-otherwise), a set-up and pay-off somebody sent, or the last words before a sudden movement and a splash or a crash at once |
-| `joke` | The same words again with a laugh, or something said that comes up again where people laugh |
-| `answer` | A question and, in a later clip, something said or seen about the same thing |
-| `missing` | Somebody who is with the others for the first time, after at least three happenings without them |
+| `joke` | The same words again with a laugh, or a thing that comes up again in the very line the laugh comes on. A single word is one only where they laughed about it both times |
+| `answer` | A question that names a thing and, in a later clip, something said or seen about it |
+| `missing` | One of the ten people seen most, gone from at least three happenings of those they are usually with, and back in a moment worth it: people laugh, something turns or goes wrong, or it is the best of its happening |
 | `back` | A thing or a line that comes up again |
-| `person`, `place` | The same one at least seven days apart |
+| `person`, `place` | The same one at least seven days apart, a person only where somebody named or described them |
 | `shape`, `movement` | People stand in the same places of the picture, or the camera is led the same way at about the same speed |
 
-Words count by how rare they are in this film. A word that many happenings have, and about 1,500 everyday ones such as "table" or
-"crowd", make no link alone. What lies far apart in time and is rare comes first. How many happenings a rare word may be in hardly grows
+Words count by how rare they are in this film. A word that many happenings have makes no link alone, nor do about 3,000 that people say or
+write of anything, such as "table", "feel" or "serious". So a sentence of nothing else, like "What are you going to do", joins nothing,
+however seldom it stands in the film. What lies far apart in time and is rare comes first. How many happenings a rare word may be in hardly grows
 with the film: 3 in a small one and 4 in a large one, or 8 where somebody who looked said that the thing may come back. From 80 happenings
-on it is the days that count, a single word in both says less, and what the two sentences have in common besides says more. Of each kind
-only the best are kept, 60 at the most, so that a film of any size has some hundreds of links.
+on it is the days that count, a single word in both says less, and what the two sentences have in common besides says more. A link whose
+own rule gives it less than 0.45 is not told, and of each kind only the best 4 to 12 are kept, 40 in all. So a film of any size has few, and one with nothing to join has none.
+
+**When something was filmed.** Clips of a camera whose clock lies half a year or more from all others are in doubt (`clocks` says how many). What came first and
+how much later is not taken from them, so between them and the others there is no link. Two clips of two cameras in which one line of seven words or
+more is heard, or two shorter ones equally far apart, are one moment filmed twice, whatever their clocks say. They are no link either, and `same_moment` names the other clip.
 
 **The last finished set.** No question puts links together. That is done on a thread of its own, and what it made is kept, for each reader
 by what is shared with them. An answer comes from the last finished set. Where something of the footage changed since, `made` says so and
@@ -616,26 +623,27 @@ holds of that moment. What was put right since is left out for agents until the 
 25 seconds, and then the answer says that it is being put together. What cut0 says of a cut before it is made never waits: before the first
 set is there it says that what joins clips was not looked at.
 
-**What it costs.** Measured on made-up footage and a Mac that was busy with other work. For 3,500 clips in 1,000 happenings one set took 13
+**What it costs.** Measured on made-up footage and a Mac that was busy with other work. For 3,500 clips in 1,000 happenings one set took 4
 to 33 seconds on that thread, and the comparison of all 6.1 million pairs of clips 14 to 25 seconds, once. With both, cut0 used between 1.2
 and 2 GB of memory. Meanwhile it went on answering: what joins the shots of a page took about 1 ms right after a write, and a read of the
 links up to 94 ms, most of it to see which clips are copies. That is known only after the first look at the copies after a start, which
-held cut0 for 2.4 to 2.8 seconds here, whoever asks for it first.
+reads what is kept of every clip. It begins by itself 3 seconds after a start and is done in turns with whatever else is asked for: it took 8 seconds of
+a very busy Mac, and held cut0 for 81 ms at the longest. Who asks before it is done waits for it, and nobody else does.
 A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and only runs when
 nothing else is to be done.
 
-**What it misses.** On a made-up half year of 77 clips all ten planted links came back, eight of them among the first eleven, with three
-of the first ten not planted. The rules were made on that set. With the same ten links in 3,500 clips, whose words come as often as words do
-in talk, nine came back among 229 links, seven of them among the first fifteen, with four of the first ten not planted. The one that did not
-is a thing that two people who looked each wrote down once, with no other word in common. That film is made up too, and how many links of a
-real one are any good was not counted. On a set written without sight of the rules, and only measured on, one of
-ten came back, and seven of the first ten were not planted. People say a thing in other words the second time, and ordinary code does not
+**What it misses.** On a made-up half year of 79 clips all ten planted links came back, and nothing else. The rules were made on that set, and
+made narrower after the first links of a real film were read, most of which did not hold. With the same ten links among 1,000 clips, whose words come as often as words do in talk, all ten came
+back among 26 links, seven of them the first seven, with three of the first ten not planted. In 3,500 clips eight of the ten came
+back among 37, with four of the first ten not planted. Those films are made up too, and what the rest is
+worth in a real one is for whoever reads it. On two sets written without sight of the rules, and only measured on, two and none of ten came back
+with their kind, among five and four links. That is the price: few are told, and most that somebody would see are missed. People say a thing in other words the second time, and ordinary code does not
 see that "not a single puncture" and a wheel in a ditch are one story.
 
 So where the owner has turned on Describe on This Mac, the model on this Mac is asked about the pairs that have a little in common, words
-alone, at most two for each clip, 400 in a film, and none twice. With a stand-in that is never wrong, six of those ten came back, which is the most that
-way can give. With the real model five of ten came back, with five of the first ten not planted, in 27 seconds for 36 pairs
-(`scripts/links-eval/run.mjs`). On another set written the same way it was seven of ten, where words alone found four. What it says is marked as a guess by the model. Nor was it measured on
+alone, at most two for each clip, 400 in a film, and none twice. With a stand-in that is never wrong, eight and six of ten came back, which is the most that
+way can give. With the real model, before the rules were made narrower, five of ten of the second set came back, with five of the first ten not planted, in 27 seconds for 36 pairs
+(`scripts/links-eval/run.mjs`). On another set written the same way it was seven of ten, where words alone had found four. What it says is marked as a guess by the model. Nor was it measured on
 real pictures how alike two of them must be to be one place.
 
 ## What happens when in a clip

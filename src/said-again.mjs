@@ -13,7 +13,7 @@ const TOO_OFTEN = 40;
 // So much clearer is heard, and right in more than nine of ten; less is as good as the same (voice-clear.mjs).
 const CLEARER_DB = 6; const LESS_ALIKE = 0.15; const FULL_MS = 5;
 const PAUSE_S = 0.2;
-const bare = (w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+export const bare = (w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 // From one place that is the same in both, as far as it goes to both sides, over one word more, less or another, where the two
 // after it are the same again or the line ends.

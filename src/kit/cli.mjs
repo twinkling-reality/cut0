@@ -10,6 +10,7 @@ import { REPLIES_ARE, buildKitPreview, inspectFilmKit } from './preview.mjs';
 import { tryPart } from './try.mjs';
 import { layNext } from './next.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
+import { USED_IS } from '../work-folders/used-list.mjs';
 import { askedOutInFiles } from '../asks-out.mjs';
 import { buildKitExport } from './export.mjs';
 import { APP, cutLine, filmAt, linkTo, withPlaces } from '../links.mjs';
@@ -159,7 +160,7 @@ function fromRecords(a, usual, ask) {
   let store = null; try { store = openStore(file, { readOnly: true }); return ask(store); } catch { return null; } finally { store?.close(); }
 }
 // The commands that go by the lists of the film.
-const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export'];
+const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used'];
 
 // What went wrong, in one line and with no trace of the program. Somebody waits for every one of these commands, so what
 // they make is made on all cores that are free, behind the apps in front (withQos, media.mjs).
@@ -225,7 +226,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -338,6 +339,16 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
         project,
       });
       emit(a, readyToWatch(await seen(dir, await kept(out, { keyDir, dir }, project), { store, project }), origin, project));
+      return 0;
+    }
+
+    if (sub === 'used') {
+      const { handOver } = await import('./used.mjs'); const dir = args[0] ?? '.';
+      if (typeof a.list !== 'string') throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
+      let text; try { text = fs.readFileSync(a.list === '-' ? 0 : path.resolve(a.list), 'utf8'); } catch { throw new Said(`There is no list at ${a.list}.`); }
+      const out = await handOver(dir, { name: typeof a.name === 'string' ? a.name : null, text, movie: typeof a.file === 'string' ? a.file : null, store, project });
+      const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null;
+      emit(a, id ? { ...out, version: id, line: `${out.line}\nIn cut0 it is ${id}.` } : out);
       return 0;
     }
 
