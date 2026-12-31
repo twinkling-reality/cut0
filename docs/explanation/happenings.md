@@ -86,6 +86,10 @@ filmed with them. cut0 looks for that by itself, in the background and only when
   first pair is right as well. A clock that was set again on the way has a line for each setting.
 - A second camera is in the bag most of the time, so a handful of moments in months is all there may be. One very sure
   pair then says where to look for the others: two more on one line with it are enough to move the clips.
+- The same songs in the same order on two evenings fit to the second as well. So pairs of one evening with music in them
+  only make a question, and it says that there is music in both.
+- Where all pairs are of one evening nobody knows how fast the clock runs. The clips are moved, and those of other days are
+  said to be right to minutes only.
 - Files that name no camera any more, as a program made them smaller or passed them on, go with the camera whose way of
   numbering they keep in their name (`GX010042.mp4`, also behind other words), or that the same recording names elsewhere.
 - One pair alone moves nothing. It becomes a question to you, with both clips to look at. So does what a chat knows of a
