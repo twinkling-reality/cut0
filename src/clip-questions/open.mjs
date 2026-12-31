@@ -8,6 +8,7 @@
 //   laugh    a laugh of several with no line, no turn and no note before it, in seconds that were seen in motion
 //   person   somebody without a name who is there often, or is in the cut and in another happening too, and who does not only pass by
 //   thing    a thing somebody who looked said comes back, and that does so often
+//   clock    when a clip was filmed, where the clock of its camera is likely off and one clip alone says by how much (clock-hand.mjs)
 //
 // All but an agent's only in a clip that is worth something: the cut plays it, the person kept it, it is the best of its happening, or
 // somebody does something because of its turn. At most MOST_OPEN of them are open in a film, and of one kind no more than MOST_OF, the best
@@ -23,6 +24,7 @@
 import crypto from 'node:crypto';
 import { doubtsOf, unsureOf } from '../footage/doubt.mjs';
 import { laughsOf, laughsOfFilm } from '../footage/laughs.mjs';
+import { clockQuestions } from '../clock-hand.mjs';
 import { OWNER_READER, canSeeSpeech, round2, safeJson, subtractSpanList } from '../footage/common.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { groupsOf, readHappenings, seenByClip } from '../happenings.mjs';
@@ -40,12 +42,13 @@ import { particular, passesBy, telling, unsettled } from './worth.mjs';
 export const QUESTION = 'question';
 export const FEW = 5; const HALF_DAY = 12 * 3600e3;
 const AROUND = 1; const LONGEST = 20; const COMES_BACK = 3; const MOST_CLIPS = 40;
-export const MOST_OPEN = 10; const MOST_OF = { agent: MOST_OPEN, know: 4, words: 4, laugh: 2, person: 3, thing: 1 };
+export const MOST_OPEN = 10; const MOST_OF = { agent: MOST_OPEN, know: 4, words: 4, laugh: 2, person: 3, thing: 1, clock: 2 };
 // Often there: in as many happenings as this share of them all, and in COMES_BACK at least.
 const OFTEN = 0.01;
 // Several laugh: others than the one who speaks do, or as many people are to be seen and it is a clear and long laugh.
 const SEVERAL = 3; const LAUGH_SURE = 0.6; const LAUGH_LONG_S = 1.5; const LAUGH_SOON_S = 1.5; const LEAST_WORDS = 2;
-const RANK = { agent: 5, know: 4, laugh: 3, words: 3, person: 2, thing: 0 };
+// A clock is about all clips of a camera, so it goes before all else.
+const RANK = { clock: 40, agent: 5, know: 4, laugh: 3, words: 3, person: 2, thing: 0 };
 const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 export const keyOf = (...parts) => `q${crypto.hash('sha256', parts.map(plain).join('\n'), 'hex').slice(0, 16)}`;
 const mark = (v) => crypto.hash('sha256', JSON.stringify(v), 'hex').slice(0, 16);
@@ -69,6 +72,7 @@ function worked(store, project, happenings) {
     const v = safeJson(f.value); const quote = said(v?.quote, 300); const answers = (Array.isArray(v?.answers) ? v.answers : []).map((x) => said(x, 80)).filter(Boolean).slice(0, 3);
     put({ kind: 'agent', key: HERE.test(f.label) ? keyOf('agent', idOf(f.asset), f.label) : keyOf('agent', f.label), known: mark([quote, answers]), question: f.label, asset: f.asset, in_s: f.from_s, out_s: f.to_s, quote, answers: answers.map((text) => ({ text })), asked_by: f.author, heard: !!quote, ...(f.class === 'D' ? {} : { class: f.class }) });
   }
+  for (const { clips, ...q } of clockQuestions(store, project)) for (const c of clips) put({ kind: 'clock', key: keyOf('clock', q.id), known: mark([q.id, Math.round(q.clock.add_s / 60)]), answers: [{ text: YES }, { text: 'No' }], ...q, ...c });
   for (const m of moments) {
     const says = [m.before?.what, m.turn.what, m.after?.what, m.reaction, ...(m.who ?? [])].filter(Boolean).join('. '); if (!(m.kind === 'joke' || !m.cause) || !particular(m.know_first, says)) continue;
     const line = m.cause?.by === 'words' ? m.cause : null; const [a, b] = [Math.min(m.turn.from_s, line?.from_s ?? Infinity), Math.max(m.turn.to_s, line?.to_s ?? 0)]; if (!good(m.asset, a, b) && !m.reaction) continue;
@@ -146,6 +150,8 @@ function clipReader(store, project, profiles) {
 // How clearly somebody is to be seen in a clip: alone in its line, a face there, and few beside them.
 const clearReader = (manyAt) => (c) => { const at = c.at_s ?? 0; const f = manyAt(c.asset).reduce((m, x) => (!m || Math.abs(x.t - at) < Math.abs(m.t - at) ? x : m), null); return (c.who?.length === 1 ? 1 : 0) + (f?.face ? 1 : 0) + (f?.n > 0 ? 1 / f.n : 0); };
 
+export const YES = 'Yes'; const waitedFor = (q) => q.kind === 'agent' || q.kind === 'clock';
+
 // ---------- put together ----------
 
 // put: one clip's part of a question; the same question about another clip joins it. Nothing over what is held back, and of a clip in several
@@ -182,7 +188,7 @@ function oncePerClip(store, project, found) {
     out.push({ ...q, clips, answers });
   }
   // What an agent waits for has its place among them, whatever stands before it.
-  let room = MOST_OPEN - (many.get('agent') ?? 0); return out.filter((q) => q.kind === 'agent' || room-- > 0);
+  let room = MOST_OPEN - (many.get('agent') ?? 0); return out.filter((q) => waitedFor(q) || room-- > 0);
 }
 
 // ---------- put to the person, and told to agents ----------
@@ -190,7 +196,7 @@ function oncePerClip(store, project, found) {
 // A handful in half a day, counting those they answered or skipped in it; what an agent waits for comes all the same.
 export function offered(store, project, { more = false, now = Date.now() } = {}) {
   const all = openQuestions(store, project); const lately = standing(store).acts.filter((a) => a.project === project && now - Date.parse(a.time) < HALF_DAY && a.asked_by === undefined).length;
-  let room = more ? FEW : Math.max(0, FEW - lately); const list = all.filter((q) => q.kind === 'agent' || room-- > 0).slice(0, FEW); return { questions: list, waiting: all.length - list.length };
+  let room = more ? FEW : Math.max(0, FEW - lately); const list = all.filter((q) => waitedFor(q) || room-- > 0).slice(0, FEW); return { questions: list, waiting: all.length - list.length };
 }
 
 // The same few the person has before them: what is not put to them now, nobody waits for.

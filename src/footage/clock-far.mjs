@@ -126,7 +126,7 @@ export function lineThrough(pairs, steady = null) {
 function byChance(line, many, over) {
   const m = line.pairs.length; const any = Math.min(1, (2 * PER_DAY_S * dayOf(line.last_s - line.first_s) + 2 * OFF_S) / over); let lines = ((many * (many - 1)) / 2) * any; for (let i = 1; i <= m - 2; i += 1) lines *= (many * Math.min(1, (2 * OFF_S) / over)) / i; return lines;
 }
-const CHANCE = 0.005;
+const CHANCE = 0.001;
 
 // ---------- one camera ----------
 

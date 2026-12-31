@@ -1,8 +1,8 @@
 // How far the clocks of the cameras of a film are off, as it was found or said, and the time each clip has by that.
 //
-// Kept in the log, one act each: `found` (cut0, by what the cameras heard: footage/clock-far.mjs), `propose` (a chat), and of the
-// owner `set` (one clip whose time is known), `no`, `leave` (the camera stands as it wrote) and `take_back`. What the owner said
-// of a camera goes before what was found. No act has a word of what is said in a clip, only which clips and seconds of them.
+// Kept in the log, one act each: `found` (cut0, by what the cameras heard: footage/clock-far.mjs), and of the owner `set` (one clip
+// whose time is known), `leave` (the camera stands as it wrote) and `take_back`. What the owner said of a camera goes before what
+// was found. No act has a word of what is said in a clip, only which clips and seconds of them. How they say it: clock-hand.mjs.
 //
 // The time by it is written beside the one the file says, as a newer record of the same name (meta.taken, with `said`: what the
 // file says). So whatever goes by when a clip was filmed goes by the right one, and nothing has to know of clocks. Nothing is
@@ -13,18 +13,17 @@ import { cameraInName, numberIn } from './camera-name.mjs';
 import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
 
 const folded = new WeakMap();
-// All of it: { found: { event, cameras }, sets: Map camera -> [{ event, clip, at_s, add_s, by, of }], leaves: Map camera -> event, asks: [{ event, camera, ... }] }.
+// All of it: { found: { event, cameras }, sets: Map camera -> [{ event, clip, add_s, of }], leaves: Map camera -> event }.
 export function clockActs(store, project) {
   let by = folded.get(store.db); if (!by) folded.set(store.db, by = new Map()); const head = store.db.prepare('SELECT MAX(event) AS m FROM clock_acts WHERE project = ?').get(project).m; const was = by.get(project); if (was?.head === head) return was.value;
   const rows = head === null ? [] : store.db.prepare('SELECT * FROM clock_acts WHERE project = ? ORDER BY event').all(project).map((r) => ({ event: r.event, time: r.time, author: r.author, act: r.act, camera: r.camera, ...JSON.parse(r.data) }));
-  const gone = new Set(rows.filter((r) => r.act === 'take_back').map((r) => r.of)); const value = { found: { event: null, cameras: [] }, sets: new Map(), leaves: new Map(), asks: [] }; const answered = new Set();
+  const gone = new Set(rows.filter((r) => r.act === 'take_back').map((r) => r.of)); const value = { found: { event: null, cameras: [] }, sets: new Map(), leaves: new Map() };
   for (const r of rows) {
-    if (r.act === 'found') { value.found = r; continue; } if (r.act === 'no') answered.add(r.of); if (gone.has(r.event)) continue;
-    if (r.act === 'propose') value.asks.push(r);
-    if (r.act === 'set') { value.sets.set(r.camera, [...(value.sets.get(r.camera) ?? []), r]); value.leaves.delete(r.camera); if (r.of) answered.add(r.of); }
+    if (r.act === 'found') { value.found = r; continue; } if (gone.has(r.event)) continue;
+    if (r.act === 'set') { value.sets.set(r.camera, [...(value.sets.get(r.camera) ?? []), r]); value.leaves.delete(r.camera); }
     if (r.act === 'leave') { value.leaves.set(r.camera, r.event); value.sets.delete(r.camera); }
   }
-  value.asks = value.asks.filter((r) => !answered.has(r.event)); by.set(project, { head, value }); return value;
+  by.set(project, { head, value }); return value;
 }
 
 // ---------- what the files say ----------
@@ -65,10 +64,11 @@ export function kept(s) {
     pairs: s.pairs.length, at: s.pairs.map((p) => Math.round(p.a.start)).sort((a, b) => a - b), ...(on.length ? { beside: [...new Set(on.map((p) => p.b.cam))], on: on.slice(0, MOST_ON).map((p) => [p.a.asset, r1(p.a_s), p.b.asset, r1(p.b_s)]) } : {}) };
 }
 // What stands of each camera: Map camera -> { by: 'sound' | 'person', settings, event }.
-export function clocksStanding(store, project) {
-  const acts = clockActs(store, project); const out = new Map(); if (acts.found.event === null && !acts.sets.size) return out;
-  for (const c of acts.found.cameras) if (!acts.sets.has(c.camera) && !acts.leaves.has(c.camera)) out.set(c.camera, { by: 'sound', settings: c.settings, event: acts.found.event });
-  if (acts.sets.size) { const films = filmsOf(filesSaid(store, project)); for (const [camera, sets] of acts.sets) out.set(camera, { by: 'person', event: sets.at(-1).event, settings: byHand(sets, films.filter((f) => f.cam === camera), homeOf(films.filter((f) => f.cam !== camera)).span, acts.found.cameras.find((c) => c.camera === camera)) }); }
+// more: something the owner may be about to say, { camera, clip, add_s }, to see what it would do.
+export function clocksStanding(store, project, more = null) {
+  const was = clockActs(store, project); const acts = more ? { ...was, sets: new Map(was.sets).set(more.camera, [...(was.sets.get(more.camera) ?? []), more]) } : was; const out = new Map(); if (acts.found.event === null && !acts.sets.size) return out;
+  for (const c of acts.found.cameras) if (c.settings.length && !acts.sets.has(c.camera) && !acts.leaves.has(c.camera)) out.set(c.camera, { by: 'sound', settings: c.settings, event: acts.found.event });
+  if (acts.sets.size) { const films = filmsOf(filesSaid(store, project)); for (const [camera, sets] of acts.sets) out.set(camera, { by: 'person', event: sets.at(-1).event ?? null, settings: byHand(sets, films.filter((f) => f.cam === camera), homeOf(films.filter((f) => f.cam !== camera)).span, acts.found.cameras.find((c) => c.camera === camera)) }); }
   return out;
 }
 // Which setting a file falls under, what it is moved by, and what that rests on: a pair of its own day, or that it lies between pairs or beyond them.
@@ -100,4 +100,5 @@ export function writeTimes(store, project) {
   const list = timesToWrite(store, project); if (!list.length) return 0;
   store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return list.length;
 }
-export const foundClocks = (store, project, cameras) => { const was = clockActs(store, project).found.cameras; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };
+// What a search found. Of a camera the owner has spoken of nothing is looked for, and what was found of it before is kept for when they take that back.
+export const foundClocks = (store, project, list) => { const { found, sets } = clockActs(store, project); const was = found.cameras; const cameras = [...list, ...was.filter((c) => sets.has(c.camera) && !list.some((x) => x.camera === c.camera))]; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };

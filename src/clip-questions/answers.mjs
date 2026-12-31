@@ -9,8 +9,8 @@ import { copyIndexOf } from '../copies.mjs';
 import { OWNER_READER, canSeeSpeech } from '../footage/common.mjs';
 import { overlaps } from '../holds.mjs';
 
-// Kinds that are about somebody or something, and not about what happens in the clip: those say nothing of the clip itself.
-export const ABOUT_OTHERS = new Set(['person', 'thing']);
+// Kinds that are about somebody or something, or about a clock, and not about what happens in the clip: those say nothing of the clip itself.
+export const ABOUT_OTHERS = new Set(['person', 'thing', 'clock']);
 
 const kept = new WeakMap();
 // All that holds now, of every film: { acts: [the newest of each question in each film], of: Map(clip -> [answer or skip]) }.

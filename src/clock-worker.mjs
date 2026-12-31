@@ -22,5 +22,5 @@ try {
   });
   // The same clips as at the last search have the same answer.
   const key = crypto.hash('sha256', JSON.stringify([FINDER, clips.map((c) => [c.asset, c.cam, c.start, c.env?.run ?? null, c.said.length, c.music, c.named])]), 'hex');
-  parentPort.postMessage(key === was ? { key, same: true } : { key, cameras: farClocks(clips, { done: byHand }).map((c) => ({ camera: c.camera, clips: c.clips, settings: c.settings.map(kept) })) });
+  parentPort.postMessage(key === was ? { key, same: true } : { key, cameras: farClocks(clips, { done: byHand }).map((c) => ({ camera: c.camera, clips: c.clips, settings: c.settings.map(kept), ...(c.maybe ? { maybe: kept(c.maybe) } : {}) })) });
 } catch (e) { parentPort.postMessage({ error: String(e?.stack ?? e) }); }

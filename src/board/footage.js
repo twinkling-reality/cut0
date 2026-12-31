@@ -45,7 +45,7 @@ export function closeFootage() {
   was?.page?.close();
 }
 // The log moved on (app.js, from the live stream).
-export const footageChanged = () => { F?.clips?.changed(); F?.made?.changed(); };
+export const footageChanged = (kind) => { F?.clips?.changed(); if (kind === 'clock') F?.clips?.moved(); F?.made?.changed(); };
 // The main screen read its film and its runs again.
 export const footageReread = () => { F?.clips?.reread(); };
 // What the panel of the one button asks about here, or null: the moment found that is in hand.

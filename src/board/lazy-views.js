@@ -59,7 +59,7 @@ const FOOTAGE = './footage.js';
 export const openFootage = (...args) => openOverlay('footage', FOOTAGE, 'openFootage', args);
 export const footageOpen = () => !!get(FOOTAGE)?.footageOpen();
 export const closeFootage = () => { viewSeq++; pendingView = null; get(FOOTAGE)?.closeFootage(); };
-export const footageChanged = () => { get(FOOTAGE)?.footageChanged(); };
+export const footageChanged = (kind) => { get(FOOTAGE)?.footageChanged(kind); };
 export const footageReread = () => { get(FOOTAGE)?.footageReread(); };
 export const footageAbout = () => get(FOOTAGE)?.footageAbout() ?? null;
 

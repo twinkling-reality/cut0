@@ -29,6 +29,7 @@ import { CLOSE, FEW, foundAt, foundBy, headOf, pictureAt, withoutOf } from './fo
 import { momentAsk } from './ask-moment.js';
 import { createLinkRows, linkRows } from './link-rows.js';
 import { answerBox } from './clip-answers.js';
+import { clockBox, readClockLine, sayClock } from './clip-clock.js';
 import { askQuestions, countWords, sayAnswer } from './clip-questions-read.js';
 import { refusalLine } from './kept.js';
 
@@ -90,6 +91,8 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
     // The clips of one person, thing or place: { key, text, ids }.
     narrowTo(who) { L.narrow = { who: { ...who, ids: new Set(who.ids) } }; refilter(); L.parts.grid.scrollTop = 0; },
     // The log moved on: an agent may have answered or written scene descriptions.
+    // The times of clips were moved: the list and its days are read again.
+    moved() { clearTimeout(me.moving); me.moving = setTimeout(() => { if (L === me) { me.records.clear(); read(me); } }, 600); },
     changed() { L.ask.changed(); me.links.forget(); readHappeningsSoon(me); },
     // The main screen read the film again.
     reread() { if (L.ask.any()) page.drawSoon(); },
@@ -981,8 +984,7 @@ function factsOf(c, rec) {
   const line = (...pieces) => { const p = pieces.filter((x) => x && x[1]); return p.length ? [p] : []; };
   const taken = rec?.taken ?? o.one('meta.taken');
   const tDay = dayName(taken?.day ?? taken?.time);
-  const at = /T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1];
-  const when = tDay ? `${tDay}${at ? `, ${at}` : ''}` : null;
+  const when = tDay ? `${dayTime(taken)}${rec?.clock?.wrote ? ' (Corrected)' : ''}` : null;
   const others = c.files.length - 1;
   const copies = line(['copies', others > 0 && `${others} more ${others === 1 ? 'copy' : 'copies'}`]);
   // What he holds back, with the clip it looks like when that alone holds it, and how many files of the clip are held with it.
@@ -1113,6 +1115,7 @@ function drawChosen(lay, H) {
   for (const pieces of rec || rec === false ? factsOf(c, rec || null).filter(([[id]]) => !talk.length || L.factsOpen || BESIDE.has(id)) : []) facts.append(h('p', { class: `lib-fact${PALE.has(pieces[0][0]) ? ' lib-pale' : ''}` }, ...pieces.flatMap(([id, words], i) => [i ? (id === 'motion' ? '. ' : ', ') : null, factOf(id, words, open)])));
   if (rec === false) facts.append(h('p', { class: 'lib-fact lib-pale', text: 'What is in it could not be read.' }));
   kids.push(facts);
+  const clocked = !away(c) && rec?.clock && clockOf(c, rec, open); if (clocked) kids.push(clocked);
   const at_s = m ? m.in : found;
   if (!away(c)) kids.push(linkRows(L.links.of(c.id, at_s), { nameOf: (x) => { const o = L.byId.get(x.asset); return o && !away(o) ? `${numbered(o, nameOf(o))} \u00b7 ${time(x.in_s)}` : null; }, go: goLink }));
   if (L.finder?.clip === c.id && L.finder.said) kids.push(h('p', { class: 'lib-finder', text: L.finder.said }));
@@ -1237,11 +1240,32 @@ async function tellAnswer(c, key, what) {
   if (L === me) me.page.draw();
 }
 function saveAnswer() {
-  const it = L.answering;
+  const it = L.answering; if (it?.key === CLOCK) return saveClock();
   const c = it && L.byId.get(it.clip);
   const text = (it?.text ?? it?.was ?? '').trim();
   if (!c || !text || text === it.was) { L.answering = null; return L.page.draw(); }
   tellAnswer(c, it.key, { text });
+}
+
+// ---------- when it was filmed ----------
+
+const CLOCK = 'clock';
+const dayTime = (t) => { const at = /T(\d{2}:\d{2})/.exec(String(t?.time ?? ''))?.[1]; return `${dayName(t?.day ?? t?.time)}${at ? `, ${at}` : ''}`; };
+// Shown where all that is known of the clip is, and while its time is being set.
+function clockOf(c, rec, open) {
+  const it = L.answering?.clip === c.id && L.answering.key === CLOCK ? L.answering : null; if (!it && !open) return null;
+  return clockBox(rec.clock, { it, now: String(rec.taken?.time ?? '').slice(0, 19), said: (time) => dayTime({ time }), on: { change: () => { L.answering = { clip: c.id, key: CLOCK, text: null, was: '' }; L.page.draw(); }, typed: (text) => typeClock(c, text), save: saveClock, cancel: () => { L.answering = null; L.page.draw(); }, keep: () => tellClock(c, { leave: true }), takeBack: () => tellClock(c, { take_back: true }) } });
+}
+// What it would do is said before it is saved.
+function typeClock(c, text) {
+  const me = L; const it = me.answering; it.text = text; clearTimeout(it.soon);
+  it.soon = setTimeout(async () => { const line = text ? await readClockLine(me.api, me.project, c.id, text).catch((e) => refusalLine(e)) : null; if (L === me && me.answering === it) { it.line = line; me.page.draw(); } }, 250);
+}
+function saveClock() { const it = L.answering; const c = it && L.byId.get(it.clip); if (!c || !it.text) { L.answering = null; return L.page.draw(); } tellClock(c, { filmed: it.text }); }
+async function tellClock(c, what) {
+  const me = L; const it = me.answering; let line = null; me.answering = null;
+  try { await sayClock(me.api, me.project, c.id, what); } catch (e) { line = refusalLine(e) ?? 'cut0 could not be reached. Nothing was changed.'; }
+  if (L !== me) return; me.answerWrong = line ? { clip: c.id, line } : null; if (line && it) me.answering = it; else await readRecord(c); if (L === me) me.page.draw();
 }
 
 // ---------- held back ----------

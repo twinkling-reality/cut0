@@ -11,8 +11,9 @@ const GOES_BY = ['loudness.momentary', 'speech.text', 'meta.taken', 'meta.camera
 
 export function createClockWork({ store, heavy = openGate, onMade = () => {}, log = () => {}, everyMs = EVERY_MS, quietMs = QUIET_MS }) {
   const { db } = store; madeTables(store, TABLE); let closed = false; let busy = null; let timer = null; let every = null; const stop = new AbortController(); const failed = new Map();
-  const q = { was: db.prepare('SELECT upto, key FROM clock_searches WHERE project = ?'), put: db.prepare('INSERT OR REPLACE INTO clock_searches (project, upto, key, made, took_ms) VALUES (?, ?, ?, ?, ?)'), last: db.prepare(`SELECT max(event) AS event, max(time) AS time FROM observations WHERE project = ? AND extractor != 'cut0.clock' AND name IN (${GOES_BY.map(() => '?').join(', ')})`), cameras: db.prepare("SELECT count(DISTINCT json_extract(value, '$.model')) AS n FROM observations WHERE project = ? AND name = 'meta.camera'") };
-  const last = (project) => q.last.get(project, ...GOES_BY);
+  const q = { was: db.prepare('SELECT upto, key FROM clock_searches WHERE project = ?'), put: db.prepare('INSERT OR REPLACE INTO clock_searches (project, upto, key, made, took_ms) VALUES (?, ?, ?, ?, ?)'), last: db.prepare(`SELECT max(event) AS event, max(time) AS time FROM observations WHERE project = ? AND extractor != 'cut0.clock' AND name IN (${GOES_BY.map(() => '?').join(', ')})`), act: db.prepare("SELECT max(event) AS event, max(time) AS time FROM clock_acts WHERE project = ? AND actor_type = 'owner'") };
+  // The newest of what a search goes by, and of what the owner said.
+  const last = (project) => { const [a, b] = [q.last.get(project, ...GOES_BY), q.act.get(project)]; return a.event !== null && b.event > a.event ? b : a; };
   // What the thread found, or null where nothing is new. It ends with the daemon.
   const search = (project, was) => new Promise((resolve, reject) => {
     const w = new Worker(new URL('./clock-worker.mjs', import.meta.url), { workerData: { file: db.location(), project, was }, resourceLimits: { maxOldGenerationSizeMb: HEAP_MB } }); let late = null;

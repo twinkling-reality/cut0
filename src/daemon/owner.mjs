@@ -8,7 +8,7 @@ import { readJson } from './http-utils.mjs';
 export function createOwnerRoutes({
   store, ingest, runner, batches, listener, deliver, chooser, finder, ownerIngest,
   passkeys, connect, offers, every, profiles, resolve, versionResults, ownerRules,
-  happenings, storyWays, syncKeepAwake, assetCard, footage, ownerText,
+  happenings, clocks, storyWays, syncKeepAwake, assetCard, footage, ownerText,
   fromBoard, notBoard, hasSession, noSession, meta, boardOrigin, stream,
 }) {
   async function route(req, res, p, url, origin) {
@@ -133,7 +133,7 @@ export function createOwnerRoutes({
       const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
       // The film one yes makes comes before what is done in it.
       offers.making(written);
-      const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written), ...happenings.written(written), ...storyWays.written(written) };
+      const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written), ...clocks.written(written), ...happenings.written(written), ...storyWays.written(written) };
       Object.assign(out, every.written(written), offers.written(written, out), profiles.written(written));
       sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
       return true;

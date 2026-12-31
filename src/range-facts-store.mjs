@@ -6,6 +6,7 @@ import { STAYS } from './clips-out.mjs';
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { ASSET_ID, CLASSES, round6, readTime, toRange, rangeUri } from './records.mjs';
 import { hearsOfClip } from './own-film.mjs';
+import { clockFix } from './clock-kinds.mjs';
 
 export const RANGE_FACT_KINDS = Object.freeze({
   owner: ['range_fact', 'range_fact_check'],
@@ -262,6 +263,7 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       if (sz > MAX_VALUE_BYTES) throw new Refusal({ field: 'value', fix: `value is ${sz} bytes; maximum is ${MAX_VALUE_BYTES}.` });
       value = input.value;
     }
+    const wrong = clockFix(kind, value, assetId, (id) => typeof id === 'string' && inProject(project, id)); if (wrong) throw new Refusal({ field: 'value', fix: wrong });
 
     let raw = null;
     if (input.raw !== undefined && input.raw !== null) {

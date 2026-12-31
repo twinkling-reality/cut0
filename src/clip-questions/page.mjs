@@ -8,12 +8,14 @@
 //   {"op": "clip_answer", "project", "question": key, "skip": true}            not asked again unless something new is known
 //   {"op": "clip_answer", "project", "question": key, "take_back": true}       what they said or skipped is not said any more
 //
+// A yes to a clock moves the clips of that camera (clock-hand.mjs), and any other answer leaves them.
 // Who somebody is is also their name in the film from then on (happenings/theirs.mjs), as if they had written it there.
 import { Refusal, checkProjectId, isStr, requestMeta, singleLine, unknownFields } from '../refusal.mjs';
 import { LONG } from '../happenings/write.mjs';
 import { personOf, saidOf } from '../happenings/store.mjs';
 import { standing } from './answers.mjs';
-import { offered, openQuestions } from './open.mjs';
+import { clockSaid } from '../clock-hand.mjs';
+import { YES, offered, openQuestions } from './open.mjs';
 import { CLIP_ANSWER } from './store.mjs';
 
 const MOST = 400;
@@ -32,17 +34,19 @@ export function createClipQuestions({ store }) {
       if (!was) throw new Refusal({ field: 'question', fix: 'there is nothing of yours to take back here.' }, 409);
       draft({ act: 'take_back', events: had.filter((a) => a.event === was.event || a.clips?.some((c) => was.clips.some((x) => x.asset === c.asset))).map((a) => a.event) });
       if (was.act === 'answer' && was.person && was.project === project && personOf(saidOf(store, project), was.person)?.name === was.text) name(was.person, null);
+      if (was.clock) drafts.push(...clockSaid(store, project, key, null, request));
       return drafts;
     }
     const q = open ?? was; const clips = (open ? open.clips : was.clips).map(({ asset, in_s, out_s }) => ({ asset, in_s, out_s }));
     // An answer that is given anew stays over the clips it was given for.
     if (open && was?.act === 'answer') for (const c of was.clips) if (!clips.some((x) => x.asset === c.asset)) clips.push(c);
-    const about = { question: q.question, kind: q.kind, clips, known: q.known, ...(q.asked_by ? { asked_by: q.asked_by } : {}), ...(q.person ? { person: q.person } : {}) };
-    if (input.skip) { draft({ act: 'skip', ...about }); return drafts; }
+    const about = { question: q.question, kind: q.kind, clips, known: q.known, ...(q.asked_by ? { asked_by: q.asked_by } : {}), ...(q.person ? { person: q.person } : {}), ...(q.clock ? { clock: q.clock } : {}) };
+    if (input.skip) { draft({ act: 'skip', ...about }); if (q.clock) drafts.push(...clockSaid(store, project, key, null, request)); return drafts; }
     const text = isStr(input.text) ? singleLine(input.text) : ''; if (!text || text.length > MOST) throw new Refusal({ field: 'text', fix: `text is your answer, up to ${MOST} letters.` });
     // What was made of spoken words is as private as they are: the words themselves, and a guess that was made with them, taken as it stands.
     const heard = q.kind === 'words' || (!!q.heard && (q.answers ?? []).some((a) => a.guess && a.text === text)); const mine = q.kind === 'person' || input.class === 'P';
     draft({ act: 'answer', ...about, text, ...(q.quote ? { quote: q.quote } : {}), ...(heard || q.quote ? { heard } : {}), ...(input.class === 'P' ? { private: true } : {}) }, heard || mine || q.quote ? 'P' : 'D');
+    if (q.clock) drafts.push(...clockSaid(store, project, key, text === YES ? q.clock : null, request));
     if (q.kind === 'person' && text.length <= LONG.name) name(q.person, text);
     return drafts;
   });

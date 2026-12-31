@@ -90,7 +90,6 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
   WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'person_link', 'place_name', 'asset_label', 'clip_answer') AND NEW.actor_type <> 'owner'
-    OR (NEW.kind = 'clock' AND NEW.actor_type = 'agent' AND json_extract(NEW.payload, '$.act') <> 'propose')
   BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags, titles, hold answers and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
