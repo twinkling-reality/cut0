@@ -24,10 +24,12 @@ export function addressHere(text) {
   return u.protocol === 'http:' && NAMES.includes(u.hostname) && !u.username && !u.password ? u : null;
 }
 
-// Posts `body` as JSON: { status, text }.
-export function postHere(url, body, { timeoutMs = 60000 } = {}) {
+// Posts `body` as JSON: { status, text }. signal: ends it, as when cut0 is stopped.
+export function postHere(url, body, { timeoutMs = 60000, signal = null } = {}) {
   const u = addressHere(url);
   if (!u) return Promise.reject(new Error('not an address of this Mac'));
+  const stopped = () => Object.assign(new Error('it was stopped'), { name: 'AbortError' });
+  if (signal?.aborted) return Promise.reject(stopped());
   const data = Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
     let timer = null;
@@ -40,10 +42,12 @@ export function postHere(url, body, { timeoutMs = 60000 } = {}) {
       const chunks = [];
       let size = 0;
       res.on('data', (c) => { size += c.length; if (size > ANSWER_MAX) end(new Error('its answer is too long')); else chunks.push(c); });
-      res.on('end', () => { clearTimeout(timer); resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }); });
+      res.on('end', () => { clearTimeout(timer); signal?.removeEventListener('abort', gone); resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }); });
       res.on('error', end);
     });
-    const end = (e) => { clearTimeout(timer); req.destroy(); reject(e); };
+    const end = (e) => { clearTimeout(timer); signal?.removeEventListener('abort', gone); req.destroy(); reject(e); };
+    const gone = () => end(stopped());
+    signal?.addEventListener('abort', gone, { once: true });
     timer = setTimeout(() => end(new Error('it took too long to answer')), timeoutMs);
     req.on('error', end);
     req.on('socket', (s) => {

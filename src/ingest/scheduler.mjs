@@ -69,8 +69,12 @@ export function resolvePoolSlots(resources, pools = null) {
   return Object.freeze(out);
 }
 
+// How long a stop waits for the steps that run.
+const STOP_MOST_MS = 8000;
+
 export function createScheduler({
   store,
+  stopMs = STOP_MOST_MS,
   handlers,
   check = null,
   log = () => {},
@@ -501,7 +505,12 @@ export function createScheduler({
       stopping = true;
       stopController?.abort();
       wakeAll();
-      while (loops) await sleep(20);
+      // What does not hear that it is to end keeps nobody waiting: what it wrote down stays, and the step is done again after the next start.
+      const until = Date.now() + stopMs;
+      while (loops && Date.now() < until) await sleep(20);
+      if (!loops) return;
+      const left = [...running.keys()].map((id) => store.getJob(id)).filter(Boolean); log(`cut0 stops, and did not wait for ${left.map((j) => `${j.kind} ${j.ref ?? ''}`.trim()).join(', ') || 'a step'} to end: done again after the next start`);
+      for (const j of left) store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(j.id);
     },
   };
 }
