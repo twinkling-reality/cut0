@@ -24,8 +24,11 @@ test('the same songs in the same order on other evenings move nothing, whatever 
   for (const more of [{ over: 0 }, {}, { loud: 12 }]) { const [c] = farClocks(bagged(1, { ...PLAYLIST, ...more }).clips); assert.equal(c.settings.length, 0); }
   assert.equal(farClocks(bagged(1, { shared: [], playlist: { bag: 2, phones: 3 } }).clips)[0].maybe.music, true); const [s] = farClocks(bagged(6, { playlist: { bag: 2, phones: 3 }, sounds: true, bar: true, over: 0.95 }).clips); assert.equal(s.settings.length, 1); assert.ok(far(s.settings[0]) < 10);
 });
-test('two evenings in places where music plays are enough where people talk, as they never say the same again', () => {
-  for (const seed of [1, 2]) { const [c] = farClocks(bagged(seed, BAR).clips); assert.equal(c.settings.length, 1); assert.ok(far(c.settings[0]) < 10); assert.ok(c.settings[0].pairs.some((p) => madeOf(p).kind === 'said')); }
+test('in places where music plays three evenings are enough, and two are asked about, whose yes leads to the drift', () => {
+  // On the third evening ten seconds are all they share, too few for slices to vote in the last of these films.
+  for (const seed of [3, 9]) { const [c] = farClocks(bagged(seed, { ...BAR, shared: [3, 6, 10.1, 11, 18, 20, 92], on: [0, 0, 2, 1, 0, 1, 0] }).clips); assert.equal(c.settings.length, 1); assert.ok(far(c.settings[0]) < 10); assert.equal(c.settings[0].pairs.some((p) => p.short), seed === 9); }
+  const { clips, drift } = bagged(3, BAR); const [two] = farClocks(clips); assert.equal(two.settings.length, 0); const [p] = two.maybe.pairs; assert.ok(Math.abs(p.a.start + p.add - p.a.real) < 3); assert.equal(madeOf(p).kind, 'said');
+  const [yes] = farClocks(clips.map((x) => (x.cam === 'Bag' ? { ...x, raw: x.start, start: x.start + p.add } : x)), { done: new Set(['Bag']), said: new Map([['Bag', [{ asset: p.a.asset, add: p.add }]]]) }); assert.ok(far(yes.settings[0]) < 10 && Math.abs(yes.settings[0].per_day_s - drift) < 0.15);
 });
 test('two lines through the sure pair that are as good as each other give no drift', () => {
   const { clips } = bagged(1, { shared: [92, 20, 18] }); const bag = clips.filter((c) => c.cam === 'Bag'); const beside = (c) => bag.find((b) => Math.min(b.real + b.dur, c.real + c.dur) - Math.max(b.real, c.real) > 10); const both = clips.filter((c) => c.cam !== 'Bag' && beside(c)).map((c) => [c, beside(c)]).sort((p, q) => Math.min(q[0].dur, q[1].dur) - Math.min(p[0].dur, p[1].dur)); const sure = both[0][1];
@@ -45,7 +48,7 @@ test('files that name no camera any more go with the one they are of: by how it 
 test('moments of one evening put the others right to minutes only, and every answer says so', { timeout: 120000 }, async () => {
   const d = await startTestDaemon('clocks-evening', { workFolders: false, claudeCode: false, fcpWatch: false, clockMs: 3600000 });
   try {
-    const all = bagged(107, { clips: 200, shared: [92, 20, 18], together: true }).clips; const mine = all.filter((c) => c.cam === 'Bag'); for (const c of mine) c.cam = 'GoPro'; putSeason(d.store, 'one', all, { zone: '+02:00' }); assert.equal(await d.clockWork.look('one'), 200);
+    const all = bagged(107, { clips: 200, shared: [92, 20, 18], together: true, sounds: true }).clips; const mine = all.filter((c) => c.cam === 'Bag'); for (const c of mine) c.cam = 'GoPro'; putSeason(d.store, 'one', all, { zone: '+02:00' }); assert.equal(await d.clockWork.look('one'), 200);
     const [c] = (await boardGet(d, '/api/board/clocks?project=one')).json.cameras; assert.match(c.how, /How fast this clock runs is not known, so \d+ clips filmed on other days may be minutes off\./); assert.doesNotMatch(c.how, /s a day/); const token = await mint(d, 'cutter', ['read']); assert.match((await tool(d, token, 'read', { uri: `cut0://asset/${mine[0].id}` })).json.time_put_right.rests_on, /This time may be minutes off\.$/);
   } finally { await d.stop(); }
 });

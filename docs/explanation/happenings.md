@@ -85,17 +85,18 @@ filmed with them. cut0 looks for that by itself, in the background and only when
 - A clock also runs a little fast or slow, some seconds a day. So the pairs are laid on a line, and a clip months from the
   first pair is right as well. A clock that was set again on the way has a line for each setting.
 - A second camera is in the bag most of the time, so a handful of moments in months is all there may be. One very sure
-  pair then says where to look for the others: two more on one line with it are enough to move the clips.
-- The same songs in the same order on two evenings fit to the second as well, but nobody says the same over them twice. So
-  a pair counts where people speak for most of what both clips share, the sound fits in those very seconds, and the words
-  are the same. Where only music fits it is a question, and it says that there is music in both.
+  pair then says where to look for the others, down to ten seconds that both heard. The way the clock runs has to carry
+  twice what any other way through that pair does.
+- The same songs in the same order on two evenings fit to the second as well, and a loud song has words too. So where
+  there is music in the clips, pairs of three evenings move the clock, and pairs of one or two are a question. The
+  question says so where music is all that fits. Without music two evenings are enough.
 - Where all pairs are of one evening nobody knows how fast the clock runs. The clips are moved, and those of other days are
   said to be right to minutes only.
 - Files that name no camera any more, as a program made them smaller or passed them on, go with the camera whose way of
   numbering they keep in their name (`GX010042.mp4`, also behind other words), or that the same recording names elsewhere.
 - One pair alone moves nothing. It becomes a question to you, with both clips to look at. After a yes cut0 goes on from
-  there and looks for how fast the clock runs. So does what a chat knows of a
-  clip, and nothing moves before you say yes.
+  there and looks for how fast the clock runs. What a chat knows of a clip becomes a question as well, and nothing moves
+  before you say yes.
 - Photos that leave out their time zone lie whole hours beside the films of the same camera. The films tell the zone, or
   the hours at which somebody was filming do. Where it is not plain they stay.
 

@@ -49,14 +49,14 @@ export function pairAt(a, b, add, within = 2.5) {
   return same >= Math.max(2, many * 0.6) ? { a, b, add: at, z: m.z, slices: same, a_s: lo * step, b_s: (lo + k) * step } : null;
 }
 // Every pair of clips that lies side by side where the clips of a camera are moved by at(clip).
-function pairsNear(mine, others, at, within = 2.5) {
-  const out = []; let of = 0; const longest = Math.max(0, ...others.map((b) => endOf(b) - b.start));
+function pairsNear(mine, others, at, within = 2.5, fit = pairAt) {
+  const out = []; const beside = []; const longest = Math.max(0, ...others.map((b) => endOf(b) - b.start));
   for (const a of mine) {
     const add = at(a); const [from, to] = [a.start + add, endOf(a) + add]; let i = 0;
     for (let hi = others.length; i < hi;) { const mid = (i + hi) >> 1; if (others[mid].start < from - longest) i = mid + 1; else hi = mid; }
-    for (; i < others.length && others[i].start < to; i += 1) { const b = others[i]; if (Math.min(to, endOf(b)) - Math.max(from, b.start) < SLICE_S * 2) continue; of += 1; const p = pairAt(a, b, add, within); if (p) out.push(p); }
+    for (; i < others.length && others[i].start < to; i += 1) { const b = others[i]; if (Math.min(to, endOf(b)) - Math.max(from, b.start) < SLICE_S * 2) continue; beside.push({ a }); const p = fit(a, b, add, within); if (p) out.push(p); }
   }
-  return { pairs: out, of };
+  return { pairs: out, of: beside.length, beside };
 }
 
 // ---------- the same line in two clips ----------
@@ -135,9 +135,10 @@ const CHANCE = 0.001;
 // be sure by itself, and the others are looked for within what a clock can have run since, on one line with it. How often chance gives
 // such a pair in this film is counted, not assumed: the same is looked for some days beside the truth, where nothing can be.
 const HOLDS_S = 2.5; const SHORT_S = 6; const LIKE_WORDS = 12; const MOST_ANCHORS = 4; const BESIDE_D = [-8, -5, -3, 3, 5, 8];
-// As pairAt, and where two clips have less than two slices in common the whole of it, held more strictly.
-function pairOrShort(a, b, add) {
-  const p = pairAt(a, b, add); if (p) return p; const m = meet({ start: a.start + add, env: a.env }, b, { within: 0.6 }); if (!m || m.common_s < SHORT_S || m.common_s >= SLICE_S * 2 || m.r < 0.45 || m.z < 5) return null;
+// As pairAt, and where two clips have too little in common for slices to vote the whole of it, held more strictly and clearly better than any place near.
+const FEW_SLICES_S = 15;
+function pairOrShort(a, b, add, within = 0.6) {
+  const p = pairAt(a, b, add); if (p) return p; const m = meet({ start: a.start + add, env: a.env }, b, { within: 2.5 }); if (!m || Math.abs(m.add) > within || m.common_s < SHORT_S || m.common_s >= FEW_SLICES_S || m.r < 0.45 || m.z < 5 || m.r < 2 * m.next) return null;
   const at = add + m.add; const from = Math.max(0, b.start - a.start - at); return { a, b, add: at, z: m.z, slices: 1, short: true, a_s: from, b_s: a.start + at + from - b.start };
 }
 const windowOf = (anchor, a) => 4 + PER_DAY_S * Math.abs(dayOf(a.start - anchor.a.start));
@@ -165,10 +166,10 @@ export function heardIn(spans, windows = []) {
 // What the stretch that two clips share is made of. A song is the same on another evening, what people say over it is not. So it is talk only where somebody
 // speaks for most of it in both, the loudness fits in those very seconds, and the words, where both have some, are not others: { kind, share, r, words }, kind being
 //   said   talk, and the same words at the same place in both     talk   talk, as far as the loudness tells
-//   plain  no music in either                                     other  music may be in it     sung   music is in it, and it is no talk
-const TALK_R = 0.5; const FEW_WORDS = 8; const SAME_WORDS = 0.6;
+//   plain  no music in either     other  music may be in it, or nobody listened for it     sung   music is in it, and it is no talk
+const TALK_R = 0.5; const FEW_WORDS = 8;
 export function madeOf(p) {
-  if (p.made) return p.made; const { a, b, add } = p; const flag = a.music || b.music; if (!a.talk || !b.talk) return (p.made = { kind: flag ? 'sung' : 'plain' });
+  if (p.made) return p.made; const { a, b, add } = p; const flag = a.music || b.music; if (!a.talk || !b.talk) return (p.made = { kind: flag ? 'sung' : 'other' });
   const lag = a.start + add - b.start; const [from, to] = [Math.max(0, -lag), Math.min(a.env.len * a.env.step, b.env.len * b.env.step - lag)]; const long = to - from; const { step } = a.env; const [x, y] = [envelopeUnit(a.env), envelopeUnit(b.env)]; const k = Math.round(lag / step);
   const on = (spans, t) => spans.some(([u, v]) => t >= u && t < v); let [n, na, nb, both, xy, xx, yy] = [0, 0, 0, 0, 0, 0, 0];
   for (let i = Math.ceil(from / step); i < Math.min(x.length, y.length - k, to / step); i += 1) { const t = i * step; const [p1, p2] = [on(a.talk, t), on(b.talk, t + lag)]; n += 1; na += p1; nb += p2; if (p1 && p2 && i + k >= 0) { both += 1; xy += x[i] * y[i + k]; xx += x[i] ** 2; yy += y[i + k] ** 2; } }
@@ -178,31 +179,47 @@ export function madeOf(p) {
   const same = words !== null && words >= 0.25 && words >= 2 * chance; const others = words !== null && words < 0.15; const talk = share >= 0.5 && both * step >= Math.min(3, long / 2) && r >= TALK_R && !others;
   return (p.made = { kind: talk ? (same ? 'said' : 'talk') : flag ? 'sung' : a.tuned || b.tuned ? 'other' : 'plain', share, r, words, long });
 }
-const sung = (p) => madeOf(p).kind === 'sung'; const firm = (p) => ['said', 'plain'].includes(madeOf(p).kind);
-// Whether pairs say it by more than music: three evenings, two where one of them is firm, or one where nothing is sung and most words of one are the
-// same, as a loud song has words too, and people who talk over it on two evenings share those.
-// beside: that another setting stands already, as what one evening says is too little to say that the clock was set anew.
-function tells(line, beside = false) { const many = evenings(line.pairs).length; return many >= 3 || ((many === 2 ? line.pairs.some(firm) : !beside && line.pairs.some((p) => madeOf(p).kind === 'plain' || (madeOf(p).kind === 'said' && madeOf(p).words >= SAME_WORDS)) && !line.pairs.some((p) => ['sung', 'other'].includes(madeOf(p).kind)))); }
+const is = (p, ...kinds) => kinds.includes(madeOf(p).kind); const sung = (p) => is(p, 'sung'); const spoken = (p) => is(p, 'said', 'talk', 'plain');
+// No music in either: as cut0 heard it, or by the flag where it did not listen.
+const firm = (p) => is(p, 'plain') || (is(p, 'said', 'talk') && !(p.a.music || p.b.music || p.a.tuned || p.b.tuned)) || (is(p, 'other') && !(p.a.talk && p.b.talk));
+// Whether pairs say it by more than music: three evenings, two where one of the pairs has none, or one where none was heard at all. A loud song has words too, and people
+// who talk over it on two evenings share those: with the same songs on many evenings two by two they come to lie on one line, three never did.
+// Weak pairs come by chance now and then, so all of them together are one evening at most.
+// beside: that another setting stands already, as one evening is too little to say that the clock was set anew.
+const weak = (p) => p.short || p.z < 6;
+function tells(line, beside = false) { const many = Math.min(evenings(line.pairs).length, evenings(line.pairs.filter((p) => !weak(p))).length + 1); return many >= 3 || (many === 2 ? line.pairs.some((p) => firm(p) && !weak(p)) : !beside && line.pairs.some((p) => is(p, 'plain')) && line.pairs.every(spoken)); }
+// Whether what lies side by side by a line bears it out: a third of it, and where the line rests on two evenings half of all evenings on which something does.
+function borneOut(line, mine, others) { const { pairs, of, beside } = pairsNear(mine, others, (c) => offAt(line, c.start)); return pairs.length * 3 >= of && (evenings(line.pairs).length > 2 || evenings([...pairs, ...line.pairs]).length * 2 >= evenings([...beside, ...line.pairs]).length); }
 // certain: a pair the person said is one, which needs no other to bear it out.
 function anchored(pairs, mine, others, certain = null) {
   // Beside music another pair of two other clips has to say the same on that evening.
   const seconded = (p) => { const says = (q) => q.a !== p.a && q.b !== p.b && q.z >= ALONE && Math.abs(q.add - p.add) <= HOLDS_S && Math.abs(q.a.start - p.a.start) < DAY_S / 2; return pairs.some(says) || around(p, mine.filter((c) => Math.abs(c.start - p.a.start) < DAY_S / 2), others).some(says); };
   const sure = certain ? [certain] : []; if (!certain) for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (sure.length < MOST_ANCHORS && p.z >= ALONE && p.slices >= 3 && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && (!sung(p) || seconded(p))) sure.push(p);
-  const lines = []; const least = certain ? 2 : 3;
+  const lines = []; const least = 2;
   for (const anchor of sure) {
     const found = around(anchor, mine, others); if (found.length < least - 1) continue; let chance = null; const same = (x) => Math.abs(x.a.start - anchor.a.start) < DAY_S / 2;
     const often = (z) => { chance ??= BESIDE_D.map((d) => around(anchor, mine, others, d * DAY_S).map((p) => p.z)); return (chance.flat().filter((x) => x >= z * 0.9).length + 0.5) / BESIDE_D.length; };
     for (const p of found) {
       if (Math.abs(dayOf(p.a.start - anchor.a.start)) < APART_D) continue; let on = [anchor, p]; let line = lay(on, (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start));
       for (const within of [HOLDS_S * 1.6, HOLDS_S, HOLDS_S]) { on = [anchor, ...found.filter((x) => offOf(line, x) <= within)]; if (on.length < least) break; line = lay(on, line.per_day_s); }
-      if (on.length < least || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = evenings(on.filter((x) => !same(x))).flatMap((l) => { const [top, ...more] = l.toSorted((x, y) => y.z - x.z); return [top, ...more.filter((x) => firm(x) || madeOf(x).kind === 'talk')]; }).sort((x, y) => y.z - x.z); let by = Infinity;
+      if (on.length < least || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue;
+      // A short pair is lost among all that lies in a window of many minutes, and is plain where the line says the second.
+      const more = pairsNear(mine, others, (c) => offAt(line, c.start), HOLDS_S, pairOrShort).pairs.filter((x) => offOf(line, x) <= HOLDS_S && !on.some((q) => q.a === x.a)); if (more.length) { on = [...on, ...more]; line = lay(on, line.per_day_s); on = on.filter((x) => offOf(line, x) <= HOLDS_S); if (!on.includes(anchor)) continue; }
+      const rest = evenings(on.filter((x) => !same(x))).flatMap((l) => { const [top, ...more] = l.toSorted((x, y) => y.z - x.z); return [top, ...more.filter((x) => firm(x) || spoken(x))]; }).sort((x, y) => y.z - x.z); let by = Infinity;
       // How many lines through the sure pair chance lays with the first so many of these on it: the first of them makes the line, each other has to meet it.
       for (let m = 1, meets = [], many = 1; m <= rest.length; m += 1) { meets.push(Math.min(1, HOLDS_S / windowOf(anchor, rest[m - 1].a))); many *= 1 / m; if (m >= 2) by = Math.min(by, sure.length * 2 * many * often(rest[m - 1].z) ** m * meets.toSorted((x, y) => x - y).slice(1).reduce((x, y) => x * y, 1)); }
-      if (by > CHANCE && !(certain && rest.length && !sung(rest[0]) && rest[0].z >= ALONE && rest[0].slices >= 3 && often(rest[0].z) <= 0.1)) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
+      if ((by > CHANCE && !standsOut(line, rest, found.filter((x) => !same(x)), anchor, certain ? 1.5 : 2)) || !borneOut({ ...line, pairs: on }, mine, others)) continue;
       lines.push({ ...line, own: true, pairs: eachOnce(on), off_s: Math.max(...on.map((x) => offOf(line, x))), weight: weigh(on), anchor });
     }
   }
   const [best] = lines.sort((p, q) => q.weight - p.weight); return best ? inDoubt(best, around(best.anchor, mine, others), mine, best.anchor) : null;
+}
+// Whether a drift stands out among all the others through the sure pair: it carries so many times what the best of those does, twice
+// or half as much again where the person said that the pair is one, by talk or on two evenings.
+const APART_S = 0.3;
+function standsOut(line, rest, found, anchor, times) {
+  const says = (list) => evenings(list).reduce((n, l) => n + Math.min(12, Math.max(...l.map((p) => p.z))), 0); const own = says(rest); if (own < ALONE || !(spoken(rest[0]) || firm(rest[0]) || evenings(rest).length >= 2)) return false;
+  const k = (p) => (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start); return found.every((p) => Math.abs(k(p) - line.per_day_s) <= APART_S || says(found.filter((q) => Math.abs(q.add - anchor.add - k(p) * dayOf(q.a.start - anchor.a.start)) <= HOLDS_S)) * times <= own);
 }
 // Whether another line through the surest pair is about as good and puts some clips a minute elsewhere. Then only what the evening of that pair says
 // is known, and not how fast the clock runs: the line without a drift, or null where one pair is all that is left.
@@ -296,15 +313,17 @@ export function settingsOf(mine, others, span, loud = false) {
       if (line.pairs.length < 2 && !(!aside.length && isFar(line) && good(line, near, list, all))) break;
       if (line.own) steady ??= line.per_day_s; lines.push(line); left = [...near, ...aside.filter((p) => offOf(line, p) > OFF_S)]; aside = [];
     }
-    // Where too few pairs were found to say it by themselves, the surest of them says where to look for others.
-    if (!lines.some((l) => l.own && l.pairs.length > 2)) {
-      const line = anchored(pairs, list, all); if (line) { const others_ = lines.filter((l) => l.pairs.length > 1 && Math.abs(offAt(line, l.t0) - l.add_s) > 3600); lines.splice(0, lines.length, line, ...others_); left = pairs.filter((p) => lines.every((l) => !l.pairs.includes(p) && offOf(l, p) > OFF_S)); aside = []; }
+    // Where too few pairs were found to say it by themselves, or on too few evenings, the surest of them says where to look for others.
+    const some = lines.some((l) => l.own && l.pairs.length > 2);
+    if (!some || !lines.some((l) => l.own && l.pairs.length > 2 && tells(l))) {
+      const line = anchored(pairs, list, all); if (line && (!some || tells(line))) { const others_ = lines.filter((l) => l.pairs.length > 1 && Math.abs(offAt(line, l.t0) - l.add_s) > 3600); lines.splice(0, lines.length, line, ...others_); left = pairs.filter((p) => lines.every((l) => !l.pairs.includes(p) && offOf(l, p) > OFF_S)); aside = []; }
     }
     // A line of few pairs is held against the others that could be laid through the surest of them.
     lines.forEach((l, i) => { if (l.pairs.length < 2 || l.anchor || evenings(l.pairs).length > 4) return; const [p] = l.pairs.toSorted((x, y) => y.z - x.z); lines[i] = inDoubt(l, pairs, list, p) ?? { ...lay([p], null), pairs: [p], off_s: 0, weight: weigh([p]), asks: isFar(l) }; });
+    for (const l of lines.filter((x) => x.own && !x.anchor && x.pairs.length > 1 && evenings(x.pairs).length === 2 && !borneOut(x, list, all))) { const [p] = l.pairs.toSorted((x, y) => y.z - x.z); lines[lines.indexOf(l)] = { ...lay([p], null), pairs: [p], off_s: 0, weight: weigh([p]), asks: isFar(l) }; }
     // What music alone says of one evening or two is a question, however many pairs say it, and so is a second setting that one evening tells of.
     const first = lines.filter((l) => l.pairs.length > 1).sort((p, q) => q.weight - p.weight).find((l) => tells(l)); let unsaid = null;
-    for (const l of lines.filter((x) => x.pairs.length > 1 && x !== first && !tells(x, !!first))) { const p = l.pairs.toSorted((x, y) => y.z - x.z)[0]; lines.splice(lines.indexOf(l), 1); if (!(unsaid?.weight >= l.weight)) unsaid = { ...lay([p], null), pairs: [p], off_s: 0, weight: l.weight, asks: true, ...(firm(p) || madeOf(p).kind === 'talk' ? {} : { music: true }) }; }
+    for (const l of lines.filter((x) => x.pairs.length > 1 && x !== first && !tells(x, !!first))) { const p = l.pairs.toSorted((x, y) => y.z - x.z)[0]; lines.splice(lines.indexOf(l), 1); if (!(unsaid?.weight >= l.weight)) unsaid = { ...lay([p], null), pairs: [p], off_s: 0, weight: l.weight, asks: true, ...(firm(p) || spoken(p) ? {} : { music: true }) }; }
     if (unsaid && isFar(unsaid)) lines.push(unsaid);
     // Beside settings that stand, one pair alone may tell of another one, which is for the person to say.
     left = [...left, ...aside]; const one = lines.length && !lines.some((l) => l.asks) ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
