@@ -188,7 +188,7 @@ Each owner event records its proof:
 
 | Op | What it does |
 | --- | --- |
-| `this_mac` | How much of this Mac heavy work may take: `{"op": "this_mac", "limit", "value"}`, `limit` one of `jobs_at_once`, `job_memory_gb`, `job_minutes` and `free_memory_gb`, `value` a whole number, or null for what cut0 works out itself. Each has a range on this Mac (`GET /api/board/this-mac`), and a number outside it is refused (422). It is about the Mac and no film, so it takes no `project`. It holds from the next job on, on a Mac with the cores and memory of the one it was set on. It writes a `connector` event with `source: "this-mac"`, class N: no agent reads it. See [Keep heavy work inside limits](../how-to/limit-heavy-work.md). |
+| `this_mac` | How much of this Mac heavy work may take: `{"op": "this_mac", "limit", "value"}`, `limit` one of `jobs_at_once`, `job_memory_gb`, `job_minutes` and `free_memory_gb`, `value` a whole number, or null for what cut0 works out itself. Each has a range on this Mac (`GET /api/board/this-mac`), and a number outside it is refused (422). It is about the Mac and no film, so it takes no `project`. It holds from the next job on, on a Mac with the cores and memory of the one it was set on. It writes a `connector` event with `source: "this-mac"`, class N: no agent reads it. With `{"op": "this_mac", "first_place": "<film>"}` instead, or null for none, the work on that film goes ahead of that on the others. See [Keep heavy work inside limits](../how-to/limit-heavy-work.md). |
 | `free_space` | Puts away the playback copies not played for a day: `{"op": "free_space"}`. Each is made again when its clip is opened. See [Keep cut0 small](../how-to/keep-cut0-small.md). |
 
 ## Settings

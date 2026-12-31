@@ -60,16 +60,24 @@ export function gateFolder(keyDir, root = keysRoot()) {
 }
 
 // by: whose they are, where several cut0 share the folder.
-export function writeLimits(dir, { mac, set, by = null }) {
+// first: the film the owner gave the first place, as { film, folders }: whoever runs a command in one of these works on it.
+export function writeLimits(dir, { mac, set, by = null, first = null }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, LIMITS_FILE);
   const tmp = `${file}.part-${process.pid}`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ mac, set, by })}\n`, { mode: 0o600 });
+  fs.writeFileSync(tmp, `${JSON.stringify({ mac, set, by, ...(first ? { first } : {}) })}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 // What the owner set, as the last cut0 wrote it down: nothing where none did, or for another Mac
 // (a folder that came along to a new one).
 export const limitsBy = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, LIMITS_FILE), 'utf8')).by ?? null; } catch { return null; } };
+// The film that has the first place: { film, folders }, or null.
+export function readFirst(dir) {
+  try {
+    const { first } = JSON.parse(fs.readFileSync(path.join(dir, LIMITS_FILE), 'utf8'));
+    return typeof first?.film === 'string' && Array.isArray(first.folders) ? { film: first.film, folders: first.folders.filter((f) => typeof f === 'string') } : null;
+  } catch { return null; }
+}
 export function readLimits(dir, mac = thisMac()) {
   try {
     const { mac: of, set } = JSON.parse(fs.readFileSync(path.join(dir, LIMITS_FILE), 'utf8'));

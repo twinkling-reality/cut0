@@ -175,7 +175,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
       const known = was?.by === 'found' && !was.song && was.finder === FINDER && sameFile(was.file, mark);
       if (known && (was.long || was.parts.some((p) => p.sure) || Date.now() - was.looked < AGAIN_MS || clipsOf(project, kind).length <= was.of)) continue;
       try {
-        const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film' }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
+        const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film', back: true, yields: true, film: project }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
         if (closed) return left; if (!got.clips && !got.long) { left++; continue; } // nothing is printed yet
         const now = plays.made.of(project, folder, media); if (now?.by === 'said' && now !== was) continue;
         // A clip that was held meanwhile is not named.

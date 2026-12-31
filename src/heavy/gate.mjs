@@ -8,6 +8,10 @@
 //   may, or starts more programs at once than one may. When the Mac as a whole runs short all the
 //   same, the biggest job is stopped.
 //
+// - Who waits is served in turn (places.mjs): a chat with many commands does not go before another's first, the film the owner gave the
+//   first place goes ahead, and cut0's own background work goes last. That steps back too: where somebody waited two seconds
+//   and every place is taken, the youngest job of it is stopped, and done again later.
+//
 // A job takes one place, however much it does inside: work that asks from within a job goes on.
 import os from 'node:os';
 import { run, jobSignalNow, withJobSignal } from '../media.mjs';
@@ -19,8 +23,9 @@ import { MOST_PROGRAMS } from './limits.mjs';
 
 const GB = 1024 ** 3;
 const TICK_MS = 1000;
+const PRESSED_MS = 2000;
 // How long the programs of a job get to end by themselves. None where they start others without end.
-const GRACE_MS = { memory: 500, mac: 500, time: 3000, processes: 0 };
+const GRACE_MS = { memory: 500, mac: 500, time: 3000, turn: 1000, processes: 0 };
 // Only a job of some size is stopped for the Mac's sake: a small one frees nothing.
 const WORTH_BYTES = GB;
 
@@ -36,7 +41,8 @@ export async function readMemory() {
 
 export function createGate({
   dir, limits, memory = readMemory, totalGb = os.totalmem() / GB, most = MOST_PROGRAMS, every = 250, lookMs = 1000, readMs = 250,
-  log = () => {}, places = createPlaces({ dir, every }), makeWatch = createWatch, clock = () => performance.now(), tickMs = TICK_MS,
+  who = 'cut0', first: firstFilm = () => null, pressedMs = PRESSED_MS,
+  log = () => {}, places = createPlaces({ dir, every, first: firstFilm }), makeWatch = createWatch, clock = () => performance.now(), tickMs = TICK_MS,
 }) {
   const running = new Map();
   let count = 0;
@@ -98,11 +104,19 @@ export function createGate({
   }
   const watch = makeWatch({ every: lookMs, onLook: look, log });
 
-  async function perform({ kind, place }, fn) {
+  // Background work steps back for whoever waits: the youngest of it, which loses least, one at a time.
+  let looksBack = null;
+  function stepBack() {
+    const back = [...running.values()].filter((j) => j.yields && j.place);
+    if (!back.length) { clearInterval(looksBack); looksBack = null; return; }
+    if (!back.some((j) => j.over) && places.pressed({ most: () => limits().jobs_at_once, ms: pressedMs })) stop(back.at(-1), { why: 'turn', limit: null, took: 0 });
+  }
+
+  async function perform({ kind, place, yields = false }, fn) {
     const id = `${process.pid}-${++count}`;
     const abort = new AbortController();
     const job = {
-      id, kind, place, abort, limits: { ...limits() }, over: null, stopped: null, answered: false, ended: false, ran: 0, bytes: 0, peak: 0, programs: 0,
+      id, kind, place, yields: yields && !!place, abort, limits: { ...limits() }, over: null, stopped: null, answered: false, ended: false, ran: 0, bytes: 0, peak: 0, programs: 0,
       // A job that was stopped starts nothing more, whatever the step that runs makes of it.
       adopt(pid, how) {
         if (job.over) try { process.kill(pid, 'SIGKILL'); } catch { /* ended */ }
@@ -112,6 +126,7 @@ export function createGate({
       leave(pid) { watch.off(id, pid); },
     };
     running.set(id, job);
+    if (job.yields && !looksBack) { looksBack = setInterval(stepBack, Math.min(tickMs, pressedMs)); looksBack.unref?.(); }
     const outer = jobSignalNow();
     // Time while the Mac slept is not the job's: a late tick counts as a few.
     let last = clock();
@@ -145,22 +160,24 @@ export function createGate({
   // first: the owner waits for it, so it goes to the head of the line. now: the owner asked for it
   // this moment, so it waits for memory but for no place. place false: work too small to fill a
   // place, held to the same limits. small: it takes next to no memory (short). spare: it waits for nothing, and gets null
-  // where it cannot start now or would take the last place that is free. Gives { run(fn), release() }.
-  async function ask({ kind = 'work', first = false, now = false, place = true, small = false, spare = false, signal, onWait = () => {} } = {}) {
+  // where it cannot start now or would take the last place that is free. back: cut0's own work that nobody waits for: it goes last.
+  // yields: it may be stopped for somebody who waits, and is asked for again then. party, film: whose work it is, where it is not this
+  // program's own, and of which film. Gives { run(fn, { yields }), release() }.
+  async function ask({ kind = 'work', first = false, back = false, yields = false, party = who, film = null, now = false, place = true, small = false, spare = false, signal, onWait = () => {} } = {}) {
     let held = null; const why = () => short({ small });
     if (spare) {
-      if (place) held = await places.spare({ kind, most: () => limits().jobs_at_once, why });
+      if (place) held = await places.spare({ kind, who: party, film, most: () => limits().jobs_at_once, why });
       if (place ? !held : await why()) return null;
-    } else if (place && !now) held = await places.take({ kind, first, most: () => limits().jobs_at_once, why, signal, onWait });
+    } else if (place && !now) held = await places.take({ kind, first, back, who: party, film, most: () => limits().jobs_at_once, why, signal, onWait });
     else {
       for (let said = null, is = await why(); is; is = await why()) {
         if (is !== said) { said = is; onWait(is); }
         await places.nap(signal);
         if (signal?.aborted) throw Object.assign(new Error('the wait was stopped'), { name: 'AbortError' });
       }
-      if (now) held = places.now(kind);
+      if (now) held = places.now(kind, { who: party, film });
     }
-    return { name: held?.name ?? null, run: (fn) => perform({ kind, place: held }, fn), release: () => held?.release() };
+    return { name: held?.name ?? null, run: (fn, o = {}) => perform({ kind, place: held, yields: o.yields ?? yields }, fn), release: () => held?.release() };
   }
 
   return {
@@ -197,6 +214,7 @@ export function createGate({
     close() {
       if (closed) return;
       closed = true;
+      clearInterval(looksBack);
       watch.close();
     },
   };

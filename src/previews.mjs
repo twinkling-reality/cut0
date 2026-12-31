@@ -730,7 +730,7 @@ export function createPreviews({
         aborts.add(wait);
         next.leave = () => wait.abort();
         const onWait = (why) => { state.waiting = why; bumpVer(); };
-        await heavy.run({ kind: 'a preview', now: turn === 'owner', signal: wait.signal, onWait }, () => {
+        await heavy.run({ kind: 'a preview', film: next.rec?.spec?.project ?? null, now: turn === 'owner', signal: wait.signal, onWait }, () => {
           aborts.delete(wait);
           next.waiting = false;
           state.waiting = null;

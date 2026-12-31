@@ -63,6 +63,8 @@ import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
 import { readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
 import { keptInFilm } from './kept-in-film.mjs';
+import { foldersOf } from './agent-loop/connection.mjs';
+import { readSwitches } from './work-folders/settings.mjs';
 import { compareProjectSent } from './sent-compare.mjs';
 import { createFilmCut } from './film-cut.mjs';
 import { createCutOpened } from './cut-opened.mjs';
@@ -356,10 +358,17 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // All heavy work on this Mac goes through one gate, shared with `cut0 run` (heavy/gate.mjs), inside
   // the limits the owner set in Settings, This Mac.
   const macFolder = gateFolder(realKeys, opts.keysRoot);
-  const macLimits = createMacLimits({ store, dir: macFolder, by: path.basename(realKeys), log, ...(opts.heavy?.mac ? { mac: opts.heavy.mac } : {}) });
+  // The folders a film is worked on in: its footage, those its versions are followed in, and those of its chats.
+  const joinedTo = store.db.prepare("SELECT DISTINCT lane FROM role_joins WHERE project = ? AND source = 'mint'");
+  const followed = { folders: new Map(), last: 0 };
+  const workedIn = (film) => [
+    ...store.folders(film).filter((f) => !f.reference).map((f) => f.path), ...[...readSwitches(store.db, followed).folders].filter(([, s]) => s.on && s.project === film).map(([root]) => root),
+    ...joinedTo.all(film).flatMap(({ lane }) => foldersOf(realKeys, lane).map((f) => f.folder)),
+  ];
+  const macLimits = createMacLimits({ store, dir: macFolder, by: path.basename(realKeys), log, foldersOf: workedIn, ...(opts.heavy?.mac ? { mac: opts.heavy.mac } : {}) });
   const freeNow = opts.heavy?.gate?.memory ?? readMemory;
   const heavy = createGate({
-    dir: macFolder, limits: macLimits.limits, log, ...(opts.heavy?.gate ?? {}),
+    dir: macFolder, limits: macLimits.limits, first: () => macLimits.first()?.film ?? null, log, ...(opts.heavy?.gate ?? {}),
     memory: opts.pressure ? async () => ({ ...(await freeNow()), pressure: await opts.pressure() }) : freeNow,
   });
   // The playback copies, put away while nobody plays them, and what cut0 takes on this Mac (space.mjs).
@@ -839,7 +848,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: kept.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
     isUp = true;
     syncLiveStatus();
-    statusTimer = setInterval(syncLiveStatus, opts.statusMs ?? 2500);
+    // And what cut0 run is to know: the limits of this Mac and the folders of the film with the first place, also while cut0 has nothing to do.
+    statusTimer = setInterval(() => { syncLiveStatus(); macLimits.limits(); }, opts.statusMs ?? 2500);
     statusTimer.unref();
   } catch (e) {
     await cleanup().catch(() => {});

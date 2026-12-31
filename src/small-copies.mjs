@@ -71,7 +71,7 @@ export function createSmallCopies({ store, dataDir, heavy, log = () => {}, every
       if (stopping.signal.aborted) return;
       if (!wants(id)) continue;
       let turn;
-      try { turn = await heavy.ask({ kind: 'small copies to look at', back: true, signal: stopping.signal }); } catch (e) { if (e?.name === 'AbortError') return; throw e; }
+      try { turn = await heavy.ask({ kind: 'small copies to look at', back: true, yields: true, signal: stopping.signal }); } catch (e) { if (e?.name === 'AbortError') return; throw e; }
       try {
         const c = wants(id); if (c) await withJobSignal(stopping.signal, () => withQos('background', () => turn.run(() => one(c))));
       } catch (e) {
