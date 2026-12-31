@@ -82,7 +82,7 @@ ask, and only where your answer changes what goes into the film:
 | What is said | A line stands right before a laugh of several people, or brings a turn about, and at least two words that say something are still unsure after cut0 heard it a second time. A line of everyday words is never asked about |
 | What is funny | Several people laugh for a second and a half or longer, the seconds were seen in motion, and no line and no turn comes before it |
 | Who somebody is | Somebody without a name is in one of a hundred happenings and in three at least, or in the cut and in another happening too. Whoever only passes by is not asked about |
-| Whether there is a story to a thing | Somebody who looked said that it comes back, and it does so as often |
+| Whether there is a story to a thing | Somebody who looked said that it comes back, it does so as often, and in two happenings or more something happens to it: it is given, lost, passed on or laughed about. You see the three clearest clips at most. What is only worn or held is not asked about |
 | What an agent wrote | It added a range fact of the kind `question`: the label is the question, `value` may have `quote` and up to three `answers` |
 
 Whether several people laugh is told by their voices where cut0 can tell those apart, and else by how many are in the picture: three

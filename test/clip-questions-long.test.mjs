@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { FEW, MOST_OPEN, offered, openFor, openQuestions } from '../src/clip-questions/open.mjs';
 import { waitsTold } from '../src/clip-questions/told.mjs';
-import { particular, passesBy, telling, unsettled } from '../src/clip-questions/worth.mjs';
+import { happensTo, particular, passesBy, telling, unsettled } from '../src/clip-questions/worth.mjs';
 import { readHappenings } from '../src/happenings.mjs';
-import { DAEMON, extractorActor } from '../src/store.mjs';
+import { DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { listen, madeLong } from './clip-questions-long.mjs';
 import { seenMoving } from './clip-questions-made.mjs';
 import { boardGet, ownerPost, startTestDaemon } from './helpers.mjs';
@@ -55,10 +55,23 @@ test('what stands just below the bar is not asked, and a film with nothing bette
   listen(store, 'near', two[0]); assert.deepEqual(openQuestions(store, 'near').map((x) => x.key), [openQuestions(store, 'near')[0].key]); assert.notEqual(openQuestions(store, 'near')[0].key, q.key);
 });
 
+test('a thing is asked about only where something happens to it in several happenings, with three clips at most', async () => {
+  store.createProject(DAEMON, { id: 'things', title: 'Things' }); const looker = agentActor('looker', { tool: 'test' }); const tells = ['P1 gives P2 the brass lantern', 'the brass lantern is lost in the snow', 'everybody laughs at the lantern', 'P2 passes the lantern to a child', 'somebody holds the lantern'];
+  tells.forEach((what, i) => {
+    const asset = madeClip(store, 'things', { n: 80000 + i, at: new Date(Date.UTC(2024, 6, 1 + i, 10)).toISOString() }); const h = readHappenings(store, 'things').happenings.find((x) => x.clips.some((c) => c.asset === asset)).id;
+    store.addRangeFact(looker, 'things', { asset, from_s: 0, to_s: 12, kind: 'shot_description', label: `${what}, a man with headphones laughs at his friend`, value: { happening: h, at_s: 4 } });
+    store.addHappeningAct(looker, 'things', { act: 'look', happening: h, clips: [asset], comes_back: ['headphones', 'brass lantern'] });
+  });
+  const open = openQuestions(store, 'things'); assert.deepEqual(open.map((q) => [q.question, q.clips.length]), [['Is there a story to the brass lantern?', 3]]); assert.equal(open[0].about, 'Something happens to it in 4 moments.');
+  const r = await ownerPost(d, 'clip_answer', { project: 'things', question: open[0].key, text: 'It was his grandfather\'s' }); assert.equal(r.status, 201, r.text); assert.deepEqual(openQuestions(store, 'things'), [], 'and not again with the clips that were not shown');
+});
+
 test('what is worth asking is told from the words', () => {
   for (const x of ['We are.', 'A date?', 'I feel great.', 'what is that over there', 'you look so happy right now']) assert.ok(telling(x).length < 2, x);
   assert.deepEqual(unsettled({ text: 'the goose stole his passport', clear: { alike: 0.4 } }, 'the goose sold his passport'), ['stol']); assert.deepEqual(unsettled({ text: 'the goose stole his passport', clear: { alike: 0.9 } }), []);
   for (const x of ['The splashing is a playful gesture', 'they are friends', 'he is joking again', 'the group is on a trip', 'People take pictures of beautiful places', 'they have to be careful', 'It is a common Korean gesture', 'She is excited about the food', 'the water is very cold', null, '']) assert.equal(particular(x), null, String(x));
   assert.equal(particular('he fell off the same rock the day before'), 'an earlier event'); assert.equal(particular('he lost a bet about the shoe'), 'an earlier event'); assert.equal(particular('the boat is called after Hildegard'), 'a name'); assert.equal(particular('whoever blinks first has to wash the dishes'), 'a rule');
   for (const x of ['woman walking past', 'man in the background', 'Tourist with a camera', 'a waiter']) assert.ok(passesBy(x), x); assert.ok(!passesBy('woman in a red beret'));
+  for (const x of ['she gives him the headphones', 'he loses his headphones', 'the headphones are lost', 'they laugh about the headphones', 'he hands her the white headphones']) assert.ok(happensTo('white headphones', x), x);
+  for (const x of ['a man with headphones laughs', 'he gives a thumbs up with headphones on', 'she wears headphones and finds her seat', 'he puts on his headphones', 'they laugh, headphones round the neck', 'he passes a woman wearing headphones', 'she laughs at a man with headphones', '']) assert.ok(!happensTo('headphones', x), x);
 });
