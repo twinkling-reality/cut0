@@ -15,6 +15,8 @@ import { leftToMark, markSome } from '../src/link-marks.mjs';
 import { askOf, judgeSome, leftToJudge, verdictFrom } from '../src/link-words.mjs';
 import { againstOut } from '../src/read-budget.mjs';
 import { DAEMON, agentActor } from '../src/store.mjs';
+import { OWNER_READER } from '../src/footage/common.mjs';
+import { kindOf, lastSet } from '../src/links-kept.mjs';
 import { joinsOf, linksOf } from '../src/story-links.mjs';
 import { mint, ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
 import { madeClip } from './moments-made.mjs';
@@ -99,6 +101,21 @@ test('words of every day join nothing, and a word is a joke only where people la
   for (let k = 0; k < 10; k++) put(11 + k * 2, ['It is so cold today.', 'I love this song.'][k % 2]); await share('talk', true); const r = await read('cut0://links/talk'); assert.deepEqual(r.links ?? [], [], JSON.stringify(r.links));
   // It comes back as what they laugh about, both times.
   put(70, 'I shake the marmalade.', 4); put(110, 'Not the marmalade again.', 4); const l = await waitFor(async () => { const x = await read('cut0://links/talk'); return !x.made && x.links; }, { timeoutMs: 60000 }); assert.deepEqual(l.map((x) => [x.kind, /marmalade/.test(x.why)]), [['joke', true]]);
+});
+
+test('a link on something put right since is left out for agents until the next set, and one made by other rules is none', async () => {
+  const { store } = d; const agent = createGraphDoor({ store }).reader(); const [gnome, pan, gone] = ['the gnome', 'the frying pan', 'missing for a while'].map(plant);
+  const has = (reader, p) => { const set = lastSet(store, 'year', reader); return [set.stale, set.list().some((l) => l.a.clip === p.from[0] && l.b.clip === p.to || l.b.clip === p.to && l.also.some((e) => p.from.includes(e.clip)))]; };
+  const settled = (reader) => waitFor(() => lastSet(store, 'year', reader)?.stale === false, { timeoutMs: 60000 }); const joins = (p) => joinsOf(store, 'year', agent)({ asset: p.from[0], in_s: 0, out_s: 12 }, { asset: p.to, in_s: 0, out_s: 12 }); await ownerPost(d, 'release', { project: 'year', asset: gnome.to }); lastSet(store, 'year', OWNER_READER); await settled(agent); await settled(OWNER_READER);
+  assert.deepEqual([has(agent, gnome), has(OWNER_READER, gnome), !!joins(gnome)], [[false, true], [false, true], true]);
+  // Another line on one of its clips: what it says now is not in the set, so nothing that rests on that clip is told. The owner sees it, with the word that it is older.
+  store.addRangeFact(agentActor('looker', { tool: 'test' }), 'year', { asset: gnome.to, from_s: 0, to_s: 2, kind: 'shot_description', label: 'a hand on the dashboard', value: {} });
+  assert.deepEqual([has(agent, gnome), has(OWNER_READER, gnome), joins(gnome), has(agent, pan), !!joins(pan)], [[true, false], [true, true], null, [true, true], true]);
+  await settled(agent); assert.deepEqual([has(agent, gnome), !!joins(gnome)], [[false, true], true], 'the next set has it again');
+  // A name that was put right: who is who may be otherwise in every link with a person in it.
+  const face = { asset: gone.to, t: 3.5, box: [0.1 + 3 * 0.2, 0.2, 0.12, 0.2] }; assert.deepEqual(has(agent, gone), [false, true]); const r = await ownerPost(d, 'name_person', { project: 'year', person: 'person-1', face, name: 'Ada' }); assert.equal(r.status, 201, r.text);
+  assert.deepEqual([has(agent, gone), has(agent, pan)], [[true, false], [true, true]]); await settled(agent); assert.deepEqual(has(agent, gone), [false, true]);
+  const kind = kindOf(agent, 'year'); store.db.prepare("DELETE FROM link_sets WHERE project = 'year' AND reader LIKE 'A%' AND reader != ?").run(kind); store.db.prepare("UPDATE link_sets SET links = json_set(links, '$.rules', 1), made = '2020-01-01' WHERE project = 'year' AND reader = ?").run(kind); assert.equal(lastSet(store, 'year', agent), null); await waitFor(() => lastSet(store, 'year', agent), { timeoutMs: 60000 }); assert.deepEqual(has(agent, pan), [false, true]);
 });
 
 test('before the first set is there, how many shots have no cause given is no number an agent is told', () => {
