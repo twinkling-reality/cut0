@@ -20,6 +20,13 @@ export function fileNamed(folder, file, named) {
   return [name, name.replace(/\d+/g, '#')].some((n) => named.has(n) || named.has(path.join(dir, n)) || named.has(`./${path.join(dir, n)}`));
 }
 
+// What no scan goes into or follows, and what a count of the files left out does name: a folder with a dot in front, but for those that
+// programs keep for themselves, and a link. A file whose own name begins with a dot is none that anybody filmed.
+const PROGRAMS_OWN = /^\.(git|svn|hg|trash|trashes|cache|npm|venv|spotlight-v100|fseventsd|documentrevisions-v100|temporaryitems|cut0.*)$/i;
+export const hiddenFolder = (name) => name.startsWith('.') && !PROGRAMS_OWN.test(name);
+// A file iCloud keeps elsewhere stands here under this name, as macOS did it before it left the file's own name: its own name, or null.
+export const cloudName = (name) => /^\.(.+)\.icloud$/.exec(name)?.[1] ?? null;
+
 // Why a scan of folder does not go into dir: 'skip' (a bundle, or one of cut0's own folders in
 // skip), 'named' (a derived folder unless derived, or a folder named), or null when it does.
 export function dirRule(folder, dir, { skip = [], named = new Set(), derived = false } = {}) {

@@ -36,6 +36,7 @@ import { foldersOf, keepFolders, keptKeys } from '../agent-loop/connection.mjs';
 import { writeScopeOf } from '../scene-work.mjs';
 import { readSwitches } from '../work-folders/settings.mjs';
 import { putLines } from '../claude-code/put-lines.mjs';
+import { NOT_READ, outSaid } from './made.mjs';
 import { PROGRAMS, connectProgram, filesOf, isProgram, planProgram, programName, withdraw } from './programs.mjs';
 import { endLine } from '../agent-loop/lines.mjs';
 import { SETTINGS, linesThere, planRemove, remove } from '../claude-code/hook-settings.mjs';
@@ -213,7 +214,7 @@ export function createOffers({
       return {
         folders, ...(leave.length ? { leave } : {}), ...(uses.length ? { uses } : {}), ...(f.by === 'chat' ? { by: 'chat' } : {}),
         ...Object.fromEntries(['clips', 'stills', 'sounds', 'seconds', 'bytes'].map((k) => [k, whole(f[k], k)])),
-        ...(f.about === true ? { about: true } : {}),
+        ...(f.about === true ? { about: true } : {}), ...(f.out && typeof f.out === 'object' ? { out: Object.fromEntries(Object.keys(NOT_READ).map((k) => [k, whole(f.out[k], `out.${k}`)])) } : {}),
       };
     });
   }
@@ -221,7 +222,7 @@ export function createOffers({
   // A question that waits, as the command that asked it reads it.
   const asked = (o, on, no = false) => ({
     state: 'waiting', id: o.id, folder: o.folder, url: linkTo(origin, [o.id]), project: o.project, title: o.title ?? store.getProject(o.project)?.title ?? o.project, made: o.title !== null,
-    ...(no ? { no } : {}), on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), footage: o.offer.footage.length > 0 || hasFootage(o.project), clips: o.offer.footage.reduce((n, f) => n + f.clips, 0),
+    ...(no ? { no } : {}), on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), footage: o.offer.footage.length > 0 || hasFootage(o.project), ...Object.fromEntries(['clips', 'stills', 'sounds'].map((k) => [k, o.offer.footage.reduce((n, f) => n + (f[k] ?? 0), 0)])),
   });
   // What of the footage an agent found or named is asked for. A film that has footage is not asked about what
   // was only found by looking: a folder an agent works in fills with what it makes.
@@ -387,7 +388,7 @@ export function createOffers({
     settle(mine, take, out, { alone: true, made });
     const more = rest.length ? open(q.waits.get(o.folder)) : null;
     const on = { chat: lane ?? r.on.chat, hooks: lane ? now.hear.hooks : r.on.hooks, follows: followsIn(o.project, o.folder), words: saidTo(o.project), permissions: permissionsAt(origin, o.project), footage: r.on.footage || now.footage.length > 0 };
-    return { state: 'on', id: o.id, project: o.project, title: r.title, on, by_itself: true, made, signed: signedIn(), url: linkTo(origin, [o.id]), ...(more ? { asks: { id: more.id, url: linkTo(origin, [more.id]), clips: rest.reduce((n, f) => n + f.clips, 0) } } : {}) };
+    return { state: 'on', id: o.id, project: o.project, title: r.title, on, by_itself: true, made, signed: signedIn(), url: linkTo(origin, [o.id]), ...(more ? { asks: { id: more.id, url: linkTo(origin, [more.id]), ...Object.fromEntries(['clips', 'stills', 'sounds'].map((k) => [k, rest.reduce((n, f) => n + (f[k] ?? 0), 0)])) } } : {}) };
   }
   const folderAs = (p) => { try { return folderPlace(p, { keep }).real; } catch { return null; } };
   // How a question stands, for the command that asked it.
@@ -418,12 +419,12 @@ export function createOffers({
     const off = asks && stills && f.by !== 'chat' && (f.stills >= MANY_STILLS || took >= LONG_S);
     return {
       key: `footage:${i}`, name: `Read in the ${stills ? 'pictures' : 'footage'} in ${many ? `${f.folders.length} folders` : nameOf(f.folders[0])}`,
-      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, both: { clips: f.clips ?? 0, stills: f.stills ?? 0 }, ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
+      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, both: { clips: f.clips ?? 0, stills: f.stills ?? 0 }, ...(f.out ? { out: Object.values(f.out).reduce((n, k) => n + k, 0) } : {}), ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
       sentence: `${stills ? `This is mostly pictures: ${many ? 'these folders hold' : 'the folder holds'} ${listed(counts)}. ` : ''}cut0 looks at every ${stills ? 'one of them' : 'clip'} on this Mac, so that your agent can search them by what is in them. The files stay as they are.${off ? ' It is not ticked, since there are so many: tick it if the film is made of them.' : ''}`,
       facts: [
         // Every one of them: the yes is for what stands here.
         ...(many ? [...Map.groupBy(f.folders, (x) => path.dirname(x))].flatMap(([dir, of]) => [['In', dir], ['Folders', of.map((x) => path.basename(x)).join(', ')]]) : [['Folder', f.folders[0]]]),
-        ...(f.leave ? [['Left out', leftOut(f)]] : []),
+        ...(f.leave ? [['Left out', leftOut(f)]] : []), ...(outSaid(f.out) ? [['Not Read In', outSaid(f.out)]] : []),
         ...(counts.length > 1 ? [['Files', listed(counts)]] : counts.length ? [['Files', counts[0]]] : []), ...(long ? [['Length', long]] : []), ...(f.bytes ? [['Size', size(f.bytes)]] : []),
         ...(took !== null ? [['Takes', `about ${roughly(took)}, as this Mac took for other footage`]] : []),
       ],

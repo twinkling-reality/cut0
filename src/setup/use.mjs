@@ -14,17 +14,21 @@ import { projectFolder } from '../claude-code/hook-settings.mjs';
 import { CLONE } from '../key-folder.mjs';
 import { clock, plural } from '../agent-loop/words.mjs';
 import { beginLine, callLine, closeLine, CUT0_LINE, endLine, kitLine, mcpAdd, newsLine, shortLine, SIGN_IN_LINE, startLine, useLine } from '../agent-loop/lines.mjs';
+import { outSaid } from './made.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { PROGRAMS, foundHere, isProgram, planProgram, programName, whoAsks } from './programs.mjs';
 
 export const EVERY_MS = 2000;
 export const MOST_WAIT_MS = 12 * 3600000;
 export const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
+// Every kind of file by its number, as the person says yes to all of them: "137 clips, 53 photos and 1 sound file".
+const allOf = (f) => (f.clips ?? 0) + (f.stills ?? 0) + (f.sounds ?? 0);
+const filesOf = (f) => { const what = [[f.clips, 'clip'], [f.stills, 'photo'], [f.sounds, 'sound file']].filter(([n]) => n).map(([n, one]) => plural(n, one)); return what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0] ?? null; };
 // What an agent says once its chat was connected with no press: where the film is, and what still waits there.
 const openLines = (r) => [
   SAY,
   `  ${r.there ? `${r.title} is in cut0, which you have open` : r.opened ? `cut0 opened ${r.title} on your screen` : `This chat is in ${r.title} again`}: ${r.url}`,
-  ...(r.asks ? [`  ${r.asks.clips ? `${plural(r.asks.clips, 'clip')} outside this folder` : 'Footage outside this folder'} can be added too, with one press there.`] : []),
+  ...(r.asks ? [`  ${filesOf(r.asks) ? `${filesOf(r.asks)} outside this folder` : 'Footage outside this folder'} can be added too, with one press there.`] : []),
   ...(r.signed === false ? [`  ${SIGN_IN_LINE}`, 'Never do that for them: it signs in as the person.'] : []),
 ];
 
@@ -127,7 +131,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   if (!a.json) {
     const part = r.offers.every((k) => k.startsWith('footage:'));
     out(SAY);
-    out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
+    out(`  ${part ? (filesOf(r) ? `There ${allOf(r) === 1 ? 'is' : 'are'} ${filesOf(r)} cut0 has not read in: add ${allOf(r) === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);
     if (!part) {
       out(`It is for ${r.made ? 'a new film' : 'the film'}, "${r.title}". If that is not the one they mean, run this again with --project <id>, before you say that to the person.`);
@@ -135,6 +139,9 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
       foundLines(seen.footage).forEach((l) => out(l));
     }
     if (r.offers.includes('speech')) out('One thing on that page is off until they turn it on: that you read what people say in the footage, since the words leave this Mac. Only they can turn it on, also where they wrote that you may: say so in the same message, in one sentence.');
+    // Files passed over in a place are said with it. The others are in no place, and there is no other word of them.
+    const past = Object.fromEntries(Object.entries(seen.passed).map(([k, n]) => [k, n - seen.footage.reduce((s, f) => s + (k === 'made' ? 0 : f.out?.[k] ?? 0), 0)]));
+    if (outSaid(past)) out(`Not counted here, and not read in: ${outSaid(past)}.`);
     // Said while the film has no footage of its own: what the agent made is known to it.
     const left = seen.left.length > 5 ? `${seen.left.slice(0, 5).join(', ')} and ${seen.left.length - 5} more` : seen.left.join(', ');
     const name = useLine(keyDir, '--footage', '<that folder>');
@@ -173,8 +180,7 @@ function showWhat(program, { folder, keyDir, out, env }) {
 function foundLines(footage) {
   const some = footage.filter((f) => f.clips + f.stills + f.sounds);
   return some.map((f) => {
-    const what = [[f.clips, 'clip'], [f.stills, 'photo'], [f.sounds, 'sound file']].filter(([n]) => n).map(([n, one]) => plural(n, one));
-    return `It found ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]} in ${f.folders.map((x) => path.basename(x)).join(', ')}.`;
+    return `It found ${filesOf(f)} in ${f.folders.map((x) => path.basename(x)).join(', ')}.${outSaid(f.out) ? ` Not read in with them: ${outSaid(f.out)}.` : ''}`;
   });
 }
 // Whether cut0 is there at all.

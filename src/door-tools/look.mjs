@@ -1,6 +1,7 @@
 // `look_at_happenings`: what `cut0 kit look` does, for an agent that has cut0's tools. Without a form it gives the next few
 // happenings nobody looked at, with their clips and the lines to fill in; with one it writes them down. The
 // kit sends its forms here as well, so there is one way in, with the rights of whoever writes.
+import { neverTaken } from '../footage-here.mjs';
 import { looksLikeFile } from '../door-filter.mjs';
 import { ALSO, HOW } from '../happenings/form.mjs';
 import { saidOf } from '../happenings/store.mjs';
@@ -46,7 +47,7 @@ export function lookAtHappenings(a, { store, env, reader }) {
   checkProjectId(a.project, 'project'); const bad = unknownFields(a, Object.keys(LOOK_TOOL.inputSchema.properties), { what: 'look_at_happenings' }); if (bad.length) throw new Refusal(bad); store.needProject(a.project);
   if (a.form !== undefined) {
     const out = writeForm(store, env, a.project, a.form, reader, { badLine: (t) => (looksLikeFile(t) ? NO_FILES : null) }); const { happenings } = readHappenings(store, a.project, reader); const left = leftToLook(happenings);
-    return { ...out, left: left.length, ...(left.length ? {} : { all_looked_at: [`cut0://happenings/${a.project} is the film as what happened in it now.`, waysLine(store, a.project, reader, happenings)].filter(Boolean).join(' ') }) };
+    return { ...out, left: left.length, ...(left.length ? {} : { all_looked_at: [`cut0://happenings/${a.project} is the film as what happened in it now.`, waysLine(store, a.project, reader, happenings), neverTaken(store, a.project)].filter(Boolean).join(' ') }) };
   }
   const { happenings } = readHappenings(store, a.project, reader);
   if (a.looking !== undefined) {
@@ -58,7 +59,7 @@ export function lookAtHappenings(a, { store, env, reader }) {
   const all = sheetsOf(store, a.project, reader, a.again ? { ids: a.again, happenings } : { happenings }); const gone = a.again?.filter((_, i) => !all[i]) ?? []; if (gone.length) throw new Refusal({ field: 'again', fix: `there is no happening ${gone.join(', ')} in this film.` }, 404);
   const mine = a.again ? all : spanOf(all, a, happenings); const now = mine.slice(0, most); const known = peopleLines(peopleKnown(store, a.project, reader, { happenings }));
   if (env && now.length) nowLooking(store, a.project, now.map((x) => x.h.id), env.actor);
-  if (!now.length) return { line: `${lineOf(happenings)} Nothing is left to look at${all.length ? ' between these two' : ''}.`, left: all.length };
+  if (!now.length) return { line: `${lineOf(happenings)} Nothing is left to look at${all.length ? ' between these two' : ''}.${all.length ? '' : [neverTaken(store, a.project)].filter(Boolean).map((l) => ` ${l}`).join('')}`, left: all.length };
   return {
     line: `${now.length} of ${mine.length} sheets that are left, one for each happening or, of a very large one, for each 48 clips. Look at each clip at the seconds given, then send the form.`, left: mine.length - now.length,
     how: HOW, ...(known.length ? { people: known } : {}),

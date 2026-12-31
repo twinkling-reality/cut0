@@ -336,6 +336,12 @@ about the camera it came from, and asks for none of these, at any depth:
   that ffmpeg wrote, pictures and sounds without a camera or recorder in them. Clips beside one that a version
   uses count as footage, also converted ones.
 
+An edited photo called `FullSizeRender` is output only where the photo it was made from lies there too.
+
+The question gives every kind of file by its number, and how many files of the folder are left out: made by an edit, a link to a
+file elsewhere, in a folder with a dot in front of its name, or in iCloud and not downloaded. The same is said when all of the
+footage was looked at, for the files that cut0 never took in.
+
 Where footage and output lie in one folder, the page names what is left out, and reading the folder in
 leaves it out. A film that has footage already is not asked about more that was only found by looking: the
 agent names it with `--footage`, or a version uses a clip of it that the film does not have and ffmpeg did

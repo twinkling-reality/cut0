@@ -464,7 +464,7 @@ function choicesOf(o) {
   const all = o.items.filter((x) => x.key.startsWith('footage:'));
   const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
   const footage = [false, true].flatMap((stills) => [false, true].map((off) => all.filter((x) => !!x.stills === stills && !!x.off === off))).filter((xs) => xs.length)
-    .map((xs) => ({ keys: xs.map((x) => x.key), name: CONNECTION.footage({ clips: sum(xs.map(kindsOf), 'clips'), stills: sum(xs.map(kindsOf), 'stills') }), how: CONNECTION.footageHow(sum(xs, 'busy')) }));
+    .map((xs) => ({ keys: xs.map((x) => x.key), name: CONNECTION.footage({ clips: sum(xs.map(kindsOf), 'clips'), stills: sum(xs.map(kindsOf), 'stills') }), how: CONNECTION.footageHow(sum(xs, 'busy'), sum(xs, 'out')) }));
   return [...footage, ...(o.items.some((x) => x.key === 'speech') ? [{ keys: ['speech'], name: CONNECTION.speech, how: CONNECTION.speechHow }] : [])];
 }
 function connection(o) {

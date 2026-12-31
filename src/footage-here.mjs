@@ -18,12 +18,13 @@ const is = (n) => (n === 1 ? 'is' : 'are');
 export const countedMark = (store, project) => store.db.prepare("SELECT max(json_extract(data, '$.here.at')) AS at FROM jobs WHERE project = ? AND kind = 'scan'").get(project).at ?? '';
 
 // { holds, files, fresh, missing: [{ why, files }], line }, or null where nothing to speak of is missing or it is not counted yet. New files in
-// a folder of the film are told however few they are.
-export function footageHere(store, project, { owner = false } = {}) {
+// a folder of the film are told however few they are. all: so is everything else, for whoever is about to say that all of the footage was
+// looked at.
+export function footageHere(store, project, { owner = false, all: every = false } = {}) {
   if (findingClips(store, project)) return null;
   const counted = store.folders(project).map((f) => ({ folder: f.path, scan: store.jobFor('scan', f.path, project) })).filter((x) => x.scan?.status === 'done' && x.scan.data?.here);
   if (!counted.length) return null;
-  const n = { holds: 0, fresh: 0, growing: 0, offline: 0, failed: 0, kinds: 0, left_out: 0, beside: 0 };
+  const n = { holds: 0, fresh: 0, growing: 0, offline: 0, failed: 0, kinds: 0, left_out: 0, hidden: 0, links: 0, beside: 0 };
   let more = false;
   const paths = store.db.prepare('SELECT DISTINCT path, asset FROM main.asset_paths WHERE project = ? AND path >= ? AND path < ?');
   const mine = new Set(store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE project = ?').all(project).map((r) => r.asset));
@@ -36,7 +37,7 @@ export function footageHere(store, project, { owner = false } = {}) {
     n.holds += holds;
     n.fresh += here.fresh; n.growing += here.growing;
     n.failed += Math.max(0, here.files - held - holds - out - here.fresh - here.growing);
-    n.offline += here.offline; n.kinds += here.kinds; n.left_out += here.left_out + out;
+    n.offline += here.offline; n.kinds += here.kinds; n.left_out += here.left_out + out; n.hidden += here.hidden ?? 0; n.links += here.links ?? 0;
     n.beside += here.beside?.files ?? 0;
     more ||= !!here.beside?.more;
   }
@@ -47,6 +48,8 @@ export function footageHere(store, project, { owner = false } = {}) {
     ['growing', (k) => `${k} ${is(n.growing)} still being copied`],
     ['offline', (k) => `${k} ${is(n.offline)} in iCloud and not downloaded`],
     ['kinds', (k) => `${k} ${is(n.kinds)} of a kind cut0 cannot read`],
+    ['hidden', (k) => `${k} ${n.hidden === 1 ? 'lies' : 'lie'} in a folder with a dot in front of its name`],
+    ['links', (k) => `${k} ${n.links === 1 ? 'is a link to a file' : 'are links to files'} elsewhere`],
     ['failed', (k) => `${k} could not be read`],
     ['left_out', (k) => `${k} ${n.left_out === 1 ? 'was' : 'were'} left out by the person`],
   ].filter(([key]) => n[key]);
@@ -54,10 +57,10 @@ export function footageHere(store, project, { owner = false } = {}) {
   const all = n.holds + lost;
   // What the person left out themselves is no news alone.
   const much = lost - n.left_out >= MANY && lost >= SHARE * all;
-  if (!much && !n.fresh) return null;
+  if (!much && !n.fresh && !(every && lost)) return null;
   const out = { holds: n.holds, files: all, ...(n.fresh ? { fresh: n.fresh } : {}), missing: missing.map(([why]) => ({ why, files: n[why] })) };
   const press = `The person takes ${n.fresh === 1 ? 'it' : 'them'} in with ${READ_IN}. cut0 does not do it by itself.`;
-  if (!much) return { ...out, line: `${num(n.fresh)} new ${n.fresh === 1 ? 'file lies' : 'files lie'} in ${theFolder} of this film that cut0 has not read in. ${press}` };
+  if (!much && !every) return { ...out, line: `${num(n.fresh)} new ${n.fresh === 1 ? 'file lies' : 'files lie'} in ${theFolder} of this film that cut0 has not read in. ${press}` };
   const root = n.beside ? path.dirname(counted[0].folder) : counted[0].folder;
   const one = n.beside ? new Set(counted.filter((x) => x.scan.data.here.beside?.files).map((x) => path.dirname(x.folder))).size === 1 && counted.every((x) => path.dirname(x.folder) === root) : counted.length === 1;
   const where = owner && one ? root : n.beside ? 'its folders and beside them' : counted.length === 1 ? 'its folder' : 'its folders';
@@ -67,3 +70,6 @@ export function footageHere(store, project, { owner = false } = {}) {
     line: `cut0 holds ${num(n.holds)} of ${more ? 'at least' : 'about'} ${num(round(all))} files of footage in ${where}: ${missing.sort(([a], [b]) => n[b] - n[a]).map(([key, say]) => say(num(key === 'fresh' ? n[key] : round(n[key])))).join(', ')}.${n.fresh ? ` ${press.replace('takes them in', 'takes the new ones in').replace('takes it in', 'takes the new one in')}` : ''}${only ? '' : ` Ask the person whether the film is to have ${n.fresh ? 'the rest' : 'them'}.`}`,
   };
 }
+
+// What stands behind "nothing is left to look at": the files that nobody could look at, since cut0 never took them in. Null where there are none.
+export const neverTaken = (store, project) => { const here = footageHere(store, project, { all: true }); return here ? `That is of the clips cut0 has. ${here.line}` : null; };
