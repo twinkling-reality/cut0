@@ -338,7 +338,7 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 [data-works] { cursor: default; }
 [data-works=in] { -webkit-text-fill-color: transparent; }
 [data-works=in] > * { opacity: 0; }
-[data-works]::placeholder { color: transparent; }
+[data-works]::placeholder { -webkit-text-fill-color: transparent; }
 [data-works=in] > .frame-key { opacity: 1; -webkit-text-fill-color: currentColor; }
 :is([data-works=end], [data-works=over]) { opacity: 0.55; }
 .works-said { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

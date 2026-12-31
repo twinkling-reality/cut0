@@ -33,6 +33,7 @@ import { clipsById } from './clips.js';
 import { calledOf, withoutEnding } from './clip-name.js';
 import { spaced as words, whoIs } from './label-words.js'; // labels come from the daemon in plain words
 import { picturesIn, waiting } from './waiting.js';
+import { lastWins } from './answered.js';
 
 const LINE_H = 24;
 // On a phone, where a line takes a finger.
@@ -92,6 +93,7 @@ export function breakdownRoom(page, { api, project, openClips = () => {} }) {
     page, api, project, openClips,
     // What is known of the film (counts, parts), and of each list read so far: how many it has, its
     // members where they are read, and the pages asked for.
+    wins: lastWins(() => { if (B === me) me.page.draw(); }),
     sum: null, known: new Map(), reading: true, said: '', again: null, lists: [], list: null,
     open: 'film:people', next: null, chosen: 0, renaming: null, moments: new Map(), moment: -1, songs: null, clips: new Map(),
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(), cells: new Map(),
@@ -593,9 +595,10 @@ function drawChosen(lay, H) {
   const row = (id, k, v) => { const dd = h('dd', {}, v); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };
   const press = (text, onclick, more = {}) => h('button', { class: 'bd-press', type: 'button', text, onmousedown: (ev) => ev.preventDefault(), onclick, ...more });
   // The letter agents call them by: chosen while they are named, and said once there is one.
+  const letter = letterOf(item);
   if (kind === 'people' && typing) {
-    row('letter', 'Letter', h('span', { class: 'bd-letters', 'data-testid': 'person-letters' }, ...[...'ABCDEFGH'].map((L) => press(L, () => say({ op: 'name_person', person: item.id, ...(item.face ? { face: item.face } : {}), letter: item.letter === L ? null : L }), { class: `bd-press${item.letter === L ? ' on' : ''}`, 'data-letter': L, 'aria-pressed': String(item.letter === L) }))));
-  } else if (item.letter) row('letter', 'Letter', item.letter);
+    row('letter', 'Letter', h('span', { class: 'bd-letters', 'data-testid': 'person-letters' }, ...[...'ABCDEFGH'].map((L) => press(L, () => setLetter(item, letterOf(item) === L ? null : L), { class: `bd-press${letter === L ? ' on' : ''}`, 'data-letter': L, 'aria-pressed': String(letter === L) }))));
+  } else if (letter) row('letter', 'Letter', letter);
   if (kind === 'songs') {
     // A song: its length, its tempo when the read has it, and where it gives way to the next song.
     if (item.seconds) row('length', 'Length', span(item.seconds));
@@ -761,6 +764,16 @@ function partMoment() {
   say({ op: 'part_person', person: p.id, ...(p.face ? { face: p.face } : {}), asset: at.asset }, null, (me) => me.moments.clear());
 }
 // One act on the chosen person, and the lists read again after it.
+// The letter stands as chosen at once, and the last one is what is saved.
+const letterOf = (item) => B.wins.at(`letter ${item.id}`, item.letter ?? null);
+async function setLetter(item, letter) {
+  const me = B;
+  const op = { op: 'name_person', project: me.project, person: item.id, ...(item.face ? { face: item.face } : {}), letter };
+  const out = await me.wins.set(`letter ${item.id}`, letter, () => me.api.act([op], { shown: true }), () => (B === me ? readAgain(me) : null));
+  if (B !== me) return;
+  me.said = out.ok ? '' : `Nothing was changed. ${out.error?.line ?? ''}`.trim();
+  me.page.draw();
+}
 async function say({ op, ...act }, refused = null, done = null) {
   const me = B;
   try { await me.api.act([{ op, project: me.project, ...act }]); } catch (e) {

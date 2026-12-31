@@ -46,23 +46,37 @@ if (typeof addEventListener === 'function') for (const type of ['click', 'change
   const w = el && on.get(el);
   const typed = type === 'keydown' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !!el?.matches(FIELD);
   if (w?.sign && (type === 'click' || typed || (type === 'keydown' && !el.matches(FIELD)))) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
-  const mine = press = { el, keys: !!el && el === document.activeElement, changed: false, w: null, typed };
+  const mine = press = { el, keys: !!el && el === document.activeElement, changed: () => false, w: null, typed };
   if (el) watch(mine);
   setTimeout(() => { if (press === mine) press = null; }, 0);
 }, true);
 
-// A page that draws itself again as it was has answered nothing.
+// Whether the page changed by a press: seen until it was drawn once more, each thing as it was before the press beside what
+// it is after it. A page that draws itself again as it was has answered nothing.
 const nodesOf = (list) => [...list].map((n) => n.outerHTML ?? n.data).join('');
-function shows(r) {
-  if (r.type === 'childList') return nodesOf(r.addedNodes) !== nodesOf(r.removedNodes);
-  if (r.type === 'characterData') return r.oldValue !== r.target.data;
-  return !/^(data-|aria-busy$)/.test(r.attributeName) && r.oldValue !== r.target.getAttribute(r.attributeName);
+function differs(seen) {
+  const was = new Map();
+  const boxes = new Map();
+  for (const r of seen) {
+    if (r.type === 'childList') {
+      const b = boxes.get(r.target) ?? boxes.set(r.target, { gone: new Set(), come: new Set() }).get(r.target);
+      for (const n of r.removedNodes) if (!b.come.delete(n)) b.gone.add(n);
+      for (const n of r.addedNodes) if (!b.gone.delete(n)) b.come.add(n);
+    } else if (!/^(data-|aria-busy$)/.test(r.attributeName ?? '')) {
+      const of = was.get(r.target) ?? was.set(r.target, new Map()).get(r.target);
+      if (!of.has(r.attributeName)) of.set(r.attributeName, r.oldValue);
+    }
+  }
+  for (const [n, of] of was) if (n.isConnected) for (const [name, old] of of) if (old !== (name ? n.getAttribute(name) : n.data)) return true;
+  for (const [el, { gone, come }] of boxes) if (el.isConnected && nodesOf(gone) !== nodesOf(come)) return true;
+  return false;
 }
-// Whether the page changed by a press: seen until it was drawn once more.
 function watch(mine) {
-  const eyes = new MutationObserver((list) => { mine.changed ||= list.some(shows); });
+  const seen = [];
+  const eyes = new MutationObserver((list) => { seen.push(...list); });
   eyes.observe(document.body, { childList: true, subtree: true, characterData: true, characterDataOldValue: true, attributes: true, attributeOldValue: true });
   requestAnimationFrame(() => requestAnimationFrame(() => eyes.disconnect()));
+  mine.changed = () => differs(seen);
 }
 
 // ---------- what works ----------
@@ -133,7 +147,7 @@ function begin({ shown = false, waits = null, asks = false, sign = false } = {})
   }
   all.add(w);
   if (w.sign) w.soon = setTimeout(() => {
-    if (asks && mine.changed) { w.sign = false; return; }
+    if (asks && mine.changed()) { w.sign = false; return; }
     w.seen = document.createElement('i');
     w.seen.className = 'works';
     w.seen.setAttribute('aria-hidden', 'true');
@@ -175,7 +189,7 @@ export function sends(ask, { shown = false, waits = null, sign = false } = {}) {
 // Read because of a press: that works, where nothing else on the page has answered it.
 export function reads(ask) {
   if (after && all.has(after)) { if (after.sign) until(after, ask); }
-  else if (press?.el && !press.el.matches(CHOICE)) { if (!all.has(press.w)) press.w = begin({ asks: true }); until(press.w, ask); }
+  else if (press?.el && (press.typed || !press.el.matches(CHOICE))) { if (!all.has(press.w)) press.w = begin({ asks: true }); until(press.w, ask); }
   return ask;
 }
 function until(w, ask) {
