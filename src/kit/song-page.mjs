@@ -1,6 +1,7 @@
 // The songs of a film as `cut0 kit footage` tells them: what cut0://song-maps/<film> knows of each, in lines that are
 // short to read. The bars above all: where they keep one distance they are one line, "a bar every 2.5 s from 0.012",
 // and where they do not it says from when to when. What is unsure says so, by the measure that is kept beside it.
+import { heardOf } from '../film-songs.mjs';
 import { heardRange, mutedBy, overlaps, underHold } from '../holds.mjs';
 import { biggestOf, projectSongMaps, stillHears, SURE_ENOUGH } from '../song-maps.mjs';
 
@@ -67,7 +68,7 @@ export function songsIn(store, project, reader, files) {
   const maps = new Map(projectSongMaps(store, project, {}, reader).songs.map((s) => [s.asset, s])); const muted = mutedBy(store);
   return files.flatMap((x) => {
     const map = maps.get(x.media); if (!map || x.type !== 'audio') return [];
-    const hold = store.heldOf(x.media); const obs = store.listObservations({ asset: x.media, project, full: true }).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
+    const hold = store.heldOf(x.media); const obs = heardOf(store, project, x.media).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
     const value = (name) => obs.find((o) => o.name === name)?.value ?? null; const tempo = value('music.tempo');
     if (/not analysed as a song/.test(tempo?.no_beat ?? '')) return [];
     // Under a hold on a part of it, what the map has of the whole song is not told, nor what was heard around that part.

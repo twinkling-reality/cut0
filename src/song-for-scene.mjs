@@ -96,6 +96,6 @@ export function countsOf(song) {
 }
 // songs: as song-ears.mjs gives them. said: Map of a song's place in the list to { says, text, id } (as-agreed.mjs).
 export function rankSongs(scene, songs, said = new Map()) {
-  const out = songs.map((s, i) => { const word = said.get(i) ?? null; const song = s.cutter ? { ...s, off: s.page?.from_s ?? 0 } : null; const best = song ? layUnder(scene, song) : null; return { ref: s.ref, page: s.page ?? null, name: s.name, why: s.cutter ? null : s.why ?? 'it was not listened to yet', still_to_hear: !!s.still_to_hear, word, best, ends_s: s.cutter ? s.cutter.from_s + s.cutter.seconds : null, counts: countsOf(s) }; });
+  const out = songs.map((s, i) => { const word = said.get(i) ?? null; const song = s.cutter ? { ...s, off: s.page?.from_s ?? 0 } : null; const best = song ? layUnder(scene, song) : null; return { ref: s.ref, page: s.page ?? null, name: s.name, ...(s.about_s ? { about_s: s.about_s } : {}), why: s.cutter ? null : s.why ?? 'it was not listened to yet', still_to_hear: !!s.still_to_hear, word, best, ends_s: s.cutter ? s.cutter.from_s + s.cutter.seconds : null, counts: countsOf(s) }; });
   const place = (x) => (x.word?.says === 'no' ? 2 : x.best ? 0 : 1); return out.sort((a, b) => place(a) - place(b) || (b.best?.score ?? 0) - (a.best?.score ?? 0));
 }

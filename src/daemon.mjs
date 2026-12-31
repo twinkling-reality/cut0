@@ -110,6 +110,7 @@ import { createSpeechMetaViews } from './speech-meta.mjs';
 import { createFusionViews } from './signal-fusion.mjs';
 import { createFlagsViews } from './flag-proposals.mjs';
 import { createPlacesViews } from './places-infer.mjs';
+import { createWorkFolderSongs } from './work-folders/songs.mjs';
 import { createSongEars } from './song-ears.mjs';
 import { createSongMapsViews } from './song-maps.mjs';
 import { createEditTableViews } from './edit-table.mjs';
@@ -429,8 +430,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // Work folders the owner turned on, followed read only (none by default): a version file an agent
   // saves there becomes a version of its part, with no call from the agent. The Claude Code
   // connector tells it where a folder named by its Claude Code name is.
+  const folderSongs = createWorkFolderSongs({ store, extractor, heavy, log, ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}), changed: () => store.activity.changed?.() });
   const workFolders = createWorkFolders({
-    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => { stream?.wake(['work_folders']); filmShape?.ahead(); madeWork?.ahead(opts.madeMs); }, places: claudeCode.places,
+    songs: folderSongs, store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => { stream?.wake(['work_folders']); filmShape?.ahead(); madeWork?.ahead(opts.madeMs); }, places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
   // The film as one file, made of the movies exported of its parts (deliver.mjs).
@@ -461,7 +463,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, small: small.dir, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   // A yes typed in a chat, for what the owner lets one be enough for (said-yes.mjs).
   const saidYes = createSaidYes({ store, dataDir: realData, root: claudeRoot ?? defaultRoot(), skip: claudeCode.skips, log });
-  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), reader: (...a) => filmCut.reader(...a), listOf: (...a) => filmCut.listOf(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, songs: { of: (...a) => songEars.of(...a), songs: (...a) => songEars.songs(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), reader: (...a) => filmCut.reader(...a), listOf: (...a) => filmCut.listOf(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, songs: { of: (...a) => songEars.of(...a), songs: (...a) => songEars.songs(...a), list: (...a) => songEars.list(...a), reach: (...a) => songEars.reach(...a), songOf: (...a) => songEars.songOf(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -591,7 +593,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const storyWays = createStories({ store, cutStory });
   const cutOpened = createCutOpened({ store, cuts: (project) => readSentLedger(store, project).films.map((f) => f.name) });
   // The songs of the film as a cutter needs them (song-cutter.mjs).
-  const songEars = createSongEars({ store, extractor, sourceOf: ingest.sourceOf, heavy, log });
+  const songEars = createSongEars({ store, extractor, sourceOf: ingest.sourceOf, heavy, log, found: folderSongs });
   const filmStory = createFilmStory({ store, followed: workFolders, filmCut });
   // What fits a place in a cut (fits.mjs). Words are held against pictures where the model for it is on this Mac.
   const modelsDir = defaultSiglipModelsDir(realData);
@@ -805,6 +807,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     chats.stop();
     loop.stop();
     await workFolders.stop();
+    await folderSongs.stop();
     await madeWork?.close();
     await ingest.stop();
     extractor.closeWorkers?.();
@@ -866,7 +869,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, madeWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, folderSongs, madeWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
     get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, small, passkeys,
     get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),

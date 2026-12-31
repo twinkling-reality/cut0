@@ -20,6 +20,8 @@ import { shotsAgainst } from '../learned.mjs';
 import { plain, quoted } from '../agent-loop/words.mjs';
 import { numbersOf } from '../clip-numbers.mjs';
 import { displaySizeOf } from '../preview-plan.mjs';
+import { filmSong, heardOf, songMeasured } from '../film-songs.mjs';
+import { songsBeside } from './files-in.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
@@ -29,7 +31,7 @@ const MADE = /^(?:renders|exports)\//; // what the kit made itself is no footage
 const letters = (t) => String(t).normalize('NFKD').toLowerCase().replace(/[\u2019']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 // Whether cut0 is still to listen to a song, so that what is not known of it comes by itself.
-export const unheard = (store, project, media) => !!store.db.prepare("SELECT 1 FROM main.jobs WHERE project = ? AND ref = ? AND kind IN ('sound', 'music') AND status IN ('queued', 'running') LIMIT 1").get(project, media);
+export const unheard = (store, project, media) => (!store.inProject(project, media) && filmSong(store, project, media) ? !songMeasured(store, project, media) : !!store.db.prepare("SELECT 1 FROM main.jobs WHERE project = ? AND ref = ? AND kind IN ('sound', 'music') AND status IN ('queued', 'running') LIMIT 1").get(project, media));
 
 // Every name a file goes by, in small letters: where it lies, its name, its name without the ending, its id, and the number
 // its name ends with. A name of several files is a list of them.
@@ -68,7 +70,8 @@ function barsOf(map, known = true) {
 
 // reader: who asks, where that is not the agent whose folder it is. by_id: a clip goes by its id alone, for an agent that
 // cut0 names no file to: what a file is called may say who is in it.
-export function knowledge(store, project, { root, files, reading = false }, { reader = createGraphDoor({ store }).reader(), by_id = false } = {}) {
+export function knowledge(store, project, { root, files: clips, reading = false }, { reader = createGraphDoor({ store }).reader(), by_id = false } = {}) {
+  const files = [...clips, ...songsBeside(store, project, root)];
   const muted = mutedBy(store); const names = by_id ? new Map(files.map((f) => [f.asset.id, [f]])) : namesOf(files);
   for (const [n, f] of numbersOf(store, project, files)) names.set(n, [f]);
   const shared = reader.speechSeen(project, 'P');
@@ -89,7 +92,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
     const [w, h] = displaySizeOf(asset) ?? [asset.width, asset.height];
     const base = { ...c, width: Number(w) || null, height: Number(h) || null, name: by_id ? c.media : path.basename(c.file), hold };
     if (hold === true) return base;
-    const obs = store.listObservations({ asset: asset.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
+    const obs = heardOf(store, project, asset.id).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
     const value = (name) => obs.find((o) => o.name === name)?.value ?? null; const shots = value('clip.shots');
     const loud = value('loudness.momentary'); const summary = value('loudness.summary'); const seen = value('vision.frames');
     return {

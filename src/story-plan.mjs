@@ -4,6 +4,7 @@
 // Append-only event kind: 'story_plan' (owner confirms; agent may propose when not yet confirmed).
 // Board route: GET /api/board/story-plan?project=<id>
 // Agent read:  cut0://story-plan/<project>
+import { filmSong } from './film-songs.mjs';
 import path from 'node:path';
 import { Refusal, checkProjectId, unknownFields } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
@@ -97,7 +98,7 @@ export function validateStoryPlanInput(input, { store = null, project = null, by
         throw new Refusal({ field: `${base}.asset`, fix: `${base}.asset must be a clip asset id like "a0123456789abcdef".` });
       }
       asset = s.asset.trim();
-      if (store && project && !store.inProject(project, asset)) {
+      if (store && project && !store.inProject(project, asset) && !filmSong(store, project, asset)) {
         throw new Refusal({ field: `${base}.asset`, fix: `asset ${asset} is not in project ${project}.` }, 404);
       }
     }
@@ -300,7 +301,7 @@ export function songNames(store, project) {
   const cut = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.name' ORDER BY event DESC LIMIT 1");
   return (id) => {
     if (own.get(id)?.label) return own.get(id).label;
-    const at = file.get(id, project)?.path;
+    const at = file.get(id, project)?.path ?? filmSong(store, project, id)?.files[0];
     if (at) return withoutEnding(path.basename(at)) || null;
     const { name } = JSON.parse(cut.get(project, id)?.value ?? '{}');
     return typeof name === 'string' ? withoutEnding(name.split('/').pop()) || null : null;

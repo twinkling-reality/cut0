@@ -2,10 +2,16 @@
 // kept once as numbers, `music.heard` of a file and `listen.song` of a page, and the map is worked out from them each time it is
 // asked for. A song new to the film is heard with the rest of its music (ingest/handlers/audio.mjs), one from before when it is first asked for.
 //
+// A song that lies in the film's work folder is no clip of it: what is known of that one is kept by film-songs.mjs, and told the same way.
+//
 //   hearSong(...)            hear one file now and keep it: for whoever stands behind the gate for heavy work already
-//   createSongEars(...)      { of, hear, songs }: what is known, what is still to be heard, and every song there is
-import { biggestOf, projectSongMaps, SURE_ENOUGH } from './song-maps.mjs';
+//   createSongEars(...)      { of, hear, songs, list, find, songOf }: what is known, what is still to be heard, and every song there is
+//
+// Nobody waits for a song to be heard: whoever asks for one that is not is told how long it takes, and it is heard next.
+import { filmSongs, foldersOf, heardOf, nameInFilm, namedSongs, placeNamed, songFiles, songMeasured, songsMeasured, soundsAlike, LEAST_S } from './film-songs.mjs';
+import { biggestOf, mapOfSong, songClips, SURE_ENOUGH } from './song-maps.mjs';
 import { cutterMap, laterBy } from './song-cutter.mjs';
+import { countsOf } from './song-for-scene.mjs';
 import { extractorActor, Refusal } from './refusal.mjs';
 import { mutedBy, underHold } from './holds.mjs';
 import { openGate } from './heavy/gate.mjs';
@@ -13,7 +19,7 @@ import { padOf, soundInfoOf, withQos } from './media.mjs';
 
 const HEARD = 'music.heard'; const PAGE = 'listen.song';
 const ACTOR = extractorActor('song-ear', 'cut0-voice song: AUSoundIsolation, SoundAnalysis', '1');
-const WAIT_MS = 9000; const AGAIN_MS = 600000;
+const AGAIN_MS = 600000;
 const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 const heldParts = (hold) => (Array.isArray(hold) ? hold : []);
 
@@ -25,8 +31,8 @@ export async function hearSong({ store, extractor }, { asset, project, file, str
   const run = store.startRun(ACTOR, project, { asset: asset.id, params: { muted, held } }); store.observe(run, [{ name: HEARD, value }]); return value;
 }
 
-export function createSongEars({ store, extractor = null, sourceOf = () => null, heavy = openGate, log = () => {}, waitMs = WAIT_MS }) {
-  const muted = mutedBy(store); const waiting = new Map(); const failed = new Map();
+export function createSongEars({ store, extractor = null, sourceOf = () => null, heavy = openGate, log = () => {}, found = null }) {
+  const muted = mutedBy(store); const waiting = new Map(); const failed = new Map(); const alike = new WeakMap();
   const newest = store.db.prepare('SELECT id, run, value FROM observations WHERE project = ? AND asset = ? AND name = ? ORDER BY event DESC LIMIT 1');
   const pages = store.db.prepare(`SELECT id, run, value FROM observations WHERE project = ? AND name = '${PAGE}' ORDER BY event DESC`);
   // What was heard of a file, for this reader: undefined where it is still to be heard.
@@ -43,31 +49,75 @@ export function createSongEars({ store, extractor = null, sourceOf = () => null,
     return waiting.get(key);
   }
 
-  // A file's name is for finding it alone: it is told to no agent (docs/explanation/security.md).
-  const nameOf = (project, id) => { const p = store.assetPaths(id, project)[0]?.path ?? ''; return p.split('/').pop() || id; };
   const pageList = (project) => pages.all(project).map((r) => { const { heard, ...about } = JSON.parse(r.value); return { ref: r.id, name: about.label, page: about, heard }; });
-  // Every song a cut could use: { ref, name, page? }.
-  const songs = (project, reader) => [...projectSongMaps(store, project, {}, reader).songs.map((s) => ({ ref: s.asset, name: nameOf(project, s.asset), map: s })), ...pageList(project)];
-  function find(project, ref, reader) {
-    const all = songs(project, reader); const low = String(ref).toLowerCase(); const stem = (n) => n.toLowerCase().replace(/\.[a-z0-9]{2,5}$/, '');
-    const hit = all.filter((s) => s.ref === ref).concat(all.filter((s) => s.ref !== ref && [s.name.toLowerCase(), stem(s.name)].includes(low))); if (hit.length) return hit[0];
-    throw new Refusal({ field: 'song', fix: `there is no song ${String(ref).slice(0, 80)} in ${project}. ${all.length ? `Its songs: ${all.slice(0, 12).map((s) => `${s.ref} (${s.page ? s.name : `${s.map.duration_s} s`})`).join(', ')}.` : 'It has no songs yet, and no page was listened to for a song.'}` }, 404);
+  // Every song a cut could use: { ref, name, files, file?, seconds, clip?, page? }. file: what it is called in the film's work folder, for
+  // the kit in that folder alone: no answer through the door has it (docs/explanation/security.md).
+  function songs(project, reader) {
+    const one = (ref, seconds, files, more) => { const file = files.map((f) => nameInFilm(store, project, f)).find(Boolean); return { ref, name: (file ?? files[0] ?? ref).split('/').pop(), files, ...(file ? { file } : {}), seconds, ...more }; };
+    return [...songClips(store, project, reader).map((a) => one(a.id, Number(a.duration) || 0, store.assetPaths(a.id, project).map((p) => p.path).filter((p) => p.startsWith('/')), { clip: true, no_song: a.no_song })), ...filmSongs(store, project).map((s) => one(s.media, s.seconds, s.files, {})), ...pageList(project)];
+  }
+  // How one that is not measured stands: { why, about_s? }, and ask: whether it is to be measured next.
+  function waits(project, s, { ask = false } = {}) {
+    if (s.clip) { if (ask) hear(project, s.ref); const key = `${project}\0${s.ref}`; return waiting.has(key) ? { why: 'cut0 is listening to it now', about_s: Math.ceil(2 + s.seconds * 0.02) } : { why: failed.has(key) ? 'cut0 could not listen to it' : 'cut0 has not listened to it yet' }; }
+    return (ask ? found?.ask(project, s.ref) : null) ?? { why: songMeasured(store, project, s.ref)?.failed ?? 'cut0 has not measured it yet' };
+  }
+  // What tells a measured song apart from the others: its tempo and how much of it is sung. What a file has is worked out once.
+  const facts = new WeakMap();
+  function countsIn(project, s, had) {
+    if (store.heldOf(s.ref)) return null; const by = facts.get(store) ?? new Map(); facts.set(store, by); const key = `${project} ${s.ref}`;
+    if (!by.has(key)) { const all = heardOf(store, project, s.ref); const bpm = all.filter((o) => o.name === 'music.tempo').at(-1)?.value?.bpm ?? null; const heard = s.clip ? had : songMeasured(store, project, s.ref)?.heard; by.set(key, { ...countsOf({ map: { bpm }, heard, cutter: heard ? cutterMap(heard) : null }) }); }
+    return by.get(key);
+  }
+  // The same for who asks what songs there are: those that can be one, each with whether it is measured, what could not be read, and where
+  // songs are to lie: { songs: [{ ...song, measured, why?, about_s?, also?, same_sound_as? }], short, unread: [{ file, why }], folders }.
+  function list(project, reader) {
+    const all = songs(project, reader).filter((s) => s.page || (s.seconds >= LEAST_S && !s.no_song)); const done = songsMeasured(store, project); const soon = found?.waits(project) ?? new Map(); const heard = new Map();
+    const out = all.map((s) => {
+      if (s.page) return { ...s, measured: true }; const also = s.files.map((f) => nameInFilm(store, project, f)).filter((f) => f && f !== s.file); const had = s.clip ? known(project, s.ref, reader) : done.get(s.ref);
+      if (had && !had.failed) { heard.set(s.ref, s.clip ? had : null); return { ...s, also, measured: true, counts: countsIn(project, s, had) }; } const about_s = soon.get(s.ref); return { ...s, also, measured: false, ...(about_s ? { why: 'cut0 is still measuring', about_s } : waits(project, s)) };
+    });
+    // Two that are measured and as long as each other are held against each other once, and that is kept with the files they are.
+    const of = (id) => heard.get(id) ?? songMeasured(store, project, id)?.heard; const pairs = alike.get(store) ?? new Map(); alike.set(store, pairs); const can = out.filter((s) => s.measured && !s.page && !store.heldOf(s.ref));
+    for (const [i, a] of can.entries()) { const twin = can.slice(0, i).find((b) => { if (Math.abs(a.seconds - b.seconds) > 1) return false; const key = `${a.ref} ${b.ref}`; if (!pairs.has(key)) pairs.set(key, soundsAlike(of(a.ref), of(b.ref))); return pairs.get(key); }); if (twin) a.same_sound_as = twin; }
+    const files = songFiles(store, project); return { songs: out, short: files.filter((f) => !f.broken && f.seconds < LEAST_S).length, unread: files.filter((f) => f.broken).map((f) => ({ file: nameInFilm(store, project, f.path), why: f.broken })), followed: foldersOf(store, project).length > 0 };
   }
 
-  // One song: { ref, name, page?, heard, map } with map null and why where it is not known (yet). wait: whether to stay for it.
-  async function of(project, ref, reader, { wait = true } = {}) {
-    const s = typeof ref === 'object' ? ref : find(project, ref, reader); if (s.page) return { ...s, cutter: laterBy(cutterMap(s.heard, { whole: false }), s.page.from_s ?? 0) };
-    let heard = known(project, s.ref, reader);
-    if (heard === undefined) { const coming = hear(project, s.ref); if (wait) { let t = null; await Promise.race([coming, new Promise((go) => { t = setTimeout(go, waitMs); })]); clearTimeout(t); heard = known(project, s.ref, reader); } }
-    const soon = waiting.has(`${project}\0${s.ref}`);
-    if (!heard) return { ...s, cutter: null, why: heard === null ? 'part of it is held back, and it was not listened to since' : soon ? 'cut0 is listening to it now: read this again in half a minute' : 'cut0 could not listen to it', ...(soon ? { still_to_hear: true } : {}) };
-    const m = s.map; const sure = (x) => x.confidence === null || x.confidence === undefined || x.confidence >= SURE_ENOUGH; const hold = reader.owner ? [] : heldParts(store.heldOf(s.ref));
+  function hits(project, ref, reader) { const all = songs(project, reader); const own = all.filter((s) => s.ref === ref); const files = all.filter((s) => !s.page); const by = own.length ? own : namedSongs(store, project, files, ref); return { all, by: by.length ? by : all.filter((s) => s.page && s.name.toLowerCase() === String(ref).toLowerCase()) }; }
+  function find(project, ref, reader) {
+    // Neither says a file's name, not even the one that was asked for: which file is which is said in the film's folder.
+    const { all, by } = hits(project, ref, reader); if (by.length === 1) return by[0]; const WHICH = 'cut0 kit song . --list, in the folder of the film, says each song with its id and its file.';
+    if (by.length) throw new Refusal({ field: 'song', fix: `that is the name of ${by.length} songs. Say which by its id: ${by.map((s) => s.ref).join(', ')}. ${WHICH}` }, 409);
+    throw new Refusal({ field: 'song', fix: `${project} has no song of that name or id. ${all.some((s) => s.page || s.seconds >= LEAST_S) ? WHICH : 'It has no songs yet: cut0://song/<project> says where to put them.'}` }, 404);
+  }
+  // The same, for a name that may be the path of a file nobody asked for before: it is read in first.
+  async function reach(project, ref, reader) {
+    if (!hits(project, ref, reader).by.length && /[/\\]|\.[a-z0-9]{2,5}$/i.test(ref)) {
+      if (placeNamed(store, project, ref).outside) throw new Refusal({ field: 'song', fix: 'that file lies in none of the work folders of this film, so cut0 does not open it. Put the song into the folder songs of the work folder.' }, 403);
+      await found?.take(project, ref);
+    }
+    return find(project, ref, reader);
+  }
+  // Which song a row of a cut plays, by its file and then by its media, or null. A file of music that was not read in yet is, and has no id until then.
+  function songOf(project, reader) {
+    const all = songs(project, reader).filter((s) => !s.page);
+    return (file, media, { music = false, whole = false } = {}) => {
+      if (file) { const by = namedSongs(store, project, all, file); const exact = by.length === 1 && (!whole || by[0].files.some((f) => placeNamed(store, project, file).files?.some((x) => x.toLowerCase() === f.toLowerCase()))); if (exact) return by[0].ref; }
+      if (whole) return null; const own = all.find((s) => s.ref === media); if (own) return own.ref; return music && file && found?.want(project, file)?.coming ? `new:${file}` : null;
+    };
+  }
+
+  // One song: { ref, name, file?, page?, heard, map } with map null and why where it is not known (yet), and about_s: how long that takes.
+  async function of(project, ref, reader, { ask = true } = {}) {
+    const s = typeof ref === 'object' ? ref : await reach(project, ref, reader); if (s.page) return { ...s, cutter: laterBy(cutterMap(s.heard, { whole: false }), s.page.from_s ?? 0) };
+    const heard = s.clip ? known(project, s.ref, reader) : songMeasured(store, project, s.ref)?.heard ?? undefined; const map = mapOfSong(store, project, s.ref, reader);
+    if (!heard) { const { why, about_s } = heard === null ? { why: 'part of it is held back, and it was not listened to since' } : waits(project, s, { ask }); return { ...s, map, cutter: null, why, ...(about_s ? { still_to_hear: true, about_s } : {}) }; }
+    const m = map; const sure = (x) => x.confidence === null || x.confidence === undefined || x.confidence >= SURE_ENOUGH; const hold = reader.owner ? [] : heldParts(store.heldOf(s.ref));
     const biggest = hold.length ? biggestOf(m.sections, m.hits.map((h) => ({ t: h.at_s, rise_db: h.rise_db })), null) : m.biggest;
     const cutter = cutterMap(heard, {
       marks: m.hits.filter(sure), endings: m.phrase_ends.filter((p) => p.kind === 'decay' && sure(p)), edges: m.sections.filter(sure).map((x) => x.from_s), biggest,
       given: m.vocal_entries.filter((v) => v.source !== 'sound.windows' && v.to_s > v.from_s).map((v) => [v.from_s, v.to_s]),
     });
-    return { ...s, heard, cutter, bars: m.downbeats, ...(hold.length ? { held_back: hold } : {}) };
+    return { ...s, map, heard, cutter, bars: m.downbeats, ...(hold.length ? { held_back: hold } : {}) };
   }
-  return { of, hear, find, songs, known };
+  return { of, hear, find, reach, songs, list, songOf, known };
 }

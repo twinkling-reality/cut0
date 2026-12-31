@@ -19,6 +19,7 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
 import { partsKept, readSentFilmTimeline } from './sent-films.mjs';
 import { chosenOf, happenings, idsNow, sameOrder, standsAs, storyRows } from './stories.mjs';
+import { filmSong, filmSongs, namedSongs } from './film-songs.mjs';
 import { plannedStory, songNames } from './story-plan.mjs';
 import { listKey } from './work-folders/version-file.mjs';
 
@@ -76,7 +77,7 @@ function saidIn(store, project) {
 export function songsInCut(store, project, tl, labelOf = songNames(store, project)) {
   const out = new Map();
   for (const p of tl.parts.filter((x) => x.list && fs.existsSync(x.list))) for (const r of parseEditTableTsv(fs.readFileSync(p.list, 'utf8')).rows.filter(isMusicRow)) {
-    const asset = tl.clip_of(r.file, r.media) ?? (store.inProject(project, r.media) ? r.media : null); const file = path.parse(path.basename(r.file || '')).name; const label = asset ? labelOf(asset) : null; const name = bare(file || label || r.media);
+    const asset = tl.clip_of(r.file, r.media) ?? (store.inProject(project, r.media) || filmSong(store, project, r.media) ? r.media : null) ?? (r.file ? namedSongs(store, project, filmSongs(store, project), r.file)[0]?.media : null) ?? null; const file = path.parse(path.basename(r.file || '')).name; const label = asset ? labelOf(asset) : null; const name = bare(file || label || r.media);
     const at_s = p.start_s + (r.rec_in || 0) / tl.fps; const had = out.get(wordsOf(name));
     if (had) had.at_s = Math.min(had.at_s, at_s); else out.set(wordsOf(name), { asset, name, names: [...new Set([name, label].flatMap(called))], at_s });
   }
