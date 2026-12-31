@@ -53,7 +53,7 @@ What a stopped command had written so far stays where it is: cut0 does not know 
 
 A chat that [hears cut0 by itself](agents-hear-by-themselves.md) is told once, when it starts on a film with
 video, to put `cut0 run` before ffmpeg and any other heavy command, and which of cut0's own answers need
-no command at all.
+no command at all. The page of `cut0 kit begin`, which a chat starts with, says it in one sentence too.
 
 ## What it cannot do
 

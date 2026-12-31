@@ -31,7 +31,8 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   const f = harbourFilm(); const page = begin(f);
   assert.match(page, /^Harbour: 9 clips and 1 song, filmed on 2 days\. The film is harbour in cut0\./);
   // The paths of the folder and of cut0 are as long as this Mac makes them.
-  const letters = page.replaceAll(f.dir, '.').replaceAll(ROOT, '.').length; assert.ok(letters < 4900, `${letters} letters`);
+  const letters = page.replaceAll(f.dir, '.').replaceAll(ROOT, '.').length; if (process.env.TELL) fs.writeFileSync(process.env.TELL, page); assert.ok(letters < 4900, `${letters} letters`);
+  assert.match(page, /^Put cut0 run before ffmpeg and any other heavy command, so that the chats on this Mac take turns\.$/m);
   // What only the person can allow is asked for at once, and nothing waits for it.
   assert.match(page, /^- "May I read what people say in your footage\? The words leave this Mac\." It is off, also where they wrote that you may: only they can turn it on, in cut0: Settings, Permissions/m);
   assert.match(page, /all at once, and go on: nothing below waits for it\./);
