@@ -10,7 +10,7 @@ import { voicesHeard, withVoices } from '../../voice-sounds.mjs';
 import { heardBesides, linesApart, timedLines, voicesAlone, voicesIn } from '../../word-hearing.mjs';
 import {
   HELD, NO_SOUND, NO_SPEECH_MODEL, SPEECH_GATE, SPEECH_PAD, SONG_GATE, MUSIC_GATE, SEGMENT,
-  heardShares, speechSpans, topLabels, moments,
+  heardShares, speechSpans, topLabels, moments, beatsHeard, partsHeard, tempoHeard,
 } from '../common.mjs';
 import { ASKED } from '../asked.mjs';
 import { hearSong } from '../../song-ears.mjs';
@@ -243,35 +243,16 @@ export function createAudioHandlers(ctx) {
     const { tool, params } = ASKED.music();
     const run = store.startRun(await actor('music', tool), job.project, { asset: asset.id, params: { ...params, hop_s: out.hop_s, heard_music: round6(heard.music), heard_speech: round6(heard.speech), muted: silent ?? [], held, source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0 } });
     const items = [];
-    const range = (t, tEnd, item) => {
+    if (!hold) items.push(tempoHeard(out));
+    items.push({ name: 'music.beats', value: clip('music.beats', beatsHeard(out), silent) });
+    for (const { t, t_end: tEnd, ...item } of partsHeard(out)) {
       const [a, b] = heardRange(item.name, t, tEnd);
-      if (silent && silent.some(([s, e]) => a <= e && b >= s)) return;
+      if (silent && silent.some(([s, e]) => a <= e && b >= s)) continue;
       try {
         const r = toRange(asset, t, Math.min(tEnd, asset.duration ?? tEnd));
         items.push({ ...item, about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() } });
       } catch { /* a range past the end of the file is not kept */ }
-    };
-    if (!hold) {
-      const t = out.tempo;
-      items.push({
-        name: 'music.tempo', text: t ? `music tempo ${Math.round(t.bpm)} bpm` : '',
-        value: {
-          bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [],
-          ...(t?.half_bpm !== undefined ? { half_bpm: t.half_bpm } : {}),
-          ...(t?.double_bpm !== undefined ? { double_bpm: t.double_bpm } : {}),
-          ...(Array.isArray(t?.candidates) ? { candidates: t.candidates } : {}),
-          ...(t?.drifting !== undefined ? { drifting: !!t.drifting } : {}),
-          meter: out.meter, no_beat: out.no_beat, silent: out.silent,
-        },
-      });
     }
-    items.push({ name: 'music.beats', value: clip('music.beats', { beats: out.beats, downbeats: out.downbeats, meter: out.meter, unit: 's' }, silent) });
-    for (const [i, x] of out.sections.entries()) range(x.t, x.t_end, { name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' });
-    const TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift', accent: 'music accent' };
-    for (const { t, t_end: tEnd, ...m } of out.marks) range(t, tEnd, { name: 'music.mark', value: m, text: TEXT[m.kind] ?? `music ${m.kind}` });
-    for (const x of out.phrases ?? []) range(x.t, x.t_end, { name: 'music.phrase', value: { n: x.n, bars: x.bars, confidence: x.confidence, level_db: x.level_db }, text: 'music phrase' });
-    for (const { t, t_end: tEnd, ...e } of out.endings ?? []) range(t, tEnd, { name: 'music.ending', value: e, text: `music ending ${e.kind ?? ''}`.trim() });
-    for (const { t, t_end: tEnd, ...e } of out.entries ?? []) range(t, tEnd, { name: 'music.entry', value: e, text: `music entry ${e.kind ?? ''}`.trim() });
     store.observe(run, items);
     if (why) return { status: 'skipped', note: why };
     // And where its voice is. A Mac that cannot tell that has the rest all the same, and it is tried again when somebody asks (song-ears.mjs).

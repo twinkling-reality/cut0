@@ -248,6 +248,10 @@ like a path or a media file name. Words of yours that a chat passes on are the o
 ("as final.mp4") stays, a path loses its folders, and a clip of the film loses the ending of its name. The place a file was taken (from its own metadata) is class N:
 only the owner's own views show it.
 
+The songs in a film's work folder are no exception: a chat hears of each by its id. It may ask for one by a file's name or
+path, and is answered with the id. cut0 opens no file that a chat names outside the work folders of that film. Which file is
+which, `cut0 kit song . --list` says in the folder of the film, as `cut0 kit clips` does of clips.
+
 ## Pictures and sound in a chat
 
 Two things show footage in a chat. Each has its own switch, for each film, off until the owner turns

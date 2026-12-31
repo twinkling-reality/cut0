@@ -35,7 +35,7 @@ import { speechMetaOfProject } from '../speech-meta.mjs';
 import { searchSpeech } from '../speech-search.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { wordsByClip, wordsOfFilm } from '../words-read.mjs';
-import { filesIn } from './files-in.mjs';
+import { filesIn, songsBeside } from './files-in.mjs';
 import { happeningLine, happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { word } from './command-words.mjs';
@@ -227,7 +227,7 @@ export function gather(store, project, dir) {
   const reader = createGraphDoor({ store }).reader();
   const { root, files: all, reading } = filesIn(store, project, dir);
   const profiles = projectClipProfiles(store, project, reader);
-  const songs = songsIn(store, project, reader, all.filter((x) => store.heldOf(x.asset.id) !== true).map((x) => x.clip));
+  const songs = songsIn(store, project, reader, [...all.filter((x) => store.heldOf(x.asset.id) !== true), ...songsBeside(store, project, root)].map((x) => x.clip));
   const isSong = new Set(songs.map((s) => s.media));
   const files = all.filter((x) => store.heldOf(x.asset.id) !== true && profiles.clips.has(x.asset.id) && !isSong.has(x.asset.id)).map((x) => ({ ...x, filmed: filmedAt(profiles.clips.get(x.asset.id)) }))
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));

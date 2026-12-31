@@ -17,7 +17,7 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr, unknownFields, didYouMean } from './refusal.mjs';
 import { skillParts, skillText } from './skill-parts.mjs';
-import { readTime } from './records.mjs';
+import { ASSET_ID, readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
@@ -83,7 +83,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
-import { passagesFor, songAsked, songsFor, songsTold, songTold, twoFor } from './door-tools/song.mjs';
+import { addressOf, passagesFor, songAsked, songsFor, songsTold, songTold, twoFor } from './door-tools/song.mjs';
 import { fitsAsked, fitsTold } from './door-tools/fits.mjs';
 import { happeningsForAgent } from './door-tools/happenings.mjs';
 import { askedOf, whereElse } from './where-else.mjs';
@@ -1139,7 +1139,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (song !== null && then) return twoFor(uri, { store, project, filmCut, song, then, at, into, reader });
       if (song !== null && (scene !== null || long !== null)) return passagesFor(uri, { store, project, filmCut, song, scene, long, on, reader });
       if (scene !== null) return songsFor(uri, { store, project, filmCut, scene, on, reader });
-      return song === null ? songsTold(uri, filmCut.songs.songs(project, reader)) : filmCut.songs.of(project, song, reader).then((s) => songTold(uri, s, at));
+      return song === null ? songsTold(uri, filmCut.songs.list(project, reader)) : filmCut.songs.of(project, song, reader).then((s) => songTold(addressOf(uri, project, s.ref), s, at));
     }
     if (uri.startsWith('cut0://fits/') && filmCut?.fits) return filmCut.fits.at({ ...fitsAsked(uri), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }).then((a) => fitsTold(uri, a));
     if (uri.startsWith('cut0://repeats/')) {
@@ -1336,7 +1336,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const qIdx = uri.indexOf('?');
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
-      const sm = /^cut0:\/\/song-maps\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      const sm = /^cut0:\/\/song-maps\/([^/]+)(?:\/(.+))?$/.exec(baseUri);
       if (!sm) throw new Refusal({ field: 'uri', fix: 'song-maps address is cut0://song-maps/<project>[/<song>].' });
       let proj; let song = null;
       try {
@@ -1344,7 +1344,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         song = sm[2] ? decodeURIComponent(sm[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'song-maps address is cut0://song-maps/<project>[/<song>].' }); }
       const pq = parseSongMapsQuery(query);
-      return { uri, ...projectSongMaps(store, proj, { song: song ?? pq.song }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      const who = { owner: false, seen, shown, lane: calling.getStore() ?? null }; const maps = (id, at = uri) => ({ uri: at, ...projectSongMaps(store, proj, { song: id }, who) }); song ??= pq.song ?? null;
+      return song && !ASSET_ID.test(song) && filmCut?.songs ? filmCut.songs.reach(proj, song, who).then((s) => maps(s.ref, `cut0://song-maps/${encodeURIComponent(proj)}/${s.ref}`)) : maps(song);
     }
     if (uri.startsWith('cut0://edit-table/')) {
       const qIdx = uri.indexOf('?');
@@ -1565,7 +1566,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const qIdx = uri.indexOf('?');
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
-      const am = /^cut0:\/\/assemble\/([^/]+)\/([^/]+)$/.exec(baseUri);
+      const am = /^cut0:\/\/assemble\/([^/]+)\/(.+)$/.exec(baseUri);
       if (!am) throw new Refusal({ field: 'uri', fix: 'assemble address is cut0://assemble/<project>/<song>[?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=].' });
       let proj; let song;
       try {
@@ -1578,10 +1579,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         throw new Refusal({ field: 'uri', fix: 'project and song go in the path of cut0://assemble/<project>/<song>, not in the query string.' });
       }
       const opts = parseAssembleQuery(query, { requireSong: false });
-      return {
-        uri,
-        ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
-      };
+      const who = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }; const made = (id, at = uri) => ({ uri: at, ...assembleBeatFit(store, proj, { ...opts, song: id }, who) });
+      return !ASSET_ID.test(song) && filmCut?.songs ? filmCut.songs.reach(proj, song, who).then((s) => made(s.ref, addressOf(uri, proj, s.ref))) : made(song);
     }
     if (uri.startsWith('cut0://notes/')) {
       const qIdx = uri.indexOf('?');
