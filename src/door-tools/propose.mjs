@@ -6,7 +6,7 @@ import { readTime, round6, ASSET_ID } from '../records.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from '../door-graph.mjs';
 import { reviewVersion, applyCriticHold } from '../critic.mjs';
-import { BUDGET, fitFindBudget } from '../read-budget.mjs';
+import { BUDGET, fitFindBudget, fitList, tokensOf } from '../read-budget.mjs';
 import { BEST, BESIDE } from '../footage/short.mjs';
 import { LOOK_AT_THEM, NOTHING } from '../footage/looked.mjs';
 import { emptiedLine } from '../footage/asked.mjs';
@@ -87,6 +87,8 @@ export function createProposeTools({
       const more = past + (cut?.count ?? 0);
       return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(happenings ? { happenings } : {}), ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
     };
+    // What a text found that is no shot, and the clips it names.
+    let beside = []; let named = [];
     const inFootage = () => {
       // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
       // footage is named, is in items; the other of the two stands beside it under its own name.
@@ -104,17 +106,22 @@ export function createProposeTools({
       const shots = graph.shotsFor(...question);
       const typed = withWhen(a.project, shots.matches.map((m) => ({ type: 'shot', ...m })));
       if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots), ...written(typed.slice(0, BESIDE.shots)) };
-      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: withWhen(a.project, shots.near) } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
+      const theirs = [...beside, ...records.filter((r) => !beside.some((b) => b.id === r.id))]; const listing = theirs.slice(0, Math.max(BESIDE.records, Math.min(beside.length, limit)));
+      // The shots go before them where both would be too long for one answer.
+      const told = fitList({ records: listing }, 'records', BUDGET.find * (typed.length ? 0.3 : 0.6)).records;
+      const byName = withWhen(a.project, named.filter((n) => !typed.some((t) => t.asset === n.asset)));
+      const { items, items_left_out: cut, ...others } = fitFindBudget({ items: [...byName, ...typed].slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: withWhen(a.project, shots.near) } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: told, ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find - tokensOf({ looked: shots.looked, asked: shots.asked ?? null }) });
       const { total_clips: all, near, near_clips: some } = shots;
       const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
-      const fit = !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
+      const fit = !all && byName.length ? `${plural(byName.length, 'clip')} by name.${part ? ` ${part}` : ''}` : !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
       const [alone, never] = [true, false].map((seen) => (shots.asked?.could_not_use ?? []).filter((x) => !!x.pictures === seen).map((x) => `"${x.said}"`).join(', '));
       const not = `${never ? ` Without ${never}, which could not be looked for.` : ''}${alone ? ` ${alone}: looked for in the pictures alone, and what looks most like it stands first.` : ''}`;
+      const words = beside.length ? ` ${beside.length < limit ? plural(beside.length, 'record') : `At least ${beside.length} records`} ${beside.length === 1 ? 'has' : 'have'} all of these words: records begins with them.` : '';
       const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
-      const how = [...(items.length ? [`One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>; with its words, sounds and movement on one clock: ?view=clock after it. All that was filmed around it: cut0://happenings/${a.project}/<id of its happening>. With a shell, straight to a clip and its stills: cut0 kit look . --clip <number>.`] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
+      const how = [...(items.length ? [`One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>; with its words, sounds and movement on one clock: ?view=clock after it. All that was filmed around it: cut0://happenings/${a.project}/<id of its happening>. With a shell, straight to a clip and its stills: cut0 kit look . --clip <number>.`] : []), ...(theirs.length > told.length ? ['More of the records: name their type.'] : [])].join(' ');
       return {
-        count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${shots.short_events ? ` ${shots.short_events}` : ''}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
-        ...(shots.short_events ? { next: LOOK_AT_THEM } : all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,
+        count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${shots.short_events ? ` ${shots.short_events}` : ''}${rest}${words}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
+        ...(shots.short_events ? { next: LOOK_AT_THEM } : all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...others,
       };
     };
     if (numbers?.clips) return out(clipItems(a.project, { only: new Set(numbers.clips) }).slice(0, limit), Math.max(0, numbers.clips.length - limit));
@@ -169,9 +176,12 @@ export function createProposeTools({
         const l = line(h, true);
         return l && (!a.status || l.status === a.status) ? l : null;
       });
-      // No record has every word of it: it is a sentence then, and the footage is asked it as one.
+      // Of a film, with no type named, footage is looked for: the shots as for a phrasing, which need not have every word. What else has
+      // the words, a post or a plan or a label, stands apart from them. A clip by the name of its file is one of the shots.
       const says = a.project && ofFootage && !a.asset ? happeningsSaying(store, a.project, graph.reader(), asked) : [];
-      if (!hits.length && a.project && ofFootage && !types && (says.length || /\S\s+\S/.test(asked))) { [phrasings, asked] = [[asked], '']; return inFootage(); }
+      if (a.project && !types && !a.asset && (hits.some((h) => h.type !== 'asset') || says.length || /\S\s+\S/.test(asked))) {
+        beside = hits.filter((h) => h.type !== 'asset'); named = hits.filter((h) => h.type === 'asset'); [phrasings, asked] = [[asked], '']; return inFootage();
+      }
       return out(hits, 0, graph.leftOut(a.project, among), says);
     }
     let items = [];

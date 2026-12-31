@@ -12,6 +12,8 @@ import { contentId, selfContained, checkInput } from '../src/media.mjs';
 import { extractorActor, DAEMON } from '../src/store.mjs';
 import { listMedia } from '../src/ingest.mjs';
 import { buildFcpxml } from '../src/fcpxml.mjs';
+// What a text finds in a film: the shots, and the records beside them that have all of its words.
+const both = (r) => [...r.items, ...(r.records ?? [])];
 
 let d;
 let dir;
@@ -106,7 +108,7 @@ test('3a: a file held whole: no observations, moments, transcripts or claims abo
   const range = (await readUri(laneB, `cut0://range/${id}/0-1`)).json;
   assert.equal(range.loudness, null);
   assert.equal((await readUri(laneB, `cut0://observation/${loud.id}`)).status, 403);
-  const hits = (await tool(d, laneB, 'find', { project: 'demo', text: 'loudness' })).json.items;
+  const hits = both((await tool(d, laneB, 'find', { project: 'demo', text: 'loudness' })).json);
   assert.ok(!hits.some((h) => JSON.stringify(h).includes(id)));
 });
 
@@ -115,9 +117,9 @@ test('3b: a hold covers transcript lines made before it, whatever their class', 
   const run = d.store.startRun(extractorActor('speech', 'test', '1'), 'demo', { asset: id });
   d.store.observe(run, [{ name: 'speech.text', about: { asset: id, in: '1', out: '2' }, value: { text: 'zebra secret words' }, text: 'zebra secret words', class: 'P' }]);
   await ownerPost(d, 'setting', { project: 'demo', name: 'share.speech', value: true });
-  assert.equal((await tool(d, laneB, 'find', { project: 'demo', text: 'zebra' })).json.items.length, 1);
+  assert.equal((await tool(d, laneB, 'find', { project: 'demo', text: 'zebra' })).json.records.length, 1);
   assert.equal((await ownerPost(d, 'hold', { asset: id, hold: [[0.5, 2.5]] })).status, 201);
-  assert.equal((await tool(d, laneB, 'find', { project: 'demo', text: 'zebra' })).json.items.length, 0);
+  assert.equal(both((await tool(d, laneB, 'find', { project: 'demo', text: 'zebra' })).json).length, 0);
   const a = (await readUri(laneB, `cut0://asset/${id}`)).json;
   assert.ok(!JSON.stringify(a).includes('zebra'));
   const r = (await readUri(laneB, `cut0://range/${id}/0-3`)).json;
@@ -186,7 +188,7 @@ test('6a: tokens and settings come from the log, never from rows written into th
   const run = d.store.startRun(extractorActor('speech', 'test', '1'), 'demo', { asset: id });
   d.store.observe(run, [{ name: 'speech.text', about: { asset: id, in: '1', out: '2' }, value: { text: 'quokka words' }, text: 'quokka words', class: 'P' }]);
   d.store.db.prepare("INSERT OR REPLACE INTO settings (project, name, value, event) VALUES ('demo', 'share.speech', 'true', 1)").run();
-  assert.equal((await tool(d, laneB, 'find', { project: 'demo', text: 'quokka' })).json.items.length, 0);
+  assert.equal(both((await tool(d, laneB, 'find', { project: 'demo', text: 'quokka' })).json).length, 0);
 });
 
 async function smallDaemon(name) {
@@ -259,7 +261,7 @@ test('7: a relayed answer waits for the owner to confirm; relayed words are labe
   assert.equal(d.store.getPost(dec).status, 'answered');
   assert.ok(!(await boardGet(d, '/api/board/state?project=demo')).json.queue.some((x) => x.id === dec));
   await tool(d, d.leadToken, 'relay', { project: 'demo', text: 'drop the drone shots' });
-  const line = (await tool(d, laneB, 'find', { project: 'demo', text: 'drone' })).json.items[0].line;
+  const line = both((await tool(d, laneB, 'find', { project: 'demo', text: 'drone' })).json)[0].line;
   assert.match(line, /^relayed/);
   const none = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'budget-none', budget: { calls_per_minute: 'none' } }, headers: bearer(d.leadToken) })).json.token;
   assert.equal((await tool(d, none, 'find', { text: 'x' })).status, 429);
@@ -477,7 +479,7 @@ test('19: find and read filter fcp.placement observations by whole, partial, spl
 
   // Text search must also omit held placements.
   const searched = await tool(d, laneB, 'find', { project: 'fcp-hold', text: 'placement-marker' });
-  const sIds = searched.json.items.map((x) => x.id);
+  const sIds = both(searched.json).map((x) => x.id);
   assert.deepEqual(sIds.sort(), [pSafe, pPathSafe].sort());
 
   // Direct observation read and sequence asset read must withhold held placements too.

@@ -258,7 +258,7 @@ test('Unified Range Fact Memory: open-vocabulary writes, peer/owner verification
 
     const findFts = await tool(d, lane1, 'find', { project: 'film1', text: 'splash' });
     assert.equal(findFts.status, 200, findFts.text);
-    assert.ok(findFts.json.items.some((x) => x.id === rf2 && x.type === 'range_fact'));
+    assert.ok(findFts.json.records.some((x) => x.id === rf2 && x.type === 'range_fact'));
 
     const briefRes = await tool(d, lane1, 'brief', { project: 'film1' });
     assert.equal(briefRes.status, 200, briefRes.text);
