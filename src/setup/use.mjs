@@ -15,6 +15,7 @@ import { CLONE } from '../key-folder.mjs';
 import { clock, plural } from '../agent-loop/words.mjs';
 import { beginLine, callLine, closeLine, CUT0_LINE, endLine, kitLine, mcpAdd, newsLine, shortLine, SIGN_IN_LINE, startLine, useLine } from '../agent-loop/lines.mjs';
 import { outSaid } from './made.mjs';
+import { recounter } from './recount.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { PROGRAMS, foundHere, isProgram, planProgram, programName, whoAsks } from './programs.mjs';
 
@@ -24,6 +25,8 @@ export const SAY = 'Say this to the person, in the language you speak with them,
 // Every kind of file by its number, as the person says yes to all of them: "137 clips, 53 photos and 1 sound file".
 const allOf = (f) => (f.clips ?? 0) + (f.stills ?? 0) + (f.sounds ?? 0);
 const filesOf = (f) => { const what = [[f.clips, 'clip'], [f.stills, 'photo'], [f.sounds, 'sound file']].filter(([n]) => n).map(([n, one]) => plural(n, one)); return what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0] ?? null; };
+// The footage they left off with their yes, said to the agent at once: else it looks for clips nobody gave it.
+export const leftOffLine = (off, again) => `The person said yes and left the footage off: ${filesOf(off) ?? 'what is'} in ${off.folders.slice(0, 3).join(', ')}${off.folders.length > 3 ? ` and ${off.folders.length - 3} more folders` : ''}. So cut0 has none of it. Tell them so in one sentence, and ask for it again only when they want it in: ${again}`;
 // What an agent says once its chat was connected with no press: where the film is, and what still waits there.
 const openLines = (r) => [
   SAY,
@@ -117,12 +120,13 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   });
   if (r.off) { if (adds) return 'off'; offLines(start()).forEach((l) => out(l)); return 1; }
   const on = (s) => howLines({ project: s.project, folder: s.folder ?? folder, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, words: s.on.words, permissions: s.on.permissions ?? null, program: s.on.program ?? null, unsure: s.on.unsure ?? null, ...Object.fromEntries(Object.entries({ call: callLine, begin: newsLine, end: closeLine }).map(([k, l]) => [k, shortLine(l(keyDir, s.on.several ? s.on.chat : null))])), kit: shortLine(kitLine(keyDir)), add: s.on.chat && s.on.hooks && !s.on.program ? mcpAdd(s.on.chat, keyDir) : null });
+  const off = (s) => (s.left_off ? [leftOffLine(s.left_off, `${useLine(keyDir)} --again`)] : []);
   if (adds && r.state === 'on' && !r.refused) return null;
   if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true) return 0; }
   if (r.state === 'on' || (adds && r.state === 'no')) {
     if (a.json) return 0;
     if (also.length && r.refused) out(`The person said no to that footage, or took it out of the film, ${clock(r.refused)}. Do not ask again by yourself. When they ask for it: ${adds ? useLine(keyDir, '--footage', also[0], '--project', a.project, '--again') : 'the same command with --again'}`);
-    else [...(r.by_itself || r.opened ? openLines(r) : []), ...on(r)].forEach((l) => out(l));
+    else [...(r.by_itself || r.opened ? openLines(r) : []), ...off(r), ...on(r)].forEach((l) => out(l));
     return 0;
   }
   if (r.state === 'no') {
@@ -161,12 +165,13 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     } else if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir, ...(r.folder === folder ? [] : [r.folder]), ...(a.for ? ['--for', a.for] : []))} --wait`);
   }
   if (a.wait !== true) return 0;
-  const until = Date.now() + MOST_WAIT_MS;
+  const until = Date.now() + MOST_WAIT_MS; const recount = recounter(r.folder ?? folder, (body) => asked('POST', '/api/setup', body), { skip });
   for (;;) {
     await new Promise((res) => setTimeout(res, EVERY_MS));
     const s = await asked('GET', `/api/setup?id=${r.id}`).catch((e) => { if (e instanceof Said) return { off: true }; throw e; });
-    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(s.chat ? { lane: s.chat } : which), ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
+    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(s.chat ? { lane: s.chat } : which), ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { [...off(now), ...on({ ...now, project: s.project })].forEach((l) => out(l)); return 0; } }
     if (s.state === 'no') { out('The person said no. Go on without cut0, and do not ask again by yourself.'); return 0; }
+    if (s.state === 'waiting') await recount().catch((e) => { if (!(e instanceof Said)) throw e; });
     if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }
   }
 }

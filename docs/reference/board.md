@@ -199,8 +199,8 @@ moment. Where it has the version you have in hand and stopped at, you are in it 
 First Minute plays it. Your answer is blue, and a second press takes it back. After your yes it is not asked again, until something in the first minute is another;
 till then an agent that wants to send you the whole film [hears that the first minute goes first](change-a-cut.md#small-first).
 
-<a id="warnings"></a>**Warnings.** Beside the name of the cut stands how many things speak against it, where any do. A press opens them, three lines at most: what of it
-you said no to or were not sure about, how many shots have no cause given, which clip comes back again and again within seconds, and how many are from clips never seen in motion. A press on a line says
+<a id="warnings"></a>**Warnings.** Beside the name of the cut stands how many things speak against it, where any do. A press opens them, four lines at most: what of it
+you said no to or were not sure about, how many shots have no cause given, which clip comes back again and again within seconds, and how many are from clips never seen in motion, with how many of those nobody looked at. A press on a line says
 where, and a press on a place goes there. The agent heard the same [before it made the cut](change-a-cut.md#before-it-is-made). The version in
 hand has the same lines under its name, every other one the first of them.
 

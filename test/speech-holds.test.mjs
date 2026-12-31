@@ -13,6 +13,8 @@ import { createExtractor } from '../src/extract.mjs';
 import { createIngest, probeOf } from '../src/ingest.mjs';
 import { contentId, inspect, setQos } from '../src/media.mjs';
 import { underHold, mutedBy } from '../src/holds.mjs';
+// What a text finds in a film: the shots, and the records beside them that have all of its words.
+const both = (r) => [...r.items, ...(r.records ?? [])];
 
 // Its tools run as those of a test daemon do (helpers.mjs startTestDaemon): behind everything else, a busy Mac gives them next to no time.
 setQos(null);
@@ -198,7 +200,7 @@ test('door reads and owner moment search immediately withhold un-remade speech l
     ]);
 
     // Visible before hold in door read, door find, and owner moment search.
-    assert.equal((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json.items.length, 1);
+    assert.equal((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json.records.length, 1);
     assert.equal((await boardGet(d, '/api/board/search?project=demo&q=lighthouse&kind=speech')).json.moments, 1);
 
     // Pause ingest worker, add hold [4, 5]: even the line at [0, 2] is withheld immediately and a speech remake is queued!
@@ -207,7 +209,7 @@ test('door reads and owner moment search immediately withhold un-remade speech l
     assert.equal(held.status, 201, held.text);
     assert.equal(d.store.jobFor('speech', id, 'demo')?.status, 'queued', 'adding a hold queues a speech remake');
 
-    assert.equal((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json.items.length, 0, 'find withholds un-remade speech');
+    assert.equal(both((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json).length, 0, 'find withholds un-remade speech');
     const assetRead = await tool(d, lane, 'read', { uri: `cut0://asset/${id}` });
     assert.equal(assetRead.json.speech.length, 0, 'asset read withholds un-remade speech');
     const rangeRead = await tool(d, lane, 'read', { uri: `cut0://range/${id}/0-2` });
@@ -225,7 +227,7 @@ test('door reads and owner moment search immediately withhold un-remade speech l
     d.store.observe(run2, [
       { name: 'speech.text', about: { asset: id, in: '0', out: '2' }, value: { text: 'lighthouse lantern beam' }, text: 'lighthouse lantern beam', class: 'P' },
     ]);
-    assert.equal((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json.items.length, 1);
+    assert.equal((await tool(d, lane, 'find', { project: 'demo', text: 'lighthouse' })).json.records.length, 1);
     assert.equal((await boardGet(d, '/api/board/search?project=demo&q=lighthouse&kind=speech')).json.moments, 1);
   } finally {
     await d.stop();

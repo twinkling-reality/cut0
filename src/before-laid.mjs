@@ -8,7 +8,7 @@
 //     songs   [{ asset | null, name, at_s }]
 //     self    what the cut itself is called, so that a no to it is not said of it again
 //   toldTo(out)                                    the same as an answer to an agent has it
-//   seenBy(out)                                    the same for the person: at most three short lines, and behind them each place
+//   seenBy(out)                                    the same for the person: at most four short lines, and behind them each place
 //   shotsOfCut(tl), shotsOfVersion(store, branch)  the pictures of a cut that was sent, or of a version, as they go in
 //
 // "No cause given" is what is counted, never "no cause": whether one shot leads to the next is for whoever watches. A cause is given where the list says
@@ -85,7 +85,7 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
     const videos = shots.filter((s) => typeOf(s.asset) === 'video'); const still = videos.filter((s) => !inMotion(s));
     const said = [...songsIn(songs), ...momentsIn(shots), ...noes()(shots, self)]; const unlooked = looked()(shots.map((s) => s.asset)); const again = comesAgain(shots, one);
     if (!none.length && !still.length && !said.length && !unlooked && !again.length) return null;
-    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, at: still.map(at) }, ...(again.length ? { again } : {}), said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
+    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, unlooked: unlooked ? looked()(still.map((s) => s.asset))?.shots ?? 0 : 0, at: still.map(at) }, ...(again.length ? { again } : {}), said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
   };
 
   function songsIn(songs) {
@@ -141,14 +141,16 @@ const places = (list) => { const l = list.slice(0, MOST).map((x) => [x.name, x.a
 // head: how the lines begin. skip: what of it that answer says itself. nameOf: what a clip is called there.
 export function toldTo(out, { files = true, how = 'Say of each why it follows the one before', head = 'Before it is made, and nothing is held up by it', skip = [], nameOf = (id) => id } = {}) {
   if (!out) return null; const { cause, still, unlooked, again = [] } = out; const said = out.said.filter((x) => !skip.includes(x.what)); if (!cause.none && !still.shots && !said.length && !unlooked && !again.length) return null;
+  // Where the shots nobody looked at are the ones never seen in motion too, one line says both.
+  const both = Boolean(unlooked && still.shots && still.shots === unlooked.shots && still.unlooked === still.shots);
   const lines = [
     ...again.slice(0, MOST).map((x) => `This clip comes back ${timesSaid(x.at, clock)}, with other shots between: ${nameOf(x.clip)}. Whoever watches sees the same clip ${x.at.length} times within ${x.over_s} s. If it is meant, say so in the why.`), again.length > MOST ? `${again.length - MOST} more ${again.length - MOST === 1 ? 'clip comes' : 'clips come'} back like that.` : null,
     cause.none ? `${cause.none} of ${shots_(cause.of)} ${cause.none === 1 ? 'has' : 'have'} no cause given${places(cause.at)}: nothing says why ${cause.none === 1 ? 'it follows' : 'they follow'} the one before. ${how}, or take another.${cause.links ? ` ${cause.links}` : ''}` : null,
-    still.shots ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
-    unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings if you have not seen them.` : null,
+    still.shots && !both ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
+    unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet${both ? `, and never seen in motion${places(still.at)}` : ''}. Look first with cut0 kit look or look_at_happenings.` : null,
     ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${x.text ? `: ${quoted(x.text, 160)}` : ''}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,
   ].filter(Boolean);
-  const cap = (x) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
+  const cap = ({ unlooked: _, ...x }) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
   return { ...(unlooked ? { unlooked } : {}), before: { no_cause_given: cap(cause), never_in_motion: cap(still), ...(again.length ? { comes_back: again } : {}), turned_down: said.map((x) => (files || x.what !== 'song' ? x : { ...x, name: x.clip ?? x.name })) }, line: `${head}:\n${lines.map((l) => `  ${l}`).join('\n')}` };
 }
 
@@ -159,7 +161,8 @@ export function seenBy(out, { most = MOST_PLACES } = {}) {
   if (said.length) lines.push({ kind: 'said', count: said.length, text: said.length === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
   if (cause.none) lines.push({ kind: 'cause', count: cause.none, text: `${cause.none} of ${shots_(cause.of)} with no cause given`, ...(cause.links === NOT_YET ? { open: true } : {}) });
   if (again.length) lines.push({ kind: 'again', count: again.length, text: again.length === 1 ? `One clip comes back ${timesSaid(again[0].at, clock)}` : `${again.length} clips come back within seconds` });
-  if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion` });
+  if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion${still.unlooked ? `, ${still.unlooked === still.shots ? (still.shots === 1 ? 'nor looked at' : 'none of them looked at') : `${still.unlooked} of them not looked at`}` : ''}` });
+  else if (out.unlooked) lines.push({ kind: 'looked', count: out.unlooked.shots, text: `${out.unlooked.shots} of ${shots_(out.unlooked.of)} from clips nobody looked at` });
   const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : 'This moment');
   if (!most) return { lines };
   return { lines, places: [

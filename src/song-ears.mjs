@@ -115,7 +115,7 @@ export function createSongEars({ store, extractor = null, sourceOf = () => null,
     const biggest = hold.length ? biggestOf(m.sections, m.hits.map((h) => ({ t: h.at_s, rise_db: h.rise_db })), null) : m.biggest;
     const cutter = cutterMap(heard, {
       marks: m.hits.filter(sure), endings: m.phrase_ends.filter((p) => p.kind === 'decay' && sure(p)), edges: m.sections.filter(sure).map((x) => x.from_s), biggest,
-      given: m.vocal_entries.filter((v) => v.source !== 'sound.windows' && v.to_s > v.from_s).map((v) => [v.from_s, v.to_s]),
+      ...(hold.length ? {} : { beats: m.beats }), given: m.vocal_entries.filter((v) => v.source !== 'sound.windows' && v.to_s > v.from_s).map((v) => [v.from_s, v.to_s]),
     });
     return { ...s, map, heard, cutter, bars: m.downbeats, ...(hold.length ? { held_back: hold } : {}) };
   }

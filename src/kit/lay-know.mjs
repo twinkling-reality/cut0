@@ -98,8 +98,10 @@ export function knowledge(store, project, { root, files: clips, reading = false 
     const obs = heardOf(store, project, asset.id).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
     const value = (name) => obs.find((o) => o.name === name)?.value ?? null; const shots = value('clip.shots');
     const loud = value('loudness.momentary'); const summary = value('loudness.summary'); const seen = value('vision.frames');
+    // A clip whose sound was not measured yet has one all the same: how loud it is is what is not known.
+    const measured = !!loud?.values?.length; const has = measured || !!(asset.audio || asset.sound);
     return {
-      ...base, heard: !!loud?.values?.length, loud, peak_db: summary?.true_peak ?? null, lufs: summary?.integrated ?? null,
+      ...base, heard: has, unmeasured: has && !measured, loud, peak_db: summary?.true_peak ?? null, lufs: summary?.integrated ?? null,
       limits: [...(Array.isArray(shots?.changes) ? shotLimits(shots) : []), ...(damaged?.get(asset.id)?.spans ?? [])].sort((a, b) => a[0] - b[0]), damaged: damaged?.get(asset.id) ?? null, shots: Array.isArray(shots?.changes) ? shotsOf(shots) : [], rate: shots?.rate ?? c.fps, marks: value('clip.marks'), frames: seen?.frames ?? [],
       get words() { return spoken(asset.id).words; }, get voice() { return spoken(asset.id).voice; }, get lines() { return linesOf(asset.id); },
       get moments() { try { return rankMoments(store, project, { asset: asset.id, limit: 12 }, reader).moments; } catch { return []; } },

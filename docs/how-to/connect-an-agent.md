@@ -37,7 +37,9 @@ you. The chat goes on by itself after it: there is no path to type, no line to p
 command it runs meanwhile, `cut0 kit begin`, waits for that press, keeps each wish of the message you wrote it, and gives it all
 it needs for a first cut on one page: what to ask you, every clip, the songs, pages of stills, and what is still being read.
 What you left out, a no, and footage you took out of the film again are remembered: the agent is told so, and
-asks again only when you tell it to.
+asks again only when you tell it to. Where you connected the chat and left the footage off, the card says how many clips and
+photos are not in the film, and `cut0 use` and `cut0 kit begin` say the same to the agent. Files that arrive in the folder
+while the card waits for you are counted in it, once a minute, as long as the agent's command waits too.
 
 What an edit made is never asked for, wherever it lies in the folder: renders, exports, the pictures of an
 animation, contact sheets, rendered pieces, the movies of versions. How cut0 tells them is in [the command's

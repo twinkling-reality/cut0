@@ -25,7 +25,7 @@ import { askedOf, emptiedLine } from './asked.mjs';
 import { findLines, saidInLines, secondsIn } from '../happenings/search.mjs';
 import { seenByClip, seenTold, wroteOfSeconds } from '../happenings.mjs';
 import { lookedBy, saidBy } from '../happenings/store.mjs';
-import { picturesLike, wanting, withPictureWords } from './picture-words.mjs';
+import { picturesLike, tellApart, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
@@ -336,7 +336,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     placeNames: [...(store.placeNameMap?.(project)?.values() ?? [])].filter((x) => x.name && canSeeClass(reader, project, x.class)).map((x) => x.name),
   }) : null;
   // What somebody wrote who looked at the footage goes before what a label says: the clips by what happens in them.
-  const written = new Map(); if (asked && !asked.top && asked.saying.length) for (const x of findLines(store, project, reader, asked.saying)) written.set(x.asset, x);
+  const written = new Map(); if (asked && !asked.top && asked.saying.length) {
+    const lines = findLines(store, project, reader, asked.saying); if (pictures?.size) tellApart(store, project, reader, lines, opts.q || ways?.[0], { dataDir, wanted });
+    for (const x of lines) written.set(x.asset, x);
+  }
   // Next to a line that has all of it one with little of it does not fit; what somebody saw is held against what was asked alone.
   const mostTold = Math.max(0, ...[...written.values()].filter((x) => !x.misses).map((x) => x.score)); const leastTold = (line) => (line.looked ? TOLD_LEAST : Math.max(TOLD_LEAST, TOLD_NEAR * mostTold));
   // opts.short: each shot in one line (short.mjs), with the part of its description, or of what is said in

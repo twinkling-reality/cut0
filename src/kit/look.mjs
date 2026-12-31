@@ -15,6 +15,7 @@ import { FRAMES, FRAMES_ASK } from '../frames.mjs';
 import { LOOK_HERE } from '../happenings/by-mac.mjs';
 import { ALSO, HOW } from '../happenings/form.mjs';
 import { sheetsOf } from '../happenings/write.mjs';
+import { neverTaken } from '../footage-here.mjs';
 import { lineOf, readHappenings } from '../happenings.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { asChat, hasChat } from './as-chat.mjs';
@@ -79,7 +80,7 @@ export async function lookIn(store, project, dir, { keyDir = null, form = null, 
   const notHere = dark ? `${plural(dark, 'clip')} cannot be looked at, as the file is not on this Mac now.` : null; const more = of.reading ? 'cut0 still goes through the folder, so more clips may come. What comes later is all that this shows then.' : null;
   const name = from || to ? `look-${crypto.hash('sha256', `${from} ${to}`).slice(0, 4)}` : 'look';
   if (!left.length) dropPages(folder, `${name}-`);
-  if (!left.length) return done({ left: 0, happenings: [] }, [`${happenings.length ? `Nothing is left to look at${from || to ? ' in this share' : ''}: ${lineOf(happenings)}` : 'cut0 has no clips of this film yet.'} The film as what happens in it: cut0 kit footage ${word(dir)}`, from || to ? null : waysLine(store, project, reader, happenings, dir), notHere, more]);
+  if (!left.length) return done({ left: 0, happenings: [] }, [`${happenings.length ? `Nothing is left to look at${from || to ? ' in this share' : ''}: ${lineOf(happenings)}` : 'cut0 has no clips of this film yet.'} The film as what happens in it: cut0 kit footage ${word(dir)}`, from || to ? null : waysLine(store, project, reader, happenings, dir), from || to || !happenings.length ? null : neverTaken(store, project), notHere, more]);
   const whole = costOf(left, of); const cost = `${plural(many(left), 'happening')}, ${plural(clipsIn(left), 'clip')}, on ${whole.pages === 1 ? 'one page' : `${whole.pages} pages`}: about ${about(whole.look)} tokens to look at and ${about(whole.write)} to write`;
   if (shares) {
     const parts = []; const total = clipsIn(left); let at_ = 0; for (const s of left) { const mid = at_ + clipsIn([s]) / 2; at_ += clipsIn([s]); const same = parts.findIndex((l) => l?.at(-1).h.id === s.h.id); const k = same >= 0 ? same : Math.min(shares - 1, Math.floor((mid / total) * shares)); (parts[k] ??= []).push(s); }
