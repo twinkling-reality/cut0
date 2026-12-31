@@ -301,6 +301,7 @@ A browser that is not signed in offers "Open In App" first where the app is ther
 | Make the film's movie file | "Make Movie File" on the film | `POST /api/owner/deliver/make` |
 | Name a person or a clip | `R` in Footage | `name_person`, `asset_label` |
 | Give a person the letter agents call them by | `R` on the person, then the letter | `name_person` with `letter` |
+| Answer a question about a clip, skip it, or take that back | "4 Questions" in the panel or on Footage | `clip_answer` |
 | Check whether strangers are strangers | "Strangers" in Settings, Analysed | `face_precision` |
 | Hold a clip back from every agent, or let it go | `H` in Footage | `hold`, `release` |
 | Look at a held clip, whose pictures cut0 does not show | `O` in Footage | `POST /api/owner/show-in-finder` |
@@ -500,6 +501,19 @@ that waits is. A chat's sentence is the step it marked in its own list or wrote 
 While cut0 itself measures picture and sound for new clips it stands among those who work, as `cut0`, with how many
 are left, and that it still finds the clips of a new folder; when it waits it says why: this Mac is short of memory, or
 busier than the limit you gave cut0. Where other programs use nearly all of this Mac it says that it takes longer.
+
+## Questions about clips
+
+What cut0 cannot know of a clip it asks you ([What only you can tell](../explanation/happenings.md#what-only-you-can-tell)). The panel
+and the top line of Footage say how many, for example 4 Questions. Nothing opens by itself. A press starts them, one after another:
+
+- The clip plays beside the question, on a phone above it, from a second before to a second after, with sound. A press on it plays it again. Next Clip goes on
+  where one question is about several.
+- An answer is one press, or a few words of your own and Return. A guess says that it is one. `1` to `3` press the answers, `Space` plays.
+- Skip puts it away until something new is known. Previous shows what you said, to change it or to Take Back. Not Now or `Esc` leaves
+  the rest open.
+
+In Footage the answers stand under the clip's name, with Change and Take Back. The act is `clip_answer`.
 
 ## Who answers an ask
 

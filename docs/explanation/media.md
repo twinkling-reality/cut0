@@ -603,6 +603,7 @@ a look that lasts a moment and a face half turned away are not in it, so the num
 A moment is the level below a scene: how it was **before**, what **turns** it, and how it is **after**, each with its seconds, and with it who is in it by how
 they look, what somebody does because of it, its kind (joke, daring, tender, wonder, trouble, ritual) and what one has to know first. A stretch in which all
 goes on as it began has no moment, however much moves in it. `cut0://turns/<project>` gives them (`?kind=joke&q=boat&asset=<clip>`).
+What one has to know first and nobody told is asked of the person ([What only you can tell](happenings.md#what-only-you-can-tell)).
 
 **Asked for, never by itself.** A connected chat may ask once the owner turned on Find Moments for the film (`agent.moments`: Settings, Permissions). `ingest` with `layer: "moments"`, and `assets` for some clips alone, has the model on this Mac look
 ([check your Mac](../how-to/check-your-mac.md)). It runs when nothing else is to be done, clip by clip, those with a laugh or a bang first, and lets go of the model when something
