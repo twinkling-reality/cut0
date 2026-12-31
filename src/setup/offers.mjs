@@ -242,13 +242,24 @@ export function createOffers({
     // A folder the chat named inside one that was found is in that one.
     return list.filter((f) => !list.some((o) => o !== f && f.folders.every((x) => o.folders.some((d) => x !== d && inside(x, d)))));
   }
+  // The question that waits, with what is in its places now: files may still be arriving while nobody has answered. Nothing else of
+  // it is another, and it was asked when it was.
+  const COUNTS = ['clips', 'stills', 'sounds', 'seconds', 'about', 'bytes', 'out', 'leave'];
+  function counted(had, footage) {
+    const now = new Map(footage.map((f) => [f.folders.join('\n'), f])); const was = JSON.stringify(had.offer);
+    const offer = { ...had.offer, footage: had.offer.footage.map((f) => { const n = now.get(f.folders.join('\n')); if (!n) return f; const kept = Object.fromEntries(Object.entries(f).filter(([k]) => !COUNTS.includes(k))); return { ...kept, ...Object.fromEntries(COUNTS.filter((k) => n[k] !== undefined).map((k) => [k, n[k]])) }; }) };
+    const same = (x) => JSON.stringify(x.footage.map((f) => ['folders', ...COUNTS].map((k) => f[k] ?? null)));
+    if (same(offer) === same(JSON.parse(was))) return had;
+    q.put.run(had.project, had.title, JSON.stringify(offer), had.time, had.n); return get(had.id);
+  }
   // What cut0 would do in a folder, asked of the person. Only the lead's key asks (cut0 use): what is on
   // already is left out, and so is what they said no to, unless they want to be asked again.
   // adds: footage alone, for a film that may be new (cut0 ingest with nobody at a terminal): it joins what
-  // waits for an answer in this folder. stands: the question that waits here as it is, when there is one.
+  // waits for an answer in this folder. stands: the question that waits here as it is, when there is one,
+  // with its places counted anew. counts: that and nothing else, also where it was answered meanwhile.
   function propose(ctx, a = {}) {
     if (ctx?.lane !== 'lead') throw new Refusal({ field: 'token', fix: 'a folder is proposed with cut0 use, which the agent runs in it.' }, 403);
-    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again', 'adds', 'stands', 'lane', 'session'], { what: 'a setup question' });
+    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again', 'adds', 'stands', 'counts', 'lane', 'session'], { what: 'a setup question' });
     if (extra.length) throw new Refusal(extra);
     const adds = a.adds === true;
     const footage = footageIn(a.footage);
@@ -302,7 +313,8 @@ export function createOffers({
     const like = several && !asking ? chatsIn(folder).filter((c) => !by || c.program === chat.program).map((c) => c.lane) : [];
     const unsure = like.length > 1 ? like.sort((x, y) => x.localeCompare(y, 'en', { numeric: true })) : null;
     const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, ...(chat && isProgram(chat.program) ? { program: chat.program } : {}), ...(several ? { several } : {}), ...(unsure ? { unsure } : {}), follows: followsIn(project, folder), words: saidTo(project), permissions: permissionsAt(origin, project), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
-    if (a.stands === true && had) return asked(had, on);
+    if (a.counts === true && !had) return { state: 'none' };
+    if ((a.stands === true || a.counts === true) && had) return asked(counted(had, footage), on);
     const title = made ? made.title : null;
     // Asked for with the chat that would read them, or with footage for one that is connected, never alone, and not on until the person
     // turns it on.
@@ -347,7 +359,7 @@ export function createOffers({
   async function asksNow(ctx, a = {}, port = null) {
     const who = caller(port).catch(() => null);
     const r = await atOnce(ctx, a, who);
-    return (r.on?.chat || r.by_itself) && a.adds !== true && a.stands !== true ? showsFilm(r, await who) : r;
+    return (r.on?.chat || r.by_itself) && a.adds !== true && a.stands !== true && a.counts !== true ? showsFilm(r, await who) : r;
   }
   // A chat that is connected, however that came, and runs cut0 use: the film of its folder is shown on the page
   // that is open, and only where none is, one opens. cut0 cannot tell whether the person said it or the agent did

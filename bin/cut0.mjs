@@ -846,7 +846,9 @@ async function main(argv) {
     case 'relay': return tool('relay', { post: a.post, text: a.text, ...(a.option ? { option: a.option } : {}), chat_time: a['chat-time'] ?? new Date().toISOString() });
     case 'kit': {
       const [usualData, keyDir] = [await dataHere(a) ?? defaultData(), await keysOf(a)];
-      return endNow(await (await import('../src/kit/cli.mjs')).runKitCli(a, rest, { usualData, port: lastPort(keyDir), keyDir }));
+      return endNow(await (await import('../src/kit/cli.mjs')).runKitCli(a, rest, { usualData, port: lastPort(keyDir), keyDir,
+        // While begin waits for the yes, it counts what is in the folder again, as cut0 use does.
+        recounts: async (folder) => (await import('../src/setup/recount.mjs')).recounter(folder, (body) => ask({ ...a, lead: true, data: usualData }, 'POST', '/api/setup', body), { skip: [usualData, keyDir] }) }));
     }
     default: break;
   }

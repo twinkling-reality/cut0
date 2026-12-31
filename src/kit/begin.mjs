@@ -63,10 +63,10 @@ const nameFor = (films) => `cut-${Math.max(0, ...films.map((f) => Number(/^cut-(
 
 // ---------- the yes, and the folder ----------
 
-// The question that was put to the person for this folder, or one above it: { state: 'waiting' | 'yes' | 'no' } or null.
+// The question that was put to the person for this folder, or one above it: { state: 'waiting' | 'yes' | 'no', folder } or null.
 function questionOf(store, dir) {
   if (!store.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'setup_offers'").get()) return null;
-  for (let at = realFolder(dir); ; at = path.dirname(at)) { const row = store.db.prepare('SELECT state FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1').get(at); if (row) return row; if (at === path.dirname(at)) return null; }
+  for (let at = realFolder(dir); ; at = path.dirname(at)) { const row = store.db.prepare('SELECT state, folder FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1').get(at); if (row) return row; if (at === path.dirname(at)) return null; }
 }
 // Whether the page is told now: the folder is gone through, or it has clips and was waited for long enough, or there is no time left. A
 // page with no clip on it helps nobody, so for the first one it waits as long as it may.
@@ -75,8 +75,8 @@ const scanning = (store, project) => !!store.db.prepare("SELECT 1 FROM main.jobs
 
 // Opens the film of the folder, and waits for it where the person was asked and has not answered. records(): the store of
 // cut0 or null; film(store): what the folder is of. Gives { store, project } or { say }.
-async function opened({ open, dir, until, keyDir }) {
-  let since = null; // when there first was a film
+async function opened({ open, dir, until, keyDir, recounts = null }) {
+  let since = null; let recount = null; // since: when there first was a film
   for (;;) {
     const at = open(); if (at.store) since ??= Date.now();
     if (at.store && enough({ now: Date.now(), until, since, reading: scanning(at.store, at.project), clips: at.store.listAssets(at.project).length })) return at;
@@ -85,6 +85,7 @@ async function opened({ open, dir, until, keyDir }) {
     if (!at.store && asked?.state === 'no') return { say: 'The person said no to cut0 in this folder. Go on without it, and do not ask again by yourself.' };
     if (!at.store && asked?.state !== 'waiting') return { say: `cut0 is not on in this folder yet. Run this here, and hand the person the line it prints: ${own(keyDir)} use` };
     if (!at.store && Date.now() >= until) return { waits: true, say: `The person has not said yes yet: the page that cut0 use named waits for them. Say its address to them if you have not, then run this beside your work, which goes on when they have: ${own(keyDir)} kit begin . --wait` };
+    if (!at.store && recounts) { recount ??= await recounts(asked.folder); await recount(); }
     await nap(EVERY_MS);
   }
 }
@@ -227,8 +228,8 @@ function picturesSaid(p, { ask, again }) {
 // open(): cut0's records and the film of the folder; message: what they wrote, or null; waitMs: how long their yes and the folder are
 // waited for.
 // short(): whether this Mac is so short of memory that cut0 starts nothing (heavy/gate.mjs): no pace of before says how long that lasts.
-export async function beginIn(dir, { open, keyDir = null, port = null, origin = port ? `http://localhost:${port}` : null, message = null, day = null, waitMs = WAIT_MS, short = async () => false }) {
-  const at = await opened({ open, dir, until: Date.now() + waitMs, keyDir }); const how = "cut0 kit begin . --asked - <<'THEIRS'";
+export async function beginIn(dir, { open, keyDir = null, port = null, origin = port ? `http://localhost:${port}` : null, message = null, day = null, waitMs = WAIT_MS, short = async () => false, recounts = null }) {
+  const at = await opened({ open, dir, until: Date.now() + waitMs, keyDir, recounts }); const how = "cut0 kit begin . --asked - <<'THEIRS'";
   if (at.which) return at;
   if (at.say) {
     let more = ''; if (at.waits && message) { const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-asked-')), 'asked.txt'); fs.writeFileSync(file, message, { mode: 0o600 }); more = ` Their words are kept once the yes is there. Until then they lie in a file, so do not write them again: --asked ${file}`; }

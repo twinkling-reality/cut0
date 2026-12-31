@@ -15,6 +15,7 @@ import { CLONE } from '../key-folder.mjs';
 import { clock, plural } from '../agent-loop/words.mjs';
 import { beginLine, callLine, closeLine, CUT0_LINE, endLine, kitLine, mcpAdd, newsLine, shortLine, SIGN_IN_LINE, startLine, useLine } from '../agent-loop/lines.mjs';
 import { outSaid } from './made.mjs';
+import { recounter } from './recount.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { PROGRAMS, foundHere, isProgram, planProgram, programName, whoAsks } from './programs.mjs';
 
@@ -164,12 +165,13 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     } else if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir, ...(r.folder === folder ? [] : [r.folder]), ...(a.for ? ['--for', a.for] : []))} --wait`);
   }
   if (a.wait !== true) return 0;
-  const until = Date.now() + MOST_WAIT_MS;
+  const until = Date.now() + MOST_WAIT_MS; const recount = recounter(r.folder ?? folder, (body) => asked('POST', '/api/setup', body), { skip });
   for (;;) {
     await new Promise((res) => setTimeout(res, EVERY_MS));
     const s = await asked('GET', `/api/setup?id=${r.id}`).catch((e) => { if (e instanceof Said) return { off: true }; throw e; });
     if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(s.chat ? { lane: s.chat } : which), ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { [...off(now), ...on({ ...now, project: s.project })].forEach((l) => out(l)); return 0; } }
     if (s.state === 'no') { out('The person said no. Go on without cut0, and do not ask again by yourself.'); return 0; }
+    if (s.state === 'waiting') await recount().catch((e) => { if (!(e instanceof Said)) throw e; });
     if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }
   }
 }
