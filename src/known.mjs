@@ -48,6 +48,12 @@ function sureness(store, project, { talk, sound }) {
 }
 const newest = (store, project, name) => new Map(store.db.prepare('SELECT asset, max(event) AS event FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL GROUP BY asset').all(project, name).map((r) => [r.asset, r.event]));
 
+// How sure each clip is, a few clips at a time, before all of them are asked for at once.
+export function* sureSteps(store, project, reader = OWNER_READER) {
+  const talk = newest(store, project, 'speech.text'); yield; const sure = sureness(store, project, { talk, sound: newest(store, project, 'sound.windows') }); const words = wordsByClip(store, project, { owner: !!reader.owner }); let n = 0;
+  for (const [asset, w] of words) if (w.state === 'talk') { sure(asset, w.partly); if (++n % 50 === 0) yield; }
+}
+
 // ---------- every clip ----------
 
 const MOVED = ['nothing_measured', 'partly', 'seen'];

@@ -15,7 +15,7 @@ import { OWNER_READER, mergeSpans, n, round2, subtractSpanList } from './footage
 import { answerLine, answersOf, standing } from './clip-questions/answers.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { timesOf } from './footage/together.mjs';
-import { FAR_S, partInto, placeUntimed, scaleOf } from './happenings/group.mjs';
+import { FAR_S, partSteps, placeUntimed, scaleOf } from './happenings/group.mjs';
 import { RANK, idFrom, lookedBy, named, personOf, saidBy, saidOf } from './happenings/store.mjs';
 import { overlaps } from './holds.mjs';
 import { projectPlaces } from './places-infer.mjs';
@@ -121,11 +121,12 @@ function looksIn({ dim, matrix, of }, among) {
 // ---------- which clips ----------
 
 const worked = new WeakMap(); const placed = new WeakMap();
-// The clips parted by what is measured alone: { items, groups: [[item]], rest }.
-function parted(store, project) {
+// The clips parted by what is measured alone: { items, groups: [[item]], rest }. In steps, as it takes a while in a large film.
+function parted(...given) { const steps = partedSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+export function* partedSteps(store, project) {
   const profiles = projectClipProfiles(store, project); const pictures = picturesByClip(store, project); const was = worked.get(profiles);
-  if (was && was.pictures === pictures) return was;
-  const items = itemsOf(store, project, profiles); const timed = items.filter((x) => x.start !== null); const { groups, rest, scale } = partInto(timed);
+  if (was && was.pictures === pictures) return was; yield;
+  timesOf(store, project, profiles, OWNER_READER, true); yield; const items = itemsOf(store, project, profiles); yield; const timed = items.filter((x) => x.start !== null); const { groups, rest, scale } = yield* partSteps(timed);
   const without = items.filter((x) => x.start === null).sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : a.name.localeCompare(b.name, 'en', { numeric: true })));
   const lists = [...Map.groupBy(without, (x) => `${x.folder}|${countOf(x.name)?.of ?? x.cam}`).values()]; const all = groups.map((g) => [...g]);
   for (const { clips, to } of placeUntimed(lists, groups, scale ?? scaleOf(items))) { if (to === null) all.push(clips); else all[to].push(...clips); }

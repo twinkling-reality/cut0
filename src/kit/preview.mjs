@@ -519,7 +519,7 @@ async function previewIn(rootDir, {
   const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true, format: fmt }) : null;
   const laughs = lists ? laughsInLists(store, project, await partsHeard(lists, absRoot), { fps: lists.fps, clipOf: clipOfRow(store, project, absRoot), reader: createGraphDoor({ store }).reader() }) : null;
   // Shots with no cause given or never seen in motion, and cuts they said no to: songs and moments are said above.
-  const stands = timeline ? toldTo(beforeLaid(store, project, createGraphDoor({ store }).reader(), { root: absRoot })(shotsOfCut(timeline)), { skip: ['song', 'moment'], head: 'Against it, and nothing is held up by it', how: 'Say why in the note of its row' }) : null;
+  const stands = timeline ? toldTo(beforeLaid(store, project, createGraphDoor({ store }).reader(), { root: absRoot })(shotsOfCut(timeline), [], { heard: timeline.voices }), { skip: ['song', 'moment'], head: 'Against it, and nothing is held up by it', how: 'Say why in the note of its row' }) : null;
   const ruleFailures = repeats.status === 'fail' ? repeats.findings : [];
 
   // The parts of which nobody said in a sentence what happens in them, and the names that were asked for before, which are

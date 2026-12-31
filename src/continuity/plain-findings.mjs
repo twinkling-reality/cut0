@@ -704,6 +704,46 @@ function dbReadStore(store) {
 const BULK_CHECK_OBS = ['clip.shots', 'clip.marks', 'motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'speech.voice', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
 const storyChecksCache = forgettable();
 
+// What was measured last of each clip, for the checks, kept until the next event.
+const checkRows = forgettable();
+export function* checkRowsSteps(store, project) {
+  const head = store.head().hash; const had = checkRows.get(store.db)?.get(project); if (had?.head === head) return had;
+  const latestByKey = new Map();
+  const topRunByKey = new Map();
+  const byRunKey = new Map();
+  const bulk = BULK_CHECK_OBS.filter((n) => !n.startsWith('fcp.')); let n = 0;
+  const rows = store.db.prepare(
+    `SELECT id, time, project, run, extractor, name, class, asset, t_in, t_out, in_s, out_s, derived_from, value
+     FROM observations WHERE project = ? AND name IN (${bulk.map(() => '?').join(', ')}) AND asset IS NOT NULL ORDER BY event DESC`,
+  ).all(project, ...bulk); yield;
+  for (const r of rows) {
+    if (++n % 1000 === 0) yield;
+    const obj = checkRow(r);
+    const rk = `${r.asset}\u0000${r.run}\u0000${r.name}`;
+    let rArr = byRunKey.get(rk);
+    if (!rArr) { rArr = []; byRunKey.set(rk, rArr); }
+    rArr.push(obj);
+
+    const lk = `${r.asset}\u0000${r.name}`;
+    const rn = Number(String(r.run).slice(1));
+    const cur = topRunByKey.get(lk);
+    if (cur === undefined) topRunByKey.set(lk, rn);
+    else if (rn !== cur) continue;
+    let lArr = latestByKey.get(lk);
+    if (!lArr) { lArr = []; latestByKey.set(lk, lArr); }
+    lArr.push(obj);
+  }
+  for (const arr of latestByKey.values()) arr.reverse();
+  for (const arr of byRunKey.values()) arr.reverse();
+  const out = { head, latestByKey, byRunKey }; if (!checkRows.has(store.db)) checkRows.set(store.db, new Map()); checkRows.get(store.db).set(project, out); return out;
+}
+const checkRow = (r) => ({
+  id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor, name: r.name, class: r.class,
+  about: { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s },
+  derived_from: JSON.parse(r.derived_from),
+  value: JSON.parse(r.value),
+});
+
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
 // the exact same number of SQL statements and asset lookups as checking 6 versions, and repeated
 // story reads at the same log head reuse the cached checker with zero extra reads.
@@ -723,38 +763,7 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
 
   // One bulk query for all observation kinds consulted by per-version checks, except what reads of a Final
   // Cut library found: those repeat all of it, so one read of one timeline is looked up when it is asked for.
-  const latestByKey = new Map();
-  const topRunByKey = new Map();
-  const byRunKey = new Map();
-  const bulk = BULK_CHECK_OBS.filter((n) => !n.startsWith('fcp.'));
-  const qs = bulk.map(() => '?').join(', ');
-  const objOf = (r) => ({
-    id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor, name: r.name, class: r.class,
-    about: { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s },
-    derived_from: JSON.parse(r.derived_from),
-    value: JSON.parse(r.value),
-  });
-  for (const r of readStore.db.prepare(
-    `SELECT id, time, project, run, extractor, name, class, asset, t_in, t_out, in_s, out_s, derived_from, value
-     FROM observations WHERE project = ? AND name IN (${qs}) AND asset IS NOT NULL ORDER BY event DESC`,
-  ).all(project, ...bulk)) {
-    const obj = objOf(r);
-    const rk = `${r.asset}\u0000${r.run}\u0000${r.name}`;
-    let rArr = byRunKey.get(rk);
-    if (!rArr) { rArr = []; byRunKey.set(rk, rArr); }
-    rArr.push(obj);
-
-    const lk = `${r.asset}\u0000${r.name}`;
-    const rn = Number(String(r.run).slice(1));
-    const cur = topRunByKey.get(lk);
-    if (cur === undefined) topRunByKey.set(lk, rn);
-    else if (rn !== cur) continue;
-    let lArr = latestByKey.get(lk);
-    if (!lArr) { lArr = []; latestByKey.set(lk, lArr); }
-    lArr.push(obj);
-  }
-  for (const arr of latestByKey.values()) arr.reverse();
-  for (const arr of byRunKey.values()) arr.reverse();
+  const steps = checkRowsSteps(readStore, project); let step; do step = steps.next(); while (!step.done); const { latestByKey, byRunKey } = step.value;
   const { db } = readStore;
   const newestRun = newestRuns(db);
   const read = rowsByRun(db);
@@ -769,7 +778,7 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
       for (const r of libraryRows.iterate(at, asset, project)) {
         if (!BULK_CHECK_OBS.includes(r.name)) continue;
         if (!found.has(r.name)) found.set(r.name, []);
-        found.get(r.name).push(objOf(r));
+        found.get(r.name).push(checkRow(r));
       }
       libraryReads.set(k, found);
     }

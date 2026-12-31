@@ -1239,7 +1239,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 // the page's own address. Only what is written here goes on to the page, each part written anew, and nothing it can say
 // turns anything on. Tested by itself, out of this file (test/app-links.test.mjs).
 enum Link {
-  static let pages: Set<String> = ["film", "story", "footage", "settings", "review", "sent", "watch", "face-check", "story-plan", "shots", "shown", "agents", "library", "breakdown", "techniques"]
+  static let pages: Set<String> = ["film", "story", "footage", "settings", "review", "sent", "watch", "face-check", "clip-questions", "story-plan", "shots", "shown", "agents", "library", "breakdown", "techniques"]
   private static func fits(_ s: String, _ pattern: String) -> Bool { s.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil }
 
   static func place(_ u: URL) -> String? {

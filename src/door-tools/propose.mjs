@@ -90,6 +90,7 @@ export function createProposeTools({
       const more = past + (cut?.count ?? 0);
       return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(happenings ? { happenings } : {}), ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
     };
+    let ready = false;
     // What a text found that is no shot, and the clips it names.
     let beside = []; let named = [];
     const inFootage = () => {
@@ -104,7 +105,7 @@ export function createProposeTools({
       const time = (t) => (t === undefined || t === null ? NaN : Number(readTime(t)?.toNumber()));
       const within = a.asset ? [time(a.in), time(a.out)] : [];
       const question = [a.project, asked ? [asked, ...phrasings] : phrasings, { asset: a.asset ?? null, within: within.length && within.every(Number.isFinite) ? within : null, pieces: a.pieces ?? null }];
-      const first = graph.picturesFirst(...question);
+      const first = ready ? graph.picturesFirst(...question) : graph.shotsReady(...question); ready = true;
       if (first) return first.then(inFootage);
       const shots = graph.shotsFor(...question);
       const typed = withWhen(a.project, shots.matches.map((m) => ({ type: 'shot', ...m })));

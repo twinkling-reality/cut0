@@ -358,7 +358,8 @@ boat.mov  4.5    6      14 May 21:12   yes, this one
   the start of a clip's id (exactly one clip must start so; with two or more none is picked, never
   a guess), then by file name, then by the same name under another type of file (`gate.mov` for a clip
   cut0 holds as `gate.mp4`: exactly one clip of that kind may carry the name, and the shot's range has
-  to lie in it; the shot then says so in `clip_line`), then by the start of a file name (8 characters or
+  to lie in it; the shot then says so in `clip_line`; the two names a GoPro gives one recording, `GX010532` and `GL010532`,
+  count the same way), then by the start of a file name (8 characters or
   more of it: exactly one of the project's files must start so). Where several start so, as with a camera
   that begins all its names alike, the shot takes its clip from an edit list in the same folder that has
   the same shot with the whole name: the same start of the name, the same in and out to half a frame. When

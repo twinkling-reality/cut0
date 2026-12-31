@@ -62,13 +62,14 @@ export async function handOver(dir, { name, text, movie = null, store = null, pr
 
   const { films } = listSentFilms(root, { ...fmt, sent_dir: path.relative(root, sentDir) });
   const later = films.slice(films.findIndex((f) => f.name === cut) + 1).map((f) => f.name);
-  const names = [...new Set(unknown)]; const twice = [...new Set(several)];
+  const names = [...new Set(unknown)]; const near = clipOf ? names.map((n) => [n, versionShotsOf(store).nearNames(project, n)]).filter(([, l]) => l.length) : []; const twice = [...new Set(several)];
   const inCut0 = store && project ? cutsFrom(store, project, root) : { in_cut0: null };
   return {
-    cut, list: to, pieces: read.rows.length, clips: clips.size, placed, unknown: names, more_than_one: twice, unreadable: read.wrong, past_the_end: past, later, ...inCut0,
+    cut, list: to, pieces: read.rows.length, clips: clips.size, placed, unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, unreadable: read.wrong, past_the_end: past, later, ...inCut0,
     line: [
       `${cut} has its list: ${count(read.rows.length, 'piece')}${clipOf ? ` of ${count(clips.size, 'clip')} cut0 knows` : ''}.`,
       names.length ? `cut0 has no clip of this name in the film, so ${count(unknown.length, 'piece')} ${were(unknown.length)} not counted: ${some(names)}.` : null,
+      near.length ? `Perhaps it is one of these, or the piece goes past its end; look, and name it so: ${near.slice(0, MOST_NAMED).map(([n, l]) => `${path.basename(n)}: ${l.join(' or ')}`).join('; ')}${near.length > MOST_NAMED ? ` and ${near.length - MOST_NAMED} more` : ''}.` : null,
       twice.length ? `More than one clip has this name, so ${count(several.length, 'piece')} ${were(several.length)} not counted: ${some(twice)}. Give the folder with it.` : null,
       read.wrong.length ? `${count(read.wrong.length, 'line')} ${were(read.wrong.length)} left out: ${some(read.wrong.map((w) => `line ${w.line}, ${w.why}`))}.` : null,
       past.length ? `Past the end of its clip: ${some(past)}.` : null,

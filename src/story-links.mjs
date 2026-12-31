@@ -18,7 +18,7 @@ import { ASSET_ID } from './records.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { STAYS } from './clips-out.mjs';
 import { compareInTurns } from './copies.mjs';
-import { EVERYDAY, TALK, saysMuch } from './everyday-words.mjs';
+import { EVERYDAY, HOUSEHOLD, TALK, saysMuch } from './everyday-words.mjs';
 import { canSeeSpeech, n, round2 } from './footage/common.mjs';
 import { unsureOf, NOT_MEASURED } from './footage/doubt.mjs';
 import { heardLine, heardOf } from './footage/looked.mjs';
@@ -26,12 +26,14 @@ import { waysOf } from './footage/meanings.mjs';
 import { GOES_WRONG, mishapsIn } from './footage/mishaps.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { groupsOf, readHappenings, seenByClip } from './happenings.mjs';
+import { LOOK_HERE } from './happenings/by-mac.mjs';
 import { saidBy } from './happenings/store.mjs';
 import { overlaps } from './holds.mjs';
 import { momentsTurnedDown, momentsUnsure } from './kept-in-film.mjs';
 import { judgedIn, pairKey } from './link-verdicts.mjs';
 import { SAME, alikeIn, leftToMark } from './link-marks.mjs';
 import { RULES, lastSet, setSoon } from './links-kept.mjs';
+import { certainIn, isSpot, namesIn } from './link-certain.mjs';
 import { doubtfulClocks, sameMomentsIn } from './link-clocks.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { momentsIn } from './moments-read.mjs';
@@ -46,7 +48,10 @@ import { SPEECH_WITHHELD } from './speech-switch.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 
 // What everybody says of anything: such words alone join nothing, however seldom one sentence of them stands in the film.
-const plain = new Set([...EVERYDAY, ...TALK].map((r) => (r.length > 7 ? r.slice(0, 7) : r)));
+const short7 = (l) => new Set(l.map((r) => (r.length > 7 ? r.slice(0, 7) : r)));
+const plain = short7([...EVERYDAY, ...TALK]);
+// And what every house and street has: enough for a vow that was broken or a question that was answered, but one here and one there is nothing that came back.
+const household = short7([...HOUSEHOLD]);
 
 export const KINDS = Object.freeze(['cause', 'joke', 'answer', 'missing', 'back', 'person', 'place', 'shape', 'movement']);
 // The kinds of which one end comes first, whatever is laid out first in the film.
@@ -89,7 +94,7 @@ const cut = (t, most = 110) => { const s = String(t).replace(/\s+/g, ' ').trim()
 function worldOf(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const groups = groupsOf(store, project); const itemOf = new Map(groups.items.map((x) => [x.id, x])); const clipOf = new Map(groups.items.flatMap((x) => x.files.map((f) => [f, x.id])));
   const { mergedHoldOf } = createProjectContext(store, project, reader); const holds = new Map(); const holdOf = (c) => { if (!holds.has(c)) holds.set(c, mergedHoldOf(c)); return holds.get(c); };
-  const clocks = doubtfulClocks(groups.items); const at = new Map(); const hs = happenings.map((h, i) => { const t = h.clips.filter((c) => !clocks.off.has(c.asset)).map((c) => itemOf.get(c.asset)?.start).filter(num); for (const c of h.clips) { const x = itemOf.get(c.asset); at.set(c.asset, { h: i, start: num(x?.start) ? x.start : null, clock: clocks.off.get(c.asset) ?? 0, dur: Number(x?.dur) || Number(c.s) || 0, photo: !!c.photo }); } return { id: h.id, t: t.length ? Math.min(...t) : null, h }; });
+  const clocks = doubtfulClocks(groups.items); const at = new Map(); const hs = happenings.map((h, i) => { const t = h.clips.filter((c) => !clocks.off.has(c.asset)).map((c) => itemOf.get(c.asset)?.start).filter(num); for (const c of h.clips) { const x = itemOf.get(c.asset); at.set(c.asset, { h: i, start: num(x?.start) ? x.start : null, clock: clocks.off.get(c.asset) ?? 0, zone: x?.zone ?? null, dur: Number(x?.dur) || Number(c.s) || 0, photo: !!c.photo }); } return { id: h.id, t: t.length ? Math.min(...t) : null, h }; });
   // Where a laugh is heard: what is held back of a clip is in no laugh.
   const laughs = new Map(); for (const [id, windows] of projectClipProfiles(store, project, reader).laughs ?? []) { const c = clipOf.get(id); const hold = c && holdOf(c); if (!c || !windows || hold === true) continue; const l = windows.filter((w) => w.sure >= LAUGH_SURE && !(Array.isArray(hold) && overlaps(w.t, w.t + w.d, hold))).map((w) => [w.t, w.t + w.d]); if (l.length) laughs.set(c, l); }
   const laughAt = (c, from, to) => (laughs.get(c) ?? []).find(([a, b]) => b > from && a < to + LAUGH_AFTER_S) ?? null;
@@ -113,7 +118,7 @@ function worldOf(store, project, reader) {
   const moment = sameMomentsIn(segments, { clipOf, camOf: (c) => itemOf.get(c)?.cam ?? null });
   // What is said and what is seen in the same seconds are of one moment: the words of both say what it is about.
   for (const of of Map.groupBy(units, (u) => u.clip).values()) for (const u of of) { u.near = of.length === 1 ? of : of.filter((o) => o.from < u.to + AROUND_S && o.to > u.from - AROUND_S); u.around = new Set(u.near.flatMap((o) => [...o.roots.keys()])); }
-  return { hs, clipOf, at, units, sentences, laughAt, laughs, holdOf, moments, segments, happenings, words, moment, off: clocks.off };
+  return { hs, clipOf, at, units, sentences, laughAt, laughs, holdOf, moments, segments, happenings, words, moment, off: clocks.off, cameras: [...new Set(groups.items.map((x) => x.cam))] };
 }
 const AROUND_S = 12;
 const LAUGHS = /\b(?:laugh|giggl|crack(?:s|ed)? up|burst(?:s|ing)? out)/i;
@@ -142,7 +147,7 @@ function makeLinks(store, project, reader, w) {
   };
   const before = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return a.clip === b.clip ? a.from <= b.from : timed(p, q) ? p.start + a.from <= q.start + b.from : null; };
   const gap = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return timed(p, q) ? gapSaid(Math.abs(q.start - p.start)) : null; };
-  const maybe = wordLinks(w, H, link, before, gap, judgedIn(store, project)); againLinks(w, link, before, gap); causeLinks(store, project, reader, w, link); peopleLinks(store, project, reader, w, H, link, gap); placeLinks(w, H, link, gap); alikeLinks(store, project, reader, w, link, before, gap);
+  const maybe = wordLinks(w, H, link, before, gap, judgedIn(store, project)); againLinks(w, link, before, gap); causeLinks(store, project, reader, w, link); peopleLinks(store, project, reader, w, H, link, gap); const changed = changedIn(store, project, w); placeLinks(w, H, link, gap, changed); alikeLinks(store, project, reader, w, link, before, gap, changed);
   return { list: bestOf(tidy(out, w.moment.root)), maybe };
 }
 // What its own rule holds for less likely than this is not told.
@@ -169,8 +174,16 @@ const SET_SAID = { warning: 'Somebody said not to, or to take care', never: 'Som
 // The words two moments share that few others have, and what that makes of the two.
 function wordLinks(w, H, link, before, gap, judged) {
   const at = (a, b) => { const [p, q] = [w.at.get(a.clip), w.at.get(b.clip)]; return Math.abs(q.start - p.start) / DAY; };
-  // What somebody who looked said may come back counts also where it is an everyday thing.
-  const named = new Set(w.happenings.flatMap((h) => (h.comes_back ?? []).flatMap((t) => [...rootsOf(typeof t === 'string' ? t : t?.what ?? '').keys()])));
+  // What a person or an agent who looked said may come back counts also where it is an everyday thing, if it is said which one: "the yellow kettle", and
+  // not "a kettle". What the model on this Mac names in every happening are things that could be seen anywhere.
+  const noted = w.happenings.filter((h) => h.comes_back?.length && h.raw?.wrote?.comes_back !== 'local').flatMap((h) => h.comes_back.map((t) => [...rootsOf(typeof t === 'string' ? t : t?.what ?? '').keys()])).filter((l) => l.length > (l.every((r) => household.has(r)) ? 2 : l.every((r) => plain.has(r) || household.has(r)) ? 1 : 0));
+  const named = new Set(noted.flat());
+  // One certain thing that is in both, as far as the words say: noted as one that comes back, a name, or "my", lost, given, broken or talked about at each end. Else null.
+  const certain = (a, b, telling) => {
+    if (noted.some((l) => l.every((r) => a.around.has(r) && b.around.has(r)))) return 'noted'; if (!telling.length) return null;
+    const at = (u, of) => new Set(u.near.flatMap((y) => [...of(y)])); const both = (of) => { const q = at(b, of); return [...at(a, of)].some((r) => q.has(r)); };
+    return both((y) => namesIn(y.text, telling, rootIn)) ? 'name' : both((y) => certainIn(y.text, telling, { rootIn, by: y.by, model: y.model })) ? 'one' : null;
+  };
   const by = new Map(); for (const u of w.units) for (const r of u.roots.keys()) { let l = by.get(r); if (!l) by.set(r, l = new Map()); const of = l.get(u.h); if (of) of.push(u); else l.set(u.h, [u]); }
   const cap = Math.max(LEAST_CAP, Math.min(MOST_CAP, Math.ceil(H * SHARE))); const capNamed = Math.max(SAID_CAP, Math.min(SAID_MOST, Math.ceil(H * SAID_SHARE))); const chance = chanceIn(H); const one = ONE_WORD * (1 - chance);
   const dayOf = (h) => (w.hs[h].t === null ? `h${h}` : Math.floor(w.hs[h].t / DAY)); const heard = new Map(); const often = (r) => heard.get(r) ?? 0; const weigh = (r) => Math.log((H + 1) / Math.max(1, often(r)));
@@ -206,10 +219,11 @@ function wordLinks(w, H, link, before, gap, judged) {
     if (paid) { const set = paid; { keep(`cause ${pair}`, { ...x, a: set.p, b: set.q, kind: 'cause', known: knownBy(set.p, set.q), sure: 0.3 + strong * 0.5 - guess, why: `${SET_SAID[set.kind]}, and ${later} ${set.what}. "${thing}" is in both.` }); } }
     if (a.asked || b.asked) continue;
     // What is talked about all of one day does not come back in it.
-    const both = a.near.some((u) => laughedAt(w, u, telling)); if (same || order === null || at(a, b) < BACK_DAYS) continue;
-    if (b.near.some((u) => laughedAt(w, u, telling) && u.from <= b.to + LAUGH_AFTER_S && u.to >= b.from - 1) && (list.length > 1 || both)) { keep(`joke ${pair}`, { ...x, kind: 'joke', sure: 0.15 + strong * 0.65 + (both ? 0.12 : a.funny ? 0.08 : 0) - guess + (both ? Math.max(0, thingly) : thingly), why: `"${thing}" is in both, and ${later} it is something to laugh about.` }); continue; }
-    // One word that comes up in two talks is a coincidence more often than not.
-    keep(`back ${pair}`, { ...x, kind: 'back', rare: seenOnce || list.length > 1 ? strong : strong * 0.4, sure: (seenOnce ? 0.2 : 0.1) + strong * 0.65 - guess + thingly, why: `"${thing}" comes back ${later}.` });
+    const things = telling.filter((r) => !household.has(r)); const certainly = certain(a, b, things); const both = things.length > 0 && a.near.some((u) => laughedAt(w, u, things)); if (same || order === null || at(a, b) < BACK_DAYS) continue;
+    if (b.near.some((u) => laughedAt(w, u, telling) && u.from <= b.to + LAUGH_AFTER_S && u.to >= b.from - 1) && (paid || both || certainly)) { keep(`joke ${pair}`, { ...x, kind: 'joke', sure: 0.15 + strong * 0.65 + (both ? 0.12 : a.funny ? 0.08 : 0) - guess + (both ? Math.max(0, thingly) : thingly), why: `"${thing}" is in both, and ${later} it is something to laugh about.` }); continue; }
+    // A kind of thing that is here and there comes back everywhere.
+    if (!certainly) continue;
+    keep(`back ${pair}`, { ...x, kind: 'back', rare: seenOnce || list.length > 1 ? strong : strong * 0.4, sure: (seenOnce ? 0.25 : 0.2) + strong * 0.65 - guess + Math.max(0, thingly), why: `"${thing}" comes back ${later}.` });
   }
   const maybe = []; const many = new Map();
   for (const x of [...loose.values()].sort((p, q) => q.weight - p.weight)) {
@@ -229,7 +243,7 @@ function wordLinks(w, H, link, before, gap, judged) {
   return maybe;
 }
 // Whether a word stands in a text as a thing: after "a", "the" or "my" with at most two words between, and before no "a" or "the" and no word it only describes, unless both have that word too: "a frying pan".
-const BEFORE_IT = /^(?:a|an|the|this|that|these|those|my|your|his|her|our|their|its|some|any|another|every|no|one|two|three|four|five)$/i; const AFTER_IT = /(?:s|ed|ing|n['’]t)$|^(?:and|or|but|on|in|at|of|by|with|from|to|for|over|under|is|was|has|had|can|will|out|off|up|down|into|then|again|so|when|while|as|if|there|here)$/i;
+const BEFORE_IT = /^(?:a|an|the|this|that|these|those|my|your|his|her|our|their|its|some|any|another|every|no|one|two|three|four|five)$/i; const AFTER_IT = /(?:s|ed|ing|n['’]t)$|^(?:and|or|but|on|in|at|of|by|with|from|to|for|over|under|is|was|has|had|can|will|out|off|up|down|into|then|again|so|when|while|as|if|there|here|i|you|he|she|it|we|they|that|which|who)$/i;
 function asThing(text, root, all) {
   const w = String(text).match(/[\p{L}]+(?:['’][\p{L}]+)?|[^\s\p{L}]+/gu) ?? [];
   return w.some((x, i) => rootIn(x) === root && [1, 2, 3].some((k) => BEFORE_IT.test(w[i - k] ?? '') && w.slice(i - k + 1, i).every((y) => /^\p{L}/u.test(y))) && (i + 1 >= w.length || !/^\p{L}/u.test(w[i + 1]) || AFTER_IT.test(w[i + 1]) || all.has(rootIn(w[i + 1]))));
@@ -328,23 +342,42 @@ const worthIt = (w, e) => !!w.laughAt(e.clip, e.from, e.to) || w.moments.some((m
 // ---------- where it is, and what the pictures have in common ----------
 
 const PLACE_MOST = 10;
-function placeLinks(w, H, link, gap) {
-  const by = Map.groupBy(w.hs.filter((x) => x.h.place && x.t !== null), (x) => x.h.place.trim().toLowerCase()); const end = ({ h }) => { const b = h.best; const c = b && w.at.has(b.asset) ? { clip: b.asset, from: b.in_s, to: b.out_s } : null; return c ?? { clip: h.clips[0].asset, from: 0, to: w.at.get(h.clips[0].asset)?.dur ?? 0, whole: true }; };
+// What is otherwise at one spot the second time, in words, or null: nobody there and then many, light and then dark, the first day and the last. One
+// spot that is as it was tells nothing.
+const AROUND_END_S = 3; const FULL = 4; const DARKER = 25; const TRIP_DAYS = 7;
+function changedIn(store, project, w) {
+  const read = store.db.prepare("SELECT value FROM main.observations WHERE project = ? AND asset = ? AND name = 'vision.frames' ORDER BY event DESC LIMIT 1"); const kept = new Map();
+  const at = (e) => {
+    if (!kept.has(e.clip)) { let l = []; try { l = JSON.parse(read.get(project, e.clip)?.value ?? '{}').frames ?? []; } catch { /* not measured */ } kept.set(e.clip, l); } const hold = w.holdOf(e.clip); const [from, to] = e.whole ? [0, Infinity] : [e.from - AROUND_END_S, e.to + AROUND_END_S];
+    const l = kept.get(e.clip).filter((f) => f.t >= from && f.t <= to && !(Array.isArray(hold) && hold.some(([a, b]) => f.t >= a && f.t <= b))); const light = l.map((f) => f.quality?.luma_mean).filter(num); const x = w.at.get(e.clip);
+    return { most: l.length && l.every((f) => num(f.people)) ? Math.max(...l.map((f) => f.people)) : null, light: light.length ? light.reduce((s, v) => s + v, 0) / light.length : null, hour: x.start === null || x.zone === null ? null : (((x.start + x.zone * 60) % DAY) + DAY) % DAY / 3600, day: x.start === null || x.clock ? null : Math.floor((x.start + (x.zone ?? 0) * 60) / DAY) };
+  };
+  const days = [...w.at.values()].filter((x) => x.start !== null && !x.clock).map((x) => Math.floor((x.start + (x.zone ?? 0) * 60) / DAY)); const [first, last] = [days.reduce((a, b) => Math.min(a, b), Infinity), days.reduce((a, b) => Math.max(a, b), -Infinity)];
+  const night = (p) => p.hour !== null && (p.hour >= 21 || p.hour < 5); const noon = (p) => p.hour !== null && p.hour >= 9 && p.hour < 17;
+  return (a, b) => {
+    const [p, q] = [at(a), at(b)]; const darker = (x, y) => x.light !== null && y.light !== null && y.light - x.light >= DARKER;
+    if (p.most === 0 && q.most >= FULL) return `nobody is there, and then ${q.most} people`; if (p.most >= FULL && q.most === 0) return `${p.most} people are there, and then nobody`;
+    if (noon(p) && night(q) && darker(q, p)) return 'by day, and then at night'; if (night(p) && noon(q) && darker(p, q)) return 'at night, and then by day';
+    return last - first >= TRIP_DAYS && p.day === first && q.day === last ? 'on the first day and on the last' : null;
+  };
+}
+function placeLinks(w, H, link, gap, changed) {
+  const by = Map.groupBy(w.hs.filter((x) => x.t !== null && isSpot(x.h.place, w.cameras)), (x) => x.h.place.trim().toLowerCase()); const end = ({ h }) => { const b = h.best; const c = b && w.at.has(b.asset) ? { clip: b.asset, from: b.in_s, to: b.out_s } : null; return c ?? { clip: h.clips[0].asset, from: 0, to: w.at.get(h.clips[0].asset)?.dur ?? 0, whole: true }; };
   for (const [place, l] of by) {
     if (l.length < 2 || l.length > Math.max(4, Math.min(PLACE_MOST, H * 0.12))) continue; l.sort((a, b) => a.t - b.t); const steps = [...l.slice(1).map((x, i) => [l[i], x]), ...(l.length > 2 ? [[l[0], l.at(-1)]] : [])];
-    for (const [a, b] of steps) { if (b.t - a.t < APART_DAYS * DAY) continue; const [p, q] = [end(a), end(b)]; link('place', p, q, { why: `Both are at ${cut(l[0].h.place, 60)}, ${gap(p, q)} apart.`, known: ['the name of the place'], sure: 0.7, rare: 1 - l.length / Math.max(5, Math.min(PLACE_MOST * 1.25, H * 0.15)), thing: `place ${place}` }); }
+    for (const [a, b] of steps) { if (b.t - a.t < APART_DAYS * DAY) continue; const [p, q] = [end(a), end(b)]; const other = changed(p, q); if (!other) continue; link('place', p, q, { why: `Both are at ${cut(l[0].h.place, 60)}, ${gap(p, q)} apart: ${other}.`, known: ['the name of the place'], sure: 0.7, rare: 1 - l.length / Math.max(5, Math.min(PLACE_MOST * 1.25, H * 0.15)), thing: `place ${place}` }); }
   }
 }
 const ALIKE_SHARE = 0.03; const ALIKE_CAP = 3; const ALIKE_MOST = 6;
 const manySaid = (k) => (k === 1 ? 'One person stands' : `${['', '', 'Two', 'Three', 'Four', 'Five'][k] ?? k} people stand`);
-function alikeLinks(store, project, reader, w, link, before, gap) {
+function alikeLinks(store, project, reader, w, link, before, gap, changed) {
   const { marks, pairs, of } = alikeIn(store, project); const most = Math.max(ALIKE_CAP, Math.min(ALIKE_MOST, Math.round(of * ALIKE_SHARE)));
   for (const p of pairs) {
     if (!w.at.has(p.a) || !w.at.has(p.b)) continue; const [a, b] = before({ clip: p.a, from: 0 }, { clip: p.b, from: 0 }) === false ? [{ c: p.b, k: p.j }, { c: p.a, k: p.i }] : [{ c: p.a, k: p.i }, { c: p.b, k: p.j }]; const [x, y] = [a, b].map(({ c, k }) => (p.kind === 'place' ? marks.get(c)?.pictures?.[k] : marks.get(c)?.[p.kind]?.[k])); if (x === undefined || y === undefined) continue;
     const many = p.kind === 'place' ? [a, b].map(({ c }) => marks.get(c).place_many ?? 1) : [x.many ?? 1, y.many ?? 1]; const worst = Math.max(...many); if (worst > most) continue;
     const end = ({ c }, m) => { const [from, to] = p.kind === 'place' ? [Math.max(0, m - 1), Math.min(w.at.get(c).dur, m + 1)] : [m.from, m.to]; const hold = w.holdOf(c); return hold === true || (Array.isArray(hold) && overlaps(from, to, hold)) ? null : { clip: c, from, to }; }; const [from, to] = [end(a, x), end(b, y)]; if (!from || !to) continue;
     const far = gap(from, to); const rare = 1 - (worst - 1) / most; const s = (z) => `${(z.to - z.from).toFixed(1)} s`;
-    if (p.kind === 'place') { if (w.at.get(a.c).start !== null && w.at.get(b.c).start !== null && Math.abs(w.at.get(b.c).start - w.at.get(a.c).start) < APART_DAYS * DAY) continue; link('place', from, to, { why: `The pictures look like one place${far ? `, ${far} apart` : ''}.`, known: ['picture'], sure: 0.3 + (p.alike - SAME.place) * 2, rare, thing: `looks ${a.c} ${b.c}` }); } else if (p.kind === 'shape') {
+    if (p.kind === 'place') { if (w.at.get(a.c).start !== null && w.at.get(b.c).start !== null && Math.abs(w.at.get(b.c).start - w.at.get(a.c).start) < APART_DAYS * DAY) continue; const other = changed(from, to); if (!other) continue; link('place', from, to, { why: `The pictures look like one place${far ? `, ${far} apart` : ''}: ${other}.`, known: ['picture'], sure: 0.3 + (p.alike - SAME.place) * 2, rare, thing: `looks ${a.c} ${b.c}` }); } else if (p.kind === 'shape') {
       const k = x.boxes.length; const [bx] = x.boxes; const plain = k === 1 && Math.abs(bx[0] + bx[2] / 2 - 0.5) < 0.12; link('shape', from, to, { why: `${manySaid(k)} in the same ${k === 1 ? 'place' : 'places'} of the picture, as large.`, known: ['measured'], sure: 0.35 + (p.alike - SAME.shape) * 1.2 + (k > 1 ? 0.15 : 0), rare: rare * (plain ? 0.5 : 1), thing: `shape ${k}` });
     } else link('movement', from, to, { why: x.deed ? `Somebody ${x.way} in both.` : `The camera ${x.way} in both, for ${s(x)} and ${s(y)}, about as fast.`, known: ['measured'], sure: 0.35 + (p.alike - SAME.movement) * 2, rare, thing: `move ${x.way}` });
   }
@@ -359,18 +392,13 @@ function tidy(links, root) {
     const k = x.same === 'clip' ? `${x.a.clip} ${Math.round(x.b.in_s / 3)}` : [root(x.a.clip), root(x.b.clip)].sort().join(' '); const was = by.get(k); if (!was) { by.set(k, x); x.more = []; continue; }
     if (x.kind === was.kind || was.more.some((y) => y.kind === x.kind)) continue; was.more.push(x); was.score *= 1.1;
   }
-  return [...by.values()].sort((a, b) => b.score - a.score);
+  return [...by.values()].sort((a, b) => TURN[a.kind] - TURN[b.kind] || b.sure - a.sure || b.score - a.score);
 }
+// What a story is made of first, and within a kind the surest.
+const TURN = { cause: 0, joke: 0, missing: 1, answer: 2, back: 3, place: 4, person: 5, shape: 6, movement: 6 };
 // The best of each kind, and few: what holds is worth more to who cuts than how many there are.
-const KEEPS = { cause: 12, joke: 10, answer: 8, missing: 5, back: 8, person: 6, place: 4, shape: 4, movement: 4 }; const IN_ALL = 40;
-const bestOf = (links) => { const many = {}; return links.filter((x) => { many[x.kind] = (many[x.kind] ?? 0) + 1; return many[x.kind] <= KEEPS[x.kind]; }).slice(0, IN_ALL); };
-// The best first, and the same thing or the same clip no second time as long as there is another.
-function varied(list, limit) {
-  const left = list.slice(0, 2000).map((x) => ({ x, s: x.score })); const out = [];
-  while (out.length < limit && left.length) { let best = 0; for (let i = 1; i < left.length; i++) if (left[i].s > left[best].s) best = i; const [{ x }] = left.splice(best, 1); out.push(x); for (const y of left) if (y.x.thing === x.thing) y.s *= 0.5; else if ([x.a.clip, x.b.clip].some((c) => c === y.x.a.clip || c === y.x.b.clip)) y.s *= 0.8; }
-  return out;
-}
-
+const KEEPS = { cause: 8, joke: 6, missing: 5, answer: 4, back: 4, place: 3, person: 2, shape: 2, movement: 2 }; const OF_ONE = 2;
+const bestOf = (links) => { const many = {}; const more = (k) => (many[k] = (many[k] ?? 0) + 1); return links.filter((x) => more(`${x.kind} ${x.thing}`) <= OF_ONE && more(x.kind) <= KEEPS[x.kind]); };
 // All links this reader may have, put together anew from what is known now: { list, maybe, world }. It takes seconds in a large film, so it is
 // done on a thread of its own and kept (links-kept.mjs): nobody who answers a question calls it.
 export function linksOf(store, project, reader) {
@@ -424,13 +452,15 @@ export async function tellLinks(store, project, { limit = null, kind = null, ass
   const clip = asset ? set.clipOf.get(asset) ?? asset : null; if (asset && !set.has(clip)) throw new Refusal({ field: 'asset', fix: `there is no clip ${asset} in ${project} that you may read: cut0://footage/${project} has them.` }, 404);
   // What is in the cut is told by copies of a clip too, and which those are is compared in turns with whatever else is asked for.
   await compareInTurns(store, project); await new Promise((go) => { setImmediate(go); }); const list = set.list(); const against = againstOf(store, project, reader, set); const fits = (x) => !kind || x.kind === kind || x.more.some((y) => y.kind === kind); const { marks } = set;
+  const had = judgedIn(store, project); const waits = set.maybe().filter((x) => !had.has(x.key)).length;
   const unknown = {
+    by_words: `Links made from words alone miss most of what belongs together. The model on this Mac finds more when it reads what is known of both ends: ${waits ? `${n(waits, 'pair')} of this film ${waits === 1 ? 'waits' : 'wait'} for that${store.settingOf(project, LOOK_HERE) === true ? '' : ', and it is not asked before "Describe on This Mac" is turned on (Settings, This Mac)'}` : 'no pair of this film waits for that'}.`,
     ...(set.stale ? { made: `These were put together at ${set.made}. Something of the footage changed since, and is not in them yet. What was held back since is left out.` } : {}), words: set.words,
     ...(set.off ? { clocks: `${n(set.off, 'clip')} ${set.off === 1 ? 'is' : 'are'} from a camera whose clock lies far from all others, so when they were filmed is in doubt. No link here rests on it.` } : {}),
     ...(marks.left ? { pictures: `In ${marks.left} of ${n(marks.of, 'clip')} it is not compared yet where people stand, how the camera moves and what the place looks like. cut0 does it when nothing else is to be done.` } : {}),
   };
   if (!clip) {
-    const all = list.filter(fits); const given = varied(all, limit ?? FEW); const kinds = Object.fromEntries(KINDS.map((k) => [k, all.filter((x) => x.kind === k || x.more.some((y) => y.kind === k)).length]).filter(([, c]) => c));
+    const all = list.filter(fits); const given = all.slice(0, limit ?? FEW); const kinds = Object.fromEntries(KINDS.map((k) => [k, all.filter((x) => x.kind === k || x.more.some((y) => y.kind === k)).length]).filter(([, c]) => c));
     return { project, line: all.length ? LOOK : 'Nothing that is known of the footage joins two moments of it. That is not that nothing does.', total: all.length, kinds, ...unknown, links: given.map((x) => ({ kind: x.kind, from: endTold(x.a), to: endTold(x.b), ...common(x), ...(x.also.length ? { also_from: x.also.slice(0, 5).map(({ clip: c, in_s, out_s }) => ({ asset: c, in_s, out_s })) } : {}), ...((l) => (l.length ? { against: l } : {}))([...new Set([...against(x.a, x), ...against(x.b, x)])]) })), ...(given.length < all.length ? { more: all.length - given.length } : {}) };
   }
   const mine = set.of(clip).filter(fits); const far = (e) => (t === null ? 0 : Math.max(0, e.in_s - t, t - e.out_s));

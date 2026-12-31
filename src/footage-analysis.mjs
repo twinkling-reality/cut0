@@ -50,6 +50,7 @@ export {
 export {
   footageLooked,
   queryFootage,
+  querySteps,
   queryFootageAsync,
   createFootageViews,
 } from './footage/query.mjs';

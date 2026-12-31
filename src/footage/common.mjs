@@ -145,7 +145,20 @@ export function safeJson(s) {
 // analysis and are left out. One index for all who ask, kept up to date: it changes with the next run.
 export const loadRunsIndex = kept('which run touched which clip', readRunsIndex, addToRunsIndex, {
   say: ({ byId, byExtractor, direct, batch }) => [[...byId.values()], ...[byExtractor, direct, batch].map((m) => [...m].map(([k, runs]) => [k, runs.map((r) => r.id)]))],
+  disk: {
+    parts: ({ byId, byExtractor, direct, batch }) => [
+      ...inPieces([...byId.values()]).map((runs) => ({ runs })), ...[['byExtractor', byExtractor], ['direct', direct], ['batch', batch]].flatMap(([of, m]) => inPieces([...m].map(([k, runs]) => [k, runs.map((r) => r.id)])).map((lists) => ({ of, lists }))),
+    ],
+    add(was, { runs = [], of = null, lists = [] }) {
+      const ix = was ?? indexOfRuns();
+      for (const r of runs) ix.byId.set(r.id, r);
+      for (const [k, ids] of lists) ix[of].set(k, ids.map((id) => ix.byId.get(id)));
+      return ix;
+    },
+  },
 });
+const PIECE = 3000;
+const inPieces = (list) => Array.from({ length: Math.ceil(list.length / PIECE) }, (_, i) => list.slice(i * PIECE, (i + 1) * PIECE));
 
 const RUNS = "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor NOT IN ('cut0.vlm-sent', 'cut0.people')";
 const byEvent = (a, b) => a.event - b.event;

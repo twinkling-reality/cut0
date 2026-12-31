@@ -344,7 +344,9 @@ export function waysOf(word) {
   return [...out.values()];
 }
 // Whether macOS would have named it, or something that is it, had it been in the picture, or in the sound.
-export const looksForIt = (word) => { const all = waysOf(word).filter((w) => !w.perhaps).map((w) => w.stems.join(' ')); return { seen: all.some((w) => seen.has(w)), heard: all.some((w) => heard.has(w)) }; };
+const looked = new Map();
+export const looksForIt = (word) => { const had = looked.get(word); if (had) return had; if (looked.size > 2000) looked.clear(); const x = looksForOne(word); looked.set(word, x); return x; };
+const looksForOne = (word) => { const all = waysOf(word).filter((w) => !w.perhaps).map((w) => w.stems.join(' ')); return { seen: all.some((w) => seen.has(w)), heard: all.some((w) => heard.has(w)) }; };
 export const asOne = (text) => PHRASES.reduce((t, [re, to]) => t.replace(re, to), text);
 // Names of more than one word that macOS gives, as somebody would type them: "night sky".
 export const LONG_NAMES = new Set([...SEEN_NAMES, ...HEARD_NAMES].filter((n) => n.includes('_')).map((n) => n.replace(/_/g, ' ')).filter((n) => n.split(' ').length === 2));

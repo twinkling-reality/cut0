@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CLIPS, P, cut0, madeFilm, ok } from './loop-made.mjs';
 import { ownerPost } from './helpers.mjs';
+import { EDIT_TABLE_COLUMNS } from '../src/edit-table.mjs';
 import { extractorActor } from '../src/store.mjs';
 import { readSentFilmTimeline } from '../src/sent-films.mjs';
 import { footageIn } from '../src/kit/footage.mjs';
@@ -106,6 +107,13 @@ test('what they pick of a part since then stands beside it', async () => {
   assert.match(line, /made outside cut0, by the list of its pieces, and what its parts have had since/);
 });
 
+test('a GoPro clip counts under the other name the camera gives it, and for a name nobody knows the nearest ones are said', async () => {
+  const add = (id, file) => f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id, path: file, type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25' } });
+  add('a0000000000008801', '/cards/small/GL010532.mp4'); add('a0000000000008802', '/cards/rest/Last_Trip__GX010533.mp4');
+  const r = await handOver('--name', 'lake-v3', '--list', put('gopro.txt', pieces(['GX010532.MP4', 1, 3], ['GX010533.MP4', 2, 4], ['lamp.mov', 5, 15])));
+  assert.match(r.out, /3 pieces of 2 clips cut0 knows/); assert.match(r.out, /1 piece was not counted: GX010533\.MP4\./); assert.match(r.out, /name it so: GX010533\.MP4: \/cards\/rest\/Last_Trip__GX010533\.mp4\./);
+});
+
 test('what is refused says why, and nothing is kept', async () => {
   const none = await handOver('--name', 'lake-v9', '--list', put('a.txt', pieces(['boat.mov', 1, 2])));
   assert.match(none.err, /cut0 finds no film called lake-v9 here\. Say where it is: --file renders\/lake-v9\.mp4\./);
@@ -125,4 +133,24 @@ test('places in the film are kept where the list says them, and left out where t
   assert.deepEqual(again.rows.map((r) => [r.file, r.from, r.to, Math.round(r.at)]), [['a.mov', 1, 3, 0], ['b.mov', 0, 1, 2]]);
   assert.equal(usedTable(again).text, at.text, 'read again it is the same');
   assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, 1, 3]]))).placed, false);
+});
+
+test('a clip that comes back within seconds is said of a list that was handed over too, where it says when each piece plays', async () => {
+  const again = async (name) => (await read(`cut0://problems/${P}/${name}`)).problems.filter((x) => x.check === 'clip_comes_back').map((x) => x.says.replace(/^\S+/, called.get(x.clips[0])));
+  put('renders/lake-v8.mp4', 'a film', 1); const r = await handOver('--name', 'lake-v8', '--file', path.join(f.work, 'renders/lake-v8.mp4'), '--list', put('used8.txt', placed(['net.mov', 0, 6], ['boat.mov', 1, 2], ['gull.mov', 1, 2], ['boat.mov', 5, 6], ['lamp.mov', 1, 3], ['boat.mov', 12, 13]))); assert.equal(r.code, 0, r.err);
+  assert.match((await again('lake-v8')).join(), /^boat comes back at 0:06, 0:08 and 0:11, with other shots between/); assert.equal((await again(/In cut0 it is (b\d+)\./.exec(r.out)[1])).length, 1);
+  // Without a place in the film nobody knows which piece stands where.
+  put('renders/lake-v9.mp4', 'a film', 0); const s = await handOver('--name', 'lake-v9', '--file', path.join(f.work, 'renders/lake-v9.mp4'), '--list', put('used9.txt', pieces(['boat.mov', 1, 2], ['gull.mov', 1, 2], ['boat.mov', 5, 6], ['lamp.mov', 1, 2], ['boat.mov', 8, 9]))); assert.equal(s.code, 0, s.err);
+  assert.deepEqual([await again('lake-v9'), await again(/In cut0 it is (b\d+)\./.exec(s.out)[1])], [[], []]);
+});
+
+test('a version followed from a list is told by when each piece plays there, and by what is heard under the others', async () => {
+  const at = (rows) => `# fps 24\n${table(EDIT_TABLE_COLUMNS, rows.map(([kind, media, src, a, b, speed = 100], i) => { const r = { kind, row: `${kind[0]}${i + 1}`, media, file: media, src_in: src, src_out: src + (b - a) * speed / 100, rec_in: Math.round(a * 24), rec_out: Math.round(b * 24), lane: kind === 'snd' ? 1 : 0, ...(speed === 100 ? {} : { speed }), role: kind === 'snd' ? 'dialogue' : 'video' }; return EDIT_TABLE_COLUMNS.map((c) => r[c] ?? ''); }))}`;
+  const told = async (rows) => { put('film/v1/OPENING.tsv', at(rows)); await f.look(); const b = f.d.store.listBranches({ project: P }).map((x) => x.id).sort((x, y) => y.slice(1) - x.slice(1)).find((id) => /^OPENING/i.test(f.d.store.getBranch(id).scene_name ?? f.d.store.getBranch(id).label ?? '')); assert.ok(b); return (await read(`cut0://problems/${P}/${b}`)).problems.filter((x) => x.check === 'clip_comes_back').map((x) => x.at_s); };
+  const jumps = [['pic', 'boat.mov', 1, 0, 1], ['pic', 'gull.mov', 1, 1, 2], ['pic', 'boat.mov', 9, 2, 3], ['pic', 'net.mov', 1, 3, 4], ['pic', 'boat.mov', 16, 4, 5], ['pic', 'lamp.mov', 1, 5, 9]];
+  assert.deepEqual(await told(jumps), [2]);
+  assert.deepEqual(await told([...jumps, ['snd', 'boat.mov', 1, 0, 1.5], ['snd', 'boat.mov', 8.5, 1.5, 3.5], ['snd', 'boat.mov', 15.5, 3.5, 5]]), [], 'its voice runs on under the others');
+  // The other camera is slowed, so the film is further on than what it takes of its clip.
+  const slowed = (second, third) => told([['pic', 'boat.mov', 1, 0, 1], ['pic', 'gull.mov', 1, 1, 3, 50], ['pic', 'boat.mov', second, 3, 4], ['pic', 'net.mov', 1, 4, 6, 50], ['pic', 'boat.mov', third, 6, 7], ['pic', 'lamp.mov', 1, 7, 9]]);
+  assert.deepEqual(await slowed(3, 5), [3]); assert.deepEqual(await slowed(4, 7), []);
 });

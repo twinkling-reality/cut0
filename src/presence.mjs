@@ -6,6 +6,7 @@
 //
 //   GET /api/board/presence?project=<id>[&version=<ref>][&scene=<id>]
 //   read("cut0://presence/<project>[/<version>]")
+import { facesAnd, facesUpTo } from './faces-read.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { readHappenings } from './happenings.mjs';
@@ -122,7 +123,7 @@ const signalsMemo = forgettable();
 function signalsMark(store, project) {
   const of = (sql, ...a) => Object.values(store.db.prepare(sql).get(...a)).join(':');
   return [
-    of("SELECT MAX(event), COUNT(*) FROM observations WHERE project = ? AND name IN ('vision.frames', 'vision.labels', 'meta.place', 'vision.faces', 'vision.faces_reid', 'fcp.file')", project),
+    of(facesAnd(['vision.frames', 'vision.labels', 'meta.place', 'fcp.file']), project, facesUpTo(store, project)),
     of('SELECT MAX(event), COUNT(*) FROM assets'), of('SELECT MAX(event), COUNT(*) FROM asset_paths WHERE project = ?', project), of('SELECT MAX(event), COUNT(*) FROM holds'),
     of('SELECT MAX(event), COUNT(*) FROM person_names WHERE project = ?', project), of('SELECT MAX(event), COUNT(*) FROM person_links WHERE project = ?', project),
     of('SELECT MAX(event), COUNT(*) FROM place_names WHERE project = ?', project),

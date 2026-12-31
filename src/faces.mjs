@@ -16,6 +16,7 @@ import { clipsToRead, howMany, peopleOf, toReadSaid } from './people.mjs';
 import { NOBODY, WHO, notLooked, notLookedLine } from './not-looked.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { facesAnd, facesUpTo } from './faces-read.mjs';
 import { keptTurn } from './newest.mjs';
 import { readFacePrecision, sampleStillForRange } from './face-precision.mjs';
 export { sampleStillForRange };
@@ -76,7 +77,7 @@ const facesMemo = new WeakMap();
 
 function facesDomainWatermark(store, project, version) {
   const db = store.db;
-  const obs = db.prepare("SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')").get(project);
+  const obs = db.prepare(facesAnd(['fcp.file'])).get(project, facesUpTo(store, project));
   const holds = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds').get();
   const names = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?').get(project);
   const links = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?').get(project);
