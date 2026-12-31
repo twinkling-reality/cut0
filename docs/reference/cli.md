@@ -438,7 +438,8 @@ begins by saying how much there is and about how many tokens that is: 400 clips 
   clip cut0 has, under any name, or a cut whose lists cut0 can read (one that was sent, the newest preview, a finished film with its list
   beside it), what the person holds back is left out. Of any other file the answer says that cut0 cannot tell whether anything in it is held back.
 - A still counts as very dark when half of it is darker than 40 of 255. The answer says how many there are. `--lift` makes the dark parts of
-  those lighter, leaves what is light as it is, and writes "Lifted" on each.
+  those lighter and leaves the brightest as they are, and writes "Lifted" on each. The three colours of a dot are lifted by the same
+  factor and none to its end, so that a picture in one strong colour keeps its colour and its shapes.
 - One of more than 48 clips comes in parts of 48, each with a form of its own. Only the first part needs the line for the whole.
 - Stop whenever you like: what is left is what has no words yet. Footage that comes later is all there is to look at then.
 - The same form puts things right: `P2 = P1` (one person), `join hp.. hp..`, `part A4` (a new happening from row 4 on),

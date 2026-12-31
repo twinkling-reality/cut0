@@ -27,9 +27,9 @@ const sizeOf = (size) => SIZES[size] ?? size;
 const EVERY = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 60, 120, 300, 600]; // seconds from one still to the next
 const MOST_OF_ONE = 8; // stills of one clip, however long
 const AT_ONCE = 4; const NEAR_S = 0.5;
-// A still is very dark where half of it is darker than this and something is in it all the same, of 255. Lifted, its dark parts are made
-// as light as this at the middle, and what is light already stays as it is.
-const DARK = 40; const BLACK = 14; const LIFT_TO = 95; const MOST_LIFT = 6; const LIFTED = 'Lifted';
+// A still is very dark where half of it is darker than this and something is in it all the same, of 255. Lifted, it is made
+// about as light as LIFT_TO at the middle, at most LIFT_MOST in its strongest colour, and from KEPT_FROM on it stays as it is.
+const DARK = 40; const BLACK = 14; const LIFT_TO = 95; const LIFT_MOST = 145; const MOST_LIFT = 6; const KEPT_FROM = 217; const LIFTED = 'Lifted';
 const COLOURS = [[96, 170, 255], [255, 176, 64]]; // of the line over a clip's stills, by turns
 const MADE_BY = 2; // counts up when a page is made in another way
 
@@ -111,11 +111,16 @@ function lightOf({ rgb }) {
   const at = (share) => { let left = of * share; for (let k = 0; k < 256; k++) { left -= n[k]; if (left < 0) return k; } return 255; };
   const middle = at(0.5); return { dark: middle < DARK && at(0.98) >= BLACK, middle };
 }
-// Its dark parts lighter, in place: each dot keeps its colour, and the lightest third of the scale stays as it was.
+// Its dark parts lighter. Each dot goes by the strongest of its three colours, and all three are made lighter by the same factor: its colour
+// stays, and none of them is pushed to its end, where what was to be seen in it would go flat. What is brighter comes out brighter, always.
+// middle: its brightness at the middle. A picture in one strong colour looks darker than that colour is, so it is lifted by more.
 export function lifted(pic, middle) {
-  const power = Math.min(1, Math.max(0.35, Math.log(LIFT_TO / 255) / Math.log(Math.max(2, middle) / 255))); const by = new Float64Array(256); let last = 0;
-  for (let k = 0; k < 256; k++) { const x = k / 255; const u = Math.min(1, Math.max(0, (x - 0.3) / 0.35)); const keep = u * u * (3 - 2 * u); last = Math.max(last, (x ** power) * (1 - keep) + x * keep); by[k] = k ? Math.min(MOST_LIFT, (last * 255) / k) : 1; }
-  const rgb = Buffer.from(pic.rgb); for (let i = 0; i + 2 < rgb.length; i += 3) { const l = (rgb[i] * 54 + rgb[i + 1] * 183 + rgb[i + 2] * 19) >> 8; const most = Math.max(rgb[i], rgb[i + 1], rgb[i + 2], 1); const g = Math.max(1, Math.min(by[l], 255 / most)); for (let c = 0; c < 3; c++) rgb[i + c] = Math.round(rgb[i + c] * g); }
+  const n = new Uint32Array(256); const strong = (i) => Math.max(pic.rgb[i], pic.rgb[i + 1], pic.rgb[i + 2]); for (let i = 0; i + 2 < pic.rgb.length; i += 3) n[strong(i)]++;
+  let left = pic.rgb.length / 6; let m = 0; while (m < 255 && (left -= n[m]) >= 0) m++; m = Math.max(2, m);
+  const to = Math.max(m, Math.min(LIFT_MOST, MOST_LIFT * m, LIFT_TO * Math.sqrt(m / Math.max(1, Math.min(m, middle))))); const [x, t] = [m / KEPT_FROM, to / KEPT_FROM]; const bend = t > x ? (t - x) / (x * (1 - t)) : 0;
+  // From black up to the middle and on to what is kept, half as a line with a knee and half as a bow: never level.
+  const by = Float64Array.from({ length: 256 }, (_, v) => { if (!v || v >= KEPT_FROM) return 1; const y = v / KEPT_FROM; const knee = v <= m ? (to * v) / m : to + ((KEPT_FROM - to) * (v - m)) / (KEPT_FROM - m); return Math.min(MOST_LIFT, (knee + (KEPT_FROM * y * (1 + bend)) / (1 + bend * y)) / 2 / v); });
+  const rgb = Buffer.alloc(pic.rgb.length); for (let i = 0; i + 2 < rgb.length; i += 3) { const g = by[strong(i)]; for (let c = 0; c < 3; c++) rgb[i + c] = Math.round(pic.rgb[i + c] * g); }
   return { ...pic, rgb };
 }
 
@@ -192,7 +197,7 @@ export async function pagesOf(clips, folder, { name = 'all', until = Infinity, m
   const all = clips.map((c, n) => ({ ...c, n })); const chosen = size ? { list: all.map((clip) => ({ clip, times: clip.times })), size, every_s: null, one_in: 1 } : choose(all, { most }); const laid = layPages(chosen.list, { size: chosen.size, ...(w ? { w } : {}) }); const kept = readKept(folder);
   const files = laid.map((page, i) => {
     const cells = page.rows.flatMap((r) => r.cells); const shows = []; for (const c of cells) { const { media, at } = c.clip.source?.(c.t) ?? { media: c.clip.media, at: c.clip.shown?.(c.t) ?? c.t }; const last = shows.at(-1); if (last?.[0] === media) last[1].push(at); else shows.push([media, [at], c.clip.knew ?? c.clip.hold ?? null]); }
-    const key = crypto.createHash('sha256').update(JSON.stringify([MADE_BY, ...(light ? [light] : []), ...(w ? [w] : []), chosen.size, page.rows.map((r) => [r.y, r.h, r.cells.map((c) => [c.clip.media, c.clip.label, c.clip.key ?? null, c.t, c.x, c.w])])])).digest('hex').slice(0, 16);
+    const key = crypto.createHash('sha256').update(JSON.stringify([MADE_BY, ...(light ? [light === 'lift' ? 'lift 2' : light] : []), ...(w ? [w] : []), chosen.size, page.rows.map((r) => [r.y, r.h, r.cells.map((c) => [c.clip.media, c.clip.label, c.clip.key ?? null, c.t, c.x, c.w])])])).digest('hex').slice(0, 16);
     return { file: `${name}-${i + 1}.jpg`, page, shows, key, from: cells[0].clip.label, to: cells.at(-1).clip.label, stills: cells.length };
   });
   // Those of the last time that are none of these any more.
