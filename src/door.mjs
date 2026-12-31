@@ -136,7 +136,7 @@ export function createDoor({
   sweepExports();
   const calls = new Map();
   const { nValues, carries, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders, heavy, filmShape, filmCut });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders, heavy, filmShape, filmCut, compareLinks: (project) => ingest?.compareLinks?.(project) });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.

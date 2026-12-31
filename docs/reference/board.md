@@ -33,7 +33,7 @@ one you chose at the right. On a phone they come one after the other, and the li
 
 | Heading in Footage | What it holds |
 | --- | --- |
-| Clips | Every clip. The one in hand stands large, with its moments and facts |
+| Clips | Every clip. The one in hand stands large, with its moments and facts, and under them up to three [links](../explanation/media.md#links-between-moments): what it goes with elsewhere and why. A press goes to that second. Story has the same under the one in hand |
 | People, Things, Places | Who and what was filmed: those in the film with how long each is on the screen, then those not used. One in hand says in how many clips it is and in which parts of the film, and a press on the number shows the clips |
 | Said, Sound, Taken | The clips by what is said, by what is heard with the songs the film plays, and by when and where they were taken |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with how many places; then those that only other versions have. With nothing cut yet, those found in the footage. The one in hand says what it is, or what cut0 measured there once you know it, plays with it and without it, and opens how it is done and where to try it |
