@@ -349,8 +349,8 @@ other, are held against one of their own (`held_against`).
 
 A clock that is more than a day off is found apart from that, over the whole film
 ([A clock that was years off](../explanation/happenings.md#a-clock-that-was-years-off)). `clocks_put_right`, here and in
-`cut0://happenings/<project>`, has a line for each such camera: how many clips moved by how much, how many pairs say so and
-how far apart they are, and how many clips lie before or after all of them. `cut0://asset/<id>` has it for one clip as
+`cut0://happenings/<project>`, has a line for each such camera: how many clips moved by how much, how many pairs say so,
+from which day to which and how far apart they are, and how many clips lie on days between them or before or after all of them. `cut0://asset/<id>` has it for one clip as
 `time_put_right`: `file_says`, `moved_by` and `rests_on`.
 
 If you know when a clip of a camera with a wrong clock was filmed, propose it and the person is asked. It is a range fact of

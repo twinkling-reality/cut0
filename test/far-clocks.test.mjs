@@ -2,7 +2,7 @@
 // says so. First the search by itself on made-up months, then the whole way through a real cut0.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { farClocks, offAt } from '../src/footage/clock-far.mjs';
+import { farClocks, lineThrough, offAt } from '../src/footage/clock-far.mjs';
 import { boardGet, mint, startTestDaemon, tool } from './helpers.mjs';
 import { DAY, T0, putSeason, season } from './far-clocks-made.mjs';
 
@@ -13,6 +13,11 @@ function held(clips, out, name) { const found = out.find((c) => c.camera === nam
 test('a clock that stood years behind and lost seconds a day is right to two seconds by a handful of pairs in four months', () => {
   const clips = season(3, [PHONE, cam('Action', { share: 0.012, off: years(1931, 5, 6.4) })]); const r = held(clips, farClocks(clips), 'Action'); const [s] = r.found;
   assert.equal(r.moved.length, r.all); assert.ok(r.worst <= 3, `${r.worst} s off`); assert.ok(s.pairs.length >= 3 && s.pairs.length <= 6 && Math.abs(s.per_day_s - 6.4) < 0.1 && s.off_s < 3, JSON.stringify([s.pairs.length, s.per_day_s, s.off_s]));
+});
+test('a strong false pair minutes off the line does not bend it, and pairs close together in time keep one number', () => {
+  const pair = (day, add, z = 11) => ({ a: { asset: `x${day}`, start: day * DAY, dur: 20 }, b: { asset: `y${day}`, start: day * DAY + add, dur: 20 }, add, z, slices: 3 }); const real = [2, 31, 74, 109].map((d) => pair(d, 5e7 + 6.4 * d + (d % 3) - 1));
+  for (const off of [140, -300, 45]) { const l = lineThrough([...real, pair(52, 5e7 + 6.4 * 52 + off, 15)]); assert.equal(l.pairs.length, 4); assert.ok(Math.abs(l.per_day_s - 6.4) < 0.05 && Math.abs(offAt(l, 120 * DAY) - 5e7 - 6.4 * 120) < 4); }
+  const near = lineThrough([pair(40, 5e7 + 1), pair(41, 5e7 - 1)]); assert.equal(near.per_day_s, 0); assert.ok(Math.abs(offAt(near, 100 * DAY) - 5e7) < 2);
 });
 test('one that was set again on the way has a line for each setting, and what was right after it stays as it is', () => {
   const reset = T0 + 70 * DAY + 13 * 3600; const first = Date.parse('2017-01-01T00:00:00Z') / 1000; const run = (t, from) => (6.4 * (t - from)) / DAY;
@@ -43,7 +48,7 @@ test('through cut0: each clip has the time it was filmed at, of the camera and f
       assert.equal(rows.get(c.id).day, new Date((c.real + 7200) * 1000).toISOString().slice(0, 10), 'the day where it was filmed'); }
     for (const c of clips.filter((x) => x.cam === 'Right')) assert.equal(d.store.listObservations({ project: 'film', asset: c.id, name: 'meta.taken', full: true })[0].value.said, undefined);
     // A chat that was not given the words learns only that clips were heard together. Six words of any line that was said in two clips are in nothing it is given.
-    const said = (await tool(d, token, 'read', { uri: 'cut0://happenings/film' })).json.clocks_put_right; assert.equal(said.length, 1); assert.match(said[0], new RegExp(`^GoPro \u00b7 ${mine.length} clips moved by 1,931 days and 5 hours\\. \\d+ clips heard the same as clips of Made Phone(, \\d s apart at most)?\\. The clock loses 6\\.\\d s a day\\.`));
+    const said = (await tool(d, token, 'read', { uri: 'cut0://happenings/film' })).json.clocks_put_right; assert.equal(said.length, 1); assert.match(said[0], new RegExp(`^GoPro \u00b7 ${mine.length} clips moved by 1,931 days and 5 hours\\. \\d+ clips from \\d+ May 2024 to \\d+ May 2024 heard the same as clips of Made Phone(, \\d s apart at most)?\\. The clock loses 6\\.\\d s a day\\.`));
     const one = (await tool(d, token, 'read', { uri: `cut0://asset/${mine[0].id}` })).json.time_put_right; assert.equal(one.moved_by, '1,931 days and 5 hours'); assert.equal(Date.parse(one.file_says) / 1000, mine[0].start); assert.match(one.rests_on, /camera/); assert.equal((await tool(d, token, 'read', { uri: `cut0://asset/${clips.find((c) => c.cam === 'Right').id}` })).json.time_put_right, undefined);
     const r = await tool(d, token, 'read', { uri: 'cut0://footage/film?view=takes&limit=20' }); assert.deepEqual(r.json.clocks.clocks_put_right, said); assert.ok(r.json.simultaneous_pairs >= 3, r.text.slice(0, 400)); const told = `${found.join('\n')}\n${r.text}`;
     for (const c of mine) for (let i = 0; i + 4 <= c.said.length; i += 1) assert.equal(told.includes(c.said.slice(i, i + 4).map((w) => w[1]).join(' ')), false);

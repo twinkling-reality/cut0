@@ -15,6 +15,7 @@ import { CLOCK_FACT, clockFix, wallTime } from './clock-kinds.mjs';
 import { clockActs, clocksStanding, correctionOf, filesSaid, writeTimes } from './clock-said.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { OWNER_READER } from './footage/common.mjs';
+import { offAt } from './footage/clock-far.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { timesOf } from './footage/together.mjs';
 import { zonesOf } from './footage/zones.mjs';
@@ -24,6 +25,9 @@ const num = (n) => n.toLocaleString('en-US'); const count = (n, one, many = `${o
 const SAME_S = 60; // a correction that differs by less is the one that stands
 
 // ---------- in words ----------
+
+const MONTHS = 'January February March April May June July August September October November December'.split(' ');
+const dayOf = (s) => { const d = new Date(s * 1000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 
 // How long a clock is off, in the two largest units that say something.
 export function lengthOf(s) {
@@ -40,8 +44,8 @@ function moveLine(camera, moved, said = 'move') {
 // What it rests on, for all of a camera.
 function howLine(c, moved, who = 'You') {
   const heard = c.settings.filter((s) => !s.hand); const hand = heard.length < c.settings.length && `${who} said when one of its clips was filmed.`; if (!heard.length) return hand;
-  const pairs = heard.reduce((n, s) => n + s.pairs, 0); const others = [...new Set(heard.flatMap((s) => s.beside ?? []))]; const off = Math.max(...heard.map((s) => s.off_s)); const beyond = moved.filter((x) => x.c.rests === 'beyond').length; const drift = heard.find((s) => Math.abs(s.per_day_s) >= 0.5)?.per_day_s;
-  return [hand, `${count(pairs, 'clip')} heard the same as clips of ${others.length === 1 ? others[0] : 'other cameras'}${off >= 0.5 ? `, ${Math.ceil(off)} s apart at most` : ''}.`, drift && `The clock ${drift > 0 ? 'loses' : 'gains'} ${Math.abs(Math.round(drift * 10) / 10)} s a day.`, beyond && `${count(beyond, 'clip lies', 'clips lie')} before the first or after the last of them, so the time there is less sure.`, heard.some((s) => s.unsure) && 'No other camera shows that the clock it was held against is right.'].filter(Boolean).join(' ');
+  const pairs = heard.reduce((n, s) => n + s.pairs, 0); const others = [...new Set(heard.flatMap((s) => s.beside ?? []))]; const off = Math.max(...heard.map((s) => s.off_s)); const [between, beyond] = ['between', 'beyond'].map((r) => moved.filter((x) => x.c.rests === r).length); const days = heard.flatMap((s) => s.at.map((t) => t + offAt(s, t))).sort((a, b) => a - b).map(dayOf); const drift = heard.find((s) => Math.abs(s.per_day_s) >= 0.5)?.per_day_s;
+  return [hand, `${count(pairs, 'clip')} ${days[0] === days.at(-1) ? `of ${days[0]}` : `from ${days[0]} to ${days.at(-1)}`} heard the same as clips of ${others.length === 1 ? others[0] : 'other cameras'}${off >= 0.5 ? `, ${Math.ceil(off)} s apart at most` : ''}.`, drift && `The clock ${drift > 0 ? 'loses' : 'gains'} ${Math.abs(Math.round(drift * 10) / 10)} s a day.`, between && `${count(between, 'clip lies', 'clips lie')} on days between them.`, beyond && `${count(beyond, 'clip lies', 'clips lie')} before the first or after the last of them, where the time is less sure.`, heard.some((s) => s.unsure) && 'No other camera shows that the clock it was held against is right.'].filter(Boolean).join(' ');
 }
 // Each camera that was put right: [{ camera, by, clips, line, how }].
 export function clockLines(store, project, who) {
@@ -80,7 +84,6 @@ function pointOf(store, project, { clip, filmed, at_s = 0, same }) {
 
 // ---------- as a question ----------
 
-const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const dayAndTime = (t) => `${Number(t.slice(8, 10))} ${MONTHS[Number(t.slice(5, 7)) - 1]} ${t.slice(0, 4)} at ${t.slice(11, 16)}`;
 // What a chat proposed and what one pair alone says, where it would change something: [{ id, question, about, clock, clips: [{ asset, in_s, out_s }], asked_by?, class? }].
 export function clockQuestions(store, project) {
