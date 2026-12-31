@@ -147,28 +147,46 @@ function around(anchor, mine, others, off = 0) {
     if (a === anchor.a) continue; const half = windowOf(anchor, a); const add = anchor.add + off; const [from, to] = [a.start + add - half, endOf(a) + add + half]; let i = 0;
     for (let hi = others.length; i < hi;) { const mid = (i + hi) >> 1; if (others[mid].start < from - longest) i = mid + 1; else hi = mid; }
     const near = []; for (; i < others.length && others[i].start < to; i += 1) if (endOf(others[i]) > from) near.push(others[i]); if (!near.length) continue;
-    let best = null; for (const x of alikeNear(a, near, add, half, 4)) { const p = pairOrShort(a, x.b, x.add); if (p && !(best?.z >= p.z)) best = p; } if (best) out.push(best);
+    const fits = alikeNear(a, near, add, half, 4).map((x) => pairOrShort(a, x.b, x.add)).filter(Boolean).sort((p, q) => q.z - p.z); const each = []; for (const p of fits) if (each.length < 3 && each.every((q) => Math.abs(q.add - p.add) > HOLDS_S)) each.push(p); out.push(...each);
   }
   return out;
 }
+// The pairs by evening, as those of one evening are no news to each other: the same songs in the same order fit twice, all by the same difference.
+function evenings(pairs) { const out = []; for (const p of pairs.toSorted((x, y) => x.a.start - y.a.start)) { const last = out.at(-1); if (last && p.a.start - last.at(-1).a.start < DAY_S / 2) last.push(p); else out.push([p]); } return out; }
+const sung = (p) => !!(p.a.music || p.b.music);
+// Whether pairs say it by more than music, which is the same on another evening too: three evenings, two where half of them have none, or one
+// where none has any. beside: that another setting stands already, as what one evening says is too little to say that the clock was set anew.
+function tells(line, beside = false) { const many = evenings(line.pairs).length; const plain = line.pairs.filter((p) => !sung(p)).length; return many >= 3 || (many === 2 ? plain * 2 >= line.pairs.length : !beside && plain === line.pairs.length); }
 function anchored(pairs, mine, others) {
-  const sure = []; for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (p.z >= ALONE && p.slices >= 3 && !(p.a.music && p.b.music) && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && sure.length < MOST_ANCHORS) sure.push(p);
-  let best = null;
+  // Beside music another pair of two other clips has to say the same on that evening.
+  const seconded = (p) => { const says = (q) => q.a !== p.a && q.b !== p.b && q.z >= ALONE && Math.abs(q.add - p.add) <= HOLDS_S && Math.abs(q.a.start - p.a.start) < DAY_S / 2; return pairs.some(says) || around(p, mine.filter((c) => Math.abs(c.start - p.a.start) < DAY_S / 2), others).some(says); };
+  const sure = []; for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (sure.length < MOST_ANCHORS && p.z >= ALONE && p.slices >= 3 && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && (!sung(p) || seconded(p))) sure.push(p);
+  const lines = [];
   for (const anchor of sure) {
-    const found = around(anchor, mine, others); if (found.length < 2) continue; let chance = null;
+    const found = around(anchor, mine, others); if (found.length < 2) continue; let chance = null; const same = (x) => Math.abs(x.a.start - anchor.a.start) < DAY_S / 2;
     const often = (z) => { chance ??= BESIDE_D.map((d) => around(anchor, mine, others, d * DAY_S).map((p) => p.z)); return (chance.flat().filter((x) => x >= z * 0.9).length + 0.5) / BESIDE_D.length; };
     for (const p of found) {
       if (Math.abs(dayOf(p.a.start - anchor.a.start)) < APART_D) continue; let on = [anchor, p]; let line = lay(on, (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start));
       for (const within of [HOLDS_S * 1.6, HOLDS_S, HOLDS_S]) { on = [anchor, ...found.filter((x) => offOf(line, x) <= within)]; if (on.length < 3) break; line = lay(on, line.per_day_s); }
-      if (on.length < 3 || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = on.slice(1).toSorted((x, y) => y.z - x.z); let by = Infinity;
+      if (on.length < 3 || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = evenings(on.filter((x) => !same(x))).map((l) => l.toSorted((x, y) => y.z - x.z)[0]).sort((x, y) => y.z - x.z); let by = Infinity;
       // How many lines through the sure pair chance lays with the first so many of these on it: the first of them makes the line, each other has to meet it.
       for (let m = 1, meets = [], many = 1; m <= rest.length; m += 1) { meets.push(Math.min(1, HOLDS_S / windowOf(anchor, rest[m - 1].a))); many *= 1 / m; if (m >= 2) by = Math.min(by, sure.length * 2 * many * often(rest[m - 1].z) ** m * meets.toSorted((x, y) => x - y).slice(1).reduce((x, y) => x * y, 1)); }
-      if (by > CHANCE || (best && best.weight >= weigh(on))) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
-      best = { ...line, own: true, pairs: on, off_s: Math.max(...on.map((x) => offOf(line, x))), weight: weigh(on) };
+      if (by > CHANCE) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
+      lines.push({ ...line, own: true, pairs: eachOnce(on), off_s: Math.max(...on.map((x) => offOf(line, x))), weight: weigh(on), anchor });
     }
   }
-  return best;
+  const [best] = lines.sort((p, q) => q.weight - p.weight); return best ? inDoubt(best, around(best.anchor, mine, others), mine, best.anchor) : null;
 }
+// Whether another line through the surest pair is about as good and puts some clips a minute elsewhere. Then only what the evening of that pair says
+// is known, and not how fast the clock runs: the line without a drift, or null where one pair is all that is left.
+function inDoubt(line, pairs, mine, anchor = line.pairs.toSorted((p, q) => q.z - p.z)[0]) {
+  if (!line.own) return line; const that = (p) => Math.abs(p.a.start - anchor.a.start) < DAY_S / 2; const says = (list) => evenings(list.filter((p) => !that(p))).reduce((n, l) => n + Math.min(12, Math.max(...l.map((p) => p.z))), 0);
+  const mark = says(line.pairs) * NEARLY; const t = mine.map((c) => c.start).sort((x, y) => x - y); let [from, to] = [t.indexOf(anchor.a.start), t.lastIndexOf(anchor.a.start)]; while (from > 0 && t[from] - t[from - 1] <= ROOM_S) from -= 1; while (to < t.length - 1 && t[to + 1] - t[to] <= ROOM_S) to += 1; const ends = [t[from], t[to]]; // of the months it filmed then
+  const near = pairs.filter((p) => !that(p) && Math.abs(p.add - anchor.add) <= windowOf(anchor, p.a));
+  const other = near.some((p) => { const k = (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start); const at = (t) => anchor.add + k * dayOf(t - anchor.a.start); return ends.some((t) => Math.abs(at(t) - offAt(line, t)) > 60) && says(near.filter((q) => Math.abs(q.add - at(q.a.start)) <= HOLDS_S)) >= mark; });
+  if (!other) return line; const on = line.pairs.filter(that); if (on.length < 2) return null; const plain = lay(on, null); return { ...plain, pairs: on, off_s: Math.max(...on.map((x) => offOf(plain, x))), weight: weigh(on) };
+}
+const NEARLY = 0.75;
 
 // ---------- one camera ----------
 
@@ -255,8 +273,14 @@ export function settingsOf(mine, others, span, loud = false) {
     if (!lines.some((l) => l.own && l.pairs.length > 2)) {
       const line = anchored(pairs, list, all); if (line) { const others_ = lines.filter((l) => l.pairs.length > 1 && Math.abs(offAt(line, l.t0) - l.add_s) > 3600); lines.splice(0, lines.length, line, ...others_); left = pairs.filter((p) => lines.every((l) => !l.pairs.includes(p) && offOf(l, p) > OFF_S)); aside = []; }
     }
+    // A line of few pairs is held against the others that could be laid through the surest of them.
+    lines.forEach((l, i) => { if (l.pairs.length < 2 || l.anchor || evenings(l.pairs).length > 4) return; const [p] = l.pairs.toSorted((x, y) => y.z - x.z); lines[i] = inDoubt(l, pairs, list, p) ?? { ...lay([p], null), pairs: [p], off_s: 0, weight: weigh([p]), asks: isFar(l) }; });
+    // What music alone says of one evening or two is a question, however many pairs say it, and so is a second setting that one evening tells of.
+    const firm = lines.filter((l) => l.pairs.length > 1).sort((p, q) => q.weight - p.weight).find((l) => tells(l)); let unsaid = null;
+    for (const l of lines.filter((x) => x.pairs.length > 1 && x !== firm && !tells(x, !!firm))) { const p = l.pairs.toSorted((x, y) => y.z - x.z)[0]; lines.splice(lines.indexOf(l), 1); if (!(unsaid?.weight >= l.weight)) unsaid = { ...lay([p], null), pairs: [p], off_s: 0, weight: l.weight, asks: true, ...(sung(p) ? { music: true } : {}) }; }
+    if (unsaid && isFar(unsaid)) lines.push(unsaid);
     // Beside settings that stand, one pair alone may tell of another one, which is for the person to say.
-    left = [...left, ...aside]; const one = lines.length ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
+    left = [...left, ...aside]; const one = lines.length && !lines.some((l) => l.asks) ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
     return !lines.length ? null : { lines, pairs: lines.reduce((s, l) => s + l.pairs.length, 0), off: Math.max(...lines.map((l) => median(l.pairs.map((p) => offOf(l, p))))) };
   };
   // One pair alone: as alike as no two clips of other moments were, in three slices at least, no music, nothing else as good, and
@@ -266,7 +290,7 @@ export function settingsOf(mine, others, span, loud = false) {
     const { pairs, of } = pairsNear(list.filter((c) => Math.abs(c.start - p.a.start) < DAY_S), others_, () => line.add_s, 3); return of - pairs.length <= 2;
   }
   const plain = read(false); let told = plain; let ends = false;
-  if (!plain || plain.pairs === 1) { const other = read(true); if (other?.pairs >= 3) { told = other; ends = true; } }
+  if (!loud && (!plain || plain.pairs === 1)) { const other = read(true); if (other?.pairs >= 3) { told = other; ends = true; } }
   if (plain && plain.off > 3) { const other = read(true); if (other && other.pairs >= Math.max(3, plain.pairs) && other.off < plain.off / 2) { told = other; ends = true; } }
   if (!told) return []; let lines = told.lines.map((l) => ({ ...l, pairs: l.pairs.map((p) => (ends ? { ...p, a: p.a.of } : p)) }));
   // Within the days of the others a far difference has to be said by three pairs, on two days.

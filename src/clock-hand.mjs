@@ -43,9 +43,9 @@ function moveLine(camera, moved, said = 'move') {
 }
 // What it rests on, for all of a camera.
 function howLine(c, moved, who = 'You') {
-  const heard = c.settings.filter((s) => !s.hand); const hand = heard.length < c.settings.length && `${who} said when one of its clips was filmed.`; if (!heard.length) return hand;
-  const pairs = heard.reduce((n, s) => n + s.pairs, 0); const others = [...new Set(heard.flatMap((s) => s.beside ?? []))]; const off = Math.max(...heard.map((s) => s.off_s)); const [between, beyond] = ['between', 'beyond'].map((r) => moved.filter((x) => x.c.rests === r).length); const days = heard.flatMap((s) => s.at.map((t) => t + offAt(s, t))).sort((a, b) => a - b).map(dayOf); const drift = heard.find((s) => Math.abs(s.per_day_s) >= 0.5)?.per_day_s;
-  return [hand, `${count(pairs, 'clip')} ${days[0] === days.at(-1) ? `of ${days[0]}` : `from ${days[0]} to ${days.at(-1)}`} heard the same as clips of ${others.length === 1 ? others[0] : 'other cameras'}${off >= 0.5 ? `, ${Math.ceil(off)} s apart at most` : ''}.`, drift && `The clock ${drift > 0 ? 'loses' : 'gains'} ${Math.abs(Math.round(drift * 10) / 10)} s a day.`, between && `${count(between, 'clip lies', 'clips lie')} on days between them.`, beyond && `${count(beyond, 'clip lies', 'clips lie')} before the first or after the last of them, where the time is less sure.`, heard.some((s) => s.unsure) && 'No other camera shows that the clock it was held against is right.'].filter(Boolean).join(' ');
+  const heard = c.settings.filter((s) => !s.hand); const hand = heard.length < c.settings.length && `${who} said when one of its clips was filmed.${c.settings.some((s) => s.hand && s.drift_unknown) && moved.some((x) => x.c.setting.hand && Math.abs(x.f.start - x.c.setting.t0) > 5 * 86400) ? ' How fast this clock runs is not known, so clips from other weeks may be minutes off.' : ''}`; if (!heard.length) return hand;
+  const pairs = heard.reduce((n, s) => n + s.pairs, 0); const others = [...new Set(heard.flatMap((s) => s.beside ?? []))]; const off = Math.max(...heard.map((s) => s.off_s)); const [between, beyond] = ['between', 'beyond'].map((r) => moved.filter((x) => x.c.rests === r).length); const days = heard.flatMap((s) => s.at.map((t) => t + offAt(s, t))).sort((a, b) => a - b).map(dayOf); const loosely = moved.filter((x) => x.c.rests === 'loosely').length; const drift = heard.find((s) => Math.abs(s.per_day_s) >= 0.5)?.per_day_s;
+  return [hand, `${count(pairs, 'clip')} ${days[0] === days.at(-1) ? `of ${days[0]}` : `from ${days[0]} to ${days.at(-1)}`} heard the same as clips of ${others.length === 1 ? others[0] : 'other cameras'}${off >= 0.5 ? `, ${Math.ceil(off)} s apart at most` : ''}.`, drift && `The clock ${drift > 0 ? 'loses' : 'gains'} ${Math.abs(Math.round(drift * 10) / 10)} s a day.`, between && `${count(between, 'clip lies', 'clips lie')} on days between them.`, beyond && `${count(beyond, 'clip lies', 'clips lie')} before the first or after the last of them, where the time is less sure.`, loosely && `How fast this clock runs is not known, so ${count(loosely, 'clip')} filmed on other days may be minutes off.`, heard.some((s) => s.unsure) && 'No other camera shows that the clock it was held against is right.'].filter(Boolean).join(' ');
 }
 // Each camera that was put right: [{ camera, by, clips, line, how }].
 export function clockLines(store, project, who) {
@@ -53,7 +53,7 @@ export function clockLines(store, project, who) {
 }
 // The same for an answer, one line a camera, or nothing where every clock stands as it wrote: { clocks_put_right: [text] }.
 export function clocksTold(store, project) { const list = clockLines(store, project, 'The person'); return list.length ? { clocks_put_right: list.map((c) => `${c.line}. ${c.how}`) } : {}; }
-const RESTS = { heard: 'Another camera heard the same on that day.', between: 'On this day no other camera heard the same. The time follows from the days before and after.', beyond: 'No other camera heard the same around this day, so this time is less sure.', person: 'You said when a clip of this camera was filmed.', zone: 'The photo leaves out its time zone, which follows from what was filmed around it.' };
+const RESTS = { heard: 'Another camera heard the same on that day.', between: 'On this day no other camera heard the same. The time follows from the days before and after.', beyond: 'No other camera heard the same around this day, so this time is less sure.', loosely: 'Another camera heard the same only on days further away, and how fast this clock runs is not known. This time may be minutes off.', person: 'You said when a clip of this camera was filmed.', zone: 'The photo leaves out its time zone, which follows from what was filmed around it.' };
 // The clock of one clip, for the page: { camera, line, rests, wrote, by } where it was put right or the person said something of it, { camera } where
 // they could, or null where no camera is named in it.
 export function clockOfClip(store, project, asset) {
@@ -89,16 +89,16 @@ const dayAndTime = (t) => `${Number(t.slice(8, 10))} ${MONTHS[Number(t.slice(5, 
 export function clockQuestions(store, project) {
   const labels = store.db.prepare("SELECT id, asset, from_s, to_s, value, author, class FROM range_facts WHERE project = ? AND lower(kind) = ? AND actor_type = 'agent' AND superseded_by IS NULL AND checked != 'rejected' ORDER BY event DESC").all(project, CLOCK_FACT); const maybes = clockActs(store, project).found.cameras.filter((c) => c.maybe); if (!labels.length && !maybes.length) return [];
   const standing = clocksStanding(store, project); const said = clockActs(store, project); const files = new Map(filesSaid(store, project).map((f) => [f.asset, f])); const out = [];
-  const put = (id, point, clips, wall, more) => {
+  const put = (id, point, clips, wall, { music = false, ...more }) => {
     const f = files.get(point.clip); const now = f && correctionOf(standing, f); if (!f || Math.abs((now?.add_s ?? 0) - point.add_s) < SAME_S) return; const after = clocksStanding(store, project, point); const moved = movedBy(store, project, after, point.camera); if (!moved.length) return;
-    out.push({ id, question: wall ? `Was this filmed on ${dayAndTime(wall)}?` : 'Is this the same moment, filmed by two cameras?', about: `The clock of ${point.camera} may be off. If you say yes: ${moveLine(point.camera, moved)}.`, clock: point, clips, ...more });
+    out.push({ id, question: wall ? `Was this filmed on ${dayAndTime(wall)}?` : 'Is this the same moment, filmed by two cameras?', about: `The clock of ${point.camera} may be off. If you say yes: ${moveLine(point.camera, moved)}.${music ? ' Both have music, which can be the same on another evening.' : ''}`, clock: point, clips, ...more });
   };
   for (const r of labels) {
     try { const v = JSON.parse(r.value ?? 'null'); if (clockFix(CLOCK_FACT, v, r.asset, () => true)) continue; const point = pointOf(store, project, { clip: r.asset, filmed: v.filmed, at_s: r.from_s, same: v.same });
       put(`${r.asset} ${v.filmed ?? `${v.same.asset} ${Math.round(v.same.at_s)}`}`, point, [{ asset: r.asset, in_s: r.from_s, out_s: Math.max(r.to_s, r.from_s + 4) }, ...(v.same ? [{ asset: v.same.asset, in_s: v.same.at_s, out_s: v.same.at_s + Math.max(4, r.to_s - r.from_s) }] : [])], v.filmed, { asked_by: r.author, ...(r.class === 'D' ? {} : { class: r.class }) });
     } catch (e) { if (!(e instanceof Refusal)) throw e; }
   }
-  for (const c of maybes) { const [a, a_s, b, b_s] = c.maybe.on?.[0] ?? []; if (!a || said.sets.has(c.camera) || said.leaves.has(c.camera)) continue; put(`${a} ${b}`, { camera: c.camera, clip: a, add_s: c.maybe.add_s }, [{ asset: a, in_s: a_s, out_s: a_s + 6 }, { asset: b, in_s: b_s, out_s: b_s + 6 }], null, {}); }
+  for (const c of maybes) { const [a, a_s, b, b_s] = c.maybe.on?.[0] ?? []; if (!a || said.sets.has(c.camera) || said.leaves.has(c.camera)) continue; put(`${a} ${b}`, { camera: c.camera, clip: a, add_s: c.maybe.add_s }, [{ asset: a, in_s: a_s, out_s: a_s + 6 }, { asset: b, in_s: b_s, out_s: b_s + 6 }], null, { music: !!c.maybe.music }); }
   return out;
 }
 

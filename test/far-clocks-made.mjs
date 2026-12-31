@@ -62,21 +62,29 @@ export function season(seed, cams, { days = 120, words = true, talk = 0.8, each 
 }
 
 // A second camera that lies in a bag most of the time: `clips` of it over four months, years off and losing some seconds a day, and three phones, of which one
-// names no zone. Seven moments are all it shares with them, of 3 to 92 seconds, with talk in three, and everything else it filmed while no phone did.
+// names no zone. playlist: the same songs in the same order were played on this many evenings the camera filmed and as many others the phones did, { bag, phones },
+// `known` of those clips are known to have music in them. together: all moments are of one evening. Seven moments are all it shares with them, of 3 to 92 seconds, with talk in three, and everything else it filmed while no phone did.
 export const SHARED = [3, 6, 9, 11, 18, 20, 92];
-export function bagged(seed, { clips: many = 440, days = 120, phones = 4, songs = 0, shared = SHARED, back = null, noise = 5 } = {}) {
+export function bagged(seed, { clips: many = 440, days = 120, phones = 4, songs = 0, shared = SHARED, back = null, noise = 5, playlist = null, known = 0.85, together = false } = {}) {
   const r = dice(seed); const long = 300 + Math.floor(r() * 2600); const drift = (2 + r() * 7) * (r() < 0.8 ? 1 : -1); const odd = Math.floor(r() * DAY); const off = back ?? ((t) => long * DAY + odd + (drift * (t - T0)) / DAY); const cams = ['Phone', 'Second', 'Third'];
   const clips = season(seed + 7000, [{ cam: 'Phone', clips: phones, zone: true }, { cam: 'Second', clips: phones, share: 0.15, off: () => 0.4, zone: true }, { cam: 'Third', clips: phones, share: 0.15 }], { days, songs }); const at = [];
-  const free = (from, to) => clips.every((c) => c.real > to + 5 || c.real + c.dur < from - 5); const when = () => T0 + Math.floor(r() * days) * DAY + 3600 * (8 + r() * 12);
+  const free = (from, to) => clips.every((c) => c.real > to + 5 || c.real + c.dur < from - 5); const anywhen = () => T0 + Math.floor(r() * days) * DAY + 3600 * (8 + r() * 12);
   const put = (cam, real, seconds, heard, lacks) => { const start = Math.floor(real - lacks); const x = { asset: `b${String(at.length).padStart(5, '0')}`, cam, start, dur: seconds, day: new Date(start * 1000).toISOString().slice(0, 10), env: buildAudioEnvelope({ values: heard.values, step: STEP, t0: 0.4 }, null), zone: cam !== 'Third' && cam !== 'Bag', loose: false, named: true, music: false, said: heard.said, n: 0, count: 'c', real, curve: heard.values }; at.push(x); clips.push(x); };
   // Weeks without any: the seven lie where they fall.
   shared.forEach((lasts, i) => {
-    const talk = i % 2 === 0 && lasts > 8; let real = when(); const [before, after] = [4 + r() * 20, 4 + r() * 20]; const whole = before + lasts + after; while (!free(real, real + whole)) real = when(); const s = scene(r, whole + 2, { talk, words: talk }); const first = r() < 0.5; const cut = r() < 0.5;
+    const talk = i % 2 === 0 && lasts > 8; const when = () => (together ? T0 + 60 * DAY + 3600 * (9 + r() * 10) : anywhen()); let real = when(); const [before, after] = [4 + r() * 20, 4 + r() * 20]; const whole = before + lasts + after; while (!free(real, real + whole)) real = when(); const s = scene(r, whole + 2, { talk, words: talk }); const first = r() < 0.5; const cut = r() < 0.5;
     // One begins and the other goes on, or one lies within the other.
     const bag = cut ? [before, lasts + after] : [before, lasts]; const phone = cut ? [0, before + lasts] : [0, whole]; const [b, p] = first || lasts < 8 ? [bag, phone] : [[0, before + lasts], [before, lasts + after]]; const cam = cams[Math.floor(r() * 3)];
     put('Bag', real + b[0], b[1], hears(r, s, b[0], b[1], { noise, deaf: 0.2 }), off(real)); put(cam, real + p[0], p[1], hears(r, s, p[0], p[1], { noise, deaf: 0.2 }), 0);
   });
-  while (at.filter((c) => c.cam === 'Bag').length < many) { const real = when(); const seconds = 5 + r() * 40; if (!free(real, real + seconds)) continue; put('Bag', real, seconds, hears(r, scene(r, seconds, { talk: r() < 0.6 }), 0, seconds, { noise }), off(real)); }
+  if (playlist) {
+    const list = scene(r, 1500, { talk: true }); const evening = (cam, n) => {
+      let real = anywhen(); while (!free(real, real + 1500)) real = anywhen(); const lacks = cam === 'Bag' ? off(real) : 0; let t = r() * 60;
+      for (let i = 0; i < n && t < 1420; i += 1) { const seconds = 15 + r() * 60; const s = scene(r, seconds + 1, { talk: r() < 0.5 }); const from = Math.floor(t / STEP); const level = s.level.map((v, k) => Math.max(v - 6, list.level[k + from] ?? -60)); const said = list.said.filter(([x]) => x >= from * STEP && x < from * STEP + seconds).map(([x, w]) => [x - from * STEP, w]); put(cam, real + from * STEP, seconds, hears(r, { ...s, level, said }, 0, seconds, { noise, deaf: 0.25 }), lacks); at.at(-1).music = r() < known; t += seconds + 20 + r() * 200; }
+    };
+    for (let i = 0; i < playlist.bag; i += 1) evening('Bag', 8); for (let i = 0; i < playlist.phones; i += 1) evening(cams[i % 3], 9);
+  }
+  while (at.filter((c) => c.cam === 'Bag').length < many) { const real = anywhen(); const seconds = 5 + r() * 40; if (!free(real, real + seconds)) continue; put('Bag', real, seconds, hears(r, scene(r, seconds, { talk: r() < 0.6 }), 0, seconds, { noise }), off(real)); }
   clips.sort((a, b) => a.real - b.real); clips.forEach((c, i) => { c.n = i + 1; c.asset = `a${String(i).padStart(5, '0')}`; }); return { clips, drift, off };
 }
 

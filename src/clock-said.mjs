@@ -61,6 +61,7 @@ export function filesSaid(store, project) {
 // ---------- which correction a clip has ----------
 
 const NEAR_S = DAY_S / 2;
+const LOOSE_D = 5; // a clock of which nobody knows how fast it runs may be a minute off after so many days
 const filmsOf = (files) => files.filter((f) => f.type !== 'image' && f.named && f.start !== null && !f.own.beside);
 // Which of the settings a file was filmed under. A photo is not among their clips, and goes by its number where two of them lie over each other.
 function settingAt(settings, f) {
@@ -77,7 +78,7 @@ const r1 = (x) => Math.round(x * 10) / 10; const r3 = (x) => Math.round(x * 1000
 export function kept(s, each = s.by === 'count') {
   const counts = new Set(s.clips.map((c) => c.count)); const ns = s.clips.map((c) => c.n).filter((n) => Number.isFinite(n));
   const starts = s.clips.map((c) => c.start); const on = s.pairs.filter((p) => p.b).toSorted((p, q) => q.z - p.z);
-  return { from_s: Math.min(...starts), to_s: Math.max(...starts), ...(each ? { clips: s.clips.flatMap((c) => c.files ?? [c.asset]) } : {}), ...(each && counts.size === 1 && ns.length === s.clips.length ? { n: [s.clips[0].count, Math.min(...ns), Math.max(...ns)] } : {}), t0: Math.round(s.t0), first_s: Math.round(s.first_s), last_s: Math.round(s.last_s), add_s: r1(s.add_s), per_day_s: r3(s.per_day_s), off_s: r1(s.off_s), ...(s.ends ? { ends: true } : {}), ...(s.unsure ? { unsure: true } : {}),
+  return { from_s: Math.min(...starts), to_s: Math.max(...starts), ...(each ? { clips: s.clips.flatMap((c) => c.files ?? [c.asset]) } : {}), ...(each && counts.size === 1 && ns.length === s.clips.length ? { n: [s.clips[0].count, Math.min(...ns), Math.max(...ns)] } : {}), t0: Math.round(s.t0), first_s: Math.round(s.first_s), last_s: Math.round(s.last_s), add_s: r1(s.add_s), per_day_s: r3(s.per_day_s), off_s: r1(s.off_s), ...(s.ends ? { ends: true } : {}), ...(s.unsure ? { unsure: true } : {}), ...(s.music ? { music: true } : {}), ...(!s.own && !s.per_day_s ? { drift_unknown: true } : {}),
     pairs: s.pairs.length, at: s.pairs.map((p) => Math.round(p.a.start)).sort((a, b) => a - b), ...(on.length ? { beside: [...new Set(on.map((p) => p.b.cam))], on: on.slice(0, MOST_ON).map((p) => [p.a.asset, r1(p.a_s), p.b.asset, r1(p.b_s)]) } : {}) };
 }
 // What stands of each camera: Map camera -> { by: 'sound' | 'person', settings, event }.
@@ -92,7 +93,7 @@ export function clocksStanding(store, project, more = null) {
 export function correctionOf(standing, f) {
   const c = standing.get(f.cam); if (!c || f.start === null || !f.named || f.own?.beside) return null;
   const s = settingAt(c.settings, f); if (!s) return null;
-  const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: s.hand ? 'person' : near <= NEAR_S ? 'heard' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
+  const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: s.hand ? 'person' : near <= NEAR_S ? 'heard' : s.drift_unknown && near > LOOSE_D * DAY_S ? 'loosely' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
 }
 
 // ---------- the time of each clip ----------
