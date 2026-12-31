@@ -3,7 +3,7 @@
 // in common and are far apart (story-links.mjs `maybe`), two for each clip at the most. It is only asked where the owner lets it describe
 // clips (look.here), it is told no more than an agent may know, and no pair is asked twice as long as its words are the same.
 //
-//   judgeSome(store, project, reader, { ask, stop })   asks about what was not asked yet; ask({ prompt }) -> its words
+//   judgeSome(store, project, reader, { ask, stop })   asks about what was not asked yet; ask({ prompt }) -> its words. anew: false where who calls has the links put together anew
 import { outdate } from './links-kept.mjs';
 import { linksOf } from './story-links.mjs';
 import { VERDICTS, judgedIn, wroteVerdict } from './link-verdicts.mjs';
@@ -26,11 +26,11 @@ export function verdictFrom(text) {
 }
 // maybe: the pairs, where they were put together before (links-kept.mjs).
 export const leftToJudge = (store, project, reader, maybe = linksOf(store, project, reader).maybe) => { const had = judgedIn(store, project); return maybe.filter((x) => !had.has(x.key)); };
-export async function judgeSome(store, project, reader, { ask, stop = () => false, most = Infinity, onOne = () => {}, maybe = undefined } = {}) {
+export async function judgeSome(store, project, reader, { ask, stop = () => false, most = Infinity, onOne = () => {}, maybe = undefined, anew = true } = {}) {
   const left = leftToJudge(store, project, reader, maybe); const done = { asked: 0, yes: 0, silent: 0, left: left.length };
   for (const x of left) {
     if (done.asked >= most || stop()) break; const v = verdictFrom(await ask({ prompt: askOf(x) })); wroteVerdict(store, project, x.key, v ?? { kind: 'none', silent: true });
     done.asked += 1; done.left -= 1; if (!v) done.silent += 1; else if (v.kind !== 'none') done.yes += 1; onOne(done);
   }
-  if (done.asked) outdate(store, project); return done;
+  if (done.asked && anew) outdate(store, project); return done;
 }
