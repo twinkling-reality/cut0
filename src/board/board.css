@@ -112,8 +112,8 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .only.waits { --name: clamp(200px, 26vw, 340px); left: 0; right: 0; top: calc(42% - var(--name) * 0.1817); align-items: center; padding: 0 16px; text-align: center; }
 .only-runs { display: block; width: var(--name); height: calc(var(--name) * 0.3633); overflow: visible; }
 /* One technique in a few words, another after a while; the light that goes over them says that it is at work. */
-.only-tip { min-height: var(--text-line); margin-top: 28px; }
-.only-tip > b { margin-right: 3px; font-weight: 600; }
+.only-tip { min-height: var(--text-line); margin-top: 28px; text-wrap: balance; }
+.only-tip > b { font-weight: 600; }
 .only-tip > span { background: linear-gradient(100deg, var(--ink-3) 42%, var(--ink) 50%, var(--ink-3) 58%) 100% 0 / 300% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: only-shine 2.4s linear infinite; }
 @keyframes only-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 /* Under that at most one small word: how far it is, or that it is busy; what else its heading says is for a reader of the page. */

@@ -23,7 +23,7 @@ export const PAGES = Object.freeze({
   stopped: { title: 'cut0 is not running', hand: 'Run this in Terminal and this page goes on by itself.', service: 'It starts again by itself.', line: 'Open the cut0 app, or start it where you started it before.' },
   busy: { title: 'cut0 is busy' },
   // `reading`: how far a start is, of the text "412,000 of 1,049,432" (start-progress.mjs recordsCount).
-  starting: { title: 'cut0 is starting', reading: (count) => { const [done, all] = count.split(' of ').map((x) => Number(x.replace(/\D/g, ''))); return all > 0 ? `${Math.min(99, Math.floor((100 * done) / all))}%` : null; } },
+  starting: { title: 'cut0 is starting', reading: (count) => { const [done, all] = count.split(' of ').map((x) => Number(x.replace(/\D/g, ''))); return all > 0 ? `Reading Records · ${Math.min(99, Math.floor((100 * done) / all))}%` : null; } },
   // It answered, and what the page needs could not be read: with cut0's own reason where it gave one.
   notOpened: { title: 'The page could not open', button: 'Try again' },
   notRead: { title: 'The film could not open', button: 'Try again' },

@@ -102,7 +102,7 @@ test('a long start answers on its port from its beginning: how far it is, and no
   assert.match(page.text, /http-equiv="refresh"/);
   for (const r of [status, read, mcp]) { assert.equal(r.status, 503); assert.match(JSON.parse(r.text).line, line); assert.deepEqual(Object.keys(JSON.parse(r.text)).filter((k) => k !== 'count'), ['error', 'line']); }
   // On the page how far it is with its records, which never goes back, whatever the start is at.
-  const counts = said.map((r) => /<p class="only-line">(\d+)%</.exec(r[0].text)).filter(Boolean).map((m) => Number(m[1]));
+  const counts = said.map((r) => /<p class="only-line">Reading Records · (\d+)%</.exec(r[0].text)).filter(Boolean).map((m) => Number(m[1]));
   assert.ok(counts.length && counts.every((n, i) => n < 100 && (!i || n >= counts[i - 1])), JSON.stringify(counts));
   assert.equal(css.status, 200);
   assert.equal(probe.state, 'cut0', 'whoever looks for it there knows it');
@@ -161,7 +161,7 @@ test('a start that is busy with a large log answers all the same, from before th
   const line = (r) => /<p class="only-line">([^<]*)<\/p>/.exec(r.text)?.[1];
   const meanwhile = said.filter((r) => r.status === 503);
   for (const at of ['127.0.0.1', '[::1]']) assert.ok(meanwhile.filter((r) => r.at === at).length > 10, `${at}: ${meanwhile.length} of ${said.length}`);
-  const far = meanwhile.map((r) => /^(\d+)%$/.exec(line(r) ?? '')).filter(Boolean).map((m) => Number(m[1]) / 100);
+  const far = meanwhile.map((r) => /^Reading Records · (\d+)%$/.exec(line(r) ?? '')).filter(Boolean).map((m) => Number(m[1]) / 100);
   assert.ok(far.some((x) => x >= 0.95) && far.every((x, i) => !i || x >= far[i - 1]), JSON.stringify([...new Set(meanwhile.map(line))]));
   // Once it has answered it is never found closed, up to the board's own answer.
   assert.deepEqual(said.slice(said.findIndex((r) => r.status === 503)).filter((r) => r.status === 0), []);

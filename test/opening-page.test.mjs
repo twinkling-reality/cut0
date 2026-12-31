@@ -47,14 +47,15 @@ test('the name that runs is the one of name.svg, and the first page has it writt
   assert.ok(fs.readFileSync(path.join(BOARD, 'index.html'), 'utf8').includes(logoHtml()));
 });
 
-test('the lines are on techniques of the list, each one short line, and one of them stands on a page made without a script', () => {
+test('the lines are on techniques of the list, each its name and one plain sentence, and one of them stands on a page made without a script', () => {
   const has = new Set(JSON.parse(fs.readFileSync(new URL('../src/concepts.json', import.meta.url), 'utf8')).concepts.map((c) => c.id));
   const all = linesIn(fs.readFileSync(path.join(BOARD, 'index.html'), 'utf8'));
   assert.ok(all.length >= 20, `${all.length}`);
   for (const x of all) {
     const [, id, name, words] = /^<p class="only-tip" data-technique="([^"]+)"><b>([^<]+)<\/b> <span>([^<]+)<\/span><\/p>$/.exec(x);
     assert.ok(has.has(id), id);
-    assert.ok(name.length + words.length < 56 && !/[.:;]/.test(words), `${name}: ${words}`);
+    // Its name in Title Case, then one whole sentence that says what it is.
+    assert.match(name, /^(?:(?:[A-Z][a-z]*|on|the)[- ]?)+:$/); assert.match(words, /^[A-Z][^.:;]+\.$/); assert.ok(words.split(' ').length >= 6 && name.length + words.length < 72, `${name} ${words}`);
   }
   assert.ok(all.some((x) => messagePage({ title: 'cut0 is starting', again: 2 }).includes(x)));
   assert.ok(!messagePage({ title: 'There is no page here' }).includes('only-tip'));

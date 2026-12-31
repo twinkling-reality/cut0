@@ -358,10 +358,10 @@ final class Logo: NSView {
   }
 }
 
-// Under the name while it runs: one technique in a few words, of those the page has (src/board/index.html data-lines), the
+// Under the name while it runs: one technique and what it is, of those the page has (src/board/index.html data-lines), the
 // one whose turn it is by the clock (src/board/boot.js), with a light going over its words.
 final class Tip: NSView {
-  static let gap: CGFloat = 28, wide: CGFloat = 420, high: CGFloat = 18
+  static let gap: CGFloat = 28, wide: CGFloat = 520, high: CGFloat = 18
   private static let turn = 6.0
   private let words = NSTextField(labelWithString: "")
   private let light = CAGradientLayer()

@@ -533,7 +533,7 @@ itself once that is done, in this tab or another. So does an address of a page o
 it: signing in with a link of one use, which is another address, comes back to it.
 
 While its files are still on their way, and while cut0 is busy or starting, cut0's name stands in the middle, with the film
-in its 0 running, and under it one technique in a few words, another every six seconds. The page goes on by itself. After
+in its 0 running, and under it one technique by name with a sentence that says what it is, another every six seconds. The page goes on by itself. After
 three seconds it says that cut0 is busy, and after twelve it offers Reload and, where the app is there, Open In App. None of that waits for a script.
 
 `/?shown=<id>` is the address `show_footage` gives: the clips it showed, in its order, small in a row at the foot, and the one in
