@@ -57,6 +57,9 @@ export function filesSaid(store, project) {
     const { siblingsOf } = copyIndexOf(store, project); const by = new Map(list.map((f) => [f.asset, f]));
     for (const f of list) { if (f.type !== 'video' || f.named || f.start === null) continue; const same = (siblingsOf.get(f.asset) ?? []).map((id) => by.get(id)).find((x) => x?.named && x.start !== null && Math.abs(x.start - f.start) < DAY_S); if (same) Object.assign(f, { cam: same.cam, named: true, n: same.n, count: same.count }); }
   }
+  // Photos name the model as well (GoPro HERO10 Black) where the films of the same camera name its maker alone (GoPro): one camera, where no other could be meant.
+  const films = new Set(list.filter((f) => f.type !== 'image' && f.named).map((f) => f.cam)); const longer = new Set(list.filter((f) => f.type === 'image' && f.named && !films.has(f.cam)).map((f) => f.cam));
+  for (const cam of films) { const of = [...longer].filter((c) => c.startsWith(`${cam} `)); if (cam.includes(' ') || of.length !== 1 || [...films].some((c) => c.startsWith(`${cam} `))) continue; for (const f of list) if (f.type === 'image' && f.cam === of[0]) f.cam = cam; }
   if (head) cache.set(store.db, { head, project, list }); return list;
 }
 
