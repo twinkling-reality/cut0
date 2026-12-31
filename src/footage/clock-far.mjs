@@ -153,25 +153,52 @@ function around(anchor, mine, others, off = 0) {
 }
 // The pairs by evening, as those of one evening are no news to each other: the same songs in the same order fit twice, all by the same difference.
 function evenings(pairs) { const out = []; for (const p of pairs.toSorted((x, y) => x.a.start - y.a.start)) { const last = out.at(-1); if (last && p.a.start - last.at(-1).a.start < DAY_S / 2) last.push(p); else out.push([p]); } return out; }
-const sung = (p) => !!(p.a.music || p.b.music);
-// Whether pairs say it by more than music, which is the same on another evening too: three evenings, two where half of them have none, or one
-// where none has any. beside: that another setting stands already, as what one evening says is too little to say that the clock was set anew.
-function tells(line, beside = false) { const many = evenings(line.pairs).length; const plain = line.pairs.filter((p) => !sung(p)).length; return many >= 3 || (many === 2 ? plain * 2 >= line.pairs.length : !beside && plain === line.pairs.length); }
-function anchored(pairs, mine, others) {
+
+// What a clip has of talk and of music, by the records cut0 keeps of it (sound.speech, sound.windows): { talk: the spans in which somebody speaks and no
+// music is louder, tuned: whether there is music in it here and there }. A clip without them has neither.
+const MUSIC = /music|song|singing/i;
+export function heardIn(spans, windows = []) {
+  if (!Array.isArray(spans)) return {}; const tune = (w) => Math.max(0, ...(w.top ?? []).filter(([l]) => MUSIC.test(l)).map(([, x]) => x)); let talk = spans.map(([a, b]) => [a, b]);
+  for (const w of windows) if (tune(w) > (w.speech ?? 0)) { const [a, b] = [w.t, w.t + (w.d ?? 1)]; talk = talk.flatMap(([x, y]) => (y <= a || x >= b ? [[x, y]] : [[x, a], [b, y]].filter(([u, v]) => v - u > 0.2))); }
+  return { talk, tuned: !windows.length || windows.filter((w) => tune(w) >= 0.1).length > windows.length * 0.1 };
+}
+// What the stretch that two clips share is made of. A song is the same on another evening, what people say over it is not. So it is talk only where somebody
+// speaks for most of it in both, the loudness fits in those very seconds, and the words, where both have some, are not others: { kind, share, r, words }, kind being
+//   said   talk, and the same words at the same place in both     talk   talk, as far as the loudness tells
+//   plain  no music in either                                     other  music may be in it     sung   music is in it, and it is no talk
+const TALK_R = 0.5; const FEW_WORDS = 8; const SAME_WORDS = 0.6;
+export function madeOf(p) {
+  if (p.made) return p.made; const { a, b, add } = p; const flag = a.music || b.music; if (!a.talk || !b.talk) return (p.made = { kind: flag ? 'sung' : 'plain' });
+  const lag = a.start + add - b.start; const [from, to] = [Math.max(0, -lag), Math.min(a.env.len * a.env.step, b.env.len * b.env.step - lag)]; const long = to - from; const { step } = a.env; const [x, y] = [envelopeUnit(a.env), envelopeUnit(b.env)]; const k = Math.round(lag / step);
+  const on = (spans, t) => spans.some(([u, v]) => t >= u && t < v); let [n, na, nb, both, xy, xx, yy] = [0, 0, 0, 0, 0, 0, 0];
+  for (let i = Math.ceil(from / step); i < Math.min(x.length, y.length - k, to / step); i += 1) { const t = i * step; const [p1, p2] = [on(a.talk, t), on(b.talk, t + lag)]; n += 1; na += p1; nb += p2; if (p1 && p2 && i + k >= 0) { both += 1; xy += x[i] * y[i + k]; xx += x[i] ** 2; yy += y[i + k] ** 2; } }
+  const share = n ? Math.min(na, nb) / n : 0; const r = xx > 0 && yy > 0 ? xy / Math.sqrt(xx * yy) : 0; const [wa, wb] = [a.said.filter(([t]) => t >= from && t < to), b.said.filter(([t]) => t >= from + lag && t < to + lag)];
+  const alike = (by) => wa.filter(([t, w]) => wb.some(([u, v]) => v === w && Math.abs(u - t - lag - by) <= 0.6)).length / Math.min(wa.length, wb.length); let words = null; let chance = 0;
+  if (Math.min(wa.length, wb.length) >= FEW_WORDS) { words = alike(0); chance = Math.max(...[-9, -6, -3, 3, 6, 9].map(alike)); }
+  const same = words !== null && words >= 0.25 && words >= 2 * chance; const others = words !== null && words < 0.15; const talk = share >= 0.5 && both * step >= Math.min(3, long / 2) && r >= TALK_R && !others;
+  return (p.made = { kind: talk ? (same ? 'said' : 'talk') : flag ? 'sung' : a.tuned || b.tuned ? 'other' : 'plain', share, r, words, long });
+}
+const sung = (p) => madeOf(p).kind === 'sung'; const firm = (p) => ['said', 'plain'].includes(madeOf(p).kind);
+// Whether pairs say it by more than music: three evenings, two where one of them is firm, or one where nothing is sung and most words of one are the
+// same, as a loud song has words too, and people who talk over it on two evenings share those.
+// beside: that another setting stands already, as what one evening says is too little to say that the clock was set anew.
+function tells(line, beside = false) { const many = evenings(line.pairs).length; return many >= 3 || ((many === 2 ? line.pairs.some(firm) : !beside && line.pairs.some((p) => madeOf(p).kind === 'plain' || (madeOf(p).kind === 'said' && madeOf(p).words >= SAME_WORDS)) && !line.pairs.some((p) => ['sung', 'other'].includes(madeOf(p).kind)))); }
+// certain: a pair the person said is one, which needs no other to bear it out.
+function anchored(pairs, mine, others, certain = null) {
   // Beside music another pair of two other clips has to say the same on that evening.
   const seconded = (p) => { const says = (q) => q.a !== p.a && q.b !== p.b && q.z >= ALONE && Math.abs(q.add - p.add) <= HOLDS_S && Math.abs(q.a.start - p.a.start) < DAY_S / 2; return pairs.some(says) || around(p, mine.filter((c) => Math.abs(c.start - p.a.start) < DAY_S / 2), others).some(says); };
-  const sure = []; for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (sure.length < MOST_ANCHORS && p.z >= ALONE && p.slices >= 3 && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && (!sung(p) || seconded(p))) sure.push(p);
-  const lines = [];
+  const sure = certain ? [certain] : []; if (!certain) for (const p of pairs.toSorted((x, y) => (y.words ?? 0) - (x.words ?? 0) || y.z - x.z)) if (sure.length < MOST_ANCHORS && p.z >= ALONE && p.slices >= 3 && ((p.words ?? 0) >= LIKE_WORDS || p.z >= ALONE * 1.2) && sure.every((s) => Math.abs(s.add - p.add) > windowOf(s, p.a)) && (!sung(p) || seconded(p))) sure.push(p);
+  const lines = []; const least = certain ? 2 : 3;
   for (const anchor of sure) {
-    const found = around(anchor, mine, others); if (found.length < 2) continue; let chance = null; const same = (x) => Math.abs(x.a.start - anchor.a.start) < DAY_S / 2;
+    const found = around(anchor, mine, others); if (found.length < least - 1) continue; let chance = null; const same = (x) => Math.abs(x.a.start - anchor.a.start) < DAY_S / 2;
     const often = (z) => { chance ??= BESIDE_D.map((d) => around(anchor, mine, others, d * DAY_S).map((p) => p.z)); return (chance.flat().filter((x) => x >= z * 0.9).length + 0.5) / BESIDE_D.length; };
     for (const p of found) {
       if (Math.abs(dayOf(p.a.start - anchor.a.start)) < APART_D) continue; let on = [anchor, p]; let line = lay(on, (p.add - anchor.add) / dayOf(p.a.start - anchor.a.start));
-      for (const within of [HOLDS_S * 1.6, HOLDS_S, HOLDS_S]) { on = [anchor, ...found.filter((x) => offOf(line, x) <= within)]; if (on.length < 3) break; line = lay(on, line.per_day_s); }
-      if (on.length < 3 || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = evenings(on.filter((x) => !same(x))).map((l) => l.toSorted((x, y) => y.z - x.z)[0]).sort((x, y) => y.z - x.z); let by = Infinity;
+      for (const within of [HOLDS_S * 1.6, HOLDS_S, HOLDS_S]) { on = [anchor, ...found.filter((x) => offOf(line, x) <= within)]; if (on.length < least) break; line = lay(on, line.per_day_s); }
+      if (on.length < least || Math.abs(line.per_day_s) > PER_DAY_S || offOf(line, anchor) > HOLDS_S) continue; const rest = evenings(on.filter((x) => !same(x))).flatMap((l) => { const [top, ...more] = l.toSorted((x, y) => y.z - x.z); return [top, ...more.filter((x) => firm(x) || madeOf(x).kind === 'talk')]; }).sort((x, y) => y.z - x.z); let by = Infinity;
       // How many lines through the sure pair chance lays with the first so many of these on it: the first of them makes the line, each other has to meet it.
       for (let m = 1, meets = [], many = 1; m <= rest.length; m += 1) { meets.push(Math.min(1, HOLDS_S / windowOf(anchor, rest[m - 1].a))); many *= 1 / m; if (m >= 2) by = Math.min(by, sure.length * 2 * many * often(rest[m - 1].z) ** m * meets.toSorted((x, y) => x - y).slice(1).reduce((x, y) => x * y, 1)); }
-      if (by > CHANCE) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
+      if (by > CHANCE && !(certain && rest.length && !sung(rest[0]) && rest[0].z >= ALONE && rest[0].slices >= 3 && often(rest[0].z) <= 0.1)) continue; const { pairs: fit, of } = pairsNear(mine, others, (c) => offAt(line, c.start)); if (fit.length * 3 < of) continue;
       lines.push({ ...line, own: true, pairs: eachOnce(on), off_s: Math.max(...on.map((x) => offOf(line, x))), weight: weigh(on), anchor });
     }
   }
@@ -276,8 +303,8 @@ export function settingsOf(mine, others, span, loud = false) {
     // A line of few pairs is held against the others that could be laid through the surest of them.
     lines.forEach((l, i) => { if (l.pairs.length < 2 || l.anchor || evenings(l.pairs).length > 4) return; const [p] = l.pairs.toSorted((x, y) => y.z - x.z); lines[i] = inDoubt(l, pairs, list, p) ?? { ...lay([p], null), pairs: [p], off_s: 0, weight: weigh([p]), asks: isFar(l) }; });
     // What music alone says of one evening or two is a question, however many pairs say it, and so is a second setting that one evening tells of.
-    const firm = lines.filter((l) => l.pairs.length > 1).sort((p, q) => q.weight - p.weight).find((l) => tells(l)); let unsaid = null;
-    for (const l of lines.filter((x) => x.pairs.length > 1 && x !== firm && !tells(x, !!firm))) { const p = l.pairs.toSorted((x, y) => y.z - x.z)[0]; lines.splice(lines.indexOf(l), 1); if (!(unsaid?.weight >= l.weight)) unsaid = { ...lay([p], null), pairs: [p], off_s: 0, weight: l.weight, asks: true, ...(sung(p) ? { music: true } : {}) }; }
+    const first = lines.filter((l) => l.pairs.length > 1).sort((p, q) => q.weight - p.weight).find((l) => tells(l)); let unsaid = null;
+    for (const l of lines.filter((x) => x.pairs.length > 1 && x !== first && !tells(x, !!first))) { const p = l.pairs.toSorted((x, y) => y.z - x.z)[0]; lines.splice(lines.indexOf(l), 1); if (!(unsaid?.weight >= l.weight)) unsaid = { ...lay([p], null), pairs: [p], off_s: 0, weight: l.weight, asks: true, ...(firm(p) || madeOf(p).kind === 'talk' ? {} : { music: true }) }; }
     if (unsaid && isFar(unsaid)) lines.push(unsaid);
     // Beside settings that stand, one pair alone may tell of another one, which is for the person to say.
     left = [...left, ...aside]; const one = lines.length && !lines.some((l) => l.asks) ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
@@ -286,7 +313,7 @@ export function settingsOf(mine, others, span, loud = false) {
   // One pair alone: as alike as no two clips of other moments were, in three slices at least, no music, nothing else as good, and
   // nothing beside it that speaks against it. That is worth asking about.
   function good(line, rest, list, others_) {
-    const [p] = line.pairs; if (p.z < ALONE || p.slices < 3 || (p.a.music && p.b.music) || rest.some((x) => x.z >= p.z * 0.7)) return false;
+    const [p] = line.pairs; if (p.z < ALONE || p.slices < 3 || sung(p) || rest.some((x) => x.z >= p.z * 0.7)) return false;
     const { pairs, of } = pairsNear(list.filter((c) => Math.abs(c.start - p.a.start) < DAY_S), others_, () => line.add_s, 3); return of - pairs.length <= 2;
   }
   const plain = read(false); let told = plain; let ends = false;
@@ -318,6 +345,18 @@ export function settingsBy(points, mine, span, steady = null) {
   const lines = []; let left = points; while (left.length) { const line = lineThrough(left, steady); if (!line) break; lines.push(line); left = left.filter((p) => !line.pairs.includes(p) && offOf(line, p) > OFF_S); } return laidOut(lines, mine, span);
 }
 
+// From what the person said of a clip on to how fast the clock runs: near it the very second is looked for in what another camera heard, and from there the
+// others. point: { a: the clip, add }. Returns the settings, none where nothing else was heard.
+const SAID_S = 60;
+export function settingsFrom(points, mine, others, span) {
+  const heard = mine.filter((c) => c.env); const all = sorted(others.filter((c) => c.env)); const lines = [];
+  for (const { a, add } of points) {
+    if (!a.env || lines.some((l) => Math.abs(offAt(l, a.start) - add) <= SAID_S)) continue; const near = all.filter((b) => b.start < endOf(a) + add + SAID_S && endOf(b) > a.start + add - SAID_S);
+    const [pair] = alikeNear(a, near, add, SAID_S, 4).map((x) => pairOrShort(a, x.b, x.add)).filter(Boolean).sort((p, q) => q.z - p.z || Math.abs(p.add - add) - Math.abs(q.add - add)); const line = pair && anchored([], heard, all, pair); if (line) lines.push(line);
+  }
+  return laidOut(lines, mine, span).map((s) => heldTo(s, all));
+}
+
 // ---------- all cameras ----------
 
 const worth = (s) => Math.abs(offAt(s, s.t0)) > FAR_S || (s.own && s.pairs.length >= 3 && Math.max(...s.clips.map((c) => Math.abs(offAt(s, c.start) - s.add_s))) > DRIFT_S);
@@ -329,9 +368,10 @@ export function homeOf(clips) {
   const camsIn = (g) => new Set(g.map((c) => c.cam)); const names = (g) => Number(g.some((c) => zoned.has(c.cam))); const [home] = groups.toSorted((p, q) => names(q) - names(p) || camsIn(q).size - camsIn(p).size || q[0].start - p[0].start); return { home, span: spanOf(home), zoned };
 }
 // clips: as clocksOf has them, start as the camera wrote it, each with said ([[second, word]]), n and count (the number in its name and
-// what that counts), music, and named (a camera is named in it). done: cameras somebody set by hand. Returns [{ camera, clips, settings, maybe }], maybe
+// what that counts), music, talk and tuned (heardIn), and named (a camera is named in it). done: cameras somebody set by hand, whose clips have the times
+// that gives them, and raw as it was written. said: what they said, Map camera -> [{ asset, add }]. Returns [{ camera, clips, settings, maybe }], maybe
 // being the setting that one pair alone says.
-export function farClocks(clips, { done = new Set() } = {}) {
+export function farClocks(clips, { done = new Set(), said = new Map() } = {}) {
   const by = Map.groupBy(clips.filter((c) => c.named && !c.loose), (c) => c.cam); const out = []; if (by.size < 2) return out; const known = clips.filter((c) => c.named && !c.loose);
   const { home, span, zoned } = homeOf(known); const here = new Set(home); const { cameras, timeOf } = clocksOf(home); const first = cameras[0].camera; const placed = new Set(cameras.filter((c) => c.against === first).map((c) => c.camera)); const settled = new Map();
   for (const c of home) { const at = placed.has(c.cam) ? timeOf(c) : zoned.has(c.cam) ? c.start : null; if (at !== null) settled.set(c.asset, { ...c, start: at }); }
@@ -350,6 +390,10 @@ export function farClocks(clips, { done = new Set() } = {}) {
     let told = held(mine ? [...settled.values()] : [...settled.values(), ...unsure.filter((c) => !settled.has(c.asset)).map((c) => ({ ...c, guess: true }))]).map((s) => (s.pairs.every((p) => p.b.guess) ? { ...s, unsure: true } : s)); if (told.some((s) => !s.unsure && !s.asks)) told = told.filter((s) => !s.unsure); if (!told.length) continue;
     const maybe = told.find((s) => s.asks); told = told.filter((s) => !s.asks); out.push({ camera: cam, clips: list.length, settings: told, ...(maybe ? { maybe } : {}) });
     for (const s of told) for (const c of s.clips) settled.set(c.asset, { ...c, start: c.start + offAt(s, c.start) - (s.ends ? c.dur : 0) });
+  }
+  for (const [cam, list] of by) {
+    const points = said.get(cam); if (!points?.length) continue; const mine = list.map((c) => ({ ...c, start: c.raw ?? c.start })); const others = [...settled.values(), ...unsure.filter((c) => !settled.has(c.asset))].filter((c) => c.cam !== cam);
+    const settings = settingsFrom(points.map((p) => ({ a: mine.find((c) => c.asset === p.asset), add: p.add })).filter((p) => p.a), mine, others, span); if (settings.length) out.push({ camera: cam, clips: list.length, settings });
   }
   return out;
 }

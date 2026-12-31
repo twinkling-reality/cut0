@@ -213,7 +213,7 @@ const OPEN_KINDS = {
   ...Object.fromEntries(['post', 'post-media', 'answer', 'comment'].map((k) => [k, 'a post on the board and what is said on it: for every agent of the film'])),
   ...Object.fromEntries(['checkpoint', 'export', 'agent_ask_reply', 'concept', 'action'].map((k) => [k, 'an agent says it to all: no mark is taken'])),
   ...Object.fromEntries(['project', 'project_title', 'asset_tag', 'identity', 'outlet', 'placement', 'arc', 'series', 'reference', 'fact', 'practice'].map((k) => [k, 'the person says it to all: no mark is taken'])),
-  ...Object.fromEntries(['setting', 'passkey', 'reveal', 'allow', 'scene_work', 'connect', 'disconnect', 'role_merge'].map((k) => [k, 'a switch, a key, or a yes, in no words'])),
+  ...Object.fromEntries(['setting', 'passkey', 'reveal', 'allow', 'scene_work', 'connect', 'disconnect', 'role_merge', 'clock'].map((k) => [k, 'a switch, a key, or a yes, in no words'])),
   ...Object.fromEntries(['run', 'asset', 'asset-media', 'asset-hash', 'chain', 'export_download', 'version_result'].map((k) => [k, 'what cut0 writes of its own work'])),
   ...Object.fromEntries(['person_link', 'listen_decision'].map((k) => [k, 'always private, in no words'])),
 };

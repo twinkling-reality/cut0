@@ -60,7 +60,7 @@ export function filesSaid(store, project) {
 
 // ---------- which correction a clip has ----------
 
-const NEAR_S = DAY_S / 2;
+const NEAR_S = DAY_S / 2; const AGREE_S = 60; // what was heard is more exact than what somebody says of the minute
 const LOOSE_D = 5; // a clock of which nobody knows how fast it runs may be a minute off after so many days
 const filmsOf = (files) => files.filter((f) => f.type !== 'image' && f.named && f.start !== null && !f.own.beside);
 // Which of the settings a file was filmed under. A photo is not among their clips, and goes by its number where two of them lie over each other.
@@ -71,7 +71,7 @@ function settingAt(settings, f) {
 // The settings of one camera as the owner's words say: each clip they named is right, and those filmed under the same setting go with it.
 function byHand(sets, mine, span, found) {
   const by = new Map(mine.map((f) => [f.asset, f])); const steady = found?.settings.map((s) => s.per_day_s).find((k) => k) ?? null; const points = sets.flatMap((s) => { const a = by.get(s.clip); return a ? [{ a, add: s.add_s, z: 12, slices: 9 }] : []; });
-  const was = found?.settings ?? []; const under = Map.groupBy(mine, (f) => settingAt(was, f)); return [...under].flatMap(([s, clips]) => { const here = points.filter((p) => clips.includes(p.a)); return here.length ? settingsBy(here, clips, span, steady).map((x) => ({ ...kept(x, true), hand: true })) : s ? [s] : []; });
+  const was = found?.settings ?? []; const under = Map.groupBy(mine, (f) => settingAt(was, f)); return [...under].flatMap(([s, clips]) => { const here = points.filter((p) => clips.includes(p.a)); if (s && here.length && here.every((p) => Math.abs(offAt(s, p.a.start) - p.add) <= AGREE_S)) return [{ ...s, agreed: true }]; return here.length ? settingsBy(here, clips, span, steady).map((x) => ({ ...kept(x, true), hand: true })) : s ? [s] : []; });
 }
 const r1 = (x) => Math.round(x * 10) / 10; const r3 = (x) => Math.round(x * 1000) / 1000; const MOST_ON = 12;
 // A setting as it is written down: which times of the camera it is for, the line, and the pairs it rests on, the strongest first.

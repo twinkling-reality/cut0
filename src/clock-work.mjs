@@ -7,7 +7,7 @@ import { madeTables } from './link-verdicts.mjs';
 
 const EVERY_MS = 5 * 60000; const QUIET_MS = 2 * 60000; const THREAD_MS = 20 * 60000; const HEAP_MB = 3072; const AGAIN_MS = 3600000;
 const TABLE = 'CREATE TABLE IF NOT EXISTS clock_searches (project TEXT PRIMARY KEY, upto INTEGER NOT NULL, key TEXT NOT NULL, made TEXT NOT NULL, took_ms INTEGER NOT NULL)';
-const GOES_BY = ['loudness.momentary', 'speech.text', 'meta.taken', 'meta.camera', 'copy.of'];
+const GOES_BY = ['loudness.momentary', 'speech.text', 'meta.taken', 'meta.camera', 'copy.of', 'sound.speech', 'sound.windows'];
 
 export function createClockWork({ store, heavy = openGate, onMade = () => {}, log = () => {}, everyMs = EVERY_MS, quietMs = QUIET_MS }) {
   const { db } = store; madeTables(store, TABLE); let closed = false; let busy = null; let timer = null; let every = null; const stop = new AbortController(); const failed = new Map();
