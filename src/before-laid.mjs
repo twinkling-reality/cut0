@@ -83,7 +83,7 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
     const videos = shots.filter((s) => typeOf(s.asset) === 'video'); const still = videos.filter((s) => !inMotion(s));
     const said = [...songsIn(songs), ...momentsIn(shots), ...noes()(shots, self)]; const unlooked = looked()(shots.map((s) => s.asset));
     if (!none.length && !still.length && !said.length && !unlooked) return null;
-    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, at: still.map(at) }, said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
+    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, unlooked: unlooked ? looked()(still.map((s) => s.asset))?.shots ?? 0 : 0, at: still.map(at) }, said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
   };
 
   function songsIn(songs) {
@@ -143,7 +143,7 @@ export function toldTo(out, { files = true, how = 'Say of each why it follows th
     unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings if you have not seen them.` : null,
     ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${x.text ? `: ${quoted(x.text, 160)}` : ''}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,
   ].filter(Boolean);
-  const cap = (x) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
+  const cap = ({ unlooked: _, ...x }) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
   return { ...(unlooked ? { unlooked } : {}), before: { no_cause_given: cap(cause), never_in_motion: cap(still), turned_down: said.map((x) => (files || x.what !== 'song' ? x : { ...x, name: x.clip ?? x.name })) }, line: `${head}:\n${lines.map((l) => `  ${l}`).join('\n')}` };
 }
 
@@ -153,7 +153,8 @@ export function seenBy(out, { most = MOST_PLACES } = {}) {
   if (!out) return null; const { cause, still, said } = out; const kinds = (says) => said.filter((x) => x.says === says).length; const [no, unsure] = [kinds('no'), kinds('unsure')]; const lines = [];
   if (said.length) lines.push({ kind: 'said', count: said.length, text: said.length === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
   if (cause.none) lines.push({ kind: 'cause', count: cause.none, text: `${cause.none} of ${shots_(cause.of)} with no cause given` });
-  if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion` });
+  if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion${still.unlooked ? `, ${still.unlooked === still.shots ? (still.shots === 1 ? 'nor looked at' : 'none of them looked at') : `${still.unlooked} of them not looked at`}` : ''}` });
+  else if (out.unlooked) lines.push({ kind: 'looked', count: out.unlooked.shots, text: `${out.unlooked.shots} of ${shots_(out.unlooked.of)} from clips nobody looked at` });
   const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : 'This moment');
   if (!most) return { lines };
   return { lines, places: [
