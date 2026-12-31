@@ -1,6 +1,6 @@
 // What stands against the cut or the version that plays (src/before-laid.mjs), as the agent heard it before it was made: how many shots have no
-// cause given, how many are of clips never seen in motion, and what of it they said no to or doubted. A press beside its name says how many
-// lines there are, and opens them, three at most; a press on a line opens the places it is about, and a press on a place goes there.
+// cause given, which clip comes back within seconds, how many are of clips never seen in motion, and what of it they said no to or doubted. A press beside its name says how many
+// lines there are, and opens them, four at most; a press on a line opens the places it is about, and a press on a place goes there.
 import { h } from './view.js';
 import { icon } from './icons.js';
 import { cutName } from './cut-versions.js';

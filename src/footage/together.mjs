@@ -7,9 +7,10 @@ import { playedIn } from '../moments.mjs';
 import { picturesByClip } from '../visual-search.mjs';
 import { OWNER_READER, DERIVED_ANALYZER_VERSION, mergeSpans, n, round2, round3, subtractSpanList } from './common.mjs';
 import { AUDIO_SYNC_ANALYZER, correlateAudioEnvelopes } from './derived-audio.mjs';
-import { clocksOf, heardTheSame, meet } from './clocks.mjs';
+import { clocksFrom, clocksOf, heardTheSame, meet } from './clocks.mjs';
 import { differences, filmedAgain, measuresOf, retakesLine } from './retakes.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
+import { keepClocks, keptClocks } from '../kept-over.mjs';
 
 const WHO = Object.freeze(['asset', 'device', 'day', 'from', 'to', 'in_film', 'folder', 'since']);
 export const TAKES_TAKE = Object.freeze([...WHO, 'window_s', 'diff_camera', 'include_inferred', 'version', 'limit']);
@@ -24,12 +25,18 @@ const worked = new WeakMap();
 const KEPT = 6;
 const numbers = new WeakMap(); let last = 0;
 const numberOf = (env) => { if (!env) return 0; if (!numbers.has(env)) numbers.set(env, last += 1); return numbers.get(env); };
-export function settled(store, clips) {
+// Over a stop it is kept beside the records (kept-over.mjs), where every curve names the run that measured it.
+export function settled(store, project, clips) {
   let by = worked.get(store);
   if (!by) worked.set(store, by = new Map());
   // The curve is made anew with whatever else is found in its clip: the run that measured it tells whether it is another.
   const key = clips.map((c) => `${c.asset}|${c.cam}|${c.start}|${c.day}|${c.zone}|${c.env?.run ?? numberOf(c.env)}`).join('\n');
-  const was = by.get(key) ?? clocksOf(clips);
+  let was = by.get(key);
+  if (!was) {
+    const lasting = clips.every((c) => !c.env || c.env.run); const kept = lasting ? keptClocks(store, project, key) : null;
+    was = kept ? clocksFrom(kept) : clocksOf(clips);
+    if (lasting && !kept) keepClocks(store, project, key, { cameras: was.cameras, at: was.at });
+  }
   by.delete(key); by.set(key, was);
   if (by.size > KEPT) by.delete(by.keys().next().value);
   return was;
@@ -76,7 +83,7 @@ function timed(store, project, profiles, reader, includeInferred) {
       day: file.day ?? new Date(own * 1000).toISOString().slice(0, 10), zone: !file.zone_from && /[+-]\d{2}:?\d{2}$/.test(when.time), seen: new Set(c.seen.map((s) => s.label)),
     });
   }
-  const clocks = settled(store, clips);
+  const clocks = settled(store, project, clips);
   const against = new Map(clocks.cameras.map((x) => [x.camera, x.against]));
   const borneOut = new Set(clocks.cameras.filter((x) => x.pairs).map((x) => x.against));
   const items = [];

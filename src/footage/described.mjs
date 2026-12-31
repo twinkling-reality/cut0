@@ -72,7 +72,13 @@ export function countedPeople(frames, faceFrames, duration) {
     if (!next && end - f.t <= near) spans.none.push([f.t, end]);
   });
   const out = Object.fromEntries(Object.entries(spans).map(([k, v]) => [k, mergeSpans(v)]));
-  // The most people, and the most faces, in any one picture of a stretch.
-  const most = (a, b, key) => list.reduce((n, f) => (f.t < b - 1e-6 && f.t + step > a + 1e-6 ? Math.max(n, f[key]) : n), 0);
-  return { looked: true, ...out, at: (a, b) => ({ people: most(a, b, 'n'), faces: most(a, b, 'faces') }) };
+  return { looked: true, ...out, at: atOf({ list, step }) };
 }
+// The most people, and the most faces, in any one picture of a stretch.
+function atOf(of) {
+  const most = (a, b, key) => of.list.reduce((n, f) => (f.t < b - 1e-6 && f.t + of.step > a + 1e-6 ? Math.max(n, f[key]) : n), 0);
+  return Object.assign((a, b) => ({ people: most(a, b, 'n'), faces: most(a, b, 'faces') }), { of });
+}
+// The same in plain fields, as it is kept over a stop, and back.
+export const countedPlain = (c) => (c?.at ? { ...c, at: c.at.of } : c);
+export const countedAgain = (c) => (c?.at ? { ...c, at: atOf(c.at) } : c);

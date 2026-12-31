@@ -354,5 +354,7 @@ export function clocksOf(clips) {
       left = rest.filter((c) => !out.has(c.cam));
     } else { none.push({ camera: first.cam, clips: first.list.length, state: 'unplaced', why: first.heard.length ? 'nothing_shared' : 'no_sound' }); left = rest; }
   }
-  return { cameras: [...cameras, ...none], timeOf: (c) => settled.get(c.asset) ?? null };
+  return clocksFrom({ cameras: [...cameras, ...none], at: settled });
 }
+// The same from what was kept of it: at, the settled start of each clip by its name.
+export const clocksFrom = ({ cameras, at }) => ({ cameras, at, timeOf: (c) => at.get(c.asset) ?? null });

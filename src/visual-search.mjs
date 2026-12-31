@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { findOnnxPython } from './extract.mjs';
+import { clipsOut } from './clips-out.mjs';
 import { keptTurn } from './newest.mjs';
 import { jobSignalNow, nicedCmd, qosNow, tookTooLong } from './media.mjs';
 
@@ -179,54 +180,55 @@ export function visualEmbeddingStats(store, project, { model = SIGLIP2_MODEL } =
 // Per-store, per-project contiguous Float32 index cache.
 const indexCache = new WeakMap();
 
-function loadVisualIndex(store, project, model = SIGLIP2_MODEL) {
-  const sigRow = store.db.prepare(
-    'SELECT COUNT(*) AS c, COALESCE(MAX(rowid), 0) AS m FROM main.visual_embeddings WHERE project = ? AND model = ?',
-  ).get(project, model);
+// Read a few thousand pictures at a time, so that others are answered in between (visualSteps), and with a new clip only what is new: the rows
+// are put where a full read has them, in the order of clip and time.
+const ROWS_A_STEP = 1500;
+function loadVisualIndex(...given) { const steps = visualSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+export function* visualSteps(store, project, model = SIGLIP2_MODEL) {
+  const { db } = store; const turn = keptTurn();
+  const { c: count, m: last } = db.prepare('SELECT COUNT(*) AS c, COALESCE(MAX(rowid), 0) AS m FROM main.visual_embeddings WHERE project = ? AND model = ?').get(project, model);
   // Clips that left the film, or are back in it, are another number of kept answers.
-  const sig = `${sigRow?.c ?? 0}:${sigRow?.m ?? 0}:${keptTurn()}`;
+  const sig = `${count}:${last}:${turn}`;
 
   let byProj = indexCache.get(store);
   if (!byProj) { byProj = new Map(); indexCache.set(store, byProj); }
   const key = `${project}\0${model}`;
-  const cached = byProj.get(key);
-  if (cached && cached.sig === sig) return cached;
+  const was = byProj.get(key);
+  if (was && was.sig === sig) return was;
+  const put = (entry) => { byProj.set(key, entry); return entry; };
+  const mark = { sig, turn, rows: count, last, model };
+  if (count === 0) return put({ ...mark, dim: SIGLIP2_DIM, count: 0, assets: [], times: new Float64Array(0), matrix: new Float32Array(0) });
 
-  const count = Number(sigRow?.c ?? 0);
-  if (count === 0) {
-    const empty = { sig, model, dim: SIGLIP2_DIM, count: 0, assets: [], times: new Float64Array(0), matrix: new Float32Array(0) };
-    byProj.set(key, empty);
-    return empty;
+  if (was?.count && was.turn === turn && count > was.rows) {
+    const news = db.prepare('SELECT asset, t, dim, vec FROM main.visual_embeddings WHERE rowid > ? AND project = ? AND model = ? ORDER BY asset ASC, t ASC LIMIT ?').all(was.last, project, model, ROWS_A_STEP + 1);
+    // One that was made again took the place of another: then all of it is read.
+    if (news.length <= ROWS_A_STEP && news.length === count - was.rows) { const out = clipsOut(db, project); return put({ ...mark, ...withNew(was, news.filter((r) => !out.has(r.asset))) }); }
   }
 
-  const rows = store.db.prepare(
-    'SELECT asset, t, dim, vec FROM visual_embeddings WHERE project = ? AND model = ? ORDER BY asset ASC, t ASC',
-  ).all(project, model);
-  const dim = Number(rows[0]?.dim ?? SIGLIP2_DIM);
-  const assets = new Array(rows.length);
-  const times = new Float64Array(rows.length);
-  const matrix = new Float32Array(rows.length * dim);
-  let valid = 0;
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const rowDim = Number(r.dim ?? dim);
-    const buf = Buffer.isBuffer(r.vec) ? r.vec : Buffer.from(r.vec);
-    if (rowDim !== dim || !decodeEmbeddingBufInto(buf, matrix, valid * dim, dim)) continue;
-    assets[valid] = r.asset;
-    times[valid] = Number(r.t);
-    valid++;
+  // What is written while this reads is for the next one: it is after the last row that was counted.
+  const page = db.prepare('SELECT asset, t, dim, vec FROM main.visual_embeddings WHERE project = ? AND model = ? AND (asset, t) > (?, ?) AND rowid <= ? ORDER BY asset ASC, t ASC LIMIT ?'); const out = clipsOut(db, project);
+  let [asset, t, dim, valid, times, matrix] = ['', -1, null, 0, new Float64Array(count), null]; const assets = [];
+  for (;;) {
+    const rows = page.all(project, model, asset, t, last, ROWS_A_STEP); if (!rows.length) break;
+    if (dim === null) { dim = Number(rows[0].dim ?? SIGLIP2_DIM); matrix = new Float32Array(count * dim); }
+    for (const r of rows) { if (!out.has(r.asset) && decodeRow(r, matrix, valid, dim)) { assets.push(r.asset); times[valid] = Number(r.t); valid++; } }
+    ({ asset, t } = rows.at(-1)); yield;
   }
-  const entry = {
-    sig,
-    model,
-    dim,
-    count: valid,
-    assets: valid === rows.length ? assets : assets.slice(0, valid),
-    times: valid === rows.length ? times : times.subarray(0, valid),
-    matrix: valid === rows.length ? matrix : matrix.subarray(0, valid * dim),
-  };
-  byProj.set(key, entry);
-  return entry;
+  dim ??= SIGLIP2_DIM; matrix ??= new Float32Array(0);
+  return put({ ...mark, dim, count: valid, assets, times: valid === count ? times : times.subarray(0, valid), matrix: valid * dim === matrix.length ? matrix : matrix.subarray(0, valid * dim) });
+}
+function decodeRow(r, matrix, i, dim) { return Number(r.dim ?? dim) === dim && decodeEmbeddingBufInto(Buffer.isBuffer(r.vec) ? r.vec : Buffer.from(r.vec), matrix, i * dim, dim); }
+function withNew(was, rows) {
+  const { dim } = was; const add = new Float32Array(rows.length * dim); let n = 0; const good = [];
+  for (const r of rows) if (decodeRow(r, add, n, dim)) { good.push(r); n++; }
+  const all = was.count + n; const assets = new Array(all); const times = new Float64Array(all); const matrix = new Float32Array(all * dim); let [i, k, at] = [0, 0, 0];
+  const before = (j, r) => was.assets[j] < r.asset || (was.assets[j] === r.asset && was.times[j] < Number(r.t));
+  while (at < all) {
+    const from = i; while (i < was.count && (k >= n || before(i, good[k]))) { assets[at + i - from] = was.assets[i]; times[at + i - from] = was.times[i]; i++; }
+    if (i > from) { matrix.set(was.matrix.subarray(from * dim, i * dim), at * dim); at += i - from; }
+    if (k < n) { assets[at] = good[k].asset; times[at] = Number(good[k].t); matrix.set(add.subarray(k * dim, (k + 1) * dim), at * dim); at++; k++; }
+  }
+  return { dim, count: all, assets, times, matrix };
 }
 
 // The same by clip: { dim, of }, of being a map of a clip to its pictures in the order of time, each { t, at }

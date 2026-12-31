@@ -92,3 +92,17 @@ tasted tastes tasty temperature tempting terribly thirteen thirty threw throat t
 uniform university unlock upcoming user vacation vibe vibes virtual visited visiting volume wash wearing weigh weekends welcome western wherever whole willing winner winning wins wore worst yelling yoga
 `;
 export const TALK = new Set(TALK_WORDS.trim().split(/\s+/).flatMap((w) => [w, rootOf(w)]));
+
+// Things that every house, table, bag and street has. One of them here and one there are two of a kind, whoever saw them.
+const HOUSEHOLD_WORDS = `
+sock socks sandal sandals slipper slippers sneaker sneakers trousers jeans shorts skirt pyjamas pajamas scarf glove gloves belt sleeve sleeves pants underwear hoodie coat uniform apron ring necklace bracelet earring earrings watch
+shelf shelves cupboard cabinet drawer drawers sofa couch armchair stool blanket duvet mattress curtain curtains carpet rug lamp bulb socket sink tap faucet bathtub shower towel fridge refrigerator freezer oven stove kettle toaster microwave dishwasher
+ladder bucket broom mop sponge soap shampoo toothbrush basket bin trash garbage rubbish chain rope string wire cable charger plug battery tape scissors hammer screwdriver nail nails screw railing handrail pipe pole post fence hedge gutter ceiling tile tiles
+soup stew cream icecream chocolate cookie cookies biscuit biscuits pancake pancakes waffle toast butter jam cheese ham bacon sausage egg eggs chicken beef pork steak burger fries chips pizza pasta noodle noodles rice curry sauce ketchup salt pepper sugar flour
+potato potatoes tomato tomatoes onion onions garlic carrot carrots cucumber lettuce banana bananas apple apples lemon lemons strawberry strawberries grape grapes melon beer cocktail whisky vodka soda cola latte espresso straw straws spoon tray jar jug lid
+laptop computer keyboard headphones earphones earbuds screen monitor television remote speaker notebook pen pencil envelope newspaper magazine wallet keys umbrella suitcase backpack rucksack
+pigeon pigeons seagull seagulls duck ducks sheep cow cows goat goats chicken chickens kitten puppy squirrel insect insects fly flies spider mosquito
+bollard kerb curb pavement crosswalk scooter motorbike motorcycle taxi truck lorry tractor escalator elevator lift
+fold folded folds folding crossed crouch crouches crouching kneel kneels kneeling squat bends bending stretches stretching
+`;
+export const HOUSEHOLD = new Set(HOUSEHOLD_WORDS.trim().split(/\s+/).flatMap((w) => [w, rootOf(w)]));

@@ -13,6 +13,7 @@ export {
 export {
   continuityOf,
   continuitySummary,
+  checkRowsSteps,
   createStoryChecks,
   versionChecksFor,
   createContinuity,

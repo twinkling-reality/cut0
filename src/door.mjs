@@ -28,6 +28,7 @@ import { treesOf } from './trees.mjs';
 import { createRulings } from './rulings.mjs';
 import { BOUND, boundGate } from './bound.mjs';
 import { createOwnFilm, shownAgain } from './own-film.mjs';
+import { profileKind } from './footage/profile-cache.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
 import { withoutNames } from './named-clips.mjs';
@@ -621,6 +622,11 @@ export function createDoor({
     },
     boundOf,
     filmsOf,
+    // Who reads a film in this call, for what is kept of it (kept-over.mjs): { kind, reader(), run(fn) }.
+    readerIn(ctx, project) {
+      const run = (fn) => graph.as(ctx?.lane ?? null, fn, ctx?.classes ?? null, boundOf(ctx), filmsOf(ctx));
+      return { kind: run(() => profileKind(graph.reader(), project)), reader: graph.reader, run };
+    },
     gate,
     // The view show_footage draws in, for a token that may call it: { uri, mimeType, text, _meta }, or null.
     chatPage: (ctx) => (chatView && ctx?.scopes?.includes('read') && !boundOf(ctx) ? chatView.resource() : null),

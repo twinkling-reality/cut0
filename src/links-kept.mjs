@@ -16,7 +16,7 @@ import { clipsOut } from './clips-out.mjs';
 import { madeTables } from './link-verdicts.mjs';
 
 // What was made by other rules than these is no set any more: it is made anew.
-export const RULES = 2;
+export const RULES = 3;
 const WORKER = new URL('./links-worker.mjs', import.meta.url); const HEAP_MB = 3072; const THREAD_MS = 600000;
 // The next set waits so many times as long as the last one took: a chat that writes all the time keeps no thread busy with it. After one that failed, longer.
 const REST_TIMES = 8; const MOST_REST_MS = 300000; const FAILED_REST_MS = 60000;
@@ -83,7 +83,7 @@ export function lastSet(store, project, reader) {
 export async function setSoon(store, project, reader, { first_ms = FIRST_MS, newer_ms = NEWER_MS } = {}) {
   const maker = makers.get(store.db); const kind = kindOf(reader, project); const began = Date.now();
   for (;;) {
-    const set = lastSet(store, project, reader); if (!maker || (set && (!set.stale || set.took_ms > newer_ms))) return set; const left = began + (set ? newer_ms : first_ms) - Date.now(); if (left <= 0 || maker.failed(project, kind)) return set;
+    const set = lastSet(store, project, reader); if (!maker || maker.over() || (set && (!set.stale || set.took_ms > newer_ms))) return set; const left = began + (set ? newer_ms : first_ms) - Date.now(); if (left <= 0 || maker.failed(project, kind)) return set;
     let timer; await Promise.race([maker.want(project, kind, null), new Promise((go) => { timer = setTimeout(go, left); timer.unref?.(); })]); clearTimeout(timer);
   }
 }
@@ -125,6 +125,6 @@ export function createLinkMaker({ store, onMade = () => {}, log = () => {} }) {
     if (ended) return Promise.resolve(); const key = keyOf(project, kind); if (busy?.key === key) return busy.made; const was = last.get(key); const at = !was ? 0 : was.failed ? was.at + FAILED_REST_MS : set ? was.at + Math.min(MOST_REST_MS, was.took * REST_TIMES) : 0;
     const w = per(wants, key, () => { const x = { key, project, kind, at }; x.made = new Promise((go) => { x.done = go; }); return x; }); w.at = Math.min(w.at, at); if (!busy) next(); return w.made;
   }
-  const maker = { want, failed: (project, kind) => !!last.get(keyOf(project, kind))?.failed && busy?.key !== keyOf(project, kind), async stop() { ended = true; clearTimeout(timer); stop.abort(); for (const w of wants.values()) w.done(); wants.clear(); await busy?.made; } };
+  const maker = { want, over: () => ended, failed: (project, kind) => !!last.get(keyOf(project, kind))?.failed && busy?.key !== keyOf(project, kind), async stop() { ended = true; clearTimeout(timer); stop.abort(); for (const w of wants.values()) w.done(); wants.clear(); await busy?.made; } };
   makers.set(store.db, maker); return maker;
 }

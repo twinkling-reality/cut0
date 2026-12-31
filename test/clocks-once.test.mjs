@@ -8,10 +8,10 @@ const clips = (more = {}) => ['one', 'two'].map((cam, i) => ({ asset: `a${i}`, c
 
 test('the same clips with their curves made anew are not worked out again, and another sound, time or zone is', () => {
   const store = {};
-  const first = settled(store, clips());
-  assert.equal(settled(store, clips()), first);
-  assert.notEqual(settled(store, clips({ env: curve('r9') })), first, 'another measurement of the sound');
-  assert.notEqual(settled(store, clips({ start: 5000 })), first, 'another time');
-  assert.notEqual(settled(store, clips({ zone: false })), first, 'a time whose zone is not its own');
-  assert.equal(settled(store, clips()), first, 'and the first is still known');
+  const first = settled(store, 'film', clips());
+  assert.equal(settled(store, 'film', clips()), first);
+  assert.notEqual(settled(store, 'film', clips({ env: curve('r9') })), first, 'another measurement of the sound');
+  assert.notEqual(settled(store, 'film', clips({ start: 5000 })), first, 'another time');
+  assert.notEqual(settled(store, 'film', clips({ zone: false })), first, 'a time whose zone is not its own');
+  assert.equal(settled(store, 'film', clips()), first, 'and the first is still known');
 });

@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
-import { inputOf, nicedCmd, tookTooLong } from './media.mjs';
+import { inputOf, jobSignalNow, killOnAbort, nicedCmd, tookTooLong } from './media.mjs';
 import { picturesTo } from './on-chip.mjs';
 import { adopt } from './heavy/job.mjs';
 import { staysOnThisMac, wordsToCome } from './asks-out.mjs';
@@ -609,8 +609,10 @@ export async function startLocalVlmServer({
   const handle = { url, port, pid: child.pid ?? null, slots: nSlots, stop };
   managedServers.add(handle);
 
-  const deadline = Date.now() + startupTimeoutMs;
+  const deadline = Date.now() + startupTimeoutMs; const signal = jobSignalNow();
   while (Date.now() < deadline) {
+    // To load it takes a minute on a busy Mac, and cut0 is not kept from stopping by that.
+    if (signal?.aborted) { await stop(); throw Object.assign(new Error('llama-server aborted'), { name: 'AbortError' }); }
     if (exited) {
       await stop();
       log(`vlm: auto llama-server failed to start (${exitInfo}: ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}); falling back to llama-mtmd-cli`);
@@ -647,6 +649,8 @@ export async function callLocalQwenVlm({
 }) {
   // Words alone, about what it wrote itself (happenings/by-mac.mjs), are asked of the server.
   if (!Array.isArray(frames) || (!frames.length && !localServerUrl)) throw new Error('no keyframes to analyze');
+  // An answer takes up to minutes. A job that is stopped waits for none, and is taken up again at the next start.
+  const signal = jobSignalNow();
 
   // Optional fast path: a llama-server on this Mac, kept up for a bulk batch. The stills go to it alone
   // (this-mac.mjs), whoever named it.
@@ -666,12 +670,13 @@ export async function callLocalQwenVlm({
         max_tokens: maxTokens,
         response_format: { type: 'json_object' },
         messages: [{ role: 'user', content }],
-      }, { timeoutMs });
+      }, { timeoutMs, signal });
       const data = JSON.parse(res.text);
       if (res.status !== 200) throw new Error(data?.error?.message ?? `local llama-server HTTP ${res.status}`);
       const text = data.choices?.[0]?.message?.content ?? '';
       return { text, model: VLM_LOCAL_MODEL, cost_usd: 0, input_tokens: data.usage?.prompt_tokens ?? 0, output_tokens: data.usage?.completion_tokens ?? 0 };
     } catch (e) {
+      if (e?.name === 'AbortError') throw e;
       const canFallback = fallbackToCli && frames.length && modelsDir
         && fs.existsSync(path.join(modelsDir, 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf'))
         && fs.existsSync(path.join(modelsDir, 'mmproj-F16.gguf'));
@@ -696,9 +701,12 @@ export async function callLocalQwenVlm({
   for (const fr of frames) args.push('--image', fr.path);
   args.push('-p', prompt);
 
+  const aborted = () => Object.assign(new Error('llama-mtmd-cli aborted'), { name: 'AbortError' });
+  if (signal?.aborted) throw aborted();
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd('llama-mtmd-cli', args), { stdio: ['ignore', 'pipe', 'pipe'] });
     adopt(child);
+    const doneAbort = killOnAbort(child, signal, () => reject(aborted()));
     let out = '';
     let err = '';
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} reject(tookTooLong('llama-mtmd-cli timed out')); }, timeoutMs);
@@ -706,7 +714,7 @@ export async function callLocalQwenVlm({
     child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      clearTimeout(timer); doneAbort();
       if (code !== 0 || !out.trim()) {
         reject(new Error(`llama-mtmd-cli exited ${code}: ${err.trim().slice(-300)}`));
         return;

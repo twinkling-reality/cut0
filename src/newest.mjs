@@ -51,11 +51,12 @@ const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold pa
 //                                      making it in full again
 //   also(store, project)               what it depends on that is not in the log: another answer makes it anew
 //   say(value)                         the same in plain lists, to hold it beside a full read (compareKept)
+//   disk                               what is also kept over a stop (kept-over.mjs): { parts(value) -> its plain pieces, add(value or null,
+//                                      piece) -> value }, a piece small enough to be read in one go
 const things = [];
-export function kept(name, make, next, { also = () => '', say = (v) => v } = {}) {
+export function kept(name, make, next, { also = () => '', say = (v) => v, disk = null } = {}) {
   const all = new WeakMap();
-  const read = (store, project) => {
-    const { db } = store;
+  const ofDb = (db) => {
     let of = all.get(db);
     if (!of) {
       all.set(db, (of = {
@@ -65,6 +66,10 @@ export function kept(name, make, next, { also = () => '', say = (v) => v } = {})
         late: db.prepare('SELECT 1 FROM main.clips_out o JOIN events e ON e.project = o.project AND e.about_asset = o.asset WHERE o.project = ? AND e.id > ? LIMIT 1'),
       }));
     }
+    return of;
+  };
+  const read = (store, project) => {
+    const of = ofDb(store.db);
     const { id, hash } = of.head.get() ?? { id: 0, hash: null };
     const beside = also(store, project);
     const was = of.films.get(project);
@@ -77,7 +82,11 @@ export function kept(name, make, next, { also = () => '', say = (v) => v } = {})
     of.films.set(project, { id, hash, beside, value });
     return value;
   };
-  things.push({ name, read, make, say, films: (db) => all.get(db)?.films ?? new Map() });
+  things.push({
+    name, read, make, say, disk, films: (db) => all.get(db)?.films ?? new Map(),
+    // What was kept over a stop, as if it had been read when the log ended with that event: the next read goes on from there.
+    put(store, project, { id, hash, value }) { const { films } = ofDb(store.db); if (!(films.get(project)?.id >= id)) films.set(project, { id, hash, beside: also(store, project), value, putAt: id }); },
+  });
   return read;
 }
 
@@ -93,12 +102,20 @@ export function forgettable() {
   return { get: (k) => all.get(k), has: (k) => all.has(k), set: (k, v) => { all.set(k, v); }, delete: (k) => all.delete(k) };
 }
 
+// The things that are kept over a stop as well.
+export const keptOver = () => things.filter((t) => t.disk);
+// Called with (db, project, { room }) where something kept was found wrong or no longer holds, project null for all films. room: nothing was
+// wrong with it, and only the memory was needed.
+const forgets = [];
+export const whenForgotten = (fn) => { forgets.push(fn); };
+
 const plain = (key, v) => (v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v);
 
 // Everything kept of the films of this store is made again when it is next asked for, and what was made
 // from it: for when clips left a film, or are back in it, which no event says of itself.
-export function forgetAll(db) {
+export function forgetAll(db, { room = false } = {}) {
   for (const t of things) t.films(db).clear();
+  for (const fn of forgets) fn(db, null, { room });
   turn++;
   for (const empty of answers) empty();
 }
@@ -118,6 +135,7 @@ export async function compareKept(store, { between = () => new Promise((r) => { 
       if (now !== full) {
         differed.push({ what: t.name, project });
         t.films(store.db).delete(project);
+        for (const fn of forgets) fn(store.db, project, { room: false });
         turn++;
         for (const empty of answers) empty();
       }
@@ -143,6 +161,7 @@ export const fileLinks = kept('which file is which clip',
   (store, project) => withFiles({ fileOf: new Map(), links: new Map(), newest: new Map() }, store.db.prepare(`SELECT asset, value FROM observations WHERE project = ? AND ${FILE} ORDER BY event`).all(project), true),
   (store, project, was, since) => withFiles(was, store.db.prepare(`SELECT about_asset AS asset, json_extract(payload, '$.value') AS value FROM events
     WHERE id > ? AND kind = 'observation' AND project = ? AND json_extract(payload, '$.name') = 'fcp.file' ORDER BY id`).all(since, project), false),
+  { disk: { parts: (v) => [v], add: (_, v) => v } },
 );
 function withFiles(was, rows, own) {
   const last = new Map();
@@ -178,6 +197,7 @@ export const found = kept('what was found in each clip',
   (store, project) => counted({ last: 0, count: 0, names: new Map() }, store.db.prepare('SELECT asset, name, count(*) AS n, max(event) AS last FROM observations WHERE project = ? GROUP BY asset, name').all(project)),
   (store, project, was, since) => counted(was, store.db.prepare(`SELECT about_asset AS asset, json_extract(payload, '$.name') AS name, count(*) AS n, max(id) AS last FROM events
     WHERE id > ? AND kind = 'observation' AND project = ? GROUP BY 1, 2`).all(since, project)),
+  { disk: { parts: (v) => [v], add: (_, v) => v } },
 );
 function counted(was, rows) {
   const clips = was.names.size;

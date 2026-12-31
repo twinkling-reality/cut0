@@ -201,7 +201,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   assert.deepEqual(await words('.cut-part-head'), ['Morning 2 versions', 'The lake 2 versions', 'Evening']);
   await ev('[...document.querySelectorAll(".cut-part-name")].find((x) => x.innerText.startsWith("The lake")).click()');
   await wait('!!document.querySelector(".vers [data-version=\'cut:cut-2\']")');
-  assert.deepEqual(await ways(), ['The second one, In the Film | A shorter lake. | 1 shot fewer and 2 s shorter than in the first one. | 1 of 1 shot from clips never seen in motion', 'The first one | 1 shot more and 2 s longer than in the film. | 1 of 2 shots with no cause given']);
+  assert.deepEqual(await ways(), ['The second one, In the Film | A shorter lake. | 1 shot fewer and 2 s shorter than in the first one. | 1 of 1 shot from clips never seen in motion, nor looked at', 'The first one | 1 shot more and 2 s longer than in the film. | 1 of 2 shots with no cause given']);
   assert.equal(await ev('return document.querySelector(".cut-branch").hidden'), true);
 
   // One pressed plays at once in the place of its part, and no further than its own end.

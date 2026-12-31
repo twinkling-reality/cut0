@@ -92,7 +92,8 @@ import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
 import { lookUp, wantedOf, withPictureWords } from './footage/picture-words.mjs';
-import { footageLooked, queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
+import { turn } from './turns.mjs';
+import { footageLooked, queryFootage, querySteps, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
@@ -667,7 +668,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const inEvening = (project, res) => withEvening(store, project, reader(), res);
   // pieces: the question taken apart already (footage/sentence.mjs).
   function shotsFound(project, ways, { asset = null, within = null, pieces = null } = {}) {
-    return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, ...(pieces ? { pieces } : {}), view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
+    return queryFootage(...shotsAsked(project, ways, { asset, within, pieces }));
+  }
+  const shotsAsked = (project, ways, { asset = null, within = null, pieces = null } = {}) => [store, project, { ...parseFootageQuery(new URLSearchParams()), ways, ...(pieces ? { pieces } : {}), view: 'clips', short: true, asset, within }, footageReader(), { dataDir }];
+  // The same, looked for once with others answered in between, as it takes a while in a large film.
+  async function shotsReady(...asked) {
+    const steps = querySteps(...shotsAsked(...asked)); let t = performance.now();
+    while (!steps.next().done) if (performance.now() - t > 20) { await turn(); t = performance.now(); }
   }
   const shotsFor = (project, ...asked) => inEvening(project, shotsFound(project, ...asked));
   // The words of it nothing here knows, while they are looked up for the pictures (footage/picture-words.mjs); null where
@@ -1780,5 +1787,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}, { every: true }) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, loved: (ways, project) => (ways.length ? lovedFor(store, ways, { project }).slice(0, MOST_LOVED) : []), asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, loved: (ways, project) => (ways.length ? lovedFor(store, ways, { project }).slice(0, MOST_LOVED) : []), asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, shotsReady, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

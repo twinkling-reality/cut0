@@ -4,6 +4,10 @@
 // this is where they are put together, so an agent asks once and the answers cannot disagree.
 // checked says of each source whether it ran: a source that could not is never read as "nothing wrong".
 import { Refusal } from './refusal.mjs';
+import { heardInVersion, shotsOfVersion } from './before-laid.mjs';
+import { comesAgain, timesSaid } from './clip-comes-again.mjs';
+import { formatClock } from './clock.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { reviewVersion } from './critic.mjs';
 import { readExportChecks } from './export-checks.mjs';
 import { editTableOfVersion } from './edit-table.mjs';
@@ -33,6 +37,8 @@ function wordsChecked(spoken) {
   return n ? `in part: nothing says where the sound of ${plural(n, 'shot')} with speech is cut` : 'checked';
 }
 
+// Said by its id: a file is never named to an agent.
+export const comesBack = (x) => ({ source: 'cut', check: 'clip_comes_back', at_s: x.at[1].at_s, says: `${x.clip} comes back ${timesSaid(x.at, (s) => formatClock(s, { hours: true, floor: true }))}, with other shots between: whoever watches sees the same clip ${x.at.length} times within ${x.over_s} s. Where that is meant it is no fault.`, clips: [x.clip] });
 export const problemsAt = (project, version) => `cut0://problems/${project}/${version}`;
 
 // A source that ran in part, for the line of an answer: '' where it ran for all.
@@ -41,7 +47,7 @@ export const inPart = (checked, names) => names.filter((k) => checked[k]?.starts
 export function problemsOf(store, project, version, { reader, limit = null, inWords = true } = {}) {
   const found = [];
   const checked = {};
-  const told = new Map();
+  const told = new Map(); let copies = null; const copiesOf = () => (copies ??= copyIndexOf(store, project).canonicalOf);
   const add = (p) => {
     const at = p.at_s === null || p.at_s === undefined || !Number.isFinite(Number(p.at_s)) ? null : round2(p.at_s);
     const one = ONE_FAULT[p.check] && at !== null ? `${ONE_FAULT[p.check]}\0${Math.round(at * 10)}` : null;
@@ -77,6 +83,8 @@ export function problemsOf(store, project, version, { reader, limit = null, inWo
       checked[name] = `not checked: ${e.problems?.[0]?.fix ?? 'it could not be read'}`;
     }
   };
+  // A clip that comes back again and again within seconds: with no rule, as it may be meant.
+  for (const x of comesAgain(shotsOfVersion(store, store.getBranch(version)).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => copiesOf().get(id) ?? id, heardInVersion(store, store.getBranch(version)))) add(comesBack(x));
   ask('movie', () => {
     const m = readExportChecks(store, project, { version }, reader);
     for (const f of m.findings.filter((x) => OF_MOVIE.has(x.kind))) add({ blocking: MOVIE_MUST.has(f.kind), source: 'movie', check: f.kind, at_s: f.at_s, says: f.sentence });

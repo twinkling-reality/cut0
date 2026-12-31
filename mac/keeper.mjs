@@ -38,6 +38,9 @@ import { SERVICE_ENV } from '../src/cli-said.mjs';
 import { LOG_NAME, defaultAgentsDir, lastSaid } from '../src/service.mjs';
 import { usualData } from '../src/usual-data.mjs';
 
+// Node takes 4 GB at most by itself, which two films of some thousand clips with a chat in each fill. A Mac with 32 GB or more gives cut0 an eighth, 8 GB at most.
+export const roomFor = (bytes) => (bytes >= 32 * 2 ** 30 ? [`--max-old-space-size=${Math.min(8192, Math.floor(bytes / 2 ** 20 / 8))}`] : []);
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The programs cut0 builds from source on a Mac with developer tools. The app brings them built: each
 // goes where cut0 looks for it first, under the name of the source it was made from.
@@ -126,7 +129,7 @@ export function createKeeper({
   let found = null; // the one to join that had the port already
   let joined = null; // the cut0 this app last joined: { data, keys, port }
 
-  const begin = serve ?? ((p, log) => spawn(node, ['--import', new URL('./with-app.mjs', import.meta.url).href, path.join(REPO, 'bin', 'cut0.mjs'), 'serve', '--port', String(p.port), '--data', p.data, ...p.args],
+  const begin = serve ?? ((p, log) => spawn(node, [...roomFor(os.totalmem()), '--import', new URL('./with-app.mjs', import.meta.url).href, path.join(REPO, 'bin', 'cut0.mjs'), 'serve', '--port', String(p.port), '--data', p.data, ...p.args],
     { cwd: p.data, stdio: ['pipe', log, log], env: { ...env, [SERVICE_ENV]: '1' } }));
 
   // What mac/back.mjs answers. It is let come to its end, also when the app goes meanwhile.

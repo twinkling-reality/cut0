@@ -850,8 +850,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
     small.start();
-    // Which clips are copies is known before somebody waits for it.
-    { const soon = setTimeout(() => lookAhead(store, { signal: making.signal }), opts.aheadMs ?? 3000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
+    // What is known of the films, and which clips are copies, is there before somebody waits for it.
+    { const soon = setTimeout(() => lookAhead(store, { signal: making.signal, log }), opts.aheadMs ?? 3000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }

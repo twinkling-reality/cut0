@@ -40,3 +40,11 @@ test('not taken: a range past its end, a still for a movie, a name several clips
     [null, NONE], [null, NONE], [CLIPS.net, null], [null, NONE], [null, NONE], [null, MORE], [null, NONE],
   ]);
 });
+
+test('a GoPro clip is taken under either of the two names the camera gives it, and two of one number are not', async () => {
+  const [small, one, two, later] = ['a0000000000007790', 'a0000000000007791', 'a0000000000007792', 'a0000000000007793']; add(small, '/cards/small/GL010532.mp4'); add(one, '/cards/one/GL010600.mp4'); add(two, '/cards/two/GH010600.mp4');
+  const id = await f.save('gopro-v1', f.cut(['boat', 1, 4, { media: 'GX010532.MP4' }], ['boat', 18, 20.05, { media: 'GX010532.MP4' }], ['boat', 18, 20.4, { media: 'GX010532.MP4' }], ['boat', 1, 4, { media: 'GX020532.MP4' }], ['boat', 1, 4, { media: 'GX010600.MP4' }]));
+  const said = (list) => list.map((s) => [s.missing ? null : s.clip, s.missing_line ?? s.clip_line ?? null]); const as = 'matched by its name: the file says GX, and cut0 holds this clip as GL';
+  assert.deepEqual(said(await shotsOf(id)), [[small, as], [small, as], [null, NONE], [null, NONE], [null, MORE]]);
+  add(later, '/cards/large/GX010532.MP4'); assert.equal((await shotsOf(id))[0].clip, later, 'the file it names, once cut0 has it');
+});

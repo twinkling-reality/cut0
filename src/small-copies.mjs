@@ -18,6 +18,7 @@ import { SMALL, makeProxy, run, inputOf, withHold, withJobSignal, withQos } from
 import { couldNot, notMade } from './not-made.mjs';
 import { endsIt } from './on-chip.mjs';
 import { AWAY_MS } from './space.mjs';
+import { turn as letOthers } from './turns.mjs';
 
 // A clip no longer than this on its longer side is read as fast as a copy of it would be.
 const WORTH = 960;
@@ -84,7 +85,10 @@ export function createSmallCopies({ store, dataDir, heavy, log = () => {}, every
   const markNow = () => `${store.head().id} ${statOf(dir)?.mtimeMs} ${Math.floor(now() / 600000)}`;
   async function round() {
     if (markNow() === seen) return;
+    let n = 0;
     for (const { id } of videos.all()) {
+      // Whoever asks is answered in between: a large film has thousands.
+      if (++n % 50 === 0) await letOthers(true);
       if (stopping.signal.aborted) return;
       if (!wants(id)) continue;
       let turn;

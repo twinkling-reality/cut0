@@ -28,8 +28,8 @@ const FULL_MOST = 1;
 const REST_MOST = 2;
 const MADE_ROOM_MOST = 2;
 const ROOM_MS = 250; // so often it is looked whether a first step waits for a place that one of them has
-// But for these: a model on this Mac that describes clips, or says what turns in them, when nothing else is to be done.
-const IDLE_ONLY = ['look-here', 'moments', 'links', 'link-words'];
+// But for these: a model on this Mac that describes clips, says what turns in them, or says what two moments are to each other.
+const IDLE_ONLY = ['look-here', 'moments', 'link-words'];
 // Steps that only read the head of one file after the other: next to no memory. One at a time they go on while the memory is short,
 // until the Mac runs out: a list of the clips, and stills of them, is what a first cut begins with.
 const SMALL_STEPS = ['scan', 'meta'];
@@ -69,8 +69,12 @@ export function resolvePoolSlots(resources, pools = null) {
   return Object.freeze(out);
 }
 
+// How long a stop waits for the steps that run.
+const STOP_MOST_MS = 8000;
+
 export function createScheduler({
   store,
+  stopMs = STOP_MOST_MS,
   handlers,
   check = null,
   log = () => {},
@@ -501,7 +505,12 @@ export function createScheduler({
       stopping = true;
       stopController?.abort();
       wakeAll();
-      while (loops) await sleep(20);
+      // What does not hear that it is to end keeps nobody waiting: what it wrote down stays, and the step is done again after the next start.
+      const until = Date.now() + stopMs;
+      while (loops && Date.now() < until) await sleep(20);
+      if (!loops) return;
+      const left = [...running.keys()].map((id) => store.getJob(id)).filter(Boolean); log(`cut0 stops, and did not wait for ${left.map((j) => `${j.kind} ${j.ref ?? ''}`.trim()).join(', ') || 'a step'} to end: done again after the next start`);
+      for (const j of left) store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(j.id);
     },
   };
 }
