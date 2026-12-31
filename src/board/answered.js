@@ -187,9 +187,10 @@ export function sends(ask, { shown = false, waits = null, sign = false } = {}) {
   return ask;
 }
 // What is read again because of an answer: what was pressed works until that is there.
-// Read because of a press: that works, where nothing else on the page has answered it.
-export function reads(ask) {
-  if (after && all.has(after)) { if (after.sign) until(after, ask); }
+// Read because of a press: that works, where nothing else on the page has answered it. made: it is made when it is asked for, so
+// only the press that asks for it waits for it.
+export function reads(ask, { made = false } = {}) {
+  if (after && all.has(after)) { if (made) return ask; if (after.sign) until(after, ask); }
   else if (press?.el && (press.typed || !press.el.matches(CHOICE))) { if (!all.has(press.w)) press.w = begin({ asks: true }); until(press.w, ask); }
   return ask;
 }

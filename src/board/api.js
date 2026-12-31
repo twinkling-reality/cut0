@@ -95,8 +95,9 @@ function once(key, ask, how) {
   if (!going.has(key)) going.set(key, sends(ask().finally(() => going.delete(key)), how));
   return going.get(key);
 }
-// Pictures and copies that are made take as long as they take: nothing waits for them.
-const MADE = /^\/api\/board\/(stills|preview|film-cut\/movie)/;
+// Pictures come into the places they have, and nothing waits for them. What plays is made when it is asked for.
+const STILLS = '/api/board/stills';
+const MADE = /^\/api\/board\/(preview|film-cut\/movie)/;
 
 export function createApi() {
   // The reads that are sent as a POST (pictures and previews asked for) are under /api/board.
@@ -106,7 +107,7 @@ export function createApi() {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const post = (path, body = {}, how = {}) => (path.startsWith('/api/owner/') || path === '/api/session/logout' ? once(`${path} ${JSON.stringify(body)}`, () => ask(path, body), how) : MADE.test(path) ? ask(path, body) : reads(ask(path, body)));
+  const post = (path, body = {}, how = {}) => (path.startsWith('/api/owner/') || path === '/api/session/logout' ? once(`${path} ${JSON.stringify(body)}`, () => ask(path, body), how) : path === STILLS ? ask(path, body) : reads(ask(path, body), { made: MADE.test(path) }));
   return {
     status: () => call('/api/session/status', { credentials: 'same-origin', signal: AbortSignal.timeout(ANSWER_MS) }),
     // This Mac asks him whether this browser may come in: what stands on the window, then his answer, for
