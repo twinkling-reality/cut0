@@ -347,6 +347,17 @@ seconds); `set`, with `settings` by how many seconds it was put right from which
 placed stand at the times it wrote. Cameras that shared nothing with the first, but something with each
 other, are held against one of their own (`held_against`).
 
+A clock that is more than a day off is found apart from that, over the whole film
+([A clock that was years off](../explanation/happenings.md#a-clock-that-was-years-off)). `clocks_put_right`, here and in
+`cut0://happenings/<project>`, has a line for each such camera: how many clips moved by how much, how many pairs say so and
+how far apart they are, and how many clips lie before or after all of them. `cut0://asset/<id>` has it for one clip as
+`time_put_right`: `file_says`, `moved_by` and `rests_on`.
+
+If you know when a clip of a camera with a wrong clock was filmed, propose it and the person is asked. It is a range fact of
+the kind `clock` whose `value` is `{"filmed": "2024-06-02T14:05:10"}`, the time on the wall there, or
+`{"same": {"asset": "<another clip>", "at_s": 12.4}}`, where the first second of the fact is that second of a clip of
+another camera. One clip is enough, and nothing moves before they say yes.
+
 | `view=` | What it gives |
 | --- | --- |
 | `takes` | The pairs of clips two cameras filmed at the same moment or within `window_s` of each other, those that were heard to fit first, with `clocks`, and the first of the two below. `offset_s` is the second of the first clip at which the second one begins. `told_by` says what a pair goes by: `sound` (the two were heard to fit, to about a tenth of a second; `audio_sync` has how alike they are there, `correlation`, and at the next best place, `next_best`), `clocks` (both clocks agree or were put right, to about a second) or `own clocks` (nothing speaks for it but what the cameras wrote). |

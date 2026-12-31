@@ -14,7 +14,7 @@ const agent = { owner: false, seen: (_p, cls) => cls === 'D', shown: () => true,
 const own = async (op, more, code = 201) => { const r = await ownerPost(d, op, { project: 'film', ...more }); assert.equal(r.status, code, `${op}: ${r.text}`); return r.json; };
 const page = async () => (await boardGet(d, '/api/board/story/happenings?project=film')).json.happenings;
 const look = (id, title) => { const [s] = sheetsOf(d.store, 'film', agent, { ids: [id] }); return writeForm(d.store, agentActor('looker', { tool: 'test' }), 'film', `A ${s.h.id}.${s.code} | ${title} | what happens in ${title}\n${s.rows.map((r) => `A${r.n} | ${title}, take ${r.n}`).join('\n')}`, agent); };
-const off = (time, c) => Math.abs(Date.parse(time) / 1000 - c.real); const holding = (list, c) => list.find((h) => h.clips.some((x) => x.asset === c.id));
+const holding = (list, c) => list.find((h) => h.clips.some((x) => x.asset === c.id));
 
 before(async () => {
   d = await startTestDaemon('far-clocks-kept', { workFolders: false, claudeCode: false, fcpWatch: false }); await d.ingest.stop();
@@ -54,7 +54,6 @@ test('the footage, a search, one clip, the pairs and the held clip go by the rig
   const { items } = groupsOf(d.store, 'film'); for (const c of mine) assert.ok(Math.abs(items.find((x) => x.id === c.id).start - c.real) <= 5, `${c.name}`); assert.ok(readHappenings(d.store, 'film', agent).happenings.every((h) => h.clips.every((c) => c.asset !== at.held.id)));
 });
 test('taken back, every clip has the time its camera wrote again, and what was said still stands', async () => {
-  // As the person does it: the camera stays as it wrote.
-  d.store.ownerOp('test_leave', () => ({ kind: 'clock', project: 'film', ref: 'film', about: null, class: 'D', payload: { act: 'leave', camera: 'GoPro' } })); await own('test_leave', {}); const { writeTimes } = await import('../src/clock-said.mjs'); assert.ok(writeTimes(d.store, 'film') > 0); assert.equal(writeTimes(d.store, 'film'), 0);
-  const now = await page(); const lines = (list) => list.filter((h) => h.title).map((h) => [h.id, h.title, h.clips.length]).sort(); assert.deepEqual(lines(now).filter(([, t]) => t !== 'the kite'), lines(was).filter(([, t]) => t !== 'the kite')); assert.equal(holding(now, at.lone).day, holding(was, at.lone).day); assert.equal(answersOf(d.store, 'film', at.none[0].id).length, 1); void off;
+  await own('camera_clock', { clip: at.lone.id, leave: true });
+  const now = await page(); const lines = (list) => list.filter((h) => h.title).map((h) => [h.id, h.title, h.clips.length]).sort(); assert.deepEqual(lines(now).filter(([, t]) => t !== 'the kite'), lines(was).filter(([, t]) => t !== 'the kite')); assert.equal(holding(now, at.lone).day, holding(was, at.lone).day); assert.equal(answersOf(d.store, 'film', at.none[0].id).length, 1);
 });

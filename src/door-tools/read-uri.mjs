@@ -1,4 +1,5 @@
 // cut0:// URI dispatcher and read_many batch reader for door tools.
+import { clockTold } from '../clock-hand.mjs';
 import { SHOTS, shotsTold } from '../clip-cuts.mjs';
 import { MARKS, MARK_WORDS, marksTold } from '../clip-marks-told.mjs';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
@@ -99,7 +100,7 @@ export function createUriReader({
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...answersTold(store, project, a.id, graph.reader()),
+        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...(hold === true ? {} : clockTold(store, project, a.id)), ...answersTold(store, project, a.id, graph.reader()),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),

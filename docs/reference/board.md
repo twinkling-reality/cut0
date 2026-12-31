@@ -311,6 +311,7 @@ A browser that is not signed in offers "Open In App" first where the app is ther
 | Name a person or a clip | `R` in Footage | `name_person`, `asset_label` |
 | Give a person the letter agents call them by | `R` on the person, then the letter | `name_person` with `letter` |
 | Answer a question about a clip, skip it, or take that back | "4 Questions" in the panel or on Footage | `clip_answer` |
+| Set when a clip was filmed, keep the time its camera wrote, or take that back | Footage, under the clip in hand (F) | `camera_clock` |
 | Check whether strangers are strangers | "Strangers" in Settings, Analysed | `face_precision` |
 | Hold a clip back from every agent, or let it go | `H` in Footage | `hold`, `release` |
 | Look at a held clip, whose pictures cut0 does not show | `O` in Footage | `POST /api/owner/show-in-finder` |

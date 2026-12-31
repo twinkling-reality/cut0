@@ -1,6 +1,7 @@
 // The happenings of a film as an agent reads them: cut0://happenings/<project> is the whole film on about a page, a line
 // or two for each thing that happened with its best seconds, and /<happening> has the clips of one. The page gets every
 // field (happenings.mjs); an agent gets those it can use, and only what it may see.
+import { clocksTold } from '../clock-hand.mjs';
 import { onlyTakes } from '../addresses.mjs';
 import { answerLine, answersOf } from '../clip-questions/answers.mjs';
 import { HP, lookedBy, saidBy } from '../happenings/store.mjs';
@@ -60,7 +61,7 @@ export function happeningsForAgent(store, uri, reader) {
   const not = query.get('not_looked_at'); if (not !== null && !['true', 'false'].includes(not)) throw new Refusal({ field: 'not_looked_at', fix: 'not_looked_at is true or false.' }); if (not === 'true') list = leftToLook(list).map((x) => x.h);
   const limit = query.get('limit'); if (limit !== null && !(Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= 1000)) throw new Refusal({ field: 'limit', fix: 'limit is 1 to 1000.' });
   const left = leftToLook(happenings);
-  const out = { uri, line: [lineOf(happenings), knownLine(knownOf(store, project, reader))].filter(Boolean).join(' '), ...(left.length ? { next: LOOK } : {}), clips_of_one: `cut0://happenings/${project}/<id>` };
+  const out = { uri, line: [lineOf(happenings), knownLine(knownOf(store, project, reader))].filter(Boolean).join(' '), ...clocksTold(store, project), ...(left.length ? { next: LOOK } : {}), clips_of_one: `cut0://happenings/${project}/<id>` };
   return limit ? { ...out, happenings: list.slice(0, Number(limit)).map((h) => shortOf(h, known.get(h.id))) } : fitList(inOne(out, list, personsIn(store, project, happenings), known), 'happenings', MOST, `cut0://happenings/${project}?day=<YYYY-MM-DD>`);
 }
 const LOOK = 'Look once, and every search finds by what happens: with a shell, cut0 kit look; else the tool look_at_happenings.';

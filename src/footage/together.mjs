@@ -1,6 +1,7 @@
 // What the cameras filmed at the same moment: the pairs of clips of two cameras, what shows a moment of the
 // film from another side, and what one camera filmed again. All of it goes by the time each clip began, with
 // the clocks of the cameras put right by what they heard (clocks.mjs), and says so.
+import { clocksTold } from '../clock-hand.mjs';
 import { rangeUri } from '../records.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { playedIn } from '../moments.mjs';
@@ -97,7 +98,7 @@ function timed(store, project, profiles, reader, includeInferred) {
     if (at !== null) items.push({ ...x, cam: x.cam.replace(LOOSE, ''), own: x.start, start: at, end: at + x.dur, placed, held: holds });
   }
   items.sort((a, b) => a.start - b.start || a.asset.localeCompare(b.asset));
-  const out = { items, of: new Map(items.map((x) => [x.asset, x])), canonicalOf, longest: Math.max(0, ...items.map((x) => x.dur)), clocks: clocksSaid(clocks.cameras, clips.length - items.length), met: new Map() };
+  const out = { items, of: new Map(items.map((x) => [x.asset, x])), canonicalOf, longest: Math.max(0, ...items.map((x) => x.dur)), clocks: { ...clocksSaid(clocks.cameras, clips.length - items.length), ...clocksTold(store, project) }, met: new Map() };
   by.set(includeInferred, out);
   return out;
 }

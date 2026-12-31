@@ -10,7 +10,8 @@ cut0 works it out from what it measured, again whenever footage is added:
 - **The rests between clips.** The rests of a film are of two kinds: those between two takes, and those between two
   things. Where the line between them lies is worked out from the film, and then from each day by itself, for one person
   films every few seconds and another every few minutes. The clocks of several cameras are put right first; a clock that
-  would move by a minute or more counts only where three pairs of clips bear it out.
+  would move by a minute or more counts only where three pairs of clips bear it out. One that was days or years off is
+  put right [by itself](#a-clock-that-was-years-off).
 - **The place**, where the clips say one.
 - **The pictures.** Two clips a few minutes apart that look alike stay together, and two that look wholly different do
   not. How alike is alike is held against the film's own neighbours. This needs the search by pictures to be set up;
@@ -69,6 +70,30 @@ name. A name you give on the page is yours: an agent reads how they look, until 
 
 `cut0://presence/<project>` counts from these lines too who is seen how long, and who least. Where faces are looked for, those
 count, and the lines add to them only people the faces know by the same name.
+
+## A clock that was years off
+
+A camera whose clock was never set writes a day years ago, and its clips would stand far from everything else that was
+filmed with them. cut0 looks for that by itself, in the background and only when there are new clips, sound or words:
+
+- Two cameras that ran beside each other heard the same. A longer line that is in two clips, or a stretch of sound that
+  is alike in both, says how far their clocks are apart, and several slices of the two have to say the same. What is said
+  again and again, or a song that is heard on several days, says nothing.
+- A clock also runs a little fast or slow, some seconds a day. So the pairs are laid on a line, and a clip months from the
+  first pair is right as well. A clock that was set again on the way has a line for each setting.
+- One pair alone moves nothing. It becomes a question to you, with both clips to look at. So does what a chat knows of a
+  clip, and nothing moves before you say yes.
+- Photos that leave out their time zone lie whole hours beside the films of the same camera. The films tell the zone, or
+  the hours at which somebody was filming do. Where it is not plain they stay.
+
+A camera that nothing agrees on stays as it is. Nothing is written into your files: the time a file says is kept beside the
+one that was found, and days, happenings, search, pairs and links go by the one that was found. What was written of a
+happening before stays with its clips when they come to another day.
+
+With the clip in hand on Footage, F shows what was moved ("GoPro · 480 clips moved by 2,417 days and 18 hours"), what that
+rests on, and what the camera wrote. Set Time takes the day and time of that one clip and moves the others of its camera
+with it; what that does is said before you save. One more clip some weeks from the first makes the drift right. Keep
+Camera Time leaves the camera as it wrote, and Take Back undoes what you said.
 
 ## What only you can tell
 

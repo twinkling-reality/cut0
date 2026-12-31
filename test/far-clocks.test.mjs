@@ -43,7 +43,9 @@ test('through cut0: each clip has the time it was filmed at, of the camera and f
       assert.equal(rows.get(c.id).day, new Date((c.real + 7200) * 1000).toISOString().slice(0, 10), 'the day where it was filmed'); }
     for (const c of clips.filter((x) => x.cam === 'Right')) assert.equal(d.store.listObservations({ project: 'film', asset: c.id, name: 'meta.taken', full: true })[0].value.said, undefined);
     // A chat that was not given the words learns only that clips were heard together. Six words of any line that was said in two clips are in nothing it is given.
-    const r = await tool(d, token, 'read', { uri: 'cut0://footage/film?view=takes&limit=20' }); assert.ok(r.json.simultaneous_pairs >= 3, r.text.slice(0, 400)); const told = `${found.join('\n')}\n${r.text}`;
+    const said = (await tool(d, token, 'read', { uri: 'cut0://happenings/film' })).json.clocks_put_right; assert.equal(said.length, 1); assert.match(said[0], new RegExp(`^GoPro \u00b7 ${mine.length} clips moved by 1,931 days and 5 hours\\. \\d+ clips heard the same as clips of Made Phone(, \\d s apart at most)?\\. The clock loses 6\\.\\d s a day\\.`));
+    const one = (await tool(d, token, 'read', { uri: `cut0://asset/${mine[0].id}` })).json.time_put_right; assert.equal(one.moved_by, '1,931 days and 5 hours'); assert.equal(Date.parse(one.file_says) / 1000, mine[0].start); assert.match(one.rests_on, /camera/); assert.equal((await tool(d, token, 'read', { uri: `cut0://asset/${clips.find((c) => c.cam === 'Right').id}` })).json.time_put_right, undefined);
+    const r = await tool(d, token, 'read', { uri: 'cut0://footage/film?view=takes&limit=20' }); assert.deepEqual(r.json.clocks.clocks_put_right, said); assert.ok(r.json.simultaneous_pairs >= 3, r.text.slice(0, 400)); const told = `${found.join('\n')}\n${r.text}`;
     for (const c of mine) for (let i = 0; i + 4 <= c.said.length; i += 1) assert.equal(told.includes(c.said.slice(i, i + 4).map((w) => w[1]).join(' ')), false);
   } finally { await d.stop(); }
 });
