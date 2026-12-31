@@ -145,7 +145,7 @@ function thingIn(text, shared, rare) {
   return best?.now.map((x) => x.word).join(' ') ?? [...rare].join(', ');
 }
 const LEAST_CAP = 3; const SHARE = 0.04; const SAID_CAP = 5; const SAID_SHARE = 0.1;
-const ONE_WORD = 0.42; const PLAIN = 0.3; const LEAST = 0.3; const FAR_DAYS = 3; const EACH = 2;
+const ONE_WORD = 0.42; const PLAIN = 0.3; const LEAST = 0.3; const LEAST_FEW = 0.25; const FEW_THERE = 30; const FAR_DAYS = 3; const EACH = 2;
 const SET_SAID = { warning: 'Somebody said not to, or to take care', never: 'Somebody said they would not', boast: 'Somebody said it would be easy', bet: 'A bet was made', claim: 'Somebody said how it is', plan: 'A plan was said', question: 'Somebody asked whether it holds', count: 'A rule was said' };
 // The words two moments share that few others have, and what that makes of the two.
 function wordLinks(w, H, link, before, gap, judged) {
@@ -169,7 +169,7 @@ function wordLinks(w, H, link, before, gap, judged) {
     const strong = rareness + more;
     // What little they have in common may be enough for who understands it: the model on this Mac is asked about the best of these.
     if (order !== null && !same) { const far = at(a, b); const p = `${a.clip} ${b.clip}`; if (far >= FAR_DAYS && !(loose.get(p)?.weight >= strong)) loose.set(p, { a, b, weight: strong, days: Math.round(far) }); }
-    if (rareness < LEAST) continue; const guess = [a, b].filter((u) => u.model).length * 0.06 + [a, b].filter((u) => u.doubt).length * 0.08; const thing = thingIn([b, ...b.near].find((u) => [...rare].some((r) => u.roots.has(r)))?.text ?? b.text, all, rare); const far = same ? null : gap(a, b); const later = far ? `${far} later` : 'in another clip'; const pair = `${a.h} ${b.h}`;
+    if (rareness < (H < FEW_THERE && list.some((r) => named.has(r) || !plain.has(r)) ? LEAST_FEW : LEAST)) continue; const guess = [a, b].filter((u) => u.model).length * 0.06 + [a, b].filter((u) => u.doubt).length * 0.08; const thing = thingIn([b, ...b.near].find((u) => [...rare].some((r) => u.roots.has(r)))?.text ?? b.text, all, rare); const far = same ? null : gap(a, b); const later = far ? `${far} later` : 'in another clip'; const pair = `${a.h} ${b.h}`;
     const x = { a, b, thing: list.sort().join(' '), rare: strong, known: knownBy(...new Set([a, b, ...a.near.filter((u) => list.some((r) => u.roots.has(r) && !a.roots.has(r))), ...b.near.filter((u) => list.some((r) => u.roots.has(r) && !b.roots.has(r)))])) };
     if (order !== null && a.by === 'said' && a.asked && !b.asked) { keep(`answer ${pair} ${list.length > 1 ? '' : x.thing}`, { ...x, kind: 'answer', sure: 0.2 + strong * 0.65 - guess, why: `A question about "${thing}", and ${later} something that may answer it.` }); continue; }
     if (order !== null && !same) { const set = a.near.flatMap((p) => (p.s ? b.near.map((q) => { const y = pays(p, q); return y && { ...y, p, q }; }) : [])).find(Boolean); if (set) { keep(`cause ${pair}`, { ...x, a: set.p, b: set.q, kind: 'cause', known: knownBy(set.p, set.q), sure: 0.3 + strong * 0.5 - guess, why: `${SET_SAID[set.kind]}, and ${later} ${set.what}. "${thing}" is in both.` }); } }
@@ -342,7 +342,7 @@ const spans = (l) => l.map((x) => (Array.isArray(x) ? { in_s: x[0], out_s: x[1] 
 // What speaks against taking the other end: that it is in the cut, that they said no to it, that its words are not sure. That something is
 // held back is for the person alone: nobody else is told of such a clip at all.
 function againstOf(store, project, reader, { clipOf, holdOf }) {
-  let uses = null; const said = [[momentsTurnedDown, 'they said no to it before'], [momentsUnsure, 'they were not sure about it']].map(([f, what]) => [f(store, project), what]);
+  let uses = null; const they = reader.owner ? 'you' : 'they'; const said = [[momentsTurnedDown, `${they} said no to it before`], [momentsUnsure, `${they} were not sure about it`]].map(([f, what]) => [f(store, project), what]);
   return (end, x) => {
     uses ??= new Map([...filmUsesByAsset(store, project, reader)].map(([f, u]) => [clipOf.get(f) ?? f, u])); const out = []; const inIt = (a, b) => a < end.out_s && b > end.in_s; const used = uses.get(end.clip);
     if (used) { const r = spans(used.ranges ?? []).filter((y) => inIt(y.in_s, y.out_s)); if (r.length) out.push(`it is in the cut already (${r.slice(0, 2).map((y) => `${round2(y.in_s)} to ${round2(y.out_s)} s`).join(', ')})`); }
