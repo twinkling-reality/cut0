@@ -28,7 +28,7 @@ from before this version cannot, and the command says to stop it and start it ag
 A value follows its option, or an `=`: `--data <dir>` and `--data=<dir>` are the same. Every command
 refuses an option it does not know, with the nearest one it does, and an option without the value it
 needs (an empty one is none), a value given to one that takes none, or a word too many. Nothing has been
-done then. `--help` after any command prints the usage.
+done then. `--help` after a command prints how that one works, as `cut0 help <command>` does. `cut0 help` prints all of them.
 
 ## Exit codes
 
