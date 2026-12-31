@@ -16,6 +16,7 @@ const IN = { line: 1, words: 0.8, title: 1.05, looks: 0.55, about: 0.45, beside:
 const BOTH = 0.1; // a word of the title that the line of the clip has as well
 const LOCAL = 0.9; const CLOUD = 0.95; // a line of the model on this Mac, or of a cloud model, next to one of somebody who looked
 const NEAR = 0.12; const ORDER = 0.06; // for words that stand by one another in the line as they were asked
+const SO = 0.3; // for two words or more that stand there as they were typed, side by side: in the title of the happening or in the line itself
 const TAKES = 0.04; // how much each further take of one happening gives way
 const LONG = 0.1; // how much a long line gives way to a short one that says it alike
 // Words of a question that say nothing of what happens.
@@ -41,6 +42,9 @@ const wordsOfLine = (text) => {
 };
 const A_PERSON = /^p\d{1,3}$/;
 
+// The words of a text as they are typed, without the small ones, for whether a few of them stand in it side by side.
+const typedOf = (text) => ` ${(String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !SMALL.has(w)).join(' ')} `;
+
 const kept = new WeakMap();
 // The lines of a film, once for each state of it and each reader: [{ c, h, at: Map root -> { worth, places in the line, said: the word as it stands there, beside: only another clip of the happening has it }, parts, by, n }].
 function linesOf(store, project, reader) {
@@ -53,7 +57,7 @@ function linesOf(store, project, reader) {
     const marks = new Map(); const linesIn = new Map(h.clips.map((c) => [c, c.what ? [...wordsOfLine(c.raw.what ?? c.what), ...(seen.get(c.asset)?.does ?? []).flatMap((x) => wordsOfLine(x).map((y) => ({ ...y, place: null })))] : []]));
     const alone = new Map(h.clips.map((c) => [c, [...(seen.get(c.asset)?.parts ?? []).filter((p) => lookedBy(p.by)), ...(wrote.get(c.asset) ?? [])].map((part) => ({ part, line: wordsOfLine(part.what) }))])); const inLines = new Set([...linesIn.values(), ...[...alone.values()].flat().map((x) => x.line)].flat().filter((x) => x.mark).map((x) => x.r));
     add(whole, h.raw.title ?? h.title, IN.title); for (const t of [h.raw.what ?? h.what, h.place, (h.comes_back ?? []).join(' '), h.feels, h.good_for]) add(whole, t, IN.about);
-    const others = new Map(); for (const c of h.clips) for (const r of new Set(wordsIn(asOne(String(c.what ?? '').toLowerCase())).map(rootOf))) others.set(r, (others.get(r) ?? 0) + 1);
+    const title = typedOf(h.raw.title ?? h.title); const others = new Map(); for (const c of h.clips) for (const r of new Set(wordsIn(asOne(String(c.what ?? '').toLowerCase())).map(rootOf))) others.set(r, (others.get(r) ?? 0) + 1);
     const put1 = (c, line, { by, parts, words = [], how = '' }) => {
       const own = { local: LOCAL, cloud: CLOUD }[by] ?? 1; const at = new Map(); const put = (r, worth, place = null, said = null, beside = false) => { const now = at.get(r); if (!now) at.set(r, { worth, places: place === null ? [] : [place], said, beside }); else { if (worth > now.worth) { now.worth = worth; now.said = said ?? now.said; } if (place !== null) now.places.push(place); } };
       let n = 0; const mine = new Set(line.map((x) => x.r));
@@ -62,7 +66,7 @@ function linesOf(store, project, reader) {
       // How many lines have a word is counted by what they say themselves: a title is said once, and not once for each of its clips.
       for (const [r, x] of at) if (x.worth >= IN.words * LOCAL) counts.set(r, (counts.get(r) ?? 0) + 1);
       for (const [r, worth] of whole) put(r, worth * own + ((at.get(r)?.worth ?? 0) >= IN.line * own ? BOTH : 0)); for (const [r, x] of marks) if (!inLines.has(r)) put(r, x.worth * own, null, x.said); for (const [r, k] of others) if (!mine.has(r) || k > 1) put(r, IN.beside * own, null, null, true);
-      docs.push({ c, h, at, n, parts, by }); for (const r of at.keys()) inAll.set(r, (inAll.get(r) ?? 0) + 1);
+      docs.push({ c, h, at, n, parts, by, typed: `${title}|${typedOf(line.filter((x) => x.w && x.place !== null).map((x) => x.w).join(' '))}` }); for (const r of at.keys()) inAll.set(r, (inAll.get(r) ?? 0) + 1);
     };
     for (const c of h.clips) {
       for (const { part, line } of alone.get(c)) put1(c, line, { by: part.by, parts: [part] });
@@ -117,7 +121,8 @@ function wordsOf(text, index, as = askedAs(text)) {
 // clip that says it. looked: somebody wrote it who looked, and it has what was asked to be done, or else all of it. misses: it says of nobody that they do that.
 // questions: the same thing said in one or more ways, each a text or { text, as } (askedAs); of a clip the best of them counts, and a little for the others.
 export function findLines(store, project, reader, questions) {
-  const index = linesOf(store, project, reader); if (!index.docs.length) return []; const asked = questions.map((q) => wordsOf(q.text ?? q, index, q.as)).filter((ws) => ws.length); if (!asked.length) return []; const out = [];
+  const index = linesOf(store, project, reader); if (!index.docs.length) return []; const said = questions.map((q) => ({ ws: wordsOf(q.text ?? q, index, q.as), typed: typedOf(q.text ?? q) })).filter((x) => x.ws.length); const asked = said.map((x) => x.ws); if (!asked.length) return []; const out = [];
+  const typed = said.map((x) => (x.typed.trim().includes(' ') ? x.typed : null));
   const totals = asked.map((ws) => ws.reduce((s, x) => s + x.much, 0) || 1);
   for (const d of index.docs) {
     let best = 0; let rest = 0; let has = []; let lacks = []; let roots = null; let misses = false; let does = false;
@@ -134,7 +139,7 @@ export function findLines(store, project, reader, questions) {
         last = place?.length ? place : last;
       }
       // How long a line is says something of how much of it is about the words asked for, and nothing where none was asked for.
-      if (!sum) return; let score = sum / totals[q]; if (d.n && !ws.every((x) => x.mishap)) score *= 1 - LONG * Math.tanh(Math.log(d.n / index.middle)); if (score > best) { rest += best; best = score; has = told; roots = used; const left = ws.filter((x) => !got.includes(x.w)); lacks = left.map((x) => x.w); misses = left.some((x) => x.done || x.mishap); does = !misses && ws.some((x) => x.done || x.mishap); } else rest += score;
+      if (!sum) return; let score = sum / totals[q]; if (d.n && !ws.every((x) => x.mishap)) score *= 1 - LONG * Math.tanh(Math.log(d.n / index.middle)); if (typed[q] && d.typed.includes(typed[q])) score += SO; if (score > best) { rest += best; best = score; has = told; roots = used; const left = ws.filter((x) => !got.includes(x.w)); lacks = left.map((x) => x.w); misses = left.some((x) => x.done || x.mishap); does = !misses && ws.some((x) => x.done || x.mishap); } else rest += score;
     });
     if (best && has.length) out.push({ asset: d.c.asset, h: d.h, c: d.c, part: partFor(d.parts, roots), score: best + 0.1 * (rest / Math.max(1, asked.length)), has, lacks, looked: (does || !lacks.length) && lookedBy(d.by), misses });
   }
