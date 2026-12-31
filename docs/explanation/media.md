@@ -401,6 +401,8 @@ Measured on songs made here with a voice of this Mac laid over them at known sec
 
 Of a cut that was sent, `cut0://problems` says from the same seconds where its songs are cut badly (`source: "songs"`): a song that begins, stops or jumps inside a sung line (`song_cut_in_line`), one that comes in 4.5 dB or more under what was heard right before it (`song_enters_quiet`), and one that stops where nothing of it ends (`song_stops_anywhere`). Each has its second in the cut and the nearest better one, in the cut and in the song. What is faded over a second is not cut, and a song 30 dB down is not heard. None of it holds a cut up. `checked.songs` says which songs were not listened to yet.
 
+`cut0://song/<film>?for=<part>` goes the other way, from a scene to its song (`src/song-for-scene.mjs`). Each song is tried from its beginning, from every pause between its lines and every section, with every full hit on every moment that counts, and so that one of its own stops is the end of the scene. The place that measures best is told. Four things count the same: hits, words, ending and energy. In a made scene that was cut to one of two songs from its second 39.68, that song came first and was laid from 39.66. Whether a person would like it there is another question, which nothing here answers.
+
 ### A song at another length
 
 `cut0 kit song` (`src/song-cut.mjs`) makes a song shorter or longer by joining pieces of it. `cut0 kit lay` and `lay_shots` do the same where a

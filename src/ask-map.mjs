@@ -47,11 +47,12 @@ export const ASK = Object.freeze([
     ['frame_lookup', 'which clip and time a screenshot or a photo of the screen shows'],
   ] },
   { want: 'cut to music', ask: [
-    ['cut0://song/<p>/<song>?at=<s>', 'before you cut one: sung lines, full hits, stops'],
-    ['cut0://song-maps/<p>', 'beats, sections, joins between parts'],
+    ['cut0://song/<p>/<song>?at=<s>', 'before a cut: sung lines, full hits, stops'],
+    ['cut0://song/<p>?for=<part>', 'which song for a scene'],
+    ['cut0://song-maps/<p>', 'beats, sections, joins of parts'],
     ['lay_shots', 'a first cut from a story in words, a line for each shot, on the beats, in whole sentences'],
     ['cut0://assemble/<p>/<song>', 'a first cut on the beat'],
-    ['cut0://references/<p>', 'shot lengths and beat share of the reference videos'],
+    ['cut0://references/<p>', 'shot lengths, beat share of references'],
   ] },
   { want: 'check a version', ask: [
     ['cut0://problems/<p>/<v>', 'everything wrong with it, what blocks first, each with its source; <v>: a version of a part or a sent cut, by name'],

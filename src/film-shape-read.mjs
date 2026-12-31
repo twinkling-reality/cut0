@@ -61,7 +61,7 @@ const PLACE_FACTS = new Set(['place', 'location', 'setting', 'venue', 'landmark'
 const THING_FACTS = new Set(['object', 'prop', 'item', 'thing', 'animal', 'vehicle']);
 
 // The newest of a few measurements of the clips that play: { place: Map, taken: Map, words: Map of a clip to [[from, to]] }.
-async function measuredOf(store, project, clips, pause) {
+export async function measuredOf(store, project, clips, pause) {
   const out = { place: new Map(), taken: new Map(), words: new Map() };
   const rows = store.db.prepare("SELECT asset, run, name, in_s, out_s, class, value FROM observations WHERE project = ? AND asset = ? AND name IN ('meta.place', 'meta.taken', 'speech.text') ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC");
   for (const id of clips) {
@@ -94,7 +94,7 @@ function seenIn(frames, a, b) {
   return { known: true, someone: inside.some((f) => Number(f.people) > 0 || Number(f.faces) > 0), things };
 }
 // How much moves in a stretch of a clip, for each second of the shot.
-function movesIn(motion, a, b, long) {
+export function movesIn(motion, a, b, long) {
   if (!motion?.values?.length || !motion.times?.length) return null;
   const n = Math.max(1, Math.ceil(long));
   const sum = Array(n).fill(0); const many = Array(n).fill(0);
