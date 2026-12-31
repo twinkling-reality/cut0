@@ -188,8 +188,9 @@ const firm = (p) => is(p, 'plain') || (is(p, 'said', 'talk') && !(p.a.music || p
 // beside: that another setting stands already, as one evening is too little to say that the clock was set anew.
 const weak = (p) => p.short || p.z < 6;
 function tells(line, beside = false) { const many = Math.min(evenings(line.pairs).length, evenings(line.pairs.filter((p) => !weak(p))).length + 1); return many >= 3 || (many === 2 ? line.pairs.every(firm) && !line.pairs.every(weak) : !beside && line.pairs.some((p) => is(p, 'plain')) && line.pairs.every(spoken)); }
-// Whether what lies side by side by a line bears it out: a third of it, and where the line rests on two evenings half of all evenings on which something does.
-function borneOut(line, mine, others) { const { pairs, of, beside } = pairsNear(mine, others, (c) => offAt(line, c.start)); return pairs.length * 3 >= of && (evenings(line.pairs).length > 2 || evenings([...pairs, ...line.pairs]).length * 2 >= evenings([...beside, ...line.pairs]).length); }
+// Whether what lies side by side by a line bears it out: a third of it, and where the line rests on two evenings
+// half of all evenings on which something does, if there is music in it or one of the two is not sure by itself.
+function borneOut(line, mine, others) { const { pairs, of, beside } = pairsNear(mine, others, (c) => offAt(line, c.start)); return pairs.length * 3 >= of && (evenings(line.pairs).length > 2 || (line.pairs.every(firm) && evenings(line.pairs.filter((p) => p.z >= ALONE)).length > 1) || evenings([...pairs, ...line.pairs]).length * 2 >= evenings([...beside, ...line.pairs]).length); }
 // certain: a pair the person said is one, which needs no other to bear it out.
 function anchored(pairs, mine, others, certain = null) {
   // Beside music another pair of two other clips has to say the same on that evening.
