@@ -4,7 +4,7 @@
 // at by the model on this Mac. Told: how many turns were found within half a second, how many were told where there is none, and
 // how long it takes. Drawn clips are plainer than life: what is wrong here is wrong, what is right here is not yet right in filmed ones.
 //
-//   node scripts/moments-eval/run.mjs --models <cut0's data folder>/models [--clips <folder>] [--only gull,walk] [--others]
+//   node scripts/moments-eval/run.mjs --models <cut0's data folder>/models [--clips <folder>] [--only gull,walk] [--others | --said | --all]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,12 +13,12 @@ import { DAEMON } from '../../src/store.mjs';
 import { OWNER_READER } from '../../src/footage/common.mjs';
 import { momentsIn, toLook } from '../../src/moments-read.mjs';
 import { movingByClip } from '../../src/seen-moving.mjs';
-import { CLIPS, OTHERS } from './clips.mjs';
+import { CLIPS, OTHERS, SAID_ONES } from './clips.mjs';
 import { draw } from './draw.mjs';
 
 const args = process.argv.slice(2); const opt = (k, d = null) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1]; };
 const models = opt('models'); if (!models || !fs.existsSync(path.join(models, 'qwen3-vl-8b'))) { console.error('say --models <folder with qwen3-vl-8b in it>'); process.exit(1); }
-const only = opt('only')?.split(','); const clips = (args.includes('--others') ? OTHERS : CLIPS).filter((c) => !only || only.includes(c.id)); const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-moments-eval-'))); const NEAR = 0.5;
+const only = opt('only')?.split(','); const clips = (args.includes('--all') ? [...CLIPS, ...OTHERS, ...SAID_ONES] : args.includes('--others') ? OTHERS : args.includes('--said') ? SAID_ONES : CLIPS).filter((c) => !only || only.includes(c.id)); const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-moments-eval-'))); const NEAR = 0.5;
 const took = (t) => `${((Date.now() - t) / 1000).toFixed(0)} s`;
 let d = null;
 try {
@@ -38,7 +38,7 @@ try {
   for (const c of clips) {
     const got = momentsIn(store, 'film', OWNER_READER, { asset: idOf.get(c.id) }); const hit = c.turn && got.find((m) => m.turn.at_s >= c.turn[0] - NEAR && m.turn.at_s <= c.turn[1] + NEAR);
     if (c.turn) turns += 1; if (hit) { found += 1; if (c.kinds.includes(hit.kind)) kinds += 1; if (c.has.some((w) => [hit.before.what, hit.turn.what, hit.after.what].join(' ').toLowerCase().includes(w))) whats += 1; } wrong += got.length - (hit ? 1 : 0);
-    console.log(`${c.id.padEnd(6)} ${(c.turn ? `turns ${c.turn[0]} to ${c.turn[1]} s` : 'no turn').padEnd(20)} ${(states.get(idOf.get(c.id))?.state ?? 'not looked at').padEnd(17)} ${got.map((m) => `${m.turn.at_s} s (${m.turn.at_by}, ${m.kind}) ${m.before.what} > ${m.turn.what} > ${m.after.what}`).join(' || ') || '-'}`);
+    console.log(`${c.id.padEnd(6)} ${(c.turn ? `turns ${c.turn[0]} to ${c.turn[1]} s` : 'no turn').padEnd(20)} ${(states.get(idOf.get(c.id))?.state ?? 'not looked at').padEnd(17)} ${got.map((m) => `${m.turn.at_s} s (${m.turn.at_by}, ${m.kind}${m.cause ? `, because of what is heard at ${m.cause.from_s} s` : ''}) ${m.before.what} > ${m.turn.what} > ${m.after.what}`).join(' || ') || '-'}`);
   }
   console.log(`\nturns found within ${NEAR} s: ${found} of ${turns}; told where nothing turns: ${wrong}; what turned named rightly: ${whats} of ${found}; kind fits: ${kinds} of ${found}`);
   console.log(`${footage} s of footage, ${looked.toFixed(0)} s of it looked at in ${places} stretches: ${(ms / 1000).toFixed(0)} s, which is ${((ms / 1000 / footage) * 60).toFixed(0)} minutes for an hour of footage like this`);

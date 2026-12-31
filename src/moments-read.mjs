@@ -29,7 +29,7 @@ export const TURN = 'moment.turn';
 export const KINDS = Object.freeze(['joke', 'daring', 'tender', 'wonder', 'trouble', 'ritual']);
 export const PX = 448;
 // What the questions are: another number has every clip looked at anew.
-const VERSION = 1;
+const VERSION = 2;
 const LONGEST = 8; const OVER = 2; const SHORTEST = 3; const BEFORE = 3; const AFTER = 3;
 // So close to what is held back no picture is taken (vlm.mjs).
 const RIM = 0.55;
@@ -75,17 +75,27 @@ const timesOf = (p) => { const n = Math.max(2, Math.ceil((p.to_s - p.from_s) * P
 
 // ---------- what is asked, and what it answers ----------
 
+// What the camera does is no moment, whatever comes into view: somebody has to do or say something. "Splashes the camera" is one.
+const CAMERA = /^(?:then )?(?:the |a |our )?(?:camera|view|viewpoint|shot|scene|video|footage|picture|frame|lens|focus|perspective|angle)(?:'s (?:view|angle|focus|perspective))? (?:\w+ly )?(?:then )?(?:is (?:turned|moved|tilted|panned) |pans?|moves?|turns?|tilts?|shifts?|zooms?|swings?|follows?|dips?|changes?|cuts?|switch(?:es)?|rotates?|pulls?|goes|reveals?|shows?|transitions?|widens?|gets closer|continues?)\b/i;
+export const cameraOnly = (turn) => CAMERA.test(String(turn ?? '').trim());
+const letter = (i) => String.fromCharCode(65 + i);
+// What is heard in a stretch, in the order of time and each with a letter, so that the model can say which of it brought the turn about.
+const heardIn = (p) => [...p.said.map((l) => ({ from_s: l.from_s, to_s: l.to_s, text: l.text })), ...p.sounds.map((s) => ({ from_s: s.at_s, to_s: s.at_s, what: s.what }))].sort((a, b) => a.from_s - b.from_s).slice(0, 26);
 const quoted = (s) => String(s).replace(/["\n\r]+/g, ' ').slice(0, 300);
-export function askTurn(p, times) {
+// again: the first answer was only what the camera does.
+export function askTurn(p, times, { again = false } = {}) {
   const nth = (t) => { let k = 0; times.forEach((x, i) => { if (Math.abs(x - t) < Math.abs(times[k] - t)) k = i; }); return k + 1; };
-  const heard = [...p.said.map((l) => [l.from_s, `picture ${nth(l.from_s)} to ${nth(l.to_s)}: somebody says "${quoted(l.text)}"`]), ...p.sounds.map((s) => [s.at_s, `picture ${nth(s.at_s)}: ${s.what}`])].sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+  const heard = heardIn(p).map((x, i) => `${letter(i)}. picture ${x.text ? `${nth(x.from_s)} to ${nth(x.to_s)}: somebody says "${quoted(x.text)}"` : `${nth(x.from_s)}: ${x.what}`}`);
   return `These ${times.length} pictures are from one video, ${PER_S} a second, in the order of time. The number of each stands before it.
 ${heard.length ? `What is heard, written down by a program that may have misheard:\n${heard.join('\n')}` : 'Nothing is said.'}
 Tell a friend what happens. First how it is at the beginning, then whether something happens that CHANGES it, then how it is at the end.
-Often nothing changes: somebody walks on, talks on, dances on, the camera moves on. Then "turn" is null. Who moves, waves, eats or talks as before has not changed anything.
+Often nothing changes: somebody walks on, talks on, dances on. Then "turn" is null. Who moves, waves, eats or talks as before has not changed anything.
+What the camera does is never a change, also when it turns to something else. Tell what somebody does or says, or what happens to them.${heard.length ? `
+What is said can be the change: an answer nobody expected, a joke, a tease, bad news. So can a laugh or a face. Small talk is none. Where something heard is the change or brings it about, give its letter in "because_of".` : ''}${again ? `
+You said before that the camera moves. That is no answer: tell what somebody does or says in it, or null.` : ''}
 Do not name people or places, and name no times.
 Return ONLY this JSON object:
-{"before":"<how it is in the first pictures, one short sentence>","after":"<how it is in the last pictures, one short sentence>","turn":<null, or "what happens that changes it, one short sentence with a verb">,"turn_from":<number of the picture in which it begins, or null>,"turn_to":<number of the picture in which it has happened, or null>,"who":["<who is in it, by how they look: man in a red shirt>"],"reaction":"<what somebody does because of it, or none>","kind":"<joke, daring, tender, wonder, trouble, ritual or none>","know_first":"<what one has to know to get it, or none>"}`;
+{"before":"<how it is in the first pictures, one short sentence>","after":"<how it is in the last pictures, one short sentence>","turn":<null, or "what happens that changes it, one short sentence with a verb">,"turn_from":<number of the picture in which it begins, or null>,"turn_to":<number of the picture in which it has happened, or null>,"who":["<who is in it, by how they look: man in a red shirt>"],${heard.length ? '"because_of":"<the letter of what is heard that brings it about, or none>",' : ''}"reaction":"<what somebody does because of it, or none>","kind":"<joke: somebody is funny or teases, or others laugh at it; daring: somebody takes a risk; tender; wonder; trouble; ritual; or none>","know_first":"<what one has to know to get it, or none>"}`;
 }
 
 const NONE = /^(none|no|null|nothing|empty|n\/a|-|no change|nothing changes)?\.?$/i;
@@ -95,19 +105,22 @@ const bare = (s) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\b(
 // and an after that are not the same, and to begin after the first picture: of what was so from the start nobody saw the turn.
 export function momentFrom(answer, p, times, measured = []) {
   const o = parseVlmJson(answer); if (!o || typeof o !== 'object' || !('turn' in o)) throw new Error('the answer is not about a turn');
-  const [turn, before, after] = [text(o.turn), text(o.before), text(o.after)]; if (!turn || !before || !after || bare(before) === bare(after)) return null;
+  const [turn, before, after] = [text(o.turn), text(o.before), text(o.after)]; if (!turn || !before || !after || bare(before) === bare(after) || cameraOnly(turn)) return null;
   let [a, b] = [Number(o.turn_from), Number(o.turn_to)].map((k) => (Number.isInteger(k) && k >= 1 && k <= times.length ? k - 1 : null)); a ??= b; b ??= a; if (a === null) return null; if (b < a) [a, b] = [b, a]; if (!a) return null;
   const half = 1 / PER_S / 2; let [from, to] = [times[a] - half, times[b] + half];
   // What was measured in it says when, the strongest first: the picture says so to a quarter of a second at best.
   // Of a turn that takes long the later counts more: at its end it has happened, at its beginning somebody only sets out.
   const late = (e) => e.weight * (1 - 0.6 * Math.min(1, Math.max(0, to - e.at_s) / Math.max(1, to - from)));
   const at = measured.filter((e) => e.at_s >= from - 0.4 && e.at_s <= to + 0.4).sort((x, y) => late(y) - late(x))[0]; if (at) { from = Math.min(from, at.at_s); to = Math.max(to, at.at_s); }
-  from = Math.max(p.from_s, from); to = Math.min(p.to_s, to); const kind = String(o.kind ?? '').toLowerCase().trim();
-  // Nothing measured in it and of no kind: a face that looks a little different, and no moment.
-  if (!at && !KINDS.includes(kind)) return null;
+  from = Math.max(p.from_s, from); to = Math.min(p.to_s, to); const kind = String(o.kind ?? '').toLowerCase().trim().split(/[^a-z]/)[0];
+  const cause = heardIn(p)[/^[A-Z]\b/.test(String(o.because_of ?? '').trim()) ? String(o.because_of).trim().charCodeAt(0) - 65 : -1];
+  // Nothing measured or heard in it and of no kind: a face that looks a little different, and no moment.
+  if (!at && !cause && !KINDS.includes(kind)) return null;
   return {
     before: { from_s: p.from_s, to_s: r2(from), what: before }, turn: { from_s: r2(from), to_s: r2(to), at_s: r2(at?.at_s ?? (from + to) / 2), at_by: at ? 'measured' : 'pictures', what: turn }, after: { from_s: r2(to), to_s: p.to_s, what: after },
     who: [...new Set((Array.isArray(o.who) ? o.who : []).map((w) => text(w, 80)).filter(Boolean))].slice(0, 6), reaction: text(o.reaction), kind: KINDS.includes(kind) ? kind : null, know_first: text(o.know_first),
+    // Of words only when they are said: who may have them reads them there.
+    ...(cause ? { cause: { from_s: cause.from_s, to_s: cause.to_s, by: cause.text ? 'words' : 'a sound', ...(cause.what ? { what: cause.what } : {}) } } : {}),
     said: p.said.map((l) => [l.from_s, l.to_s]), heard: p.said.length > 0,
   };
 }
@@ -166,7 +179,10 @@ export async function lookMoving(store, project, asset, { file, stills, ask, sto
     try {
       // Fewer pictures than that is not in motion: a clip that breaks off.
       if (got.frames.length < timesOf(p).length * 0.8) { none(p); continue; }
-      const shown = got.frames.map((f) => f.t); let m; try { m = momentFrom(await ask({ frames: got.frames, prompt: askTurn(p, shown) }), p, shown, measured); } catch (e) { if (e?.name === 'AbortError') throw e; if (!/VLM output|not about a turn/.test(e?.message ?? '')) throw e; none(p); continue; }
+      const shown = got.frames.map((f) => f.t); let m; try {
+        const said = await ask({ frames: got.frames, prompt: askTurn(p, shown) }); m = momentFrom(said, p, shown, measured);
+        if (!m && cameraOnly(parseVlmJson(said)?.turn)) m = momentFrom(await ask({ frames: got.frames, prompt: askTurn(p, shown, { again: true }) }), p, shown, measured);
+      } catch (e) { if (e?.name === 'AbortError') throw e; if (!/VLM output|not about a turn/.test(e?.message ?? '')) throw e; none(p); continue; }
       for (let i = found.length - 1; i >= 0; i--) if (found[i].turn.at_s >= p.from_s && found[i].turn.at_s <= p.to_s && p.said.some((l) => !lines.has(lineKey(l)))) found.splice(i, 1);
       if (m) found.push(m); spans.push([p.from_s, p.to_s]); for (const l of p.said) lines.add(lineKey(l)); looked += 1; asked += 1; seconds += p.to_s - p.from_s; onPlace(asked, left.length);
     } finally { await got.cleanup?.(); }
@@ -210,7 +226,7 @@ export function momentsIn(store, project, reader = OWNER_READER, { asset = null 
   for (const r of store.db.prepare(`SELECT id, asset, run, class, value, in_s, out_s FROM observations WHERE project = ? AND name = '${TURN}' ${asset ? 'AND asset = ?' : ''} ORDER BY asset, in_s`).all(...[project, asset].filter(Boolean))) {
     if (newest.get(r.asset) !== r.run) continue; if (!holds.has(r.asset)) holds.set(r.asset, ctx.mergedHoldOf(r.asset)); const hold = holds.get(r.asset);
     if (hold === true || (Array.isArray(hold) && overlaps(r.in_s, r.out_s, hold))) continue;
-    if (r.class === 'N' && !reader.owner) continue; const v = safeJson(r.value); if (!v) continue;
+    if (r.class === 'N' && !reader.owner) continue; const v = safeJson(r.value); if (!v || cameraOnly(v.turn?.what)) continue;
     out.push({ id: r.id, asset: r.asset, ...(v.heard && !canSeeSpeech(reader, project, 'P') ? { before: secondsOf(v.before), turn: secondsOf(v.turn), after: secondsOf(v.after), kind: v.kind, heard: true, words_kept: true } : v) });
   }
   return out;

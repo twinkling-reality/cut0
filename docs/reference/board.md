@@ -345,7 +345,7 @@ button. It goes on by itself to the address it was opened with.
 | --- | --- |
 | Sign in to cut0 | Nobody is signed in in this browser. Sign in opens a window on this Mac with a number, and the page shows the same one: Allow there signs this browser in ([how that is kept safe](../explanation/security.md#signing-in-on-this-mac)). With a passkey enrolled, that comes first. Another way goes on to the next. |
 | Sign in with a link | The last way, and the only one where cut0 may open no window: the whole line for Terminal that prints a [one-time link](cli.md#board-link). |
-| cut0 is not running, cut0 is busy, cut0 is starting | Nothing answers, with how this cut0 is started again: by itself where it is the Mac's service, else the whole line for Terminal, as it was when this browser was last signed in; it takes the call and says nothing; it still reads its log, with how many of its records it has read. |
+| cut0 is not running, cut0 is busy, cut0 is starting | Nothing answers, with how this cut0 is started again: by itself where it is the Mac's service, else the whole line for Terminal, as it was when this browser was last signed in; it takes the call and says nothing; it still reads its log, with how much of it is read, in percent. |
 | The page could not open, The film could not open | cut0 answered with a refusal, and its reason where it gave one. |
 | There is no page here | The address names no page of cut0's. |
 | This question is gone, This is no longer here | What a link of an agent's named is not in cut0 any more. |
@@ -532,8 +532,9 @@ Opened in a browser that is not signed in, the page says how to sign in, and goe
 itself once that is done, in this tab or another. So does an address of a page of a film, and of a place on
 it: signing in with a link of one use, which is another address, comes back to it.
 
-While its files are still on their way, the page says after three seconds that cut0 is busy and that it goes on by
-itself, and after twelve it offers Reload and, where the app is there, Open In App. None of that waits for a script.
+While its files are still on their way, and while cut0 is busy or starting, cut0's name stands in the middle, with the film
+in its 0 running, and under it one technique in a few words, another every six seconds. The page goes on by itself. After
+three seconds it says that cut0 is busy, and after twelve it offers Reload and, where the app is there, Open In App. None of that waits for a script.
 
 `/?shown=<id>` is the address `show_footage` gives: the clips it showed, in its order, small in a row at the foot, and the one in
 hand large on the left. `Left` and `Right` go through them. `Space` plays its chosen seconds, `W` the whole clip, with those seconds

@@ -6,6 +6,8 @@ export function kit(c, W, H) {
   const cloud = (x, y) => { for (const [a, b, r] of [[0, 0, 16], [18, -6, 20], [38, 0, 15]]) disc(x + a, y + b, r, '#fff'); };
   const tree = (x, y, s = 1) => { box(x - 6 * s, y - 60 * s, 12 * s, 60 * s, '#754'); disc(x, y - 80 * s, 36 * s, '#3a7a3a'); disc(x - 22 * s, y - 62 * s, 26 * s, '#347034'); disc(x + 22 * s, y - 62 * s, 26 * s, '#408040'); };
   const k = {
+    // What draws does, moved to the side: a camera that turns.
+    moved(by, draws) { c.save(); c.translate(by, 0); c.beginPath(); c.rect(0, 0, W, H); c.clip(); draws(); c.restore(); },
     beach(shift = 0, t = 0) { box(0, 0, W, 130, '#9bd3f0'); cloud(90 - (shift % 60), 50); cloud(430 - (shift % 60), 36); box(0, 130, W, 80, '#2b7fb0'); for (let i = 0; i < 9; i++) line([[i * 80 - 40 + 20 * Math.sin(t + i), 150 + (i % 3) * 18], [i * 80 + 20 * Math.sin(t + i), 146 + (i % 3) * 18]], 2, '#cfe9f5'); box(0, 205, W, 155, '#ecd9a0'); },
     river() { box(0, 0, W, 180, '#a9dcb4'); tree(70, 180); tree(560, 180); tree(330, 176, 0.8); box(0, 180, W, 180, '#3f93b8'); for (let i = 0; i < 12; i++) line([[i * 60, 260 + (i % 4) * 24], [i * 60 + 30, 256 + (i % 4) * 24]], 2, '#a8d8ea'); box(60, 226, 520, 26, '#7a5230'); disc(60, 239, 13, '#94683f'); },
     station() { box(0, 0, W, H, '#cfd4d8'); for (let i = 0; i < 5; i++) box(30 + i * 130, 60, 80, 90, '#8fb4c8'); box(0, 310, W, 50, '#8a8f94'); box(0, 306, W, 5, '#f0c400'); },

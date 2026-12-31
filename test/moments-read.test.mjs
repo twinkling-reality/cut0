@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMoments } from '../src/ingest/handlers/moments.mjs';
-import { askTurn, eachOnce, leftMoving, lookMoving, momentFrom, momentsIn, placesOf, toLook } from '../src/moments-read.mjs';
+import { askTurn, cameraOnly, eachOnce, leftMoving, lookMoving, momentFrom, momentsIn, placesOf, toLook } from '../src/moments-read.mjs';
 import { parseTurns, tellTurns } from '../src/moments-told.mjs';
 import { readClip } from '../src/clip-seconds.mjs';
 import { movingByClip } from '../src/seen-moving.mjs';
@@ -48,6 +48,24 @@ test('a moment without a turn is no moment: nothing changes, the end is as the b
   assert.equal(of({}), null); assert.equal(of({ turn: 'none', turn_from: 3, turn_to: 4 }), null); assert.equal(of({ before: 'A man walks.', after: 'The same man is still walks', turn: 'he walks', turn_from: 3, turn_to: 4 })?.turn ?? null, null, 'the same before and after');
   assert.equal(of({ after: 'they sit', turn: 'they sit down', turn_from: 1, turn_to: 1 }), null, 'nobody saw it as it was before'); assert.ok(of({ after: 'they sit', turn: 'they sit down', turn_from: 6, turn_to: 5, kind: 'ritual' })); assert.equal(of({ after: 'they sit', turn: 'they sit down', turn_from: 99, turn_to: null }), null, 'no such picture');
   const sad = { after: 'they sit', turn: 'they sit down', turn_from: 6, turn_to: 7, kind: 'sad' }; assert.equal(of(sad), null, 'nothing was measured in it and it is of no kind'); assert.equal(momentFrom(JSON.stringify({ ...NO, ...sad }), p, times, [{ at_s: 1.6, weight: 2 }]).kind, null, 'a kind there is not is none'); assert.throws(() => momentFrom('I cannot say', p, times)); assert.throws(() => momentFrom('{"what":"a man"}', p, times));
+});
+
+test('what the camera does is no moment: it is asked once more what somebody does or says, and one told before is not told again', async () => {
+  for (const x of ['The camera pans to show a rainy street.', 'The view shifts to the boats', 'camera slowly tilts up', 'The camera is turned to the sea', 'The camera dips underwater, then resurfaces.']) assert.ok(cameraOnly(x), x);
+  for (const x of ['She splashes water at the camera.', 'He turns to face the camera and speaks.', 'The camera falls into the water', 'The cameraman turns his head', 'A man on the boat hands over a camera']) assert.ok(!cameraOnly(x), x);
+  const { store } = film('turns-camera'); const id = madeClip(store, 'trip', { n: 1, long: 12, bursts: [[6, 9]] }); const pans = { before: 'a park', turn: 'The camera pans to show the beach.', after: 'a beach', turn_from: 5, turn_to: 7, who: [], reaction: 'none', kind: 'wonder', know_first: 'none' };
+  let n = 0; const m = model((t) => (n++ ? fallsAt(6)(t) : pans)); await look(store, id, m); assert.equal(m.asked.length, 2); assert.match(m.asked[1], /said before that the camera moves/); assert.doesNotMatch(m.asked[0], /said before/); assert.match(momentsIn(store, 'trip')[0].turn.what, /falls/);
+  const other = madeClip(store, 'trip', { n: 2, long: 12, bursts: [[6, 9]] }); const still = model(() => pans); const r = await look(store, other, still); assert.equal(still.asked.length, 2, 'once more and no oftener'); assert.deepEqual([r.moments, r.no_answer], [0, 0]); assert.equal(movingByClip(store, 'trip').get(other).state, 'seen');
+  store.close();
+});
+
+test('a sentence can bring a moment about: it is told by its seconds, never by its words', async () => {
+  const { store } = film('turns-because'); const id = madeClip(store, 'trip', { n: 1, long: 12, said: [[4, 'speaker-1', 'It looks like a wet mop']] }); let by = 'A';
+  const m = model((t) => ({ ...fallsAt(6)(t), before: 'they stand', turn: 'she teases him', after: 'both laugh', kind: 'none', because_of: by })); await look(store, id, m); assert.match(m.asked[0], /A\. picture \d+ to \d+: somebody says "It looks like a wet mop"/); assert.match(m.asked[0], /"because_of"/);
+  const [x] = momentsIn(store, 'trip'); assert.equal(x.cause.by, 'words'); assert.ok(Math.abs(x.cause.from_s - 4) < 0.3 && x.cause.to_s > x.cause.from_s); assert.doesNotMatch(JSON.stringify(x), /mop/); assert.equal(x.kind, null, 'of no kind, but something heard brings it about');
+  assert.doesNotMatch(JSON.stringify(tellTurns(store, 'trip', parseTurns(new URLSearchParams()), DEAF)), /teases|cause/);
+  by = 'Q'; const two = madeClip(store, 'trip', { n: 2, long: 12, said: [[4, 'speaker-1', 'It looks like a wet mop']] }); await look(store, two, m); assert.equal(momentsIn(store, 'trip', undefined, { asset: two }).length, 0, 'a letter nothing has is no cause');
+  assert.doesNotMatch(askTurn({ from_s: 0, to_s: 3, said: [], sounds: [] }, [0, 1, 2]), /because_of/); store.close();
 });
 
 test('a turn that two stretches saw is told once, by the one that saw more around it', () => {

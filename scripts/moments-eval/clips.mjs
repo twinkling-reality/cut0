@@ -41,6 +41,23 @@ export const CLIPS = [
     k.park(); for (const [i, c] of ['#d33', '#26a', '#293'].entries()) k.man(200 + i * 120, 310 - 6 * Math.abs(Math.sin(t * 6)), { shirt: c, hair: '#321', arms: [-1.5 + Math.sin(t * 6 + i), 1.5 + Math.sin(t * 6 + i)], step: Math.sin(t * 6), mouth: 'smile' });` },
 ];
 
+// What the first question got wrong on filmed clips: a camera that turns is no moment, and a sentence can be one. The turn of a
+// sentence is where the answer comes, and `because` says that it has to be told as brought about by what is heard.
+export const SAID_ONES = [
+  { id: 'pan', dur: 11, turn: null, draw: `
+    const u = Math.max(0, Math.min(1, (t - 4) / 1.6)); k.moved(-u * 640, () => { k.park(); k.man(300, 310, { shirt: '#26a', hair: '#321', mouth: 'smile' }); });
+    k.moved(640 - u * 640, () => { k.beach(0, t); k.boat(330, 160); });` },
+  { id: 'pantalk', dur: 12, turn: null, says: [{ at: 1.0, voice: 'Daniel', text: 'Here is the park where we eat, and there is the beach.' }], draw: `
+    const u = Math.max(0, Math.min(1, (t - 5) / 1.6)); k.moved(-u * 640, () => { k.park(); k.man(320, 310, { shirt: '#293', hair: '#a62', mouth: t > 1 && t < 4.6 && Math.sin(t * 13) > 0 ? 'open' : 'smile' }); });
+    k.moved(640 - u * 640, () => { k.beach(0, t); k.boat(330, 160); });` },
+  { id: 'quip', dur: 12, turn: [5.0, 8.4], because: true, says: [{ at: 1.2, voice: 'Daniel', text: 'So, how do you like my beautiful new hat?' }, { at: 5.2, voice: 'Samantha', text: 'It looks like a dead chicken on your head!' }], kinds: ['joke'], has: ['hat', 'joke', 'chicken', 'tease', 'insult', 'laugh', 'answer', 'compar'], draw: `
+    k.room(true); const b = Math.sin(t * 13) > 0; const p = t > 1.2 && t < 4; const q = t > 5.2 && t < 7.6; const l = t > 7.6;
+    k.man(230, 320, { shirt: '#26a', hair: '#321', arms: [0.2, l ? 2.4 : 0.9], mouth: p && b ? 'open' : l ? 'flat' : 'smile' }); k.hat(230, 178); k.man(410, 320, { shirt: '#c4a', hair: '#eb5', long: true, lean: l ? 0.12 * Math.sin(t * 9) : 0, arms: [l ? -1.2 : -0.2, 0.2], mouth: (q && b) || l ? 'open' : 'smile' });` },
+  { id: 'yes', dur: 12, turn: [5.0, 8.0], because: true, says: [{ at: 1.6, voice: 'Daniel', text: 'Will you marry me?' }, { at: 5.2, voice: 'Samantha', text: 'Yes! Yes, of course I will!' }], kinds: ['tender', 'wonder', 'joke'], has: ['yes', 'accept', 'agree', 'propos', 'marry', 'hug', 'happy'], draw: `
+    k.park(); const b = Math.sin(t * 13) > 0; const y = t > 5.2; k.man(240, 310, { shirt: '#293', hair: '#321', arms: [0.2, y ? 2.4 : 1.3], mouth: (t > 1.6 && t < 3 && b) || y ? 'open' : 'smile' }); if (!y) k.gift(300, 210);
+    k.man(400, 310, { shirt: '#c4a', hair: '#eb5', long: true, arms: [y ? -2.5 : -0.2, y ? 2.5 : 0.2], mouth: y && (t > 7.6 || b) ? 'open' : 'smile' });` },
+];
+
 export const OTHERS = [
   { id: 'hat', dur: 11, turn: [5.2, 6.4], kinds: ['joke', 'trouble'], has: ['dog', 'hat', 'runs', 'steal', 'takes', 'chase'], draw: `
     k.park(); const got = t > 5.4; k.man(360, 310, { shirt: '#26a', hair: '#a62', arms: got ? [-0.6, 2.4] : [0.2, -0.2], mouth: got ? 'open' : 'smile' });
