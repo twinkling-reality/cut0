@@ -573,7 +573,8 @@ see that "not a single puncture" and a wheel in a ditch are one story.
 
 So where the owner has turned on Describe on This Mac, the model on this Mac is asked about the pairs that have a little in common, words
 alone, at most two for each clip and none twice. With a stand-in that is never wrong, six of those ten came back, which is the most that
-way can give. How often the real model is right was not measured. What it says is marked as a guess by the model. Nor was it measured on
+way can give. With the real model five of ten came back, with five of the first ten not planted, in 27 seconds for 36 pairs
+(`scripts/links-eval/run.mjs`). What it says is marked as a guess by the model. Nor was it measured on
 real pictures how alike two of them must be to be one place.
 
 ## What happens when in a clip
