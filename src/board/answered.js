@@ -13,12 +13,13 @@
 //
 // The page draws itself anew at any moment. A control that stands goes on working (view.js become), and one that was
 // made again is found by what it is called.
-import { waitsFor } from './live.js';
+import { lost, waitsFor } from './live.js';
 
 // Later than that a sign would be late, sooner it would flash at every press cut0 answers at once.
 const SIGN_MS = 60;
 const SAY_MS = 600;
 const LONG_MS = 10000;
+const UNREACHED = 'cut0 could not be reached.';
 // What shows its own new state.
 const CHOICE = '[role=switch], [role=radio], [role=tab], [role=option], [role=checkbox], [aria-pressed], select, input, textarea';
 // What is typed in: `Return` in it sends that, and the sign stands at its end.
@@ -45,7 +46,8 @@ if (typeof addEventListener === 'function') for (const type of ['click', 'change
   const el = elementOf(ev);
   const w = el && on.get(el);
   const typed = type === 'keydown' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !!el?.matches(FIELD);
-  if (w?.sign && (type === 'click' || typed || (type === 'keydown' && !el.matches(FIELD)))) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+  // Only what is sent is kept from going twice: what is read never holds up the next press.
+  if (w?.sign && !w.asks && (type === 'click' || typed || (type === 'keydown' && !el.matches(FIELD)))) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
   const mine = press = { el, keys: !!el && el === document.activeElement, changed: () => false, w: null, typed };
   if (el) watch(mine);
   setTimeout(() => { if (press === mine) press = null; }, 0);
@@ -139,7 +141,7 @@ function follow() {
 function begin({ shown = false, waits = null, asks = false, sign = false } = {}) {
   const { el = null, keys = false } = press ?? {};
   const mine = press;
-  const w = { el, keys, waits, n: 0, name: el ? called(el) : '', sign: !!el && (sign || (!shown && (mine.typed || !el.matches(CHOICE)))), way: null, seen: null, long: false, wrong: null };
+  const w = { el, keys, waits, asks, n: 0, name: el ? called(el) : '', sign: !!el && (sign || (!shown && (mine.typed || !el.matches(CHOICE)))), way: null, seen: null, long: false, wrong: null };
   if (el) {
     w.kind = kindOf(el);
     const list = alike(w);
@@ -183,6 +185,7 @@ export function sends(ask, { shown = false, waits = null, sign = false } = {}) {
   if (!w || !all.has(w)) w = begin({ shown, waits, sign });
   if (w.el) w.near = w.el.parentElement?.closest('section, article, dialog, [role=dialog], li, .page') ?? w.near;
   w.waits = waits ?? w.waits;
+  w.asks = false;
   until(w, ask);
   return ask;
 }
@@ -202,7 +205,7 @@ function until(w, ask, read = false) {
     const mine = after = w;
     setTimeout(() => { if (after === mine) after = null; if (!--w.n) end(w); }, 0);
   };
-  ask.then(() => over(null), (e) => over(read ? null : e?.line ?? 'cut0 could not be reached.'));
+  ask.then(() => over(null), (e) => over(read ? null : e?.line ?? UNREACHED));
 }
 // Nothing of a film that was left works any more.
 export function letGo() { for (const w of [...all]) end(Object.assign(w, { wrong: null, said: false })); after = null; }
@@ -218,7 +221,9 @@ function say(text) {
   setTimeout(() => { line.textContent = text; }, 30);
 }
 // Why it was not done, where the page does not say so aloud by itself.
-const heard = (why) => setTimeout(() => {
+const heard = (why) => setTimeout(async () => {
+  // That cut0 is not there at all is said in the top line.
+  if (why === UNREACHED && await lost()) return;
   const bare = why.replace(/^Refused: /, '');
   if (![...document.querySelectorAll('[role=alert], [role=status], [aria-live]:not([aria-live=off])')].some((e) => e !== line && e.textContent.includes(bare))) say(bare);
 }, 60);
