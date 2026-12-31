@@ -120,7 +120,8 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       // its pictures' box ends, short of the middle of the window; the box with its position bar
       // ending where the Breakdown's does, left of the right box.
       assert.ok(Math.abs(mine.first.x - theirs.cell.x) < 0.5, `${size}: the rows start where the Breakdown's pictures do (${mine.first.x} and ${theirs.cell.x})`);
-      assert.ok(Math.abs((mine.first.y - mine.groups.y) - (theirs.cell.y - theirs.groups.y)) < 0.5, `${size}: and as far under the top of the groups (Footage has the field to search over both)`);
+      // The list has the window's edge to itself, from the top, on both: Footage's field stands over its pictures alone.
+      assert.ok(Math.abs(mine.groups.y - theirs.groups.y) < 0.5 && mine.first.y >= mine.groups.y, `${size}: the lists start at one height (${mine.groups.y} and ${theirs.groups.y}), and no row over them`);
       assert.equal(mine.listPitch, 24, `${size}: the rows are 24 apart`);
       assert.ok(Math.abs(mine.value.x + mine.value.w - (w / 2 - 34)) < 0.5, `${size}: the values end 34 short of the middle (${mine.value.x + mine.value.w})`);
       assert.ok(Math.abs(mine.rows.x + mine.rows.w - (theirs.grid.x + theirs.grid.w)) < 0.5, `${size}: the rows' box ends where the Breakdown's does`);

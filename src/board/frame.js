@@ -110,19 +110,22 @@ function sayBeside(left) {
 // A page that only holds a message, the same each time (board.css .only; starting-page.mjs and the page
 // for an address cut0 does not have draw the same one without a script): cut0's name, one line large, at
 // most one quiet line under it (`strong`: the word in it to look at), and one button where there is
-// something to press. `more` is a second way, said quietly under the button. `copy` is a line for Terminal,
-// and the button copies it. `runs`: cut0 goes on by itself from here, so its name stands large in the middle and runs.
+// something to press. `more` is a second way, said quietly under the button. `copy` is a line for Terminal:
+// the button copies it, and it is shown only to who asks to see it, since it is long and says nothing to most. `runs`: cut0 goes on by itself from here, so its name stands large in the middle and runs.
 export function message({ title, line = null, strong = null, copy = null, action = null, more = null, runs = false }) {
   const way = (cls, a) => a && h('button', { class: cls, type: 'button', text: a.label, onclick: () => a.onClick() });
   const [before, after] = strong ? line.split(strong) : [line];
   const copies = async (ev) => {
     const b = ev.currentTarget;
-    try { await navigator.clipboard.writeText(copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousSibling); }
+    try { await navigator.clipboard.writeText(copy); b.textContent = 'Copied'; } catch { shows(true); getSelection().selectAllChildren(command); }
   };
+  const command = copy && h('p', { class: 'only-copy', id: 'only-command', hidden: true }, ...wordsWhole(copy));
+  const seen = copy && h('button', { class: 'only-more only-see', type: 'button', 'aria-controls': 'only-command', onclick: () => shows(command.hidden) });
+  const shows = (on) => { command.hidden = !on; seen.textContent = on ? 'Hide Command' : 'Show Command'; seen.setAttribute('aria-expanded', String(on)); };
+  if (copy) shows(false);
   return h('section', { class: `only${runs ? ' waits' : ''}` }, ...(runs ? [logoEl(), h('p', { class: 'only-tip' })] : [h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' })]), h('h1', { class: 'only-title', text: title }),
     line ? h('p', { class: 'only-line' }, before, strong && h('b', { text: strong }), after) : null,
-    copy ? h('p', { class: 'only-copy' }, ...wordsWhole(copy)) : null,
-    copy ? h('button', { class: 'only-action', type: 'button', text: 'Copy', onclick: copies }) : way('only-action', action), way('only-more', more));
+    copy ? h('button', { class: 'only-action', type: 'button', text: 'Copy Command', onclick: copies }) : way('only-action', action), way('only-more', more), seen, command);
 }
 // It alone on the page. Where the film is known (`film`, its name) the top line is the film's, with the
 // row of views, as in every view: they are the way on. The same page again stays as it is, with what its

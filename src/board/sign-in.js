@@ -22,6 +22,8 @@ export function createSignIn({ passkey, ask, wait, show, came, lost, app = null,
   const first = () => (app && !here ? 'openApp' : way());
   const to = (name) => { at = name; draw(); };
   const onward = () => to(['passkey', 'passkeyFailed'].includes(at ?? way()) || (at === 'usedLink' && can.passkey) ? mac() : 'link');
+  // From the link, the last way: to the app where it is, else to the first way where there is another.
+  const out = () => (app ? { label: PAGES.openApp.button, onClick: () => app() } : way() === 'link' ? null : { label: PAGES.link.back, onClick: () => to(null) });
   const signHere = () => { here = true; at = null; return (pressed[way()] ?? askMac)(); };
   async function once(f) {
     if (busy) return;
@@ -68,7 +70,7 @@ export function createSignIn({ passkey, ask, wait, show, came, lost, app = null,
     const p = app && name === 'usedLink' ? { ...PAGES.usedLink, button: PAGES.openApp.button, more: PAGES.openApp.more } : PAGES[name];
     const inApp = app && ['openApp', 'usedLink'].includes(name);
     show({
-      name, title: p.title, more: p.more && { label: p.more, onClick: inApp ? signHere : onward },
+      name, title: p.title, more: name === 'link' ? out() : p.more && { label: p.more, onClick: inApp ? signHere : onward },
       ...(name === 'asking' ? { line: p.number(number), strong: number } : { line: name === 'tooMany' ? p.again(Math.ceil((free - now()) / 60000)) : p.line ?? null }),
       ...(name === 'link' ? { copy: can.line } : { action: p.button && { label: p.button, onClick: inApp ? () => app() : pressed[name] ?? askMac } }),
     });

@@ -295,7 +295,7 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
     await p.tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await pause(150);
     const darkBg = await p.ev("return [getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).color]");
-    assert.deepEqual(darkBg, ['rgb(20, 21, 21)', 'rgb(241, 242, 242)']);
+    assert.deepEqual(darkBg, ['rgb(31, 33, 34)', 'rgb(241, 242, 242)'], 'the window\'s edge (--ground); the sheet on it is darker');
 
     // Narrow viewport (680x840) keeps Spoken Words switch and line visible without horizontal overflow.
     await p.tab.send('Emulation.setDeviceMetricsOverride', { width: 680, height: 840, deviceScaleFactor: 1, mobile: false });

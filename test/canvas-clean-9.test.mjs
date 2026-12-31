@@ -141,10 +141,11 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
         assert.deepEqual(s.cutWords, [], `${size}, ${name}: no text cut`);
         assert.equal(s.moving, 0, `${size}, ${name}: nothing spins or pulses`);
       };
-      const [INK, INK3] = (await p.ev(PROBE)).ink;
+      const [INK] = (await p.ev(PROBE)).ink;
       const rgb = async (v) => p.ev(`const e = document.createElement('i'); e.style.color = '${v}'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c;`);
       const ink = await rgb(INK);
-      const ink3 = await rgb(INK3);
+      // A step darker than on the page: the panel floats over the film (board.css --float).
+      const ink3 = await rgb('#5c5d5d');
 
       // The valley: the run asked of cut0's own agent, working.
       await p.choose(order.indexOf('p3'));
