@@ -253,6 +253,8 @@ export function createIngest({
       if (rp) log(`queued the frame prints of ${rp} files again: the neural engine had refused their pictures, behind all other work`);
       const da = backfills.backfillDamage();
       if (da) log(`queued ${da} video${da === 1 ? '' : 's'} again of which many pictures could not be decoded: where they are missing is looked at, behind all other work`);
+      const ti = backfills.backfillTiles();
+      if (ti) log(`queued ${ti} photo${ti === 1 ? '' : 's'} again of which an older cut0 took one tile for the whole picture, behind all other work`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before, behind all other work`);
       const fp = backfills.backfillPrints();

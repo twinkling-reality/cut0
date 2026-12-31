@@ -305,6 +305,24 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return rows.length;
   }
 
+  // Stills in tiles (HEIC, AVIF, DNG) taken in before cut0 asked macOS how large the whole is: one tile, or the small picture beside
+  // them, was taken for it. Their size is read and their pictures are made again, once, behind all other work, and of the looks at
+  // them only those that failed, as some readers opened no such file. What was looked at was read by macOS, so it was whole.
+  function backfillTiles() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, a.id AS asset FROM assets a JOIN asset_paths p ON p.asset = a.id
+      WHERE a.type = 'image' AND json_extract(a.data, '$.whole') IS NULL
+      AND (json_extract(a.data, '$.codec') IN ('hevc', 'av1') OR lower(p.path) LIKE '%.heic' OR lower(p.path) LIKE '%.heif' OR lower(p.path) LIKE '%.avif' OR lower(p.path) LIKE '%.dng')
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'proxy' AND j.ref = a.id AND j.project = p.project AND (j.status IN ('queued', 'running') OR json_extract(j.data, '$.whole') = 1))`).all()
+      .filter((r) => store.heldOf(r.asset) !== true && localFile(r.project, r.asset));
+    store.atomic(() => {
+      for (const { project, asset } of rows) {
+        const after = [store.enqueueJob({ project, ref: asset, kind: 'proxy', data: { whole: true }, later: true }).id];
+        for (const kind of ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints']) if (store.jobFor(kind, asset, project)?.status === 'failed') store.enqueueJob({ project, ref: asset, kind, after, later: true });
+      }
+    });
+    return rows.length;
+  }
+
   // Prints an older cut0 kept as done though the neural engine had refused most pictures ("0 prints of 9 frames"): made again, once,
   // behind all other work. Now such a step fails and is tried again.
   function backfillRefusedPrints() {
@@ -606,6 +624,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillUndecoded,
     backfillRefusedPrints,
     backfillDamage,
+    backfillTiles,
     backfillFaces,
     backfillFinerFaces,
     retryFailed,

@@ -42,6 +42,8 @@ Ingest runs as background jobs, in this order:
 Every reader is given a still whole, the way up it says it has and in its own colours. A HEIC or AVIF is stored as a grid of
 tiles, of which ffmpeg takes one, and the readers in Python open no HEIC at all: those are given a JPEG that macOS makes of it,
 the one cut0 keeps to show it where there is one.
+A photo taken in before cut0 did so had the size of one tile, and one sent on as `.jpg` had a tile for its picture: when cut0 starts, the
+size and the pictures of each are made again, once, and only those looks at it that failed.
 
 A step that fails is looked at a second time before its clip is called damaged. What the decoder and the neural engine say when
 other programs have them is what they say of a broken file, so ffmpeg, which decodes in software, is asked for one picture or
