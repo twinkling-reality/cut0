@@ -613,7 +613,8 @@ set is there it says that what joins clips was not looked at.
 to 33 seconds on that thread, and the comparison of all 6.1 million pairs of clips 14 to 25 seconds, once. With both, cut0 used between 1.2
 and 2 GB of memory. Meanwhile it went on answering: what joins the shots of a page took about 1 ms right after a write, and a read of the
 links up to 94 ms, most of it to see which clips are copies. That is known only after the first look at the copies after a start, which
-held cut0 for 2.4 to 2.8 seconds here, whoever asks for it first.
+reads what is kept of every clip. It begins by itself 3 seconds after a start and is done in turns with whatever else is asked for: it took 8 seconds of
+a very busy Mac, and held cut0 for 81 ms at the longest. Who asks before it is done waits for it, and nobody else does.
 A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and only runs when
 nothing else is to be done.
 

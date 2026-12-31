@@ -160,6 +160,7 @@ import { keepRoom } from './memory-kept.mjs';
 import {
   BODY_LIMIT, SECURITY_HEADERS, STATIC_TYPES, writeSecret, readBody, refusalBody, boardFolder,
 } from './daemon/http-utils.mjs';
+import { lookAhead } from './daemon/in-turns.mjs';
 import { createSessionManager } from './daemon/session.mjs';
 import { createMediaRoutes } from './daemon/media.mjs';
 import { createOwnerRoutes } from './daemon/owner.mjs';
@@ -846,6 +847,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
     small.start();
+    // Which clips are copies is known before somebody waits for it.
+    { const soon = setTimeout(() => lookAhead(store, { signal: making.signal }), opts.aheadMs ?? 3000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }

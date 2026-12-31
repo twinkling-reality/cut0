@@ -130,18 +130,21 @@ function qualityScore(a) {
   return pixels * 1e6 + bitrate + bytes * 0.001;
 }
 
-function loadSampledEmbeddings(db, project, candidateIds) {
+// What is kept of so many clips is read in one go, between two steps.
+const CLIPS_A_STEP = 20;
+function* fewOf(ids) { for (let i = 0; i < ids.length; i += CLIPS_A_STEP) yield ids.slice(i, i + CLIPS_A_STEP); }
+
+function* loadSampledEmbeddings(db, project, candidateIds) {
   const map = new Map();
-  let rows = [];
-  try {
-    const begun = begunOf(db, project);
-    const ids = [...candidateIds].filter((id) => !begun.has(id));
-    if (!ids.length) return map;
-    const placeholders = ids.map(() => '?').join(',');
-    rows = db.prepare(`SELECT asset, t, dim, vec FROM main.visual_embeddings WHERE project = ? AND asset IN (${placeholders}) ORDER BY asset, t`).all(project, ...ids);
-  } catch {
-    return map;
+  const begun = begunOf(db, project);
+  for (const ids of fewOf([...candidateIds].filter((id) => !begun.has(id)))) {
+    try { sampled(map, db.prepare(`SELECT asset, t, dim, vec FROM main.visual_embeddings WHERE project = ? AND asset IN (${ids.map(() => '?').join(',')}) ORDER BY asset, t`).all(project, ...ids)); } catch { return map; }
+    yield;
   }
+  return map;
+}
+
+function sampled(map, rows) {
   const byAsset = new Map();
   for (const r of rows) {
     let arr = byAsset.get(r.asset);
@@ -159,7 +162,6 @@ function loadSampledEmbeddings(db, project, candidateIds) {
     }
     if (picked.length) map.set(aid, picked);
   }
-  return map;
 }
 
 function spread(list) {
@@ -252,16 +254,20 @@ function soundsAlike(a, b) {
   return pearson(a, b) ?? 0;
 }
 
-function loadContours(db, project, obsName, candidateIds, durations) {
+function* loadContours(db, project, obsName, candidateIds, durations) {
   const map = new Map();
-  if (!candidateIds.size) return map;
-  const ids = [...candidateIds];
-  const placeholders = ids.map(() => '?').join(',');
-  const rows = db.prepare(`
+  for (const ids of fewOf([...candidateIds])) {
+    contours(map, obsName, durations, db.prepare(`
     SELECT asset, value FROM main.observations
-    WHERE project = ? AND name = ? AND asset IN (${placeholders})
+    WHERE project = ? AND name = ? AND asset IN (${ids.map(() => '?').join(',')})
     ORDER BY event DESC
-  `).all(project, obsName, ...ids);
+  `).all(project, obsName, ...ids));
+    yield;
+  }
+  return map;
+}
+
+function contours(map, obsName, durations, rows) {
   for (const r of rows) {
     if (map.has(r.asset)) continue;
     try {
@@ -281,7 +287,6 @@ function loadContours(db, project, obsName, candidateIds, durations) {
       map.set(r.asset, arr);
     } catch { /* ignore */ }
   }
-  return map;
 }
 
 // The newest look at each clip of a film (copy.of), or at one of these.
@@ -352,10 +357,11 @@ function pairs() {
 // before: what is known of the pairs, brought up to date here.
 function linksAmong(...given) { const steps = linkSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
 // Of the pairs held against each other in one go, between two steps: a few hundredths of a second.
-const PAIRS_A_STEP = 4000;
+const PAIRS_A_STEP = 50;
 function* linkSteps(store, project, videos, only = null, before = null) {
   const db = store.db;
   const marks = before && marksOf(db, project, videos);
+  yield;
   const same = new Set(before ? videos.filter((v) => before.marks.get(v.id) === marks.get(v.id)).map((v) => v.id) : []);
   const about = (x, y) => !only || x === only || y === only;
   // Step 1: fast candidate pair filter by exact hash OR duration+aspect proximity.
@@ -425,9 +431,9 @@ function* linkSteps(store, project, videos, only = null, before = null) {
   // Step 2: load loudness, motion, and visual embeddings ONLY for duration-matched candidates!
   const links = pairs();
   if (pairCandidates.length) {
-    const loudMap = loadContours(db, project, 'loudness.momentary', needFeatureIds);
-    const motionMap = loadContours(db, project, 'motion.ydif', needFeatureIds, new Map(videos.map((v) => [v.id, v.duration])));
-    const embMap = loadSampledEmbeddings(db, project, needFeatureIds);
+    const loudMap = yield* loadContours(db, project, 'loudness.momentary', needFeatureIds);
+    const motionMap = yield* loadContours(db, project, 'motion.ydif', needFeatureIds, new Map(videos.map((v) => [v.id, v.duration])));
+    const embMap = yield* loadSampledEmbeddings(db, project, needFeatureIds);
 
     let n = 0;
     for (const [a, b, link] of pairCandidates) {
@@ -813,7 +819,18 @@ export function buildPhotoNearCopyGroups(store, project, gone = new Set(), {
 
 // The part of it that takes long where a film has many new clips, in turns with whatever else is asked for: the clips
 // held against each other. What came of it is kept (compared), so the index is made of it in one go after that.
-export async function compareInTurns(store, project, mostMs = 40) {
+const running = new WeakMap();
+export function compareInTurns(store, project, mostMs = 40) {
+  const now = running.get(store.db) ?? new Map(); running.set(store.db, now);
+  if (!now.has(project)) now.set(project, inTurns(store, project, mostMs).finally(() => now.delete(project)));
+  return now.get(project);
+}
+// The first look at the clips of a film since cut0 was started reads what is kept of all of them. Whoever asks for a film waits for
+// that in turns, whatever it is they ask, and after it this costs nothing.
+export async function lookedAtFirst(store, project) {
+  if (typeof project === 'string' && compared.get(store.db)?.get(project)?.at === undefined && store.getProject(project)) await compareInTurns(store, project);
+}
+async function inTurns(store, project, mostMs) {
   const films = compared.get(store.db) ?? new Map();
   compared.set(store.db, films);
   const before = films.get(project) ?? { marks: new Map(), links: pairs() };

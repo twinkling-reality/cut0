@@ -4,7 +4,7 @@
 // said. What was written meanwhile is read on by the route itself, which is little.
 import { OWNER_READER } from '../footage/common.mjs';
 import { found, fileLinks } from '../newest.mjs';
-import { compareInTurns, copyIndexOf } from '../copies.mjs';
+import { compareInTurns, copyIndexOf, lookedAtFirst } from '../copies.mjs';
 import { signalsOf, rankMoments } from '../moments.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { presenceOfProject } from '../presence.mjs';
@@ -36,6 +36,7 @@ const NEEDS = {
 const HERE = '/api/board/';
 
 export async function readInTurns(store, p, project) {
+  try { await lookedAtFirst(store, project); } catch { /* said by the route */ }
   const list = NEEDS[p.slice(HERE.length).split('/')[0]];
   if (!list || !project || !store.getProject(project)) return;
   for (const read of list) {
@@ -44,4 +45,10 @@ export async function readInTurns(store, p, project) {
     try { await read(store, project); } catch { return; }
     if (performance.now() - t > 5) await new Promise((go) => { setImmediate(go); });
   }
+}
+
+// The first look at the clips of all films soon after a start, one after the other, before anybody asks: the one something happened in last comes first.
+export async function lookAhead(store, { signal }) {
+  const films = store.db.prepare('SELECT project FROM events WHERE project IS NOT NULL GROUP BY project ORDER BY max(id) DESC').all();
+  for (const { project } of films) { if (signal.aborted) return; try { await lookedAtFirst(store, project); } catch { return; } await new Promise((go) => { setImmediate(go); }); }
 }
