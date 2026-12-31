@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { openPage, pause } from './next-page.mjs';
-import { DAEMON } from '../src/store.mjs';
+import { DAEMON, agentActor } from '../src/store.mjs';
 import { UNSURE, madeFiles, madeQuestions } from './clip-questions-made.mjs';
 import { boardGet, startTestDaemon } from './helpers.mjs';
 
@@ -89,5 +89,8 @@ test('what they said stands with the clip on Footage, and is changed and taken b
   await p.press(`${box} [data-act="Change"]`); await p.ev(`const f = document.querySelector('.lib-answer-field'); f.focus(); f.select();`); await p.type('He lost a bet about the rain'); await p.key('Return');
   await p.wait(`return document.querySelector('${box} .lib-wrote-text')?.textContent === 'He lost a bet about the rain';`);
   await p.press(`${box} [data-act="Take Back"]`); await p.wait(`return !document.querySelector('${box}') && document.querySelector('.lib-asks')?.textContent === '1 Question';`);
+  // What an agent asks comes to the page that stands open, as a count alone.
+  d.store.addRangeFact(agentActor('looker'), 'lake', { asset: c.idle, from_s: 2, to_s: 4, kind: 'question', label: 'Which boat is it?' });
+  await p.wait("return document.querySelector('.lib-asks')?.textContent === '2 Questions' && !document.querySelector('.asks');");
   assert.deepEqual(p.errors, []);
 });

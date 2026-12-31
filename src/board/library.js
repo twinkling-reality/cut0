@@ -88,7 +88,7 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
     // The clips of one person, thing or place: { key, text, ids }.
     narrowTo(who) { L.narrow = { who: { ...who, ids: new Set(who.ids) } }; refilter(); L.parts.grid.scrollTop = 0; },
     // The log moved on: an agent may have answered or written scene descriptions.
-    changed() { L.ask.changed(); readHappeningsSoon(me); readAsks(me); },
+    changed() { L.ask.changed(); readHappeningsSoon(me); },
     // The main screen read the film again.
     reread() { if (L.ask.any()) page.drawSoon(); },
     // What the panel of the one button (one-place.js) asks about here: the moment found that is in hand.
@@ -100,7 +100,6 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
 async function read(me) {
   // How far the scenes are looked through comes beside the clips: they never wait for it.
   readHappenings(me);
-  readAsks(me);
   try {
     const clips = await readClips(me);
     if (L !== me) return;
@@ -147,6 +146,7 @@ function readHappeningsSoon(me) {
 async function readHappenings(me) {
   if (L !== me) return;
   if (me.hpBusy) { me.hpAgain = true; return; }
+  readAsks(me);
   me.hpBusy = true;
   const began = performance.now();
   try {
