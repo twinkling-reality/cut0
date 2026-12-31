@@ -239,7 +239,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
 
     if (sub === 'look') {
       if (!store) throw new Said(whichFilm(films, 'cut0 kit look . --project <id>'));
-      const [{ lookIn }, { own }] = await Promise.all([import('./look.mjs'), import('./begin.mjs')]); const text = (k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit look --help says what.`); return a[k] ?? null; }; let form = null; const file = text('write');
+      const [{ lookIn, clipIn }, { own }] = await Promise.all([import('./look.mjs'), import('./begin.mjs')]); const text = (k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit look --help says what.`); return a[k] ?? null; }; let form = null; const file = text('write');
+      if (a.clip !== undefined) { emit(a, await clipIn(store, project, args[0] ?? '.', String(text('clip')), { from: text('from'), to: text('to'), stills: a.stills === undefined ? null : Number(a.stills) })); return 0; }
       if (file) { try { form = fs.readFileSync(file === '-' ? 0 : path.resolve(file), 'utf8'); } catch { throw new Said(`${file} is not there, or cannot be read. Nothing was written.`); } }
       emit(a, await lookIn(store, project, args[0] ?? '.', { keyDir, form, from: text('from'), to: text('to'), again: text('happening')?.split(/[\s,]+/).filter(Boolean) ?? null, ...(a.shares === undefined ? {} : { shares: Number(a.shares) }), ...(a.pages === undefined ? {} : { pages: Number(a.pages) }), cut0: keyDir ? own(keyDir) : 'cut0' }));
       return 0;

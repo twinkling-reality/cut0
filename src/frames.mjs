@@ -22,7 +22,8 @@ import { Refusal, checkProjectId, isStr, didYouMean } from './refusal.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, inputOf, withQos, withReadCheck } from './media.mjs';
-import { pictures } from './on-chip.mjs';
+import { pictures, ppmOf } from './on-chip.mjs';
+import { digitsKept, laid, rawOf } from './kit/sheets.mjs';
 import { smallCopyOf } from './small-copies.mjs';
 import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
@@ -40,6 +41,7 @@ export const A_CALL = 12;
 export const A_DAY = 120;
 const COUNT = 6;
 export const EDGE = 480;
+const ON_SHEET = 400; // the longer side of a still on a sheet
 const AT_ONCE = 3;
 const FRAME_MS = 30000;
 // Answers made and not yet picked up by the MCP side; past it the oldest is dropped.
@@ -54,11 +56,12 @@ export const FRAMES_TOOL = {
     type: 'object', required: ['project', 'asset'], additionalProperties: false,
     properties: {
       project: { type: 'string' },
-      asset: { type: 'string', description: 'the clip\'s id, from find' },
+      asset: { type: 'string', description: 'the clip\'s id, its number or its whole file name' },
       in: { type: ['number', 'string'], description: 'seconds from the start of the clip; the start when left out' },
       out: { type: ['number', 'string'], description: 'seconds, later than in; the end when left out' },
       count: { type: 'integer', minimum: 1, description: `how many, spread evenly from the first frame to the last (${COUNT} when left out)` },
       every: { type: 'number', exclusiveMinimum: 0, description: 'in place of count: one every this many seconds' },
+      sheet: { type: 'boolean', description: 'true: all of them side by side in one picture, each with its second on it' },
     },
   },
   annotations: { readOnlyHint: true },
@@ -111,13 +114,13 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
   // ---------- the pictures ----------
 
   const heldAt = (asset, t) => { const h = store.heldOf(asset); return h === true || (Array.isArray(h) && h.some(([a, b]) => t >= a && t < b)); };
-  // The first frame at or after a time, with the time it is at; null where the clip shows none there.
-  async function frameAt(source, t) {
+  // The first frame at or after a time, with the time it is at, as a JPEG or, for a sheet, as its dots; null where the clip shows none there.
+  async function frameAt(source, t, raw = false) {
     let jpeg = [];
     const args = (way) => [
       '-nostdin', '-hide_banner', '-loglevel', 'info', ...way.first, '-copyts', '-start_at_zero', '-ss', t.toFixed(6), ...inputOf(source), '-map', '0:v:0', '-frames:v', '1',
-      '-vf', `${way.vf}showinfo,scale='trunc(iw*sar/2)*2':ih,scale='if(gte(iw,ih),min(${EDGE},iw),-2)':'if(gte(iw,ih),-2,min(${EDGE},ih))',setsar=1`,
-      '-map_metadata', '-1', '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', 'pipe:1',
+      '-vf', `${way.vf}showinfo,scale='trunc(iw*sar/2)*2':ih,scale='if(gte(iw,ih),min(${raw ? ON_SHEET : EDGE},iw),-2)':'if(gte(iw,ih),-2,min(${raw ? ON_SHEET : EDGE},ih))',setsar=1`,
+      '-map_metadata', '-1', ...(raw ? ['-c:v', 'ppm', '-pix_fmt', 'rgb24'] : ['-c:v', 'mjpeg', '-q:v', '4']), '-f', 'image2pipe', 'pipe:1',
     ];
     let said = '';
     const go = () => pictures(source, { long: EDGE, loud: true }, async (way) => {
@@ -130,19 +133,26 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
     // The frame's own time in the file, counted from where the file starts, in the file's own units.
     const unit = /config in time_base:\s*(\d+)\/(\d+)/.exec(said);
     const at = /\bn:\s*0\s+pts:\s*(-?\d+)/.exec(said);
-    return jpeg.length && unit && at ? { at_s: round6(Math.max(0, (Number(at[1]) * Number(unit[1])) / Number(unit[2]))), jpeg: Buffer.concat(jpeg) } : null;
+    const all = Buffer.concat(jpeg); const dots = raw ? ppmOf(all) : null;
+    return all.length && unit && at && (!raw || dots) ? { at_s: round6(Math.max(0, (Number(at[1]) * Number(unit[1])) / Number(unit[2]))), ...(raw ? dots : { jpeg: all }) } : null;
+  }
+  // The stills on one sheet, each with its second in its corner.
+  async function sheetFrom(frames) {
+    const all = laid(frames.map((f) => ({ ...f, t: Math.round(f.at_s * 100) / 100 })), { drawn: await digitsKept(ON_SHEET) }); const parts = [];
+    await ffmpeg([...rawOf(all), '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', 'pipe:1'], { input: all.sheet, signal: AbortSignal.timeout(FRAME_MS), onData: (d) => { parts.push(d); } });
+    return { jpeg: Buffer.concat(parts), width: all.W, height: all.H, across: all.cols };
   }
 
   // ---------- the tool ----------
 
   async function look(ctx, a, reader) {
     const extra = Object.keys(a).find((k) => !Object.hasOwn(FRAMES_TOOL.inputSchema.properties, k));
-    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: `look_at_frames takes project, asset, in, out and one of count or every.${looksLikeFile(extra) ? '' : didYouMean(extra, Object.keys(FRAMES_TOOL.inputSchema.properties))}` });
+    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: `look_at_frames takes project, asset, in, out, sheet and one of count or every.${looksLikeFile(extra) ? '' : didYouMean(extra, Object.keys(FRAMES_TOOL.inputSchema.properties))}` });
     const project = checkProjectId(a.project, 'project');
     store.needProject(project);
     if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents are off for this film, and only the owner can turn them on in cut0: ${FRAMES_AT}.` }, 403);
     if (ctx.via !== 'mcp') throw new Refusal({ field: 'tool', fix: 'pictures are given over MCP alone: call look_at_frames there.' }, 400);
-    if (!isStr(a.asset) || !ASSET_ID.test(a.asset) || !store.inProject(project, a.asset)) throw new Refusal({ field: 'asset', fix: 'no such clip in this film: give the clip\'s id, from find.' }, 404);
+    if (!isStr(a.asset) || !ASSET_ID.test(a.asset) || !store.inProject(project, a.asset)) throw new Refusal({ field: 'asset', fix: 'no such clip in this film: give its id, its number or its whole file name.' }, 404);
     const clip = store.getAsset(a.asset);
     if (clip.type !== 'video' || !(clip.duration > 0)) throw new Refusal({ field: 'asset', fix: `${clip.id} is not a clip that plays: there are no frames to take from it.` });
     if (store.heldOf(clip.id) === true) throw new Refusal({ field: 'asset', fix: `${clip.id} is held by the owner; no picture of it is given.` }, 403);
@@ -156,6 +166,7 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
     if (a.count !== undefined && a.every !== undefined) throw new Refusal({ field: 'every', fix: 'give count or every, not both.' });
     if (a.count !== undefined && !(Number.isInteger(a.count) && a.count > 0)) throw new Refusal({ field: 'count', fix: 'count is a whole number, 1 or more.' });
     if (a.every !== undefined && !(Number.isFinite(a.every) && a.every > 0)) throw new Refusal({ field: 'every', fix: 'every is a number of seconds over 0.' });
+    if (a.sheet !== undefined && typeof a.sheet !== 'boolean') throw new Refusal({ field: 'sheet', fix: 'sheet is true for one picture of all the stills, or left out.' });
     const limit = most(project);
     const n = a.every !== undefined ? Math.max(1, Math.ceil((to - from) / a.every - 1e-9)) : a.count ?? Math.min(COUNT, limit.call);
     const field = a.every !== undefined ? 'every' : 'count';
@@ -175,7 +186,7 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
       const made = new Map(); // by the time each is at, so two times on one frame give it once
       let late = times.length - open.length;
       for (let i = 0; i < open.length; i += AT_ONCE) {
-        const got = await heavy.answer({ kind: 'pictures for an agent' }, () => Promise.all(open.slice(i, i + AT_ONCE).map((t) => frameAt(source.path, t).catch((e) => { log(`a frame of ${clip.id}: ${String(e.stderr || e.message).split('\n')[0]}`); return null; }))));
+        const got = await heavy.answer({ kind: 'pictures for an agent' }, () => Promise.all(open.slice(i, i + AT_ONCE).map((t) => frameAt(source.path, t, a.sheet === true).catch((e) => { log(`a frame of ${clip.id}: ${String(e.stderr || e.message).split('\n')[0]}`); return null; }))));
         // A frame is later than the time asked for by less than its own length: it is inside the range too.
         for (const f of got) if (f && f.at_s < to) { if (heldAt(clip.id, f.at_s)) late++; else made.set(f.at_s, f); }
       }
@@ -183,16 +194,17 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
       if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents were just turned off for this film, and only the owner can turn them on in cut0: ${FRAMES_AT}.` }, 403);
       const frames = [...made.values()].filter((f) => !heldAt(clip.id, f.at_s)).sort((x, y) => x.at_s - y.at_s);
       if (!frames.length) throw new Refusal({ field: 'in', fix: late ? 'the owner holds all of that range; no picture of it is given.' : 'the clip shows no picture in that range.' }, late ? 403 : 409);
+      const sheet = a.sheet === true ? await heavy.answer({ kind: 'pictures for an agent' }, () => sheetFrom(frames)) : null;
       const speech = reader.speechSeen(project, 'P');
       const id = `send-${crypto.randomBytes(8).toString('hex')}`;
       const at = now();
       const who = typeof ctx.client?.name === 'string' ? ctx.client.name.slice(0, 60) : null;
       writeDown({ id, time: new Date(at).toISOString(), day: dayOf(at), project, asset: clip.id, in_s: round6(from), out_s: round6(to), count: frames.length, at_s: frames.map((f) => f.at_s), words: speech, chat: ctx.lane, client: who });
-      waiting.set(id, frames.map((f) => f.jpeg));
+      waiting.set(id, sheet ? [sheet.jpeg] : frames.map((f) => f.jpeg));
       for (const k of [...waiting.keys()].slice(0, Math.max(0, waiting.size - WAITING))) waiting.delete(k);
       return {
         id, project, asset: clip.id, in_s: round6(from), out_s: round6(to), duration_s: round6(clip.duration),
-        frames: frames.map((f, i) => ({ n: i + 1, at_s: f.at_s })),
+        frames: frames.map((f, i) => ({ n: i + 1, at_s: f.at_s })), ...(sheet ? { sheet: { width: sheet.width, height: sheet.height, across: sheet.across } } : {}),
         ...(late ? { held_left_out: late } : {}),
         loud: loudIn(store, project, clip.id, from, to),
         words: speech ? wordsIn(store, project, clip.id, from, to) : `not shared by the owner, who can in cut0: ${SPEECH_SWITCH}`,
@@ -238,6 +250,11 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
 // There is no structuredContent: a client that reads that alone would drop the pictures.
 export function framesContent(out, pictures) {
   const content = [{ type: 'text', text: JSON.stringify(out) }];
+  if (out.sheet) {
+    content.push({ type: 'text', text: 'All of them on one sheet, the first at the top left, each with its second' });
+    if (pictures[0]) content.push({ type: 'image', data: pictures[0].toString('base64'), mimeType: 'image/jpeg' });
+    return { content, isError: false };
+  }
   out.frames.forEach((f, i) => {
     content.push({ type: 'text', text: `Frame ${f.n} of ${out.frames.length}, at ${f.at_s} s` });
     if (pictures[i]) content.push({ type: 'image', data: pictures[i].toString('base64'), mimeType: 'image/jpeg' });

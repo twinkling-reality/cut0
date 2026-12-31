@@ -112,6 +112,11 @@ function green(got) {
   return n > of * 0.5;
 }
 
+// A picture as ffmpeg writes it in PPM: { w, h, rgb }, or null.
+export function ppmOf(all) {
+  const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
+  return head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null;
+}
 // One small picture as { w, h, rgb }, or null. first: what goes before the input, as -ss and -t; box: the [wide, high] it is fitted into.
 export async function rgbOf(file, { first = [], box }) {
   const fit = `scale='trunc(iw*sar/2)*2':ih,scale=${box[0]}:${box[1]}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
@@ -119,7 +124,6 @@ export async function rgbOf(file, { first = [], box }) {
     const parts = [];
     const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...way.first, ...first, ...inputOf(file), '-map', '0:v:0', '-frames:v', '1', '-vf', `${way.vf}${fit}`,
       '-c:v', 'ppm', '-pix_fmt', 'rgb24', '-f', 'image2pipe', 'pipe:1'], { onData: (d) => { parts.push(d); } });
-    const all = Buffer.concat(parts); const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
-    return { stderr, got: head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null };
+    return { stderr, got: ppmOf(Buffer.concat(parts)) };
   });
 }

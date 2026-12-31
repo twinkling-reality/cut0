@@ -86,7 +86,8 @@ the agent gave.
 
 `look_at_frames` is for the agent. It takes `project`, `asset`, `in` and `out`, and `count` (6 when left
 out) or `every` (seconds). The answer is one text block of JSON, then for each picture a line with its time and the picture:
-a JPEG, 480 pixels on its longer side. `at_s` is the time of the very frame shown, counted from the
+a JPEG, 480 pixels on its longer side. With `sheet: true` it is one picture for all of them, each 400 on its longer side with its second in
+the corner, and every still on it counts. `asset` is the clip's id, its number (`#358`) or its whole file name. `at_s` is the time of the very frame shown, counted from the
 start of the clip. The JSON also holds `loud`, `words` (only with `share.speech`), `could_be` as below and how many pictures have
 gone today. There is no `structuredContent`, so that no client drops the pictures, and the JSON API does not
 give them.

@@ -73,7 +73,7 @@ const SAY = {
   },
   look_at_frames: {
     what: 'Small still pictures of a range of one clip for your own eyes, where the owner allows it; each is counted. To show footage to the person, call show_footage instead.',
-    fields: { in: 'seconds', out: 'seconds', count: 'how many, 6 by default', every: 'or one every this many seconds' },
+    fields: { in: 'seconds', out: 'seconds', count: 'how many, 6 by default', every: 'or one every this many seconds', sheet: 'true: all on one picture, each with its second' },
   },
   preview: {
     what: 'Make a short clip for a board_post: range (of), change (before, after, or step), pair (left, right) or grid (cells, 2 to 4). Each is an address, {asset*, in*, out*}, {branch*, in, out} or {decision*, option*}; at most 60 s, 30 s a side. You get its id and what it does not show, never the clip. With id alone: its status.',

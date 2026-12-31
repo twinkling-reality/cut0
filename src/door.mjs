@@ -459,7 +459,7 @@ export function createDoor({
       // Asked by itself, with nothing to say: no line.
       if (itself && !error && !result?.text) return;
       try {
-        store.activity.record({ time, ctx: ctx ?? {}, tool, args: /^propose/.test(tool) ? withoutNames(args) : args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
+        store.activity.record({ time, ctx: ctx ?? {}, tool, args: /^propose/.test(tool) ? withoutNames(args) : tool === 'look_at_frames' ? withoutNames(args, [[]]) : args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
       } catch (e) { log(`activity log: ${e.message}`); }
     };
     const run = () => {

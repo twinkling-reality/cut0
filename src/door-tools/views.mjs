@@ -6,7 +6,7 @@ import { Refusal, isStr } from '../refusal.mjs';
 import { scanSaid } from '../ingest/folder.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '../holds.mjs';
-import { readTime } from '../records.mjs';
+import { ASSET_ID, readTime } from '../records.mjs';
 import { PRIVATE } from '../graph.mjs';
 import { seconds } from '../time.mjs';
 import { outstanding } from '../presence.mjs';
@@ -153,6 +153,13 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   const clipsTold = (project, opts) => store.listAssets(project, opts).filter((a) => heldOf(a.id) !== true);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   const clipNames = createNamedClips({ store, workFolders, heldOf, shown: visible });
+  // The clip an agent names by its whole file name; what is none is left as it is, and refused where it is used.
+  function clipSaid(project, said) {
+    if (typeof said !== 'string' || typeof project !== 'string' || ASSET_ID.test(said) || !store.getProject(project)) return said;
+    const { hits } = clipNames.clipsCalled(project, said);
+    if (hits.length > 1) throw new Refusal({ field: 'asset', fix: `${hits.length} clips of ${project} have that file name: ${hits.slice(0, 6).join(', ')}. Give the id of the one you mean.` });
+    return hits[0] ?? said;
+  }
   const checkModel = (v, field = 'model') => {
     if (v === undefined || v === null) return null;
     if (typeof v !== 'string' || !v.trim() || v.length > 120) {
@@ -296,7 +303,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   return {
     versionNamed, rangesToWrite, withSounds, versionOf,
     speechAllowed, privateAllowed, claimAllowed, withheld, claimWithheld,
-    heldOf, muted, clipsTold, visible, clipNames, checkModel, resolveModel,
+    heldOf, muted, clipsTold, visible, clipNames, clipSaid, checkModel, resolveModel,
     couldBe, assetView, observationView, summarize, claimView, refusedRecord, postView, wordsView, line, projectView,
   };
 }

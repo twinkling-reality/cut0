@@ -491,11 +491,13 @@ export async function ffmpeg(args, opts = {}) {
     await io.close();
   }
 }
-function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
+// input: what it reads from pipe:0, a picture that is on no disk.
+function ffmpegRun(io, { onProgress, duration, onLine, onData, signal, input = null }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
-    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds] });
+    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe', ...io.fds] });
     adopt(child);
+    if (input) { child.stdin.on('error', () => { /* its end says why */ }); child.stdin.end(input); }
     let aborted = false;
     const doneAbort = killOnAbort(child, signal, () => { aborted = true; });
     let err = '';

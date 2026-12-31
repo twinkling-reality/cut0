@@ -40,6 +40,7 @@ import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { dropHeld, pagesOf } from './pages.mjs';
 import { smallCopyOf } from '../small-copies.mjs';
+import { displaySizeOf } from '../preview-plan.mjs';
 
 // A shell of an agent stops what takes longer than two minutes, so all of it ends before: how long the yes and the folder
 // are waited for, and by when the last page of pictures is begun.
@@ -205,8 +206,8 @@ function filmIs(store, project, { reader, songs, root, message, made }) {
 async function pictures(g, clips, { folder, name, until, short }) {
   const files = new Map(g.files.map((x) => [x.asset.id, x]));
   const of = clips.filter((c) => c.type !== 'audio' && !c.same_footage_as).map((c) => {
-    const { asset } = files.get(c.media); const small = c.held_back ? null : smallCopyOf(g.k.store, c.media) ?? (asset.media?.proxy && typeof asset.media.serve === 'string' && fs.existsSync(asset.media.serve) ? asset.media.serve : null); const turned = Math.abs(Math.round(Number(asset.rotation) || 0)) % 180 === 90;
-    return { label: c.name, media: c.media, input: small ?? path.join(g.root, c.file), seconds: c.type === 'image' ? 0.1 : c.seconds ?? 0.1, hold: c.held_back ?? null, width: turned ? asset.height : asset.width, height: turned ? asset.width : asset.height };
+    const { asset } = files.get(c.media); const small = c.held_back ? null : smallCopyOf(g.k.store, c.media) ?? (asset.media?.proxy && typeof asset.media.serve === 'string' && fs.existsSync(asset.media.serve) ? asset.media.serve : null); const [width, height] = displaySizeOf(asset) ?? [16, 9];
+    return { label: c.name, media: c.media, input: small ?? path.join(g.root, c.file), seconds: c.type === 'image' ? 0.1 : c.seconds ?? 0.1, hold: c.held_back ?? null, width, height };
   });
   dropHeld(folder, (media) => g.k.store.heldOf(media)); return of.length ? pagesOf(of, folder, { name, until, ...(short ? { atOnce: 1 } : {}) }) : null;
 }

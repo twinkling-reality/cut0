@@ -28,17 +28,19 @@ const stillAt = (file, t, until, long) => rgbOf(file, { first: ['-ss', t.toFixed
 
 // The digits are drawn once, by macOS (clock.mjs), for all sheets with stills of one size.
 export const digitsFor = (dir, long = LONG) => digits(Math.max(12, Math.round(long * 0.07)), dir);
-
-// times: seconds of the clip; hold: the stretches that are held back; cols: how many beside each other, else as many as make
-// the sheet a little wider than high. Gives { stills, cols, rows }, or null where the clip shows nothing.
-export async function sheetOf({ input, output, times, hold = null, cols = null, long = LONG, drawn, dir }) {
-  const stills = [];
-  for (const t of times) {
-    if ((hold ?? []).some(([a, b]) => t >= a && t < b)) continue;
-    const next = Math.min(Infinity, ...(hold ?? []).map(([a]) => a).filter((a) => a > t));
-    const still = await stillAt(input, t, next, long); if (still) stills.push({ t, ...still });
+// The same for a program that goes on: drawn once for each size while it runs.
+const kept = new Map();
+export function digitsKept(long) {
+  if (!kept.has(long)) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-digits-'));
+    kept.set(long, digitsFor(dir, long).catch((e) => { kept.delete(long); throw e; }).finally(() => fs.rmSync(dir, { recursive: true, force: true })));
   }
-  if (!stills.length) return null;
+  return kept.get(long);
+}
+
+// Stills laid side by side in one picture, the second of each in its corner: { sheet, W, H, cols, rows }. stills: [{ t, w, h, rgb }]; cols: how
+// many beside each other, else as many as make the sheet a little wider than high.
+export function laid(stills, { cols = null, drawn }) {
   const { w, h } = stills[0]; const wide = Math.max(1, Math.min(stills.length, cols ?? Math.round(Math.sqrt((stills.length * h * 4) / (w * 3))))); const rows = Math.ceil(stills.length / wide);
   const [W, H] = [wide * (w + GAP) + GAP, rows * (h + GAP) + GAP]; const sheet = Buffer.alloc(W * H * 3);
   stills.forEach((s, i) => {
@@ -50,12 +52,22 @@ export async function sheetOf({ input, output, times, hold = null, cols = null, 
       for (let c = 0; c < 3; c++) sheet[to + c] = Math.round(label.pixels[from] * alpha + sheet[to + c] * (1 - alpha));
     }
   });
-  const raw = path.join(dir, `${path.basename(output)}-${process.hrtime.bigint()}.rgb`); fs.mkdirSync(path.dirname(output), { recursive: true });
-  try {
-    fs.writeFileSync(raw, sheet);
-    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-video_size', `${W}x${H}`, '-i', raw, '-frames:v', '1', ...(/\.jpe?g$/i.test(output) ? ['-q:v', '3'] : []), '-update', '1', output]);
-  } finally { fs.rmSync(raw, { force: true }); }
-  return { stills: stills.map((s) => s.t), cols: wide, rows };
+  return { sheet, W, H, cols: wide, rows };
+}
+export const rawOf = ({ W, H }) => ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-video_size', `${W}x${H}`, '-i', 'pipe:0', '-frames:v', '1'];
+
+// times: seconds of the clip; hold: the stretches that are held back. Gives { stills, cols, rows }, or null where the clip shows nothing.
+export async function sheetOf({ input, output, times, hold = null, cols = null, long = LONG, drawn }) {
+  const stills = [];
+  for (const t of times) {
+    if ((hold ?? []).some(([a, b]) => t >= a && t < b)) continue;
+    const next = Math.min(Infinity, ...(hold ?? []).map(([a]) => a).filter((a) => a > t));
+    const still = await stillAt(input, t, next, long); if (still) stills.push({ t, ...still });
+  }
+  if (!stills.length) return null;
+  const all = laid(stills, { cols, drawn }); fs.mkdirSync(path.dirname(output), { recursive: true });
+  await ffmpeg([...rawOf(all), ...(/\.jpe?g$/i.test(output) ? ['-q:v', '3'] : []), '-update', '1', output], { input: all.sheet });
+  return { stills: stills.map((s) => s.t), cols: all.cols, rows: all.rows };
 }
 
 // One for each clip: [{ file, input, seconds, hold }] into a folder, a few at a time, each called after the file of its clip:
@@ -68,7 +80,7 @@ export async function sheetsOf(clips, folder) {
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let c = left.shift(); c; c = left.shift()) {
         const output = sheetIn(folder, c.file); fs.rmSync(output, { force: true }); const times = timesOf(0, c.seconds || 0.1);
-        try { const made = await sheetOf({ input: c.input, output, times, hold: c.hold, drawn, dir }); out.set(c.file, made ? { sheet: output, every_s: times.length > 1 ? times[1] - times[0] : 1 } : { none: 'it shows no picture' }); }
+        try { const made = await sheetOf({ input: c.input, output, times, hold: c.hold, drawn }); out.set(c.file, made ? { sheet: output, every_s: times.length > 1 ? times[1] - times[0] : 1 } : { none: 'it shows no picture' }); }
         catch (e) { out.set(c.file, { none: String(e.stderr || e.message).trim().split('\n')[0] }); }
       }
     }));

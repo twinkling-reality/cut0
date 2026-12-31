@@ -410,7 +410,7 @@ export async function buildContactSheet({
   const times = count ? Array.from({ length: count }, (_, i) => Math.round((sIn + (i * span) / count) * 100) / 100) : timesOf(sIn, sIn + span);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-sheet-'));
   let made;
-  try { made = await sheetOf({ input, output, times, cols: cols ? Number(cols) : null, long: tileW, drawn: await digitsFor(dir, tileW), dir }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  try { made = await sheetOf({ input, output, times, cols: cols ? Number(cols) : null, long: tileW, drawn: await digitsFor(dir, tileW) }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   if (!made) throw new Error(`${input} shows no picture from ${sIn} to ${sOut} s.`);
   return {
     kind: 'contact_sheet',

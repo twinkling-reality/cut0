@@ -2,9 +2,10 @@
 // upright, in 10-bit HLG and HEVC, with a number of its own colour for each second, so that a picture tells when it is from.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir, startTestDaemon, ownerPost, bearer, boardGet, mint, request, probe, tool, waitFor } from './helpers.mjs';
+import { tmpDir, startTestDaemon, ownerPost, bearer, boardGet, mint, request, probe, tool, waitFor, ROOT } from './helpers.mjs';
 import { ffmpeg, run } from '../src/media.mjs';
 import { rgbOf } from '../src/on-chip.mjs';
 
@@ -30,6 +31,7 @@ before(async () => {
   await d.ingest.idle();
   for (const a of d.store.listAssets('film', { type: 'video' })) ids[path.parse(d.store.assetPaths(a.id)[0].path).name] = a.id;
   id = ids.PHONE_0042;
+  ok(await ownerPost(d, 'setting', { project: 'film', name: 'share.frames', value: true }), 201);
   lane = await mint(d, 'cutter', ['read', 'propose', 'post']);
 });
 after(async () => { await d?.stop(); });
@@ -52,7 +54,6 @@ test('a preview, its first picture and the stills an agent gets come off the chi
   const [a, b] = [await told(file[0], ['-ss', '0.5']), await told(file[0], ['-ss', '1.5'])];
   assert.ok(a.upright && b.upright && b.light > a.light + 5, JSON.stringify([a, b]));
   const v = (await probe(file[0])).streams.find((s) => s.codec_type === 'video'); assert.ok(v.height > v.width);
-  ok(await ownerPost(d, 'setting', { project: 'film', name: 'share.frames', value: true }), 201);
   const got = await mcp('look_at_frames', { project: 'film', asset: id, in: 1.5, out: 6.6, count: 3 });
   assert.equal(got.isError, false, JSON.stringify(got).slice(0, 600));
   const facts = JSON.parse(got.content[0].text);
@@ -86,6 +87,24 @@ test('the stills an agent gets are taken from it, at the very seconds the clip i
   const own = await mcp('look_at_frames', ask);
   assert.deepEqual(times(from), times(own)); assert.notEqual(from.content[2].data, own.content[2].data);
   await waitFor(() => fs.existsSync(was)); fs.rmSync(`${was}.kept`);
+});
+
+test('one call gives one sheet of a clip from one second to another, each still with its second, and takes its file name', only, async () => {
+  // Over MCP, as a chat asks: one picture for all of them.
+  const got = await mcp('look_at_frames', { project: 'film', asset: 'PHONE_0042.MOV', in: 2, out: 8, count: 6, sheet: true }); assert.equal(got.isError, false, JSON.stringify(got).slice(0, 400));
+  const facts = JSON.parse(got.content[0].text); const pictures = got.content.filter((c) => c.type === 'image');
+  assert.deepEqual([facts.asset, facts.frames.length, pictures.length], [id, 6, 1]);
+  const file = path.join(dir, 'sheet.jpg'); fs.writeFileSync(file, Buffer.from(pictures[0].data, 'base64')); const v = (await probe(file)).streams[0];
+  assert.deepEqual([v.width, v.height], [facts.sheet.width, facts.sheet.height]);
+  const none = await mcp('look_at_frames', { project: 'film', asset: 'PHONE_004.MOV', sheet: true }); assert.match(JSON.stringify(none), /whole file name/);
+  // In a shell, from the film's folder.
+  const kit = (...more) => new Promise((done) => { execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'kit', 'look', path.join(dir, 'footage'), '--project', 'film', '--data', path.join(dir, 'data'), '--keys', d.keyDir, ...more], (e, stdout, stderr) => done({ code: e?.code ?? 0, stdout, stderr })); });
+  const r = await kit('--clip', 'phone_0042', '--from', '3', '--to', '7', '--stills', '8', '--json'); assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout); assert.deepEqual(out.times, [3.3, 3.8, 4.3, 4.8, 5.3, 5.8, 6.3, 6.8]);
+  // Eight upright stills stand beside each other in one line: each is higher than wide, and the line is as high as an upright still.
+  const page = (await probe(out.sheet)).streams[0]; assert.ok(page.height < 330 && page.width > 1200, `${page.width}x${page.height}`);
+  if (process.env.KEEP_SHEETS) { fs.copyFileSync(file, path.join(process.env.KEEP_SHEETS, 'mcp.jpg')); fs.copyFileSync(out.sheet, path.join(process.env.KEEP_SHEETS, 'kit.jpg')); }
+  const wrong = await kit('--clip', 'nothing.mov'); assert.equal(wrong.code, 2); assert.match(wrong.stderr, /No clip of this film is called nothing\.mov/);
 });
 
 test('it goes with 30 days in which nobody looked at it, and with a hold on its clip, and counts as a playback copy', only, async () => {

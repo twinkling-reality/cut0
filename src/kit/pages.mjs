@@ -33,10 +33,10 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const upright = (c) => c.height > c.width;
 
 // n seconds of a clip, each in the middle of its share of what may be seen.
-export function secondsOf({ seconds, hold = null }, n) {
+export function secondsOf({ seconds, hold = null }, n, round = r1) {
   const open = []; let at = 0; for (const [a, b] of [...(hold ?? [])].sort((x, y) => x[0] - y[0])) { if (a > at) open.push([at, a]); at = Math.max(at, b); }
   if (seconds > at) open.push([at, seconds]); const all = open.reduce((s, [a, b]) => s + b - a, 0); if (!(all > 0)) return [];
-  return Array.from({ length: n }, (_, i) => { let left = ((i + 0.5) / n) * all; for (const [a, b] of open) { if (left < b - a) { const t = r1(a + left); return t >= a && t < b ? t : a + left; } left -= b - a; } return r1(open.at(-1)[0]); });
+  return Array.from({ length: n }, (_, i) => { let left = ((i + 0.5) / n) * all; for (const [a, b] of open) { if (left < b - a) { const t = round(a + left); return t >= a && t < b ? t : a + left; } left -= b - a; } return round(open.at(-1)[0]); });
 }
 
 // How the stills lie on pages: [{ rows: [{ y, h, cells: [{ clip, t, x, w, h, first, wide }] }] }]. A clip goes on in the
