@@ -37,7 +37,7 @@ const byName = (a, b) => Number(!!b.on) - Number(!!a.on) || Number(!!a.skipped) 
 const folderName = (n) => n.replace(/^-Users-[^-]+-/, '').replace(/^-/, '');
 const LAYERS = [['speech', 'Speech', '850 of 910 files'], ['sound', 'Sound', '880 of 910 files'], ['vision', 'Pictures', '800 of 900 clips'], ['faces', 'Faces', '850 of 900 clips'], ['motion', 'Motion', '895 of 900 clips'],
   ['loudness', 'Loudness', '905 of 910 files'], ['music', 'Beats', '10 of 910 files'], ['segment', 'Moments', '895 of 910 files'], ['meta', 'Camera and Date', '910 of 910 files'], ['prints', 'Frame Lookup', '900 of 900 clips']];
-const PERMISSIONS = [['share.speech', 'Spoken Words', 'Off'], ['share.private', 'Names and Notes', 'Off'], ['share.frames', 'Still Pictures', 'Off'], ['presence.say', 'People and Places', 'On'], ['agent.film_parts', 'Edit Film Parts', 'Off'],
+const PERMISSIONS = [['share.speech', 'Spoken Words', 'Off'], ['share.private', 'Names and Notes', 'Off'], ['share.frames', 'Still Pictures', 'Off'], ['presence.say', 'People and Places', 'On'], ['agent.film_parts', 'Edit Film Parts', 'Off'], ['agent.songs', 'Listen to Songs', 'Off'],
   ['chat.pictures', 'Play in Chats', 'Off'], ['chat.yes', 'Allow by Chat', 'Off'], ['vision.faces', 'Find Faces', 'On'], ['agent.moments', 'Find Moments', 'Off'], ['vlm.cloud', 'Describe with Claude', 'Off']];
 const RUNS = [['run.provider', 'Allowed Providers', 'Any Provider'], ['run.cost_max_usd', 'Cost Limit', '$5'], ['run.versions_max', 'Version Limit', '4'], ['run.start_after_s', 'Run Start', 'Manual'],
   ['run.critic', 'Check Versions', 'Off'], ['run.keep_awake', 'Keep Mac Awake', 'Off'], ['run.model_routing', 'Model Routing', 'Same Model'], ['reasons.before_pick', 'Reasons Before Choice', 'On']];

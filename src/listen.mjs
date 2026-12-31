@@ -585,7 +585,7 @@ export const LISTEN_TOOL = {
   description: 'Measure the sound of a public video page while it plays on this Mac, with nothing downloaded: when music enters, how fast it rises, how far under the voices it sits, and loudness over time for the mix, speech, music and effects. '
     + `Give url (a public http(s) page that plays without a sign-in), start_s, seconds (1 to ${MAX_SECONDS}) and label (the clip in your own words). `
     + 'cut0 plays the page in a small player window of its own, or where it does not play there in a headless Chrome of its own, muted, listens in real time, and closes it after. Only numbers are kept. Where the owner set up the local model for it the sound is split into speech, music and effects; without it you get the whole sound\'s loudness over time, with music null. '
-    + 'Nothing plays until the owner says yes: you get {id, status: "waiting"}. Call again with {id} for the status; once done it gives the numbers and the ids of the observations (listen.music, listen.loudness) to read. '
+    + 'Nothing plays until the owner says yes, to this page or once to the songs of the film (song: true): you get {id, status: "waiting"}. Call again with {id} for the status; once done it gives the numbers and the ids of the observations (listen.music, listen.loudness) to read. '
     + 'If the page plays in neither, cut0 itself asks the owner whether to play it in their own browser, and the status names that new listen.',
   inputSchema: {
     type: 'object',
@@ -598,6 +598,13 @@ export const LISTEN_TOOL = {
     additionalProperties: false,
   },
 };
+
+// One yes for the songs of a film (setting agent.songs): a listen with song: true starts by itself on a page of one of these, where songs and
+// videos are, and under them. Any other page waits for the owner's yes, and so does a page in the owner's own browser. What the guard
+// of addresses refuses stays refused, and the owner can stop a listen that runs.
+export const SONGS_YES = 'agent.songs';
+export const SONG_PAGES = Object.freeze(['youtube.com', 'youtu.be', 'vimeo.com', 'soundcloud.com', 'bandcamp.com', 'freemusicarchive.org', 'artlist.io', 'epidemicsound.com', 'musicbed.com']);
+export const songPage = (url) => { const h = hostOf(url); return !!h && url.startsWith('https:') && SONG_PAGES.some((x) => h === x || h.endsWith(`.${x}`)); };
 
 const LISTEN_ID = /^listen-[1-9]\d{0,8}$/;
 const WAITING_MAX = 5;
@@ -628,16 +635,24 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
   if (separate && !capture) built().catch((e) => log(`listen: building the capture tool: ${e.message}`));
   sweepProfiles().catch(() => {});
   const listens = new Map();
-  let counter = 0;
+  let counter = 0; let closing = false;
   const db = store.db;
   const q = {
     max: db.prepare("SELECT max(CAST(substr(json_extract(result, '$.id'), 8) AS INTEGER)) AS n FROM calls WHERE tool = 'listen'"),
     maxKey: db.prepare("SELECT max(CAST(substr(key, 8, instr(key, ':') - 8) AS INTEGER)) AS n FROM call_keys WHERE key LIKE 'listen-%:%'"),
     end: db.prepare("SELECT * FROM calls WHERE via = 'listen' AND tool = 'listen_end' AND json_extract(args, '$.listen') = ? ORDER BY id DESC LIMIT 1"),
     event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
+    yes: db.prepare("SELECT id FROM events WHERE kind = 'setting' AND json_extract(payload, '$.name') = ? AND project IN (?, '*') ORDER BY (project = '*'), id DESC LIMIT 1"),
   };
   const running = () => [...listens.values()].find((l) => l.status === 'running') ?? null;
   const waitingList = () => [...listens.values()].filter((l) => l.status === 'waiting');
+  // Whether the owner's one yes for the songs of this film covers it, asked anew each time, so that it ends when it is turned off.
+  const covered = (l) => l.song === true && !l.browser && songPage(l.url) && store.settingOf(l.project, SONGS_YES) === true;
+  // Starts the next one it covers, where nothing runs.
+  function goOn() {
+    if (running()) return; const l = waitingList().find(covered); if (!l) return;
+    l.allowed = SONGS_YES; begin(l, { id: q.yes.get(SONGS_YES, l.project)?.id ?? null });
+  }
   // Ended listens past the last ENDED_KEEP are let go (their end stays in the activity log).
   function prune() {
     const ended = [...listens.values()].filter((l) => !['waiting', 'running'].includes(l.status));
@@ -662,7 +677,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
   function sweep() {
     let gone = false;
     for (const l of waitingList()) {
-      if (Date.now() >= l.expires) { l.status = 'expired'; note(l, 'listen_end', { listen: l.id, project: l.project, status: 'expired' }); gone = true; }
+      if (Date.now() >= l.expires && !covered(l)) { l.status = 'expired'; note(l, 'listen_end', { listen: l.id, project: l.project, status: 'expired' }); gone = true; }
     }
     if (gone) store.activity.changed?.();
   }
@@ -682,7 +697,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     id: l.id, status: l.status, project: l.project, lane: l.lane,
     by: { lane: l.lane, ...(store.roleOfLane?.(l.lane) ?? { role: null, name: null, mark: null }) },
     url: l.url, host: hostOf(l.url), name: l.name,
-    ...(l.browser ? { browser: l.browserName, asked_by: 'cut0', ...(l.fallbackOf ? { after: l.fallbackOf } : {}) } : {}), start_s: l.start_s, seconds: l.seconds, label: l.label, ...(l.song ? { song: true } : {}), time: l.time, ...(l.status === 'waiting' ? { expires: new Date(l.expires).toISOString() } : {}),
+    ...(l.browser ? { browser: l.browserName, asked_by: 'cut0', ...(l.fallbackOf ? { after: l.fallbackOf } : {}) } : {}), start_s: l.start_s, seconds: l.seconds, label: l.label, ...(l.song ? { song: true } : {}), ...(l.allowed ? { allowed_by: `the owner's yes to the songs of this film (${l.allowed})` } : {}), time: l.time, ...(l.status === 'waiting' ? { expires: new Date(l.expires).toISOString() } : {}),
     ...(l.result ? { result: l.result } : {}), ...(l.next ? { next: l.next } : {}), line: l.line, consent: consent(l),
   });
 
@@ -728,6 +743,9 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       id, lane: ctx.lane, project: a.project, url, name: `a page on ${hostOf(url)}`, browser: null, start_s: a.start_s ?? 0, seconds: a.seconds, label: a.label.trim(), ...(a.song ? { song: true } : {}),
       time: new Date().toISOString(), expires: Date.now() + expiresMs, status: 'waiting',
     };
+    if (covered(l)) {
+      listens.set(id, l); l.line = `${id} waits until cut0 is done listening to ${running()?.name}: the owner lets it listen to the songs of this film.`; goOn(); prune(); return view(l);
+    }
     l.line = `Asked the owner to let cut0 listen to ${l.name} for ${a.seconds} s: ${id} waits for the owner's yes.`;
     listens.set(id, l);
     prune();
@@ -803,7 +821,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       try {
         const m = r.measures;
         const run = store.startRun(extractorActor('listen', 'cut0-listen', '1'), l.project, {
-          params: { listen: l.id, host: hostOf(l.url), start_s: l.start_s, seconds: l.seconds, label: l.label, event: l.event },
+          params: { listen: l.id, host: hostOf(l.url), start_s: l.start_s, seconds: l.seconds, label: l.label, event: l.event, ...(l.allowed ? { allowed: l.allowed } : {}) },
         });
         const about = { label: l.label, host: hostOf(l.url), title: r.title, from_s: r.from_s, heard_s: r.heard_s, ...(r.via ? { via: r.via } : {}) };
         const [music, loudness, song] = store.observe(run, [
@@ -822,6 +840,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     note(l, 'listen_end', { listen: l.id, project: l.project, status: l.status, heard_s: Math.round(r.heard_s ?? 0), ...(l.result ? { result: l.result } : {}) });
     prune();
     store.activity.changed?.();
+    if (!closing) goOn();
   }
 
   // A new listen that cut0 itself puts to the owner: the same page in the owner's default
@@ -899,10 +918,11 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       return undefined;
     },
     // The listens waiting for the owner's yes, for the live stream.
-    waiting() { sweep(); return waitingList().map(view); },
+    waiting() { sweep(); return waitingList().filter((l) => !covered(l)).map(view); },
     // GET /api/board/listens: every listen since the daemon started, newest first.
     view(p) { if (p !== '/api/board/listens') return undefined; sweep(); return { listens: [...listens.values()].reverse().map(view) }; },
     async stopAll() {
+      closing = true;
       clearInterval(timer);
       const l = running();
       if (l) { l.control.stop(); await l.done; }

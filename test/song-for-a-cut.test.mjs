@@ -57,3 +57,19 @@ test('a page that was listened to for its song is told the same way, at the seco
   t.diagnostic(`page: starts off by ${o.map((x) => x[0].toFixed(2)).join(' ')}; ends off by ${o.map((x) => x[1].toFixed(2)).join(' ')}`); assert.ok(o.every(([a, b], i) => a < (i === 3 ? 0.6 : 0.15) && b < 0.2), JSON.stringify(o)); assert.equal(s.listened_to, 'www.youtube.com');
   assert.ok(!s.can_stop.some((x) => x.includes('its own end')), 'what was not heard to the end has no end');
 });
+
+test('one yes lets a chat listen to the songs of one film, and to no other page', async () => {
+  const ask = (more, project = P, t = token) => tool(d, t, 'listen', { project, url: 'https://www.youtube.com/watch?v=second', seconds: 3, label: 'a second song', song: true, ...more });
+  const over = (id, t = token) => waitFor(async () => { const s = (await tool(d, t, 'listen', { id })).json; return !['waiting', 'running'].includes(s.status) && s; }, { timeoutMs: 60000 });
+  const no = async (id) => { const r = await request(`http://127.0.0.1:${d.port}/api/owner/listen/stop`, { method: 'POST', body: { listen: id }, headers: board(d) }); assert.equal(r.json.status, 'declined', r.text); };
+  const waits = async (more, project, t) => { const r = await ask(more, project, t); assert.equal(r.json.status, 'waiting', r.text); assert.ok(d.listener.waiting().some((l) => l.id === r.json.id)); await no(r.json.id); };
+  await waits({}); assert.ok((await setting('agent.songs', true)).status < 300);
+  const other = path.join(dir, 'other'); fs.mkdirSync(other); fs.copyFileSync(path.join(dir, 'music', 'band.wav'), path.join(other, 'b.wav')); assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'made-2', folder: other, title: 'Other' })).status, 200);
+  // Two chats ask at once: the second waits for the first, and the owner is asked for neither.
+  const second = await mint(d, 'chat-song-2'); const a = await ask({}); assert.equal(a.json.status, 'running', a.text); assert.match(a.json.allowed_by, /agent\.songs/); const b = await ask({}, P, second); assert.equal(b.json.status, 'waiting'); assert.deepEqual(d.listener.waiting(), []);
+  assert.equal((await over(a.json.id)).status, 'done'); assert.equal((await over(b.json.id, second)).status, 'done');
+  // What it does not cover: a clip that is no song, a page of no such site, another film, and what is refused stays refused.
+  await waits({ song: undefined }); await waits({ url: 'https://songs.example.com/one' }); await waits({ url: 'https://youtube.com.example.net/one' }); await waits({}, 'made-2');
+  for (const url of ['http://127.0.0.1/a', 'https://user:pw@www.youtube.com/watch?v=x', 'http://printer/']) assert.equal((await ask({ url })).status, 422, url);
+  assert.ok((await setting('agent.songs', false)).status < 300); await waits({});
+});

@@ -53,14 +53,14 @@ import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
-  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'agent.moments': 'boolean', 'chat.yes': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'agent.moments': 'boolean', 'agent.songs': 'boolean', 'chat.yes': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.cloud_model': ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   'vlm.stills_max': { min: 1, max: 20 }, 'vlm.start_chat': 'string', 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
-  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false, 'agent.moments': false, 'chat.yes': false,
+  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false, 'agent.moments': false, 'agent.songs': false, 'chat.yes': false,
   'look.here': false, 'vlm.cloud': false, 'vlm.cloud_model': 'claude-sonnet-5-6', 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'vlm.start_chat': '', 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
@@ -150,6 +150,7 @@ const SETTING = {
   'share.frames_day': { label: 'Stills per Day', value: (v) => plural(v, 'picture') },
   'chat.pictures': { label: 'Play in Chats', value: SWITCH },
   'agent.moments': { label: 'Find Moments', value: SWITCH },
+  'agent.songs': { label: 'Listen to Songs', value: SWITCH },
   'chat.yes': { label: 'Allow by Chat', value: SWITCH },
   'look.here': { label: 'Describe on This Mac', value: SWITCH },
   'vlm.cloud': { label: 'Describe with Claude', value: SWITCH },
@@ -840,6 +841,7 @@ function groupsOf() {
     ]),
     ...under('Agent Actions', [
       settingRow('agent.film_parts', agents, { ...permOpts, sentence: 'Agents can change the film\'s parts and versions.' }),
+      { ...settingRow('agent.songs', [['Pages', 'YouTube, Vimeo, SoundCloud, Bandcamp and five music libraries'], ['Kept', 'Numbers alone, no sound'], ['Still Asks', 'For any other page, and for your own browser']], permOpts), sentence: 'A chat can listen to a page for a song without asking you each time.' },
       { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
       { ...settingRow('chat.yes', [['Covers', SETTING['agent.moments'].label], ['Never', 'What costs money, leaves this Mac or deletes'], ...allowedFacts(permScope)], permOpts), sentence: 'A yes you type in a chat counts as your approval. cut0 reads it in the chat itself.' },
     ]),
