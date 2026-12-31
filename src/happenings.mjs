@@ -244,7 +244,7 @@ export function readHappenings(store, project, reader = OWNER_READER) {
       title: withPeople(words.title, person) ?? null, what: withPeople(words.what, person) ?? null, feels: words.feels ?? null, good_for: words.good_for ?? null, who: keys.map(person).filter(Boolean), comes_back: words.comes_back ?? [],
       best: bestOf(clips, open, words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null, ...(looked === 'cloud' ? { model: cloud.model } : {}) }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
       ...(g.fixed ? { put_together_by: g.by } : {}), ...(theirs.length ? { theirs } : {}),
-    }, { title: words.title ?? null, what: words.what ?? null, confirmed }));
+    }, { title: words.title ?? null, what: words.what ?? null, confirmed, wrote: Object.fromEntries(WORDS.filter((k) => words[k] !== undefined).map((k) => [k, by.person[k] !== undefined ? 'person' : by.agent[k] !== undefined ? 'agent' : 'local'])) }));
   }
   if (kept.size > 12) kept.clear(); const value = { happenings: out, stretches, rest_s: worked_out.rest === null ? null : Math.round(worked_out.rest) }; kept.set(key, value); return value;
 }

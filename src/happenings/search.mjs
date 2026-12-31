@@ -1,6 +1,6 @@
 // Finds a clip by what happens in it: the line somebody wrote who looked at it (or a model that was shown stills), with what is said
-// of the happening it belongs to. A clip is found by its own line first; that a word stands in the title of its happening,
-// or in the line of another clip of it, counts less. Words that mean the same are found too (meanings.mjs, deeds.mjs), a
+// of the happening it belongs to. The title of a happening weighs most, and of its clips those stand first whose own line has the word too; that a
+// word stands in what else is said of it (how it feels, what it is good for, what comes back, the place), or in the line of another clip, counts less. Words that mean the same are found too (meanings.mjs, deeds.mjs), a
 // word that stands in few lines says more than one that stands in most, and no model is asked. What somebody wrote of some seconds
 // alone, in a label or a claim, is a line of its own, with those seconds.
 import { lookedAt, readHappenings, seenByClip, wroteOfSeconds } from '../happenings.mjs';
@@ -12,7 +12,8 @@ import { lookedBy } from './store.mjs';
 
 // What a word is worth by where it stands: in the sentence of the clip, among the things to be seen in it, in what is said of
 // the whole happening, in how somebody in it looks, in the line of another clip of it, in how it is filmed.
-const IN = { line: 1, words: 0.8, title: 0.62, looks: 0.55, about: 0.45, beside: 0.34, how: 0.3 };
+const IN = { line: 1, words: 0.8, title: 1.05, looks: 0.55, about: 0.45, beside: 0.34, how: 0.3 };
+const BOTH = 0.1; // a word of the title that the line of the clip has as well
 const LOCAL = 0.9; const CLOUD = 0.95; // a line of the model on this Mac, or of a cloud model, next to one of somebody who looked
 const NEAR = 0.12; const ORDER = 0.06; // for words that stand by one another in the line as they were asked
 const TAKES = 0.04; // how much each further take of one happening gives way
@@ -58,8 +59,10 @@ function linesOf(store, project, reader) {
       let n = 0; const mine = new Set(line.map((x) => x.r));
       for (const { r, thing, w, place, said } of line) if (w && A_PERSON.test(w)) for (const [k, x] of inPeople(w)) { put(k, x * IN.line * own, place); mine.add(k); } else { put(r, (thing ? 0.5 : 1) * IN.line * own, place, said ?? w); if (w && place !== null) n += 1; }
       for (const { r, thing, w, said } of wordsOfLine(words.join(' , '))) put(r, (thing ? 0.5 : 1) * IN.words * own, null, said ?? w); for (const r of wordsIn(String(how ?? '').toLowerCase()).map(rootOf)) put(r, IN.how);
-      for (const [r, worth] of whole) put(r, worth * own); for (const [r, x] of marks) if (!inLines.has(r)) put(r, x.worth * own, null, x.said); for (const [r, k] of others) if (!mine.has(r) || k > 1) put(r, IN.beside * own, null, null, true);
-      docs.push({ c, h, at, n, parts, by }); for (const [r, x] of at) if (x.worth >= IN.words * LOCAL) counts.set(r, (counts.get(r) ?? 0) + 1); for (const r of at.keys()) inAll.set(r, (inAll.get(r) ?? 0) + 1);
+      // How many lines have a word is counted by what they say themselves: a title is said once, and not once for each of its clips.
+      for (const [r, x] of at) if (x.worth >= IN.words * LOCAL) counts.set(r, (counts.get(r) ?? 0) + 1);
+      for (const [r, worth] of whole) put(r, worth * own + ((at.get(r)?.worth ?? 0) >= IN.line * own ? BOTH : 0)); for (const [r, x] of marks) if (!inLines.has(r)) put(r, x.worth * own, null, x.said); for (const [r, k] of others) if (!mine.has(r) || k > 1) put(r, IN.beside * own, null, null, true);
+      docs.push({ c, h, at, n, parts, by }); for (const r of at.keys()) inAll.set(r, (inAll.get(r) ?? 0) + 1);
     };
     for (const c of h.clips) {
       for (const { part, line } of alone.get(c)) put1(c, line, { by: part.by, parts: [part] });

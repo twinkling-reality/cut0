@@ -81,5 +81,6 @@ function stillsOf(answer) {
     fs.writeFileSync(file, Buffer.from(c.data, 'base64'), { mode: 0o600 });
     return file;
   });
+  if (facts.sheet) return { ...facts, sheet: { ...facts.sheet, file: files[0] ?? null }, look: `Open the file to see it, and remove ${dir} when you have.` };
   return { ...facts, frames: facts.frames.map((f, i) => ({ ...f, file: files[i] ?? null })), look: `Open each file to see it, and remove ${dir} when you have.` };
 }

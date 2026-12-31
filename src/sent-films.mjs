@@ -152,6 +152,7 @@ export function readSentLedger(store, project, { root = null, format = null, rea
       verdicts: verdictsByFilm.get(f.name) ?? [],
       ...(f.total_frames ? { total_frames: f.total_frames } : {}),
       ...(f.total_duration_s ? { total_duration_s: f.total_duration_s } : {}),
+      ...(f.first_minute ? { first_minute: true } : {}),
     };
     if (isOwner) {
       if (f.dir) out.dir = f.dir;
@@ -353,10 +354,10 @@ export const partsKept = (store, project) => (store.seesPrivateNames(project) ? 
 
 // working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
 // lists: also the file of each part's list, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
-export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false } = {}) {
+export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null } = {}) {
   store.needProject(project);
   const root = folder ?? inferProjectRoot(store, project);
-  const fmt = root && fs.existsSync(root) ? readProjectFormat(root, store, project) : null;
+  const fmt = format ?? (root && fs.existsSync(root) ? readProjectFormat(root, store, project) : null);
   const manifest = root && fmt ? readFilmManifest(root, fmt) : liveManifest(store, project);
   const ledger = readSentLedger(store, project, { root, format: fmt, reader: { owner: true }, words: false });
   const targetName = name || ledger.current;
@@ -484,6 +485,8 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
     fps: round6(fps),
     duration_s: round6(totalDurationS),
     told: film?.told ?? null,
+    // Whether it is the first minute alone, of a film that goes on (first-minute.mjs).
+    ...(film?.first_minute ? { first_minute: true } : {}),
     video_url: media ? `/api/board/sent-films/video?project=${encodeURIComponent(project)}&name=${encodeURIComponent(targetName)}` : null,
     phone_size_bytes: media?.size_bytes ?? null,
     parts: partsOut,

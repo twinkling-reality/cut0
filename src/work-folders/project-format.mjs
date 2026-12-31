@@ -311,6 +311,7 @@ function sentNote(dir) {
     declared_changes: Array.isArray(v.declared_changes) ? v.declared_changes : null,
     whys: v.whys && typeof v.whys === 'object' && !Array.isArray(v.whys) ? Object.fromEntries(Object.entries(v.whys).filter(([, x]) => str(x)).map(([k, x]) => [k, str(x)])) : null,
     replies: Array.isArray(v.replies) ? v.replies.filter((r) => str(r?.note) && str(r.text)).map((r) => ({ note: str(r.note), text: str(r.text), at_s: Number.isFinite(r.at_s) && r.at_s >= 0 ? r.at_s : null })) : null,
+    first_minute: v.first_minute === true ? true : null,
     asked: Array.isArray(v.asked) ? v.asked.map(str).filter(Boolean) : null,
     set_ups: Array.isArray(v.set_ups) ? v.set_ups.filter((r) => str(r?.text) && Number.isFinite(r.at_s)).map((r) => ({ at_s: r.at_s, back_s: Number.isFinite(r.back_s) ? r.back_s : null, text: str(r.text), ...(str(r.how) ? { how: str(r.how) } : {}) })) : null,
   };
@@ -319,6 +320,13 @@ function sentNote(dir) {
 
 // The parts of a cut in the order they play, as what was written when it was sent says it; null where nothing does.
 export const sentOrder = (dir) => { const { parts } = sentNote(dir); return parts?.length ? parts.map((p) => p.name) : null; };
+
+// The cut that others are held against, or null: the one sent last, and where that is the first minute alone (first-minute.mjs), the last one of
+// more. The sent cuts as listSentFilms gives them.
+export function lastWhole({ films, last_sent }) {
+  const last = films.find((f) => f.name === last_sent) ?? films.at(-1) ?? null;
+  return last?.note?.first_minute ? films.findLast((f) => !f.note?.first_minute) ?? null : last;
+}
 
 export function listSentFilms(root, format = null) {
   if (!root) return { last_sent: null, films: [] };

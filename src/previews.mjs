@@ -39,6 +39,7 @@ import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import {
   PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, songUnder, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
+import { endsIt, faulty, wayOf } from './on-chip.mjs';
 import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 import {
   STILL_EDGE, STILLS_AT_ONCE, STILLS_WAITING, STILLS_ASKED, STILL_WAITING_LINE, NONE_WHY, STILLS_ANSWER_MS, createPreviewStills,
@@ -729,7 +730,7 @@ export function createPreviews({
         aborts.add(wait);
         next.leave = () => wait.abort();
         const onWait = (why) => { state.waiting = why; bumpVer(); };
-        await heavy.run({ kind: 'a preview', now: turn === 'owner', signal: wait.signal, onWait }, () => {
+        await heavy.run({ kind: 'a preview', film: next.rec?.spec?.project ?? null, now: turn === 'owner', signal: wait.signal, onWait }, () => {
           aborts.delete(wait);
           next.waiting = false;
           state.waiting = null;
@@ -768,15 +769,28 @@ export function createPreviews({
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const abort = new AbortController();
-        const run = async (encoder) => {
+        const run = async (encoder, chip = false) => {
           aborts.add(abort);
-          const go = () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT }), { signal: abort.signal });
+          const go = async () => {
+            const ways = chip ? new Map() : null;
+            if (chip) for (const id of new Set(plan.job.parts.flatMap((p) => p.pictures ?? []).filter((p) => p.file && !p.still).map((p) => p.file))) { const { path: at } = resolve(id); ways.set(at, await wayOf(at, { long: Math.max(plan.job.box.w, plan.job.box.h) })); }
+            if (chip && ![...ways.values()].some((w) => w.chip)) return false;
+            const { stderr } = await ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT, ways }), { signal: abort.signal });
+            return !chip || !faulty(stderr);
+          };
           try {
-            await withQos(qos, () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+            if (!await withQos(qos, () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()))) return false;
           } finally { aborts.delete(abort); }
-          state.encoder = encoder;
+          state.encoder = encoder; state.decoder = chip ? 'chip' : 'processor';
+          return true;
         };
-        try { await run('videotoolbox'); } catch (e) {
+        // Decoded on the chip where a clip is worth it, else, or where that does not do, by the processor.
+        const byChip = () => run('videotoolbox', true).catch((e) => {
+          if (endsIt(e) || stopping || jobSignalNow()?.aborted) throw e;
+          log(`preview ${rec.id}: the chip did not decode it, so the processor does: ${String(e.stderr || e.message).split('\n')[0]}`);
+          return false;
+        });
+        try { if (!await byChip()) await run('videotoolbox'); } catch (e) {
           if (stopping || jobSignalNow()?.aborted) throw e;
           log(`preview ${rec.id}: the hardware encoder failed, using libx264: ${String(e.stderr || e.message).split('\n')[0]}`);
           await run('x264');

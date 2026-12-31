@@ -50,6 +50,14 @@ one second of sound. Where that reads, or another step read the clip before, the
 What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
 `cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
 
+Pictures are decoded by the video chip of the Mac first: stills, picture sheets, previews, playback copies and copies with a part
+blacked out (`src/on-chip.mjs`). The chip makes them small before they are brought over, by halves, so one still of a 4K clip in 10-bit
+HEVC takes about 0.15 s of the processor instead of 3 to 4. ffmpeg does not turn what stays on the chip, so the turn is read from
+the file and made on the small picture. HDR stays as it was filmed in a still, and is made SDR in a playback copy, as before.
+Clips of 1280x720 and less, interlaced or mirrored ones, and kinds of picture the chip does not take are decoded by the
+processor. So is a file where the chip fails, says something about it, or gives a green picture or none. An HDR clip the chip cannot
+decode still gets its colours made on the GPU.
+
 Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
 picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with
 `sound_status` `"no decoder"`, while its sound and loudness jobs are skipped. File details jobs are
@@ -451,6 +459,17 @@ found 1 of 51 on the recordings. Listen to a join before a film goes out.
 A project's media comes with facets by day, device, place, kind, held state, use in the film,
 sequence and observation type, each also a filter. One asset's whole record comes in one call: its
 details, observations, claims, the owner's words, steps, links, posts, timeline uses and jobs.
+
+## The small copy stills are taken from
+
+Every clip longer than 960 on its longer side gets a small copy to look at (`src/small-copies.mjs`): 640 on the longer side, no sound,
+a key frame every 15 pictures, about 1.2 Mb/s, in `small/` of the data folder. cut0 makes them in the background, one at a time, on the
+chip and through the gate for heavy work. `look_at_frames` and the picture pages of `cut0 kit` read it instead of the clip, and
+read the clip where there is none. Each picture in it is at the second it has in the clip, also where the rate varies. HDR is made SDR in it.
+
+A clip with anything held back has none: the copy goes when something is held, and is made again when nothing is any more. A copy
+nobody looked at for 30 days is put away with the playback copies, and is made again after somebody wanted it. They count as
+playback copies in Settings. A clip whose picture begins later than its sound has none, as its seconds would not be those of the clip.
 
 ## Frame lookup
 

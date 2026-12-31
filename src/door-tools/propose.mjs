@@ -10,6 +10,7 @@ import { BUDGET, fitFindBudget } from '../read-budget.mjs';
 import { BEST, BESIDE } from '../footage/short.mjs';
 import { LOOK_AT_THEM, NOTHING } from '../footage/looked.mjs';
 import { emptiedLine } from '../footage/asked.mjs';
+import { happeningsOf, happeningsSaying } from '../happenings/given.mjs';
 import { piecesGiven } from '../footage/sentence.mjs';
 import { problemsAt } from '../problems.mjs';
 import { askInRecords, needReasons } from '../says-why.mjs';
@@ -19,9 +20,10 @@ import { queryRangeFacts } from '../range-facts.mjs';
 import { validateStoryPlanInput, storyPlanAdvisory } from '../story-plan.mjs';
 import { isRangeFactInput } from '../range-facts-store.mjs';
 import { offered, offeredLine } from './stories.mjs';
-import { short, plural, rulesIn, tookBack, stillOpen, measuredReply, doneOf, unlookedOfBranches } from './views.mjs';
+import { short, plural, rulesIn, tookBack, stillOpen, measuredReply, doneOf, againstVersions } from './views.mjs';
 
 const PROPOSE_MANY_MAX = 50;
+const MOST_HAPPENINGS = 5; // whose words go along with what find gives
 const DIRECT_CLAIM_FIELDS = ['subject', 'asset', 'in', 'out', 'predicate', 'value', 'confidence', 'basis', 'how', 'evidence', 'supersedes', 'class'];
 const DIRECT_FACT_FIELDS = ['asset', 'range', 'from_s', 'to_s', 'in', 'out', 'kind', 'label', 'value', 'raw', 'confidence', 'source', 'analyzer', 'analyzer_version', 'run', 'checked', 'note', 'class', 'supersedes'];
 
@@ -67,14 +69,16 @@ export function createProposeTools({
     const ofFootage = !types || types.some((t) => FOOTAGE_TYPES.has(t));
     // Who looks for laughing is told which lines end in a laugh, which no words find.
     const laughs = a.project && ofFootage ? graph.laughsFor(a.project, [asked, ...phrasings], { asset: a.asset ?? null }) : null;
-    const out = (found, past = 0, left = null) => {
+    // What was written of the happenings the clips belong to, each once: how it feels, what it is good for, what comes back, the place, its moments.
+    const written = (list, first = []) => { const all = a.project && ofFootage ? happeningsOf(store, a.project, graph.reader(), list.map((x) => x.asset).filter(Boolean), { most: MOST_HAPPENINGS, first }) : []; return all.length ? { happenings: all } : {}; };
+    const out = (found, past = 0, left = null, first = []) => {
       // Where the footage was searched too: how much of it there was to look through, and where to look next.
       const there = a.project && asked && ofFootage ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
       const coming = !there && a.project && types && ofFootage ? graph.comingFor(a.project) : null;
       const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : coming ? { looked: coming } : {};
-      const { items, items_left_out: cut, standing: stList, standing_left_out: stLeft } = fitFindBudget({ items: found, ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
+      const { items, items_left_out: cut, standing: stList, standing_left_out: stLeft, happenings } = fitFindBudget({ items: found, ...(laughs ? { laughs } : {}), ...written(found.slice(0, limit), first) }, { standing, project: a.project, budget: BUDGET.find });
       const more = past + (cut?.count ?? 0);
-      return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
+      return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(happenings ? { happenings } : {}), ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
     };
     const inFootage = () => {
       // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
@@ -92,8 +96,8 @@ export function createProposeTools({
       if (first) return first.then(inFootage);
       const shots = graph.shotsFor(...question);
       const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
-      if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots) };
-      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
+      if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots), ...written(typed.slice(0, BESIDE.shots)) };
+      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
       const { total_clips: all, near, near_clips: some } = shots;
       const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
       const fit = !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
@@ -159,8 +163,9 @@ export function createProposeTools({
         return l && (!a.status || l.status === a.status) ? l : null;
       });
       // No record has every word of it: it is a sentence then, and the footage is asked it as one.
-      if (!hits.length && a.project && ofFootage && !types && /\S\s+\S/.test(asked)) { [phrasings, asked] = [[asked], '']; return inFootage(); }
-      return out(hits, 0, graph.leftOut(a.project, among));
+      const says = a.project && ofFootage && !a.asset ? happeningsSaying(store, a.project, graph.reader(), asked) : [];
+      if (!hits.length && a.project && ofFootage && !types && (says.length || /\S\s+\S/.test(asked))) { [phrasings, asked] = [[asked], '']; return inFootage(); }
+      return out(hits, 0, graph.leftOut(a.project, among), says);
     }
     let items = [];
     if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
@@ -366,7 +371,7 @@ export function createProposeTools({
     const checked = checks.run(a.project, checks.rangesOf(ids, records));
     const measured = measuredReply(store, a.project, graph.reader(), records);
     const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
-    const unlookedMany = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
+    const against = againstVersions(store, a.project, records.branches, graph.reader());
     const counts = [
       ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
       ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
@@ -383,9 +388,9 @@ export function createProposeTools({
       ...rulesIn(standing),
       ...(checked.checks && checked.ranges ? { checks: checked } : {}),
       ...(planAdv ? { advisories: [planAdv] } : {}),
-      ...(unlookedMany ? { unlooked: { shots: unlookedMany.shots, of: unlookedMany.of, clips: unlookedMany.clips } } : {}),
+      ...against.reply,
       ...measured.reply,
-      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${tookItems} item${tookItems === 1 ? '' : 's'} in ${a.project}.${leftOut.length ? ` Not written: ${leftOut.length} of ${a.items.length}, each with its reason in left_out. Put ${leftOut.length === 1 ? 'it' : 'them'} right and send ${leftOut.length === 1 ? 'it' : 'them'} alone.` : ''}${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedMany ? ` ${unlookedMany.agentLine}` : ''}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
+      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${tookItems} item${tookItems === 1 ? '' : 's'} in ${a.project}.${leftOut.length ? ` Not written: ${leftOut.length} of ${a.items.length}, each with its reason in left_out. Put ${leftOut.length === 1 ? 'it' : 'them'} right and send ${leftOut.length === 1 ? 'it' : 'them'} alone.` : ''}${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${against.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
     };
   }
 
@@ -445,7 +450,7 @@ export function createProposeTools({
     const checked = checks.run(a.project, checks.rangesOf(ids, records));
     const measured = measuredReply(store, a.project, graph.reader(), records);
     const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
-    const unlookedOne = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
+    const against = againstVersions(store, a.project, records.branches, graph.reader());
     const open = hasAsks ? stillOpen(store, a.answers_asks) : null;
     let criticHolds = null;
     if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
@@ -475,8 +480,8 @@ export function createProposeTools({
       ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
     ];
     return {
-      ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(storyPlanRecorded ? { story_plan_event: storyPlanRecorded } : {}), ...(storiesMade ? { stories: storiesMade } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...(planAdv ? { advisories: [planAdv] } : {}), ...(unlookedOne ? { unlooked: { shots: unlookedOne.shots, of: unlookedOne.of, clips: unlookedOne.clips } } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedOne ? ` ${unlookedOne.agentLine}` : ''}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
+      ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(storyPlanRecorded ? { story_plan_event: storyPlanRecorded } : {}), ...(storiesMade ? { stories: storiesMade } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...(planAdv ? { advisories: [planAdv] } : {}), ...against.reply, ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+      line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${against.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
     };
   }
 

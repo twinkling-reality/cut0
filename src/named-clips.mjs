@@ -50,13 +50,13 @@ function replaced(x, steps, at, put) {
 
 // The same arguments for the activity log, with no name in them.
 const NAMED = '[file name]';
-export function withoutNames(args) {
+export function withoutNames(args, more = []) {
   const one = (x, paths) => {
     let out = x;
     for (const p of paths) out = replaced(out, p, '', (y) => { const n = nameIn(y); return !n ? y : n.key ? { ...y, [n.key]: NAMED } : NAMED; });
     return replaced(out, ['branches', '*'], '', (b) => (isMap(b) && b.version_file !== undefined ? { ...b, version_file: NAMED } : b));
   };
-  return isMap(args) && Array.isArray(args.items) ? { ...args, items: args.items.map((x) => one(x, [[], ['subject'], ...CLIPS])) } : one(args, CLIPS);
+  return isMap(args) && Array.isArray(args.items) ? { ...args, items: args.items.map((x) => one(x, [[], ['subject'], ...CLIPS])) } : one(args, [...more, ...CLIPS]);
 }
 
 // What the names turned out to be, in one line.
@@ -178,5 +178,5 @@ export function createNamedClips({ store, workFolders = null, heldOf, shown }) {
       named: named.map((n) => (n.ranges ? { ...n, ranges: n.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r.uri : HELD)) } : n)),
     };
   }
-  return { take };
+  return { take, clipsCalled };
 }

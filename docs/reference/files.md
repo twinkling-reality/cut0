@@ -95,8 +95,9 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 
 Beside the key folders, `~/Library/Application Support/cut0/this-mac/` (mode 700) is shared by every cut0 and
 every `cut0 run` of this person. It holds `limits.json`, [the limits of this Mac](../how-to/limit-heavy-work.md)
-as they were last set, and a small file for each heavy job that runs (`places/`) or waits (`line/`), with the
-job's process and no name of a file or film. A job that crashed leaves its file behind; the next one that
+as they were last set, with the folders of the film that has the first place, and a small file for each heavy job
+that runs (`places/`) or waits (`line/`), with the job's process, short sums of the chat and the film it is for, and no
+name of a file or film. `served/` has an empty file for each chat that had a place within a day, with the time of the last one. A job that crashed leaves its file behind; the next one that
 looks for a place removes it. Nothing is lost when the folder is deleted while nothing runs: cut0 writes it again
 when it starts.
 

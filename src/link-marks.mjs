@@ -15,6 +15,7 @@ import { groupsOf } from './happenings.mjs';
 import { newestRuns } from './newest.mjs';
 import { OWNER_READER } from './footage/common.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
+import { madeTables } from './link-verdicts.mjs';
 import { picturesByClip } from './visual-search.mjs';
 
 const VERSION = 1;
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS link_alike (
   project TEXT NOT NULL, kind TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, i INTEGER NOT NULL, j INTEGER NOT NULL, alike REAL NOT NULL, PRIMARY KEY (project, kind, a, b)
 ) WITHOUT ROWID;`;
 const ready = new WeakSet();
-const tables = ({ db }) => { if (!ready.has(db)) { db.exec(TABLES); ready.add(db); } return db; };
+const tables = (store) => { const { db } = store; if (!ready.has(db)) { madeTables(store, TABLES); ready.add(db); } return db; };
 
 const r2 = (x) => Math.round(x * 100) / 100; const r3 = (x) => Math.round(x * 1000) / 1000;
 const num = (x) => typeof x === 'number' && Number.isFinite(x);

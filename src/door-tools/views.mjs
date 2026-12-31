@@ -6,7 +6,7 @@ import { Refusal, isStr } from '../refusal.mjs';
 import { scanSaid } from '../ingest/folder.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '../holds.mjs';
-import { readTime } from '../records.mjs';
+import { ASSET_ID, readTime } from '../records.mjs';
 import { PRIVATE } from '../graph.mjs';
 import { seconds } from '../time.mjs';
 import { outstanding } from '../presence.mjs';
@@ -14,7 +14,8 @@ import { versionResultsOf } from '../version-results.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { createNamedClips } from '../named-clips.mjs';
 import { listed } from '../agent-loop/words.mjs';
-import { unlookedShots } from '../happenings.mjs';
+import { smallFirstOf } from '../first-minute.mjs';
+import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
 import { postAt } from '../links.mjs';
@@ -30,11 +31,17 @@ export const rulesIn = (told) => (told ? { standing: told.list, ...(told.left ? 
 // The questions a chat took back in a call, said first.
 export const tookBack = ({ withdraw: ids }) => (ids?.length ? `Took back ${listed(ids)}: nobody is asked ${ids.length === 1 ? 'it' : 'them'} any more. ` : '');
 
-const assetOfRange = (r) => (typeof r === 'object' && r ? (r.asset ?? null) : typeof r === 'string' ? (/^cut0:\/\/(?:range|asset)\/([^/?#]+)/.exec(r)?.[1] ?? null) : null);
-export const unlookedOfBranches = (store, project, branchIds, reader) => {
-  const assets = branchIds.flatMap((id) => (store.getBranch(id)?.ranges ?? []).map(assetOfRange).filter(Boolean));
-  return assets.length ? unlookedShots(store, project, assets, reader) : null;
-};
+// What stands against the versions an agent offers (before-laid.mjs): { reply, line }, the reply's `before` by the id of each.
+export function againstVersions(store, project, ids, reader) {
+  const of = beforeLaid(store, project, reader); const before = {}; const lines = []; const unlooked = { shots: 0, of: 0, clips: 0 }; let shots = 0; let first_minute = null;
+  for (const id of ids ?? []) {
+    const b = store.getBranch(id); const its = shotsOfVersion(store, b); if (!its.length) continue; shots += its.length;
+    const told = toldTo(of(its, b.song?.asset ? [{ asset: b.song.asset, name: null, at_s: null }] : []), { files: false, how: 'Say it in the note of its range', head: `Against ${id}, and nothing is held up by it` });
+    const small = smallFirstOf(store, project, its, { of: { branch: id }, id, reader }); if (small) { (first_minute ??= {})[id] = small; lines.push(small); }
+    if (told) { before[id] = told.before; lines.push(told.line); for (const k of ['shots', 'clips']) unlooked[k] += told.unlooked?.[k] ?? 0; }
+  }
+  return { reply: { ...(unlooked.shots ? { unlooked: { ...unlooked, of: shots } } : {}), ...(Object.keys(before).length ? { before } : {}), ...(first_minute ? { first_minute } : {}) }, line: lines.map((l) => `\n${l}`).join('') };
+}
 
 // The asks an answer leaves open, or null: a shot the owner asked back is back only when a version plays
 // it (shot-back.mjs).
@@ -154,6 +161,13 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   const clipsTold = (project, opts) => store.listAssets(project, opts).filter((a) => heldOf(a.id) !== true);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   const clipNames = createNamedClips({ store, workFolders, heldOf, shown: visible });
+  // The clip an agent names by its whole file name; what is none is left as it is, and refused where it is used.
+  function clipSaid(project, said) {
+    if (typeof said !== 'string' || typeof project !== 'string' || ASSET_ID.test(said) || !store.getProject(project)) return said;
+    const { hits } = clipNames.clipsCalled(project, said);
+    if (hits.length > 1) throw new Refusal({ field: 'asset', fix: `${hits.length} clips of ${project} have that file name: ${hits.slice(0, 6).join(', ')}. Give the id of the one you mean.` });
+    return hits[0] ?? said;
+  }
   const checkModel = (v, field = 'model') => {
     if (v === undefined || v === null) return null;
     if (typeof v !== 'string' || !v.trim() || v.length > 120) {
@@ -297,7 +311,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   return {
     versionNamed, rangesToWrite, withSounds, versionOf,
     speechAllowed, privateAllowed, claimAllowed, withheld, claimWithheld,
-    heldOf, muted, clipsTold, visible, clipNames, checkModel, resolveModel,
+    heldOf, muted, clipsTold, visible, clipNames, clipSaid, checkModel, resolveModel,
     couldBe, assetView, observationView, summarize, claimView, refusedRecord, postView, wordsView, line, projectView,
   };
 }

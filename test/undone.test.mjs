@@ -354,7 +354,7 @@ test('a cut that takes something back is not sent before anything is made, and i
   const f = made(t);
   f.write({ ...f.done, Day: { shots: [A, B], sounds: song(-14) } });
   // What the film sets up is looked at next, before anything is made: that is where one that is not stopped here ends.
-  const send = (replies) => buildKitPreview(f.root, { name: 'cut-3', sent: true, told: 'The first shot runs on.', store: f.store, project: P, replies, setUps: [{}] });
+  const send = (replies) => buildKitPreview(f.root, { name: 'cut-3', sent: true, whole: true, told: 'The first shot runs on.', store: f.store, project: P, replies, setUps: [{}] });
   await assert.rejects(send(null), (x) => {
     assert.match(x.message, /^This cut takes back 1 thing they asked for and cut-2 has:\n- They said "too long"/);
     assert.match(x.message, new RegExp(`\\nNothing was sent\\. Make it as cut-2 has it.*a reply to ${f.long} in --replies`));

@@ -4,7 +4,13 @@ import crypto from 'node:crypto';
 
 export const VERDICTS = Object.freeze(['cause', 'joke', 'answer', 'back', 'none']);
 const ready = new WeakSet(); const kept = new WeakMap(); const turns = new WeakMap();
-const table = ({ db }) => { if (!ready.has(db)) { db.exec('CREATE TABLE IF NOT EXISTS link_verdicts (project TEXT NOT NULL, pair TEXT NOT NULL, verdict TEXT NOT NULL, PRIMARY KEY (project, pair)) WITHOUT ROWID'); ready.add(db); } return db; };
+// Tables of what is worked out. A program beside cut0 that may only read (cut0 kit) has empty ones of its own where cut0 has made none yet.
+export const madeTables = ({ db, readOnly }, sql) => {
+  const there = readOnly && sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g).every(([, name]) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  if (!there) db.exec(readOnly ? sql.replaceAll('CREATE TABLE', 'CREATE TEMP TABLE') : sql);
+};
+const TABLE = 'CREATE TABLE IF NOT EXISTS link_verdicts (project TEXT NOT NULL, pair TEXT NOT NULL, verdict TEXT NOT NULL, PRIMARY KEY (project, pair)) WITHOUT ROWID';
+const table = (store) => { const { db } = store; if (!ready.has(db)) { madeTables(store, TABLE); ready.add(db); } return db; };
 export const pairKey = (a, b) => crypto.hash('sha256', `${a}\n${b}`, 'hex').slice(0, 24);
 // How often something was written, for what is made from it.
 export const verdictTurn = (store) => turns.get(store) ?? 0;

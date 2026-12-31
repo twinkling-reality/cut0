@@ -17,7 +17,8 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
-import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
+import { inputOf, nicedCmd, tookTooLong } from './media.mjs';
+import { picturesTo } from './on-chip.mjs';
 import { adopt } from './heavy/job.mjs';
 import { staysOnThisMac, wordsToCome } from './asks-out.mjs';
 import { overlaps, spansOutside } from './holds.mjs';
@@ -270,11 +271,12 @@ export async function extractUnheldKeyframes({ file, hold = null, timestamps = [
     if (safeTs.length > 1 && last - first <= close && safeTs.every((t, i) => !i || t > safeTs[i - 1])) {
       const since = safeTs.map((t) => Math.max(0, t - first - 0.0005).toFixed(4));
       const pick = ['isnan(prev_selected_t)', ...since.slice(1).map((s) => `gte(t,${s})*lt(prev_selected_t,${s})`)].join('+');
-      await ffmpeg([
-        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+      const outs = safeTs.map((_, i) => path.join(dir, `f${i + 1}.jpg`));
+      await picturesTo(file, outs, { long: maxPx }, (way) => [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...way.first,
         '-ss', String(first),
         ...inputOf(file),
-        '-t', String(Math.round((last - first + 1) * 1000) / 1000), '-vf', `select='${pick}',${scaleExpr}`, '-fps_mode', 'passthrough',
+        '-t', String(Math.round((last - first + 1) * 1000) / 1000), '-vf', `select='${pick}',${way.vf}${scaleExpr}`, '-fps_mode', 'passthrough',
         '-frames:v', String(safeTs.length), '-q:v', '4',
         path.join(dir, 'f%d.jpg'),
       ]);
@@ -285,12 +287,12 @@ export async function extractUnheldKeyframes({ file, hold = null, timestamps = [
     for (let i = 0; i < safeTs.length; i++) {
       const t = safeTs[i];
       const outPath = path.join(dir, `f${i}.jpg`);
-      await ffmpeg([
-        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+      await picturesTo(file, [outPath], { long: maxPx }, (way) => [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...way.first,
         '-ss', String(t),
         ...inputOf(file),
         '-frames:v', '1',
-        '-vf', scaleExpr,
+        '-vf', `${way.vf}${scaleExpr}`,
         '-q:v', '4',
         outPath,
       ]);

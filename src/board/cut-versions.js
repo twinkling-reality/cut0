@@ -18,7 +18,7 @@ const DOT = 30; // how far under the top of a row its dot stands: the middle of 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
 const low = (t) => t && t[0].toLowerCase() + t.slice(1);
-export const cutName = (name) => name.replace(/^cut[-_ ]?(?=\d+$)/i, 'Cut ');
+export const cutName = (name) => name.replace(/^cut[-_ ]?(?=\d+$)/i, 'Cut ').replace(/^first-minute(?:-(\d+))?$/i, (_, n) => `First Minute${n ? ` ${n}` : ''}`);
 
 const had = (n) => n.cuts.length > 0;
 // The versions as rows, from the top, and how many are not among them. A row: { id, node, lane, via, to, direct }. lane: how
@@ -139,14 +139,15 @@ export function createVersions({ play, choose, changed }) {
     // The one in the film goes on being there: its round is there only to take it back from another.
     const round = !node.making && x.nodes.length > 1 && (picked || !inFilm || x.nodes.some((n) => n.wanted));
     const differs = node.making ? null : x.differs(node, r.direct);
-    const unlooked = node.unlooked?.shots > 0 ? `${node.unlooked.shots} of ${node.unlooked.of} ${node.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : null;
+    // What stands against it: all of it on the one in hand, three lines at most, and the first of the others'.
+    const stands = (node.before?.lines ?? []).slice(0, on ? 3 : 1).map((l) => l.text);
     const text = (cls, t) => (t ? h('span', { class: cls, text: t }) : null);
     const says = [node.why ?? differs, on && node.why ? differs : null];
     return h('div', { class: `ver${on ? ' now' : ''}${inFilm ? ' in-film' : ''}${node.making ? ' making' : ''}`, 'data-version': node.id, 'data-lane': String(r.lane) },
-      node.making ? null : h('button', { class: 'ver-open', type: 'button', 'aria-pressed': String(on), 'aria-label': [node.name, state, ...says, unlooked].filter(Boolean).map((t) => t.replace(/\.$/, '')).join('. '), onclick: () => play(node) }),
+      node.making ? null : h('button', { class: 'ver-open', type: 'button', 'aria-pressed': String(on), 'aria-label': [node.name, state, ...says, ...stands].filter(Boolean).map((t) => t.replace(/\.$/, '')).join('. '), onclick: () => play(node) }),
       h('div', { class: 'ver-body' }, h('span', { class: 'cut-still' }, x.picture(node)),
         h('div', { class: 'ver-words' }, h('span', { class: 'ver-head' }, h('span', { class: 'ver-name', text: node.name }), text('ver-state', state)), on || node.making ? text('ver-asked', node.asked && `\u201c${node.asked}\u201d`) : null,
-          text(`ver-why${on ? whole === node.id ? '' : ' four' : ' short'}`, says[0]), text('ver-differs', says[1]), text('ver-unlooked', unlooked))),
+          text(`ver-why${on ? whole === node.id ? '' : ' four' : ' short'}`, says[0]), text('ver-differs', says[1]), ...stands.map((t) => text('ver-stands', t)))),
       round ? h('button', { class: 'cut-choose', type: 'button', 'aria-pressed': String(picked), 'aria-label': `${node.name}: in the next cut`, title: picked ? 'Not in the next cut' : 'In the Next Cut', onclick: () => choose(node) }, icon('yes')) : null);
   }
   const rowsOf = (x) => { if (of !== x.part) { of = x.part; more = 0; } return layTree(x.nodes, { hand: x.hand, more }); };

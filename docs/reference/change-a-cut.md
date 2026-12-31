@@ -65,6 +65,46 @@ as it was there, wherever that picture goes; where two stand side by side that d
 
 What is held back by the person comes back by none of these lines, and a shot that shows some of it already shows no more of it. No cut that was sent is ever changed.
 
+## Before it is made
+
+Every answer that lays a cut, offers a version, writes an export or makes a preview says what stands against it (`src/before-laid.mjs`).
+Nothing is held up by it.
+
+> 3 of 40 shots have no cause given (V4 at 0:22, V9 at 0:41, V30 at 2:10): nothing says why they follow the one before.
+> 12 of 40 shots come from clips never seen in motion (V2 at 0:08 and 11 more).
+> They said no to the song Blue Water: "too sweet" (4 July, t85).
+
+- **No cause given** is what is counted, never "no cause". A cause is given where the line of a shot says why it is there after its bar, in
+  words that say more than "next" or "transition"; where one moment that was found in a clip holds both shots; where a [link](../explanation/media.md#links-between-moments)
+  that is more likely than not says that the second comes of the first or answers it; or where the clip goes on where it stopped. `V5: | she heard the bark` gives one to a shot that is laid, and moves nothing. The first shot follows none and needs none.
+- **Never seen in motion** counts the videos of which nobody looked at the seconds that play with four pictures a second or more
+  ([Seen in motion](../explanation/media.md)). A photo is not counted.
+- **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or
+  more of their shots are here again by the same seconds. Each has their own words and the day. What only sounds alike is not counted.
+
+`--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
+`turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
+
+## Small first
+
+A film of over 1:15 is shown by its first minute until that minute has a yes from the person (`src/first-minute.mjs`). `cut0 kit send` of the whole then
+stops before anything is made, and gives the call:
+
+> Small first. They have not said yes to the first minute of cut-1 yet. The whole is 4:10 long: show them 0:00 to 0:58 of it, and the rest once
+> they say yes. Nothing was sent.
+> The first minute alone: cut0 kit send . --first-minute --told "The boat waits, and the race begins."
+> All of it, where they asked for that or you mean it: the same again with --whole.
+
+- `--first-minute` makes and sends the film up to the end of the shot nearest to a minute. The lists stay as they are. The cut is called `first-minute`, or
+  as `--name` says, and what comes after it is not told as lost or taken back.
+- `--whole` sends all of it. A cut that is out already is sent again without it, as with a reply.
+- `cut0 kit preview`, `cut0 kit next --told`, `propose`, `export_fcpxml` and `board_post` of a movie of the film say the same line and stop nothing. In the
+  tools it is `first_minute`, with a call of `preview` for the first 60 s at most.
+- **Their yes** is one to the first minute of a cut, to a cut as a whole, or a version they chose. It holds for every cut whose first minute shows and
+  sounds the same, and no more once anything in it is another. The newest word counts. A version that is no list is compared by its shots alone.
+
+On their Film page the newest cut has First Minute with Yes and No ([First Minute](board.md#first-minute)).
+
 ## The proof
 
 `cut0 kit lay --name`, `preview` and `send` hold the new movie against the cut that was sent last:

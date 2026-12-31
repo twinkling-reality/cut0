@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { Refusal } from './refusal.mjs';
 import { seconds, nearestFrame } from './time.mjs';
 import { ffmpeg, run, withQos, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
+import { picturesTo } from './on-chip.mjs';
 import { PLAN_VERSION, CARD_KINDS, displaySizeOf, cutWindow } from './preview-plan.mjs';
 import { stillBox, stillAspect, stillArgs, stillMovieArgs, stillCardArgs, previewRate } from './preview-render.mjs';
 
@@ -192,26 +193,30 @@ export function createPreviewStills({
   async function makeStill(sp, { qos = 'owner' } = {}) {
     const out = stillOf(sp.key);
     const tmp = `${out}.part-${process.pid}-${++stillsMade}.jpg`;
-    let args;
+    let args = null;
+    let from = null;
     let checkReads = false;
     if (sp.card) {
-      args = stillCardArgs(sp, tmp);
+      args = () => stillCardArgs(sp, tmp);
     } else if (sp.movie) {
-      args = stillMovieArgs(sp, tmp);
+      from = sp.movie.file;
+      args = (way) => stillMovieArgs(sp, tmp, { way });
       checkReads = true;
     } else {
       const f = fileFor(sp.file);
       if (!f) throw new Error(`no playable file for ${sp.file}`);
       if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
-      args = stillArgs(sp, f.path, tmp);
+      from = f.path;
+      args = (way) => stillArgs(sp, f.path, tmp, way);
       checkReads = true;
     }
     const abort = new AbortController();
     aborts.add(abort);
     try {
       const go = async () => {
-        await ffmpeg(args, { signal: abort.signal });
-        if (sp.movie && !fs.existsSync(tmp)) await ffmpeg(stillMovieArgs(sp, tmp, { any: true }), { signal: abort.signal });
+        if (!from || sp.still) { await ffmpeg(args(), { signal: abort.signal }); return; }
+        const more = { long: Math.max(sp.box.w, sp.box.h), signal: abort.signal };
+        if (!await picturesTo(from, [tmp], more, args) && sp.movie) await picturesTo(from, [tmp], more, (way) => stillMovieArgs(sp, tmp, { any: true, way }));
       };
       // One picture is too little to fill a place of this Mac: it waits only while memory is short.
       await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots: sp.movie ? () => sp.movie.roots : roots }, go) : go())));

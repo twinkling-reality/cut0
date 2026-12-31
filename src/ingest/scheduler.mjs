@@ -26,6 +26,7 @@ const FULL_MOST = 1;
 // The other steps go on over the load limit too, but slowly: so many at once of all kinds while cores are free, and one at
 // background while they are all in use (FULL_MOST). They take no slot and no place that a first step could want.
 const REST_MOST = 2;
+const MADE_ROOM_MOST = 2;
 const ROOM_MS = 250; // so often it is looked whether a first step waits for a place that one of them has
 // But for these: a model on this Mac that describes clips, or says what turns in them, when nothing else is to be done.
 const IDLE_ONLY = ['look-here', 'moments', 'links', 'link-words'];
@@ -45,6 +46,7 @@ export const isFirstStep = (job) => FIRST_STEPS.includes(job.kind) && job.tier <
 // on a busy Mac background gets less than one core, and on a full one nothing for minutes. So does the film file that was
 // asked for (deliver.mjs). The rest runs at background, as does all that is caught up on for footage from before.
 const NICED = [...FIRST_STEPS, LOOK, 'deliver'];
+export const isBackground = (job) => levelOf(job) === 'background' && !job.early;
 export const levelOf = (job) => (job.tier < FIRST_ANALYSIS_TIER ? 'utility' : NICED.includes(job.kind) && job.tier < LATER_TIER ? 'nice' : 'background');
 
 // The kernel's memory pressure: 1 normal, 2 warning, 4 critical. Null where it cannot be read.
@@ -99,6 +101,7 @@ export function createScheduler({
   const activeByResource = new Map(resources.map((r) => [r, 0]));
   const resting = new Set(); // the jobs that run as one of the rest over the load limit, in no slot
   const waiters = [];
+  const madeRoom = new Map(); // by job: how often it was stopped for somebody who waits
   const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false, added: null };
   let stopController = null;
   // The slots that have work and wait in the line of this Mac (heavy/gate.mjs): { why: 'place' while
@@ -306,7 +309,7 @@ export function createScheduler({
     const { why, free } = await look();
     const most = free ? REST_MOST : FULL_MOST;
     const next = !stopping && why === 'load' && free !== null && resting.size < most ? restNext(free) : null;
-    const turn = next && await heavy.ask({ kind: 'reading footage', place: LOCAL_HEAVY.has(next.resource), spare: true });
+    const turn = next && await heavy.ask({ kind: 'reading footage', film: next.project, place: LOCAL_HEAVY.has(next.resource), spare: true });
     if (!turn) return false;
     try { return await work(next.resource, turn, most, () => { const job = restNext(free); return job?.resource === next.resource ? job : null; }, { rest: true, free }); } finally { turn.release(); }
   }
@@ -330,7 +333,7 @@ export function createScheduler({
     }, ROOM_MS);
     try {
       return await heavy.ask({
-        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER || !!job.early, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
+        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER || !!job.early, back: isBackground(job), film: job.project, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
         onWait: (why) => { me.why = why; },
       });
     } catch (e) {
@@ -377,7 +380,8 @@ export function createScheduler({
       if (!handler) throw new Error(`unknown job kind ${job.kind}`);
       const step = () => handler(started);
       const runWork = () => (check ? withReadCheck(check, step) : step());
-      const held = () => turn.run(runWork);
+      // Nobody waits for it: it makes room for whoever does, twice at the most, and is done again later.
+      const held = () => turn.run(runWork, { yields: isBackground(job) && (madeRoom.get(job.id) ?? 0) < MADE_ROOM_MOST });
       const out = (await withQos(level, () => (sig ? withJobSignal(sig, held) : held()))) ?? {};
       if (out.steppedBack) aborted = true;
       status = out.status ?? 'done';
@@ -388,6 +392,10 @@ export function createScheduler({
       if (stopping || sig?.aborted || e?.name === 'AbortError') {
         aborted = true;
         await room(() => store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
+      } else if (e?.over?.why === 'turn') {
+        aborted = true;
+        madeRoom.set(job.id, (madeRoom.get(job.id) ?? 0) + 1);
+        await room(() => store.putBack(job.id, 'made room for work somebody waits for'));
       } else if (e?.timedOut && (tried < LATE_TRIES || crowded())) {
         // A Mac that is busy makes everything slow: that is not held against the clip. The gate lets it go on
         // when the Mac has room again, also where it is new footage (onTime). One of the rest that ran while the cores
@@ -449,6 +457,7 @@ export function createScheduler({
   async function stepBack(job) {
     const level = await pressure();
     if ((level !== null && level >= 2) || await heavy.short()) return 'memory';
+    if (isBackground(job) && heavy.places?.pressed({ most: () => heavy.limits().jobs_at_once, ms: 0 })) return 'first';
     if ((store.getJob(job.id)?.tier ?? job.tier) >= LATER_TIER) return store.beforeLater() ? 'first' : null;
     return store.firstTurnWaits(job, { ready: true }) ? 'turn' : null;
   }

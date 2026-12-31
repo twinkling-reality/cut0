@@ -11,7 +11,8 @@ and every command that makes a movie goes behind `cut0 run`, which keeps this Ma
 
 - `cut0 kit footage . --project <film> --sheets frames`, also behind `cut0 run`: everything that was measured of each clip, with
   the file and the id that your lists take, then the bars, the sections and the places of each song. In `frames/` is a sheet of
-  stills for each clip, up to 24 of them: the number on a still is its second. `--day 2026-07-04` is one day of it.
+  stills for each clip, up to 24 of them: the number on a still is its second. `--day 2026-07-04` is one day of it. With `--json` each clip says
+  what happens in it and who saw it, and `happenings` how each feels, what it is good for and what comes back.
 - One shot, later on: `cut0://footage/<film>?q=<a sentence>` ("two people by the water, quiet, not used yet").
 - What the film leaves of the clips it uses, for bloopers, or where a shot is to be longer: `cut0://ledger/<film>?view=around`
   gives of each clip what is played and which seconds are left, without those they said no to.
@@ -94,6 +95,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   moments stays a little under it, and the answer says so: turn those down in the list, and it comes nearer.
 - `cut0 kit send . --name lake-v1 --told "What this cut is, in one or two sentences." --set-ups set-ups.json` It plays on
   the person's Film page from then on. `--told` stands beside it there.
+- A film of over 1:15 goes out by its first minute until they say yes to that: `cut0 kit send . --first-minute --told "..."`. All of it goes out
+  with `--whole` ([Small first](../reference/change-a-cut.md#small-first)).
 - Sent too early, and they have not watched it: change the lists and send again with the same name and `--instead`. The new
   one takes the place of the first on their page, and replies and set-ups go with it to the same moments. `--declared`
   is then against the cut before both. Once they have watched the first or said something of it, cut0 says so, and the new one

@@ -110,6 +110,7 @@ const IN_JOB = {
   'src/kit/voices.mjs': 'none: the sound alone of what is heard with a line, 4 at a time, about a second for a film of 17 lines',
   'src/media.mjs': 'where ffmpeg is started',
   'src/movie-compare.mjs': 'the checks of a movie (work-folders/follower.mjs)',
+  'src/on-chip.mjs': 'the job of whoever asks it for a picture',
   'src/preview-stills.mjs': 'its own heavy.run',
   'src/previews.mjs': 'its own heavy.run',
   'src/sent-compare.mjs': 'compares two sent preview movies via movie-compare.mjs / CLI under cut0 run',

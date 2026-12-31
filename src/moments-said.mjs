@@ -101,11 +101,13 @@ export function answerTo(store, project, v, kind) {
 
 // ---------- what a cut does to them ----------
 
+// What they said no to and are not sure about, for who holds many cuts against it.
+export const standingOf = (store, project) => ({ no: momentsTurnedDown(store, project), unsure: momentsUnsure(store, project) });
 // { used, unsure, missed } of the shots of a cut (sent-films.mjs readSentFilmTimeline). used: the noes it plays, each at the first shot that
 // does: { id, clip, in_s, out_s, text, shot, part, at_s }. unsure: the same of what they are not sure about. missed: the yeses that no cut had
 // so far, the same without a place. text: what they said where it is more than the answer itself. kept: keptInFilm of the same cut. It is for
-// an agent: words marked private stay out.
-export function momentsIn(store, project, tl, { kept = keptInFilm(store, project, tl, { agent: true }) } = {}) {
+// an agent: words marked private stay out. said: standingOf, where it is known.
+export function momentsIn(store, project, tl, { kept = keptInFilm(store, project, tl, { agent: true }), said = standingOf(store, project) } = {}) {
   let [canon, shots] = [null, null];
   const played = (moments) => {
     if (!moments.length) return [];
@@ -116,7 +118,7 @@ export function momentsIn(store, project, tl, { kept = keptInFilm(store, project
       return at ? [{ id: c.id, clip: c.asset, in_s: c.in_s, out_s: c.out_s, text: c.private ? null : more(c.text), shot: at.shot.index, part: at.shot.part, at_s: at.at_s }] : [];
     });
   };
-  return { used: played(momentsTurnedDown(store, project)), unsure: played(momentsUnsure(store, project)), missed: (kept.missed ?? []).map((x) => ({ ...x, text: more(x.text) })) };
+  return { used: played(said.no), unsure: played(said.unsure), missed: (kept.missed ?? []).map((x) => ({ ...x, text: more(x.text) })) };
 }
 // Each in a line, where there is something to say. nameOf: what a clip is called there, its id where nothing else may be said.
 export function momentLines({ used, unsure = [], missed }, nameOf = (clip) => clip) {

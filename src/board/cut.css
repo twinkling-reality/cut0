@@ -15,7 +15,13 @@ button.cut-name { cursor: pointer; }
 button.cut-name:hover > .icon { color: var(--ink); }
 .cut-now[hidden] { display: none; }
 .cut-told { flex: 1; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; max-height: 36px; overflow: hidden; white-space: normal; color: var(--ink-2); }
-.cut-unlooked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
+/* Whether they say yes to its first minute: its name plays it, and the answer that is on is blue. */
+.cut-minute { display: flex; flex: none; align-items: center; gap: 4px; font-size: var(--label-size); line-height: var(--label-line); white-space: nowrap; }
+.cut-minute-name { height: 24px; padding: 0 4px; border: 0; border-radius: var(--corner); background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+.cut-minute-name:hover { color: var(--ink); }
+.cut-minute-says { height: 24px; padding: 0 9px; border: 0; border-radius: var(--corner); background: var(--button); color: var(--ink); font: inherit; cursor: pointer; }
+.cut-minute-says.on { background: var(--here); color: var(--page); }
+.cut-warned { flex: none; height: 24px; padding: 0 9px; border: 0; border-radius: var(--corner); background: var(--button); font-size: var(--label-size); line-height: var(--label-line); color: var(--ink); white-space: nowrap; cursor: pointer; }
 /* All of it, over the picture, where it is longer than its two lines. */
 .cut-told.all { -webkit-line-clamp: none; z-index: 2; align-self: flex-start; max-height: none; margin: 0 -10px; padding: 9px 10px 10px; border-radius: 0 0 10px 10px; background: var(--card); }
 .cut-clock { flex: none; font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
@@ -227,7 +233,7 @@ button.story-premise.none:hover { color: var(--ink); }
 .ver-words > .ver-head { display: flex; flex-wrap: wrap; column-gap: var(--row); }
 .ver-name { min-width: 0; color: var(--ink); }
 .ver-state { color: var(--ink-3); }
-.ver-words > .ver-unlooked { color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; }
+.ver-words > .ver-stands { color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; }
 .ver-words > .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ver-words > .ver-head ~ span + span { margin-top: 6px; }
 .ver:not(.making):hover, .ver.now { background: var(--page); }
@@ -273,6 +279,21 @@ button.story-premise.none:hover { color: var(--ink); }
 .cut-menu > .cut-more:first-child { margin-top: 0; }
 .cut-menu > .cut-more:not(:first-child)::before { content: ''; position: absolute; left: 4px; right: 4px; top: -7px; height: 1px; background: var(--hair); }
 .cut-menu > .cut-more:hover { background: var(--page); }
+/* What stands against it: a line for each kind, and under the one that is open its places. */
+.cut-stands { width: 380px; }
+.cut-stands > .stands-line { height: auto; min-height: 36px; margin-top: 0; padding: 9px 10px; align-items: center; }
+.cut-stands > .stands-line::before { display: none; }
+.cut-stands > .stands-line:disabled { cursor: default; background: none; }
+.stands-line > .icon { flex: none; width: 18px; height: 18px; color: var(--ink-3); }
+.stands-line[aria-expanded="true"] > .icon { rotate: 180deg; }
+.stands-places { margin: 0 0 6px; padding: 0; list-style: none; }
+.stands-place { display: flex; gap: 12px; box-sizing: border-box; width: 100%; min-height: 30px; padding: 6px 10px; border: 0; border-radius: var(--corner); background: none; text-align: left; font-size: var(--label-size); line-height: var(--label-line); }
+button.stands-place { cursor: pointer; }
+button.stands-place:hover { background: var(--page); }
+.stands-at { flex: none; min-width: 34px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.stands-said { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.stands-more { padding: 6px 10px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.cut.small .stands-place { min-height: 44px; align-items: center; }
 .cut.small .cut-menu > .cut-more { height: 44px; padding-block: 13px; }
 
 /* Which of the versions is in the next cut: a round at the end of each, the one that is it filled. */
@@ -304,6 +325,9 @@ button.story-premise.none:hover { color: var(--ink); }
 .cut.small .cut-clock { margin-left: auto; }
 .cut.small .cut-told { order: 1; flex: 1 0 100%; margin: -4px 0 8px; }
 .cut.small .cut-told:empty { display: none; }
+.cut.small .cut-minute { order: 2; flex: 1 0 100%; margin: 0 0 8px -4px; }
+.cut.small :is(.cut-minute-name, .cut-minute-says) { height: 36px; padding-inline: 14px; }
+.cut.small .cut-minute-name { margin-right: auto; padding-inline: 4px; }
 .cut.small .cut-told.all { padding: 0; }
 .cut.small .cut-controls { left: 18px; right: 18px; bottom: 18px; }
 .cut.small :is(.cut-glass, .cut-control:not([data-speed])) { min-width: 44px; height: 44px; border-radius: var(--corner); }

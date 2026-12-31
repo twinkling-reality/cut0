@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EDIT_TABLE_COLUMNS, parseEditTableTsv } from '../edit-table-parse.mjs';
 import { listKey, nameKey } from '../work-folders/version-file.mjs';
-import { listSentFilms, readFilmManifest, readProjectFormat } from '../work-folders/project-format.mjs';
+import { lastWhole, listSentFilms, readFilmManifest, readProjectFormat } from '../work-folders/project-format.mjs';
 import { reasonOf } from '../says-why.mjs';
 import { parseKitRate, partFileName, partSlug } from './init.mjs';
 import { parsePiecesTsv } from './render-part.mjs';
@@ -25,9 +25,9 @@ export const withReason = (text, why) => (why ? `# why: ${String(why).replace(/\
 // Two lists that hold the same rows, whatever is said over them.
 export const sameRows = (a, b) => { const of = (t) => bare(t).split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim() && !l.trim().startsWith('#')).join('\n'); return of(a) === of(b); };
 
-export function kitFilm(rootDir, { store = null, project = null } = {}) {
+export function kitFilm(rootDir, { store = null, project = null, format = null } = {}) {
   const root = path.resolve(rootDir);
-  const fmt = readProjectFormat(root, store, project);
+  const fmt = format ?? readProjectFormat(root, store, project);
   const manifest = readFilmManifest(root, fmt);
   if (!manifest?.parts.length) throw new Error(`No FILM.tsv parts found in ${root}. Run "cut0 kit init" first.`);
   const under = fmt.parts_dir ?? 'film/v1';
@@ -39,7 +39,7 @@ export function kitFilm(rootDir, { store = null, project = null } = {}) {
     triesDir: path.join(partsDir, TRIES), workDir: path.join(partsDir, TRIES, 'work'),
     previewsDir: path.join(root, fmt.previews_dir ?? 'renders'),
     piecesFile: path.join(root, fmt.pieces_file ?? path.join(under, 'PIECES.tsv')),
-    lastSent: sent.films.find((f) => f.name === sent.last_sent) ?? sent.films.at(-1) ?? null,
+    lastSent: lastWhole(sent),
     rel: (file) => path.relative(root, file).split(path.sep).join('/'),
   };
 }

@@ -1,10 +1,12 @@
 // The links between moments across the whole footage (src/story-links.mjs), asked for as an agent asks. How many planted ones come back
 // and at which rank among everyday things, what could come after a clip and what speaks against it, that nothing said or held back shows,
 // that no two clips are held beside each other twice, and what the model on this Mac, a stand-in here, is asked and what is made of it.
+import { numberOf } from '../src/clip-numbers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { beforeLaid } from '../src/before-laid.mjs';
 import { checkShape } from '../src/door-filter.mjs';
 import { relayBatchVerdicts } from '../src/door-tools/relay-verdicts.mjs';
 import { createGraphDoor } from '../src/door-graph.mjs';
@@ -57,6 +59,7 @@ test('sets written by somebody who did not know the rules: what words alone find
 
 test('what could come after a second, and what set it up, each with seconds and why', async () => {
   const pan = plant('the frying pan'); const next = await read(`cut0://links/year?asset=${pan.from[0]}&t=3`); const [x] = next.next; assert.equal(x.asset, pan.to); assert.ok(x.in_s <= 5 && x.out_s >= 5); assert.match(x.why, /31 days later/); assert.ok(x.here[0] <= 3.1 && x.here[1] > 3); assert.deepEqual(next.before, []);
+  assert.deepEqual((await read(`cut0://links/year?asset=#${numberOf(d.store, 'year', pan.from[0])}&t=3`)).next, next.next, 'by the number of the clip too');
   const back = await read(`cut0://links/year?asset=${pan.to}&t=5`); assert.equal(back.before[0].asset, pan.from[0]); assert.match(back.before[0].said, /frying pan/); assert.ok(!back.next.some((y) => y.asset === pan.from[0]), 'what it led to does not come before it');
   const gnome = plant('the gnome'); const off = await read(`cut0://links/year?asset=${gnome.from[0]}&t=11.5`); assert.ok(!off.next.some((y) => y.asset === gnome.to)); assert.ok(off.elsewhere_in_clip.next >= 1);
   const end = await read(`cut0://links/year?asset=${plant('missing until the end').to}`); const kinds = end.before.concat(end.next).map((y) => y.kind); assert.ok(kinds.includes('missing')); await read('cut0://links/year?asset=a0000000000000000', 404);
@@ -72,6 +75,9 @@ test('what is in the cut, turned down or held back is told or kept to itself', a
 test('two shots laid one after the other are asked about, a cause only the right way round', () => {
   const joins = joinsOf(d.store, 'year', createGraphDoor({ store: d.store }).reader()); const pan = plant('the frying pan'); const [a, b] = [{ asset: pan.from[0], in_s: 2, out_s: 8 }, { asset: pan.to, in_s: 4, out_s: 7 }];
   const x = joins(a, b); assert.equal(x.kind, 'cause'); assert.ok(x.why && x.sure > 0); assert.notEqual(joins(b, a)?.kind, 'cause'); assert.equal(joins(a, { asset: plant('the padlock').to, in_s: 0, out_s: 9 }), null);
+  // Such a link is a cause between two shots of a cut before it is laid, where it is likely and in its order (before-laid.mjs).
+  const none = (...shots) => beforeLaid(d.store, 'year', createGraphDoor({ store: d.store }).reader())(shots.map((s, i) => ({ ...s, why: null, at_s: i * 6 }))).cause.none;
+  assert.ok(x.sure >= 0.5, String(x.sure)); assert.deepEqual([none(a, b), none(b, a), none(a, { asset: plant('the padlock').to, in_s: 0, out_s: 9 })], [0, 1, 1]);
 });
 
 test('one more clip is held beside each other one once, and it stops and goes on between two', async () => {

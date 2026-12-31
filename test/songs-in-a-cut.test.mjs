@@ -22,7 +22,7 @@ before(async () => {
   await ownerPost(d, 'work_folder', { project: P, folder: made.at, on: true }); token = await mint(d, 'chat-songs');
   // Somebody speaks in the white clip, from 0.6 to 2.4 s of it: in the scene from 2.5 to 4.3 s.
   const white = d.store.listAssets(P).find((a) => d.store.assetPaths(a.id, P)[0].path.endsWith('white.mp4')).id; const run = d.store.startRun(extractorActor('speech', 'made for a test', '1'), P, { asset: white }); d.store.observe(run, [{ name: 'speech.text', about: { asset: white, in: 0.6, out: 2.4 }, value: { text: 'look over there' } }]);
-  const r = await kit('send', made.at, '--name', 'cut-1', '--told', 'Two songs.', '--no-clock', '--project', P); assert.equal(r.code, 0, r.err); await look();
+  const r = await kit('send', made.at, '--name', 'cut-1', '--told', 'Two songs.', '--whole', '--no-clock', '--project', P); assert.equal(r.code, 0, r.err); await look();
 });
 after(async () => { await d?.stop(); });
 

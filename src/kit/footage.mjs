@@ -22,7 +22,9 @@ import { answerLine, answersOf } from '../clip-questions/answers.mjs';
 import { clipSaid, clipTold, knownLine, knownOf, knownOfClip, knownOfHappenings } from '../known.mjs';
 import { doubtsOf, unsureOf } from '../footage/doubt.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
-import { happeningNow, lookedAt } from '../happenings.mjs';
+import { happeningNow, lookedAt, seenByClip } from '../happenings.mjs';
+import { writtenOf } from '../happenings/given.mjs';
+import { saidBy } from '../happenings/store.mjs';
 import { cameraDoes, spokenDay } from '../footage/sentence.mjs';
 import { detectTakeGroups } from '../footage/together.mjs';
 import { FRAMES, FRAMES_ASK } from '../frames.mjs';
@@ -41,6 +43,7 @@ import { sheetIn, sheetsOf } from './sheets.mjs';
 import { inWords, paceOf } from './pace.mjs';
 import { SEEN, WHO, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
+import { smallCopyOf } from '../small-copies.mjs';
 import { songLines, songsIn } from './song-page.mjs';
 
 export const LIMIT = 60; // clips on one page
@@ -117,8 +120,11 @@ export function told(x, k) {
   const heard = c.sound.top.filter((t) => !(talk.length && t.label === 'speech')).map((t) => ({ what: t.label, ranges: t.ranges }));
   const people = peopleIn(c, k.profiles.counted.get(a.id)); const camera = cameraIn(c.facts, lasts);
   const { day, clock } = x.filmed;
+  // What happens in it and its moments, each with who wrote it.
+  const line = k.lines.get(a.id) ?? null; const by = (y) => ({ agent: 'an agent', person: 'the person', local: 'this Mac' })[y.by] ?? saidBy(y);
+  const moments = (line?.parts ?? []).map((p) => ({ from_s: s2(p.from_s), to_s: s2(p.to_s), what: p.what, by: by(p) }));
   return {
-    ...clip, ...(a.width && a.height > a.width ? { upright: true } : {}), ...(Array.isArray(hold) ? { held_back: hold } : {}), ...(day ? { day } : {}), ...(clock ? { clock, taken: c.taken_time } : {}), ...(c.taken_source === 'container.created' ? { taken_by: 'the file' } : {}),
+    ...clip, ...(k.happens?.(a.id) ? { happening: k.happens(a.id).id } : {}), ...(line?.what ? { what_happens: { what: line.what, ...(Number.isFinite(line.at_s) ? { at_s: s2(line.at_s) } : {}), by: by(line), ...(line.wrong ? { wrong: line.wrong } : {}) } } : {}), ...(moments.length ? { moments } : {}), ...(a.width && a.height > a.width ? { upright: true } : {}), ...(Array.isArray(hold) ? { held_back: hold } : {}), ...(day ? { day } : {}), ...(clock ? { clock, taken: c.taken_time } : {}), ...(c.taken_source === 'container.created' ? { taken_by: 'the file' } : {}),
     ...(k.sameAs.has(a.id) ? { same_footage_as: k.sameAs.get(a.id) } : {}), ...(k.same.get(a.id)?.length ? { same_footage: k.same.get(a.id) } : {}), ...(k.moment.get(a.id)?.length ? { same_moment: k.moment.get(a.id) } : {}),
     ...(own.length || words.length ? { seen: (own.length ? own : words).slice(0, MOST.seen).map(plainLabel) } : {}), ...(described.length ? { described } : {}),
     ...(k.unseen.has(a.id) ? { not_looked_at: k.unseen.get(a.id).why } : k.unknown.has(a.id) ? { who_not_looked_at: k.unknown.get(a.id).why } : {}),
@@ -210,7 +216,7 @@ export function sheetFolder(store, named) {
 async function withSheets(clips, all, { store, project, root, folder }) {
   for (const x of all) if (store.heldOf(x.asset.id)) fs.rmSync(sheetIn(folder, x.clip.file), { force: true });
   const of = clips.filter((c) => c.type === 'video' && !c.same_footage_as);
-  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: path.join(root, c.file), seconds: c.seconds, hold: c.held_back ?? null })), folder);
+  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: (c.held_back ? null : smallCopyOf(store, c.media)) ?? path.join(root, c.file), seconds: c.seconds, hold: c.held_back ?? null })), folder);
   for (const c of of) { const m = made.get(c.file); if (m?.sheet) c.sheet = m.sheet; else c.no_sheet = m?.none ?? 'it was not made'; }
   return { folder, sheets: of.filter((c) => c.sheet).length, ...(store.settingOf(project, FRAMES) === true ? {} : { ask_to_look: FRAMES_ASK }) };
 }
@@ -227,7 +233,7 @@ export function gather(store, project, dir) {
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   const days = new Map(); for (const x of files) days.set(x.filmed.day, (days.get(x.filmed.day) ?? 0) + 1);
   const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
-  const k = { store, project, reader, profiles, talk, words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), answered: (id) => answersOf(store, project, id, reader).filter((a) => a.said).map(answerLine), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
+  const k = { store, project, reader, profiles, talk, lines: seenByClip(store, project, reader), words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), answered: (id) => answersOf(store, project, id, reader).filter((a) => a.said).map(answerLine), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
   return { reader, root, all, reading, songs, files, days, k, talk, asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
 }
 
@@ -248,16 +254,18 @@ export async function footageIn(store, project, dir, { day = null, happening = n
   if (happening && !one) throw new Said(`There is no happening ${happening} in this folder. cut0 kit footage ${word(dir)} names them where they are too many clips for a page, and cut0://happenings/${project} in any film.`);
   if (day && !days.has(day)) throw new Said(`Nothing here was filmed on ${day}. ${daysSaid(days) || 'No clip here says when it was filmed.'}`);
   const of = one ? files.filter((x) => happens.of(x.asset.id) === one) : day ? files.filter((x) => x.filmed.day === day) : files; const shown = of.slice(0, limit ?? LIMIT);
-  const clips = shown.map((x) => told(x, k));
+  const clips = shown.map((x) => told(x, { ...k, happens: happens.of }));
   const pace = paceOf(store, project); const steps = pace.left; const whole = !day && !one && limit === null && sheets === null;
   const marks = knownOfHappenings(store, project, reader); const twice = shared ? searchSpeech(store, project, { takes: true, limit: Infinity }, reader).said_again ?? [] : [];
+  // What was written of each happening of these clips, and of all of them where the clips are too many for a page. Its moments stand with the clips.
+  const happeningsIn = (some) => { const all = whole && files.length > LIMIT; const here = new Set(some.map((c) => happens.of(c.media)).filter(Boolean)); const list = happens.happenings.filter((h) => all || here.has(h)).map((h) => { const { best, moments, ...said } = writtenOf(h, { moments: all ? 3 : 0 }) ?? {}; return { id: h.id, day: h.day, from: h.from, title: h.title, what: h.what, ...said, ...(moments ? { moments } : {}), who: h.who, clips: h.clips.map((c) => c.asset), best: best ?? h.best, seen: h.seen, known: marks.get(h.id) ?? null }; }); return list.length ? { happenings: list } : {}; };
   const as = (some, pictures = null) => {
     const again = againIn(twice, some, copyIndexOf(store, project).canonicalOf);
     const out = {
       project, title: store.getProject(project)?.title ?? project, ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}),
       words_shared: shared, ...(!shared && talk.size ? { ask_for_words: SPEECH_ASK } : {}), known: knownIn(store, project, reader, files), words_read: wordsHere(store, project, files), ...(again.length ? { said_again: again } : {}), ...(pictures ? { pictures } : {}),
       clips: some, songs, count: { clips: files.length, here: some.length, songs: songs.length, days: [...days].map(([d, n]) => ({ day: d, clips: n })) },
-      ...(some.length < files.length ? { left_out: files.length - some.length } : {}), ...(whole && files.length > LIMIT ? { happenings: happens.happenings.map((h) => ({ id: h.id, day: h.day, from: h.from, title: h.title, what: h.what, who: h.who, clips: h.clips.map((c) => c.asset), best: h.best, seen: h.seen, known: marks.get(h.id) ?? null })) } : {}), ...(reading ? { reading } : {}), ...(steps ? { steps_to_go: steps } : {}),
+      ...(some.length < files.length ? { left_out: files.length - some.length } : {}), ...happeningsIn(some), ...(reading ? { reading } : {}), ...(steps ? { steps_to_go: steps } : {}),
     };
     // Not a part of --json, where the same stands in fields.
     return Object.defineProperty(out, 'line', { value: page(out, { root, asks: asks.line, day, one, of: of.length, pace, happens, ways: day || one ? null : waysLine(store, project, reader, happens.happenings, dir), k: { ...k, files }, dir, short: whole && files.length > LIMIT }), writable: true });

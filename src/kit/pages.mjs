@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ffmpeg, inputOf } from '../media.mjs';
+import { ffmpeg } from '../media.mjs';
+import { rgbOf } from '../on-chip.mjs';
 import { digits, plate } from './clock.mjs';
 
 const execFileP = promisify(execFile);
@@ -32,10 +33,10 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const upright = (c) => c.height > c.width;
 
 // n seconds of a clip, each in the middle of its share of what may be seen.
-export function secondsOf({ seconds, hold = null }, n) {
+export function secondsOf({ seconds, hold = null }, n, round = r1) {
   const open = []; let at = 0; for (const [a, b] of [...(hold ?? [])].sort((x, y) => x[0] - y[0])) { if (a > at) open.push([at, a]); at = Math.max(at, b); }
   if (seconds > at) open.push([at, seconds]); const all = open.reduce((s, [a, b]) => s + b - a, 0); if (!(all > 0)) return [];
-  return Array.from({ length: n }, (_, i) => { let left = ((i + 0.5) / n) * all; for (const [a, b] of open) { if (left < b - a) { const t = r1(a + left); return t >= a && t < b ? t : a + left; } left -= b - a; } return r1(open.at(-1)[0]); });
+  return Array.from({ length: n }, (_, i) => { let left = ((i + 0.5) / n) * all; for (const [a, b] of open) { if (left < b - a) { const t = round(a + left); return t >= a && t < b ? t : a + left; } left -= b - a; } return round(open.at(-1)[0]); });
 }
 
 // How the stills lie on pages: [{ rows: [{ y, h, cells: [{ clip, t, x, w, h, first, wide }] }] }]. A clip goes on in the
@@ -69,13 +70,6 @@ export function choose(clips, { most = MOST_PAGES } = {}) {
   for (let k = 2; ; k++) { const list = one.filter((_, i) => i % k === 0); if (fits(list, 'small')) return { list, size: 'small', every_s: null, one_in: k }; }
 }
 
-const SCALE = ([w, h]) => `scale='trunc(iw*sar/2)*2':ih,scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
-async function pictures(inputs, box) {
-  const parts = [];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...inputs, '-frames:v', '1', '-vf', SCALE(box), '-c:v', 'ppm', '-pix_fmt', 'rgb24', '-f', 'image2pipe', 'pipe:1'], { onData: (d) => { parts.push(d); } });
-  const all = Buffer.concat(parts); const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
-  return head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null;
-}
 // The still of a cell, by going to its second: from the copy that plays where there is one, which is quicker to go into.
 // Where the clip is over by then, a little earlier. A second that is held back is not even read.
 async function still({ clip, t, w, h }) {
@@ -83,7 +77,7 @@ async function still({ clip, t, w, h }) {
   for (const at of [t, Math.max(0, t - 0.5)]) {
     if (hold.some(([a, b]) => at >= a && at < b)) continue;
     const long = Math.min(NEAR_S, Math.min(Infinity, ...hold.map(([a]) => a).filter((a) => a > at)) - at);
-    const got = await pictures(['-ss', at.toFixed(6), '-t', long.toFixed(6), ...inputOf(clip.input), '-map', '0:v:0'], [w, h]); if (got) return got;
+    const got = await rgbOf(clip.input, { first: ['-ss', at.toFixed(6), '-t', long.toFixed(6)], box: [w, h] }); if (got) return got;
   }
   return null;
 }

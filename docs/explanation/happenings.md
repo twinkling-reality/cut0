@@ -39,8 +39,14 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
 - A clip of which only a model wrote counts as not looked at.
 - Looked at is not understood: these are stills. How well each happening is known stands beside it in `known`, as four marks
   ([How well footage is known](media.md#how-well-footage-is-known)).
+- What was written of a happening comes with its clips: `find`, `cut0://moments`, `cut0://speech` and `cut0 kit footage --json` have `happenings`, each once,
+  with `title`, `what`, `feels`, `good_for`, `comes_back`, `place`, `best` and `moments` (the second in a clip at which something happens). `written_by`
+  says who wrote it, one name where it is the same for all and else one for each field: "the person", "an agent" or "this Mac". `here` are the clips of that
+  answer which belong to it. A happening nobody wrote anything of is left out.
 - What is seen in a clip goes with it wherever clips are chosen: search, laughs, moments, what fits a place, and which seconds to take.
 - What is new in the footage is all that is left to look at later. Where to go on is kept nowhere: it is what has no words.
+- In a search the title of a happening weighs most, and of its clips those stand first whose own line has the word too. How it feels, what it is good for,
+  what comes back and the place are searched as well, and count less than the line of a clip.
 - A search looks at these lines before it looks at the labels of the pictures, in everyday words too: "falls into the water" finds
   "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)). A label or a claim that says in words what
   happens at some seconds is read with them.

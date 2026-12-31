@@ -10,6 +10,7 @@ import { Said } from '../cli-said.mjs';
 import { parseRate } from '../frame-rate.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { keysOf, lookOf, r4 } from './lay-rows.mjs';
+import { toldTo } from '../before-laid.mjs';
 import { knowledge, namesOf, unheard } from './lay-know.mjs';
 import { filesAt, filesIn } from './files-in.mjs';
 import { rateOfClips } from './init.mjs';
@@ -262,16 +263,20 @@ async function laidOut(know, lists, text, project, short = async () => false) {
   // A clip in which somebody asks to be left out, with the shots it is in: of a change, only where it is in what is new.
   const used = new Map(); for (const x of made.laid.flatMap((l) => [...l.shots, ...l.voices.map((v) => ({ id: v.shot.id, clip: v.clip, changed: v.changed || v.shot.changed }))])) if (x.clip?.media && (!again || x.changed)) used.set(x.clip.media, new Set([...used.get(x.clip.media) ?? [], x.id]));
   const asks = know.asksOut(know.files.filter((f) => used.has(f.asset.id)).map((f) => ({ media: f.clip.media, file: [know.by_id ? null : f.clip.file, ...used.get(f.asset.id)].filter(Boolean).join(', ') })));
-  const picAssets = made.laid.flatMap((l) => l.shots).filter((s) => s.clip?.media).map((s) => s.clip.media);
-  const unlooked = know.unlooked ? know.unlooked(picAssets) : null;
+  const told = againstIt(made, know);
   return {
     made, again: !!again, note, lines: story.lines, wishes: wide?.film ?? [],
     answer: (kept = []) => {
       const base = answer({ ...made, note, asks: asks.line, kept });
-      const withUnlooked = unlooked ? { ...base, unlooked: { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips }, line: `${base.line}\n${unlooked.agentLine}` } : base;
-      return leaning(withUnlooked, made, know, !!again);
+      return leaning(told ? { ...base, ...(told.unlooked ? { unlooked: told.unlooked } : {}), before: told.before, line: `${base.line}\n${told.line}` } : base, made, know, !!again);
     },
   };
+}
+// What stands against the cut before it is made (before-laid.mjs): of every shot that will be in it, also those that stay as they were.
+function againstIt(made, know) {
+  const shots = made.laid.flatMap((l) => l.shots).filter((s) => s.clip?.media).map((s) => ({ asset: s.clip.media, in_s: s.src_in, out_s: s.src_out, at_s: s.from / s.fps, why: s.row ? s.row.note : s.line?.why, name: s.id, ...(made.parts.length > 1 ? { part: s.part } : {}) }));
+  const songs = [...new Map(made.laid.flatMap((l) => l.music ?? []).filter((m) => m.song?.media).map((m) => [m.song.media, { asset: m.song.media, name: know.by_id ? null : m.song.name ?? null, at_s: m.from / made.rate.fps }])).values()];
+  return toldTo(know.before(shots, songs), { files: !know.by_id, nameOf: (id) => (know.by_id ? id : know.clip(id).clip?.name ?? id), how: 'Say why after "|" in the line of each ("V5: | she heard the bark")' });
 }
 // The shots that are as the person asked not to have them, again and again over the cuts (learned.mjs). It is no fault, and nothing is laid by it.
 function leaning(out, made, know, again) {
@@ -305,7 +310,7 @@ async function songsHeard(store, project, names, text, ms) {
 export async function layStory(store, project, dir, text, { songMs = SONG_MS, short } = {}) {
   const files = filesIn(store, project, dir); await songsHeard(store, project, new Map([...namesOf(files.files), ...[...numbersOf(store, project, files.files)].map(([n, f]) => [n, [f]])]), text, songMs);
   const know = knowledge(store, project, files); let lists = openLists(know.root, { store, project }); const left = wholeStoryOf(text) ? lists.parts.filter((p) => p.list.rows.length) : []; const { made, again, note, lines, wishes, answer: said } = await laidOut(know, left.length ? { ...lists, parts: [] } : lists, text, project, short); made.parts = withTheirStory(made.parts, text);
-  if (again) { const sent = lists.film?.sent?.films ?? []; const last = sent.find((f) => f.name === lists.film.sent.last_sent) ?? sent.at(-1) ?? null; if (last) { const { whysSaid, withWhys } = await import('./lay-why.mjs'); made.parts = withWhys(made.parts, whysSaid({ lines, wishes, made, fps: lists.fps, last }), { was: lists.parts, last }); } }
+  if (again) { const last = lists.film?.lastSent ?? null; if (last) { const { whysSaid, withWhys } = await import('./lay-why.mjs'); made.parts = withWhys(made.parts, whysSaid({ lines, wishes, made, fps: lists.fps, last }), { was: lists.parts, last }); } }
   if (!lists.film) lists = makeFilm(know.root, { store, project, title: made.title ?? path.basename(know.root), fps: made.rate.rate, parts: made.parts.map((p) => p.name), width: made.film.width, height: made.film.height });
   if (!lists.film) throw new Said('film/v1/FILM.tsv is there, and no part of the film can be read in it. Put it right or take it away, then lay again. Nothing was laid.');
   const kept = writeLists(lists, made.parts, { keep: again ? made.by_hand : null }); if (made.parts.some((p) => p.pieces_gone)) note.choose('a ready-made piece stood in for shots that are others now, so it is left out');

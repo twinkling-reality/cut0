@@ -44,6 +44,7 @@ import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { seenTold } from './happenings.mjs';
 import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
 import { withEvening } from './happenings/evening.mjs';
+import { happeningsOf } from './happenings/given.mjs';
 import { parsePairs, tellPairs } from './pairs.mjs';
 import { parseLinks, tellLinks } from './story-links.mjs';
 import { parseTurns, tellTurns } from './moments-told.mjs';
@@ -1041,6 +1042,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const out = { uri, ...find(query.has('limit') ? asked : { ...asked, limit: Infinity }) };
       return query.has('limit') || rest ? out : [].concat(keys).reduce((x, key) => firstOf(x, key, asked.limit), out);
     };
+    // With the clips an answer lists goes what was written of the happenings they belong to.
+    const withWritten = (project, reader, out, clips) => { const its = happeningsOf(store, project, reader, clips(out).map((x) => x.asset).filter(Boolean)); return its.length ? { ...out, happenings: its } : out; };
     const found = (v, what, id) => {
       if (!v) throw new Refusal({ field: 'uri', fix: `no ${what} ${id}.` }, 404);
       return v;
@@ -1187,10 +1190,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
       const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
-      return listed('moments', query, parseMomentsQuery(query), (asked) => {
+      return withWritten(proj, reader, listed('moments', query, parseMomentsQuery(query), (asked) => {
         const out = rankMoments(store, proj, asked, reader); const told = seenTold(store, proj, reader);
         return inEvening(proj, { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) });
-      });
+      }), (x) => x.moments);
     }
     if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; let clip;
@@ -1611,7 +1614,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
-      const what = parseSpeechQuery(query); const spoken = listed(what.partly ? 'partly' : what.takes ? 'said_again' : 'hits', query, what, (asked) => inEvening(proj, searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread })));
+      const what = parseSpeechQuery(query); const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread };
+      const spoken = withWritten(proj, reader, listed(what.partly ? 'partly' : what.takes ? 'said_again' : 'hits', query, what, (asked) => inEvening(proj, searchSpeech(store, proj, asked, reader))), (x) => x.hits ?? x.said_again?.flatMap((g) => g.takes) ?? []);
       return query.get('q') && !what.partly ? saysLooked(spoken, (spoken.hits ?? spoken.said_again)?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
     }
     if (uri.startsWith('cut0://facts/')) {

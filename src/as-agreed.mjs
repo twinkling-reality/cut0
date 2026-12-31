@@ -73,7 +73,7 @@ function saidIn(store, project) {
 // ---------- its songs ----------
 
 // The songs of a cut, each once, where it comes in first: { asset, name, names, at_s }. name: its file's, without the end.
-function songsOf(store, project, tl, labelOf) {
+export function songsInCut(store, project, tl, labelOf = songNames(store, project)) {
   const out = new Map();
   for (const p of tl.parts.filter((x) => x.list && fs.existsSync(x.list))) for (const r of parseEditTableTsv(fs.readFileSync(p.list, 'utf8')).rows.filter(isMusicRow)) {
     const asset = tl.clip_of(r.file, r.media) ?? (store.inProject(project, r.media) ? r.media : null); const file = path.parse(path.basename(r.file || '')).name; const label = asset ? labelOf(asset) : null; const name = bare(file || label || r.media);
@@ -93,7 +93,7 @@ const sameSong = (canon) => (a, b) => !!(a.asset && b.asset && (canon.get(a.asse
 function wordsOn(store, project, { said, plan, songs, root, labelOf, doubts = false }) {
   const theirs = planSongs(plan, labelOf); const one = sameSong(copyIndexOf(store, project).canonicalOf);
   const all = [...store.listAssets(project).filter((a) => a.type === 'audio').map((a) => called(labelOf(a.id))), ...songs.map((s) => s.names), ...theirs.map((s) => s.names)];
-  const cuts = new Map(); const ofCut = (name) => { if (!cuts.has(name)) { const was = readSentFilmTimeline(store, project, { name, root, lists: true }); cuts.set(name, was.sent ? songsOf(store, project, was, labelOf) : []); } return cuts.get(name); };
+  const cuts = new Map(); const ofCut = (name) => { if (!cuts.has(name)) { const was = readSentFilmTimeline(store, project, { name, root, lists: true }); cuts.set(name, was.sent ? songsInCut(store, project, was, labelOf) : []); } return cuts.get(name); };
   // What one thing they said says of a song, as saidOf. Said of a cut with one song, "the song" is that one.
   const wordOn = (s, x) => {
     const own = saidOf(s.names, x.text, x); if (own) return own;
@@ -130,7 +130,7 @@ export function saidOfSongs(store, project, songs, { reader, root = null }) {
 }
 
 function songSays(store, project, tl, { reader, root, files }) {
-  const labelOf = songNames(store, project); const songs = songsOf(store, project, tl, labelOf).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })); if (!songs.length) return [];
+  const labelOf = songNames(store, project); const songs = songsInCut(store, project, tl, labelOf).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })); if (!songs.length) return [];
   // A plan they keep to themselves holds, and nobody hears of it. Through the door a song goes by the title the plan has for it, or by its id.
   const plan = plannedStory(store, project); const open = !!plannedStory(store, project, { reader }); const title = (s) => (open && s.asset && plan.songs.find((x) => x.asset === s.asset && x.title)?.title) || null; const naming = (s) => plain(files ? s.name : title(s) ?? s.asset ?? 'one that cut0 does not know');
   const word = wordsOn(store, project, { said: saidIn(store, project), plan, songs, root, labelOf }); const none = []; const other = []; const out = [];
@@ -187,6 +187,8 @@ function partSays(store, project, tl, reader) {
 // nothing they could have agreed to. tl: the cut with its lists (sent-films.mjs readSentFilmTimeline, lists: true). files: whether its
 // songs may be named by their files, as in the folder they lie in; through the door they go by their ids.
 export function asAgreed(store, project, tl, { reader, root = null, files = false }) {
+  // Of the first minute alone nothing says yet which parts and places come after it.
+  if (tl.first_minute) return songSays(store, project, tl, { reader, root, files });
   const { story, found } = storySays(store, project, tl, reader);
   return [...songSays(store, project, tl, { reader, root, files }), ...(story ? found : partSays(store, project, tl, reader))];
 }

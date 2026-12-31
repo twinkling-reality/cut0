@@ -11,7 +11,7 @@ import { facesOfFrame, saliencyOfFrame } from '../face-box.mjs';
 import { mutedBy, overlaps, underHold } from '../holds.mjs';
 import { rankMoments } from '../moments.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
-import { unlookedShots } from '../happenings.mjs';
+import { beforeLaid } from '../before-laid.mjs';
 import { projectSongMaps } from '../song-maps.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { endsByVoice } from '../word-times.mjs';
@@ -19,6 +19,7 @@ import { createProjectContext } from '../timeline-expand.mjs';
 import { shotsAgainst } from '../learned.mjs';
 import { plain, quoted } from '../agent-loop/words.mjs';
 import { numbersOf } from '../clip-numbers.mjs';
+import { displaySizeOf } from '../preview-plan.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
@@ -85,7 +86,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
   }
   function read({ asset, clip: c }) {
     const hold = store.heldOf(asset.id);
-    const turned = Math.abs(Math.round(Number(asset.rotation) || 0)) % 180 === 90; const [w, h] = turned ? [asset.height, asset.width] : [asset.width, asset.height];
+    const [w, h] = displaySizeOf(asset) ?? [asset.width, asset.height];
     const base = { ...c, width: Number(w) || null, height: Number(h) || null, name: by_id ? c.media : path.basename(c.file), hold };
     if (hold === true) return base;
     const obs = store.listObservations({ asset: asset.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
@@ -119,7 +120,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
   }
   // When a clip was taken, by the clock of its camera: { day, time }, or null. Nothing is told of one the person keeps to themselves.
   let profiles = null; const taken = (name) => { const { clip: c } = clip(name); if (!c || c.hold === true) return null; profiles ??= projectClipProfiles(store, project, reader).clips; const p = profiles.get(c.media); return p?.day ? { day: p.day, time: String(p.taken_time ?? p.day) } : null; };
-  return { project, root, taken, files, names, reading, shared, by_id, clip, song, unlooked: (assets) => unlookedShots(store, project, assets, reader), asksOut: (list) => askedOutInFiles(store, project, list), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
+  return { project, root, taken, files, names, reading, shared, by_id, clip, song, before: (shots, songs) => beforeLaid(store, project, reader, { root })(shots, songs), asksOut: (list) => askedOutInFiles(store, project, list), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
 }
 
 // Where a song goes quiet again: a part of it well under the one before.
