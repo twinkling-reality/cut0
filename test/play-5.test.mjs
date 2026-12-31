@@ -141,7 +141,7 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.small?.startsWith('Shot 2') && s.now.rows.length && s;`, 8000);
         assert.deepEqual(s.now.rows, [['breaks', 'Breaks', 'No shot shorter than two seconds', null]], 'the second breaks the rule, in its own words');
         const [colour, fault] = await p.ev("return [getComputedStyle(document.querySelector('.film-now [data-row=breaks] dd .fault')).color, getComputedStyle(document.documentElement).getPropertyValue('--fault').trim()];");
-        assert.equal(fault, '#c2410c');
+        assert.equal(fault, 'light-dark(#c2410c, #fb923c)');
         assert.equal(colour, 'rgb(194, 65, 12)', 'in the fault colour');
         assert.deepEqual(f.ruled, ['r1'], 'only the standing rule that version breaks is read, once; never the suggestion');
       } finally { await p.close(); await d.close(); }
