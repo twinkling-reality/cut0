@@ -1,0 +1,93 @@
+// The links between moments across the whole footage (src/story-links.mjs), asked for as an agent asks. How many planted ones come back
+// and at which rank among everyday things, what could come after a clip and what speaks against it, that nothing said or held back shows,
+// that no two clips are held beside each other twice, and what the model on this Mac, a stand-in here, is asked and what is made of it.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { checkShape } from '../src/door-filter.mjs';
+import { relayBatchVerdicts } from '../src/door-tools/relay-verdicts.mjs';
+import { createGraphDoor } from '../src/door-graph.mjs';
+import { createLinks } from '../src/ingest/handlers/links.mjs';
+import { leftToMark, markSome } from '../src/link-marks.mjs';
+import { askOf, judgeSome, leftToJudge, verdictFrom } from '../src/link-words.mjs';
+import { DAEMON, agentActor } from '../src/store.mjs';
+import { joinsOf, linksOf } from '../src/story-links.mjs';
+import { mint, ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
+import { madeClip } from './moments-made.mjs';
+import { dayAt, heldAgainst, madeSaid, madeYear, picture } from './story-links-made.mjs';
+import { SETS } from './story-links-others.mjs';
+
+let d; let token; let year; const others = [];
+before(async () => {
+  d = await startTestDaemon('story-links', { workFolders: false, claudeCode: false, fcpWatch: false }); const { store } = d;
+  year = madeYear(store, 'year'); others.push(madeSaid(store, 'other0', SETS[0], { first: 5000 }), madeSaid(store, 'other1', SETS[1], { first: 6000 })); await ownerPost(d, 'setting', { project: 'year', name: 'vision.faces', value: true }); token = await mint(d, 'cutter', ['read']);
+});
+after(() => d?.stop());
+const read = async (uri, status = 200) => { const r = await tool(d, token, 'read', { uri }); assert.equal(r.status, status, `${uri}: ${r.text.slice(0, 500)}`); return r.json; };
+const share = (project, value) => ownerPost(d, 'setting', { project, name: 'share.speech', value });
+const plant = (name) => year.plants.find((p) => p.name === name);
+
+test('without the words shared nothing said is told, nor that there is any', async () => {
+  const r = await read('cut0://links/year?limit=60'); assert.match(r.words, /share\.speech/); assert.doesNotMatch(JSON.stringify(r), /"said"|padlock|paddle|trapeze\.|"joke"|"answer"/); assert.ok(r.links.some((l) => l.kind === 'back'), 'what somebody wrote is told');
+});
+
+test('the clips are held beside each other once, in the background, after somebody asked', async () => {
+  await waitFor(async () => !(await read('cut0://links/year')).pictures, { timeoutMs: 60000 });
+  const jobs = d.store.db.prepare("SELECT status FROM jobs WHERE project = 'year' AND kind = 'links'").all(); assert.deepEqual(jobs.map((j) => j.status), ['done'], 'one step for all of it'); assert.deepEqual(await markSome(d.store, 'year'), { clips: 0, compared: 0, left: 0, of: 77 }, 'and nothing twice');
+});
+
+test('the planted links stand among the first, over 52 clips of everyday things', async (t) => {
+  await share('year', true); const r = await read('cut0://links/year?limit=60'); const h = heldAgainst(year.plants, r.links); for (const x of h.ranks) t.diagnostic(`${x.kind}, ${x.name}: rank ${x.rank}`); t.diagnostic(`${h.found} of ${year.plants.length} found of ${r.total} links, ${h.wrong.length} of the first ten not planted`);
+  assert.equal(h.found, year.plants.length, JSON.stringify(h.ranks.filter((x) => !x.rank))); assert.ok(h.ranks.every((x) => x.rank <= 16)); assert.ok(h.ranks.filter((x) => x.rank <= 8).length >= 7); assert.ok(h.wrong.length <= 3, JSON.stringify(h.wrong)); assert.doesNotMatch(JSON.stringify(r.links.map((l) => l.why)), /"(crowd|table|water|dog|people|car|street)"/);
+  for (const l of r.links) { for (const e of [l.from, l.to]) assert.ok(e.asset && e.in_s >= 0 && e.out_s > e.in_s, JSON.stringify(l)); assert.ok(l.why.endsWith('.') && l.known.length && l.sure > 0 && l.sure < 1); }
+  assert.ok((await read('cut0://links/year?kind=movement')).links.every((l) => l.kind === 'movement')); assert.match((await read('cut0://links/year?kind=love', 422)).problems[0].fix, /cause, joke/);
+});
+
+test('sets written by somebody who did not know the rules: what words alone find, and what is put before the model', async (t) => {
+  for (const [i, [found, asked]] of [[4, 7], [1, 5]].entries()) {
+    const p = `other${i}`; await share(p, true); const h = heldAgainst(others[i], (await read(`cut0://links/${p}?limit=60`)).links); t.diagnostic(`${p}: ${h.found} of 10 found, ${h.joined} joined, ${h.wrong.length} of the first ten not planted`); assert.ok(h.found >= found);
+    // The stand-in knows the answers: what it finds is what a model that is never wrong would.
+    const texts = (c) => [...(c.said ?? []).map((x) => x[2]), ...(c.seen ? [c.seen[0]] : [])].map((x) => x.slice(0, 40)); const known = SETS[i].plants.map((x) => [texts(SETS[i].clips[x.from]), texts(SETS[i].clips[x.to]), x.kind]); const reader = createGraphDoor({ store: d.store }).reader();
+    const ask = async ({ prompt }) => { const [, first, second] = /FIRST: (.*)\nSECOND: (.*)\n/.exec(prompt); return JSON.stringify({ kind: known.find(([a, b]) => a.some((x) => first.includes(x)) && b.some((x) => second.includes(x)))?.[2] ?? 'none', why: 'One is of the other.' }); };
+    const r = await judgeSome(d.store, p, reader, { ask }); assert.ok(r.asked <= 65, 'at most two pairs a clip'); assert.deepEqual([r.left, leftToJudge(d.store, p, reader).length], [0, 0], 'and none is asked twice');
+    const with_ = heldAgainst(others[i], (await read(`cut0://links/${p}?limit=60`)).links); t.diagnostic(`${p}: ${r.asked} pairs asked about, ${with_.found} of 10 found with a model that is never wrong`); assert.ok(with_.found >= asked);
+  }
+});
+
+test('what could come after a second, and what set it up, each with seconds and why', async () => {
+  const pan = plant('the frying pan'); const next = await read(`cut0://links/year?asset=${pan.from[0]}&t=3`); const [x] = next.next; assert.equal(x.asset, pan.to); assert.ok(x.in_s <= 5 && x.out_s >= 5); assert.match(x.why, /31 days later/); assert.ok(x.here[0] <= 3.1 && x.here[1] > 3); assert.deepEqual(next.before, []);
+  const back = await read(`cut0://links/year?asset=${pan.to}&t=5`); assert.equal(back.before[0].asset, pan.from[0]); assert.match(back.before[0].said, /frying pan/); assert.ok(!back.next.some((y) => y.asset === pan.from[0]), 'what it led to does not come before it');
+  const gnome = plant('the gnome'); const off = await read(`cut0://links/year?asset=${gnome.from[0]}&t=11.5`); assert.ok(!off.next.some((y) => y.asset === gnome.to)); assert.ok(off.elsewhere_in_clip.next >= 1);
+  const end = await read(`cut0://links/year?asset=${plant('missing until the end').to}`); const kinds = end.before.concat(end.next).map((y) => y.kind); assert.ok(kinds.includes('missing')); await read('cut0://links/year?asset=a0000000000000000', 404);
+});
+
+test('what is in the cut, turned down or held back is told or kept to itself', async () => {
+  const { store } = d; const gnome = plant('the gnome'); const swoop = plant('the same swoop'); const uri = (p) => `cut0://links/year?asset=${p.from[0]}`; const to = async (p) => (await read(uri(p))).next.find((x) => x.asset === p.to); assert.equal((await to(gnome)).against, undefined);
+  const v = store.addBranch(agentActor('lane-a'), 'year', { scene: 'Opening', label: 'Opening v1', why: 'Made up', ranges: [{ asset: gnome.to, in: '4', out: '8' }] }).id; await ownerPost(d, 'story_pick', { project: 'year', choice: `versions:${store.getBranch(v).scene}`, option: v });
+  assert.match((await to(gnome)).against.join(), /in the cut already \(4 to 8 s\)/); relayBatchVerdicts({ store, voice: { actor: 'relayed', type: 'agent', relayed_by: 'lead' }, project: 'year', verdicts: [{ clip: swoop.to, in: 4, out: 9, verdict: 'no', text: 'not that one' }], checkShape }); assert.match((await to(swoop)).against.join(), /they said no to it before/);
+  await ownerPost(d, 'hold', { asset: gnome.to, hold: true }); assert.equal(await to(gnome), undefined); assert.doesNotMatch(JSON.stringify(await read('cut0://links/year?limit=60')), new RegExp(gnome.to)); await read(`cut0://links/year?asset=${gnome.to}`, 404);
+});
+
+test('two shots laid one after the other are asked about, a cause only the right way round', () => {
+  const joins = joinsOf(d.store, 'year', createGraphDoor({ store: d.store }).reader()); const pan = plant('the frying pan'); const [a, b] = [{ asset: pan.from[0], in_s: 2, out_s: 8 }, { asset: pan.to, in_s: 4, out_s: 7 }];
+  const x = joins(a, b); assert.equal(x.kind, 'cause'); assert.ok(x.why && x.sure > 0); assert.notEqual(joins(b, a)?.kind, 'cause'); assert.equal(joins(a, { asset: plant('the padlock').to, in_s: 0, out_s: 9 }), null);
+});
+
+test('one more clip is held beside each other one once, and it stops and goes on between two', async () => {
+  const { store } = d; store.createProject(DAEMON, { id: 'more', title: 'Made up' }); const put = (n) => { const id = madeClip(store, 'more', { n, at: dayAt(n - 8000, 12), seen: ['a hill', 2] }); picture(store, 'more', id, n); }; for (let n = 8000; n < 8010; n++) put(n);
+  let n = 0; const first = await markSome(store, 'more', { stop: () => n++ >= 4 }); assert.deepEqual([first.clips, first.compared, first.left], [4, 6, 6]); const rest = await markSome(store, 'more'); assert.deepEqual([rest.clips, rest.compared, rest.left], [6, 39, 0], '45 pairs of ten clips in all');
+  put(8010); assert.equal(leftToMark(store, 'more').left, 1); assert.equal((await markSome(store, 'more')).compared, 10);
+});
+
+test('the model is asked only where the owner lets it describe clips, one pair at a time, and lets go of its place', async () => {
+  const { store } = d; const dir = fs.mkdtempSync(path.join(d.dataDir ?? process.env.TMPDIR, 'links-')); const models = path.join(dir, 'models', 'qwen3-vl-8b'); store.createProject(DAEMON, { id: 'asked', title: 'Made up' });
+  madeClip(store, 'asked', { n: 8100, at: dayAt(1), said: [[2, 'speaker-1', 'I bet the ladder holds both of us.']] }); madeClip(store, 'asked', { n: 8101, at: dayAt(40), seen: ['two people sit in a hedge under a broken ladder', 4] }); for (let n = 8102; n < 8110; n++) madeClip(store, 'asked', { n, at: dayAt(n - 8090), seen: ['a hill', 2] }); await share('asked', true);
+  let on = false; let back = null; let up = 0; let down = 0; const told = []; const own = Object.create(store, { settingOf: { value: (p, n) => (n === 'look.here' ? on : store.settingOf(p, n)) }, setJobProgress: { value: () => {} } });
+  const h = createLinks({ store: own, dataDir: dir, log: () => {} }, { stepBack: async () => back, start: async () => { up++; return { url: 'http://127.0.0.1:1', stop: async () => { down++; } }; }, call: async (x) => { told.push(x); return { text: 'Well: {"kind":"cause","why":"The ladder they bet on is broken \u2014 with them in the hedge."}' }; } });
+  const job = { id: 1, project: 'asked' }; assert.equal((await h.linkWords(job)).status, 'skipped'); fs.mkdirSync(models, { recursive: true }); for (const x of ['Qwen3-VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-F16.gguf']) fs.writeFileSync(path.join(models, x), '');
+  assert.equal((await h.linkWords(job)).data.asked, 0, 'it is off'); assert.equal(up, 0); on = true; back = 'first'; assert.match((await h.linkWords(job)).steppedBack, /nothing else/); assert.equal(up, 0); back = null; const r = await h.linkWords(job); assert.ok(r.data.asked >= 1); assert.deepEqual([up, down], [1, 1]);
+  assert.ok(told.every((x) => !x.frames.length && x.fallbackToCli === false)); assert.match(told[0].prompt, /ladder/); const l = linksOf(store, 'asked', createGraphDoor({ store }).reader()).list.find((x) => x.kind === 'cause'); assert.ok(l.known.includes('a guess by the model')); assert.doesNotMatch(l.why, /\u2014/);
+  assert.equal((await h.linkWords(job)).data.asked, 0, 'no pair twice'); await share('asked', false); assert.doesNotMatch(JSON.stringify(await read('cut0://links/asked')), /ladder they bet/, 'what was made of the words goes with the words');
+  assert.equal(verdictFrom('no idea'), null); assert.equal(verdictFrom('{"kind":"love"}'), null); assert.match(askOf({ a: 'x', b: 'y', days: 3 }), /3 days after/);
+});
