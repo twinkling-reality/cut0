@@ -145,7 +145,7 @@ function payOff(set, place, clips) {
   return found.sort((a, b) => b.weight - a.weight)[0] ?? null;
 }
 // The words of a sentence as they are stored.
-const asSaid = (segments, s) => segments.flatMap((x) => (x.words.length ? x.words.filter(([a, b]) => a >= s.from_s - 1e-6 && b <= s.to_s + 1e-6).map((w) => w[2]) : x.segment_in_s <= s.from_s + 1e-6 && x.segment_out_s >= s.to_s - 1e-6 ? [x.text] : [])).join(' ');
+export const asSaid = (segments, s) => segments.flatMap((x) => (x.words.length ? x.words.filter(([a, b]) => a >= s.from_s - 1e-6 && b <= s.to_s + 1e-6).map((w) => w[2]) : x.segment_in_s <= s.from_s + 1e-6 && x.segment_out_s >= s.to_s - 1e-6 ? [x.text] : [])).join(' ');
 
 // The clips of a happening in order, each with all of it that a pair is made of. What is measured of one is read when it is asked for.
 function clipsOf(store, project, reader, h, { spoken, files, seen, profiles }) {
@@ -158,7 +158,7 @@ function clipsOf(store, project, reader, h, { spoken, files, seen, profiles }) {
 }
 
 const answers = new WeakMap();
-function allPairs(store, project, reader) {
+export function allPairs(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const was = answers.get(happenings); if (was) return was;
   const spoken = Map.groupBy(cachedCorpus(store, project, reader).segments, (s) => s.asset); const files = new Map(groupsOf(store, project).items.map((x) => [x.id, x.files])); const seen = seenByClip(store, project, reader); const profiles = projectClipProfiles(store, project, reader);
   const pairs = [];
