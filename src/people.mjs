@@ -392,6 +392,8 @@ const wholeFilm = (store, project) => createProjectContext(store, project, { own
 // a clip that is not surely theirs. someone: [{ asset, ranges }], when somebody is seen who is nobody's. An agent is told of them through
 // seenBy, and of their names, by number, through named.
 export function peopleOf(...given) { const steps = peopleSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+// Whether they were grouped and something came since that says who is who.
+export const groupedBefore = (store, project) => { const was = kept.get(store.db)?.get(`${project}\0`); return !!was && was.now !== mark(store, project); };
 // The same in steps. Where something came in between that says who is who, it is left to whoever asks next.
 export function* peopleSteps(store, project, { extractor = null } = {}) {
   if (store.settingOf(project, 'vision.faces') !== true) return NOBODY;

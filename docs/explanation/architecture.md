@@ -57,6 +57,9 @@ While the readers of faces are at a film of 150 clips or more, the faces they br
 together, every ten minutes and once they are through. What the owner says of somebody, and what is held
 back, counts at once.
 
+While clips are being read the table falls behind. Every 20 minutes it is put down again for each film in
+which something was found in 40 clips or more since, by the same thread.
+
 A clip that is held back takes its rows out of the table with the very event that says so. A change of
 what is shared takes out the rows of every agent, and a clip that leaves the film takes out those of the
 whole film. This also holds for what is written while cut0 is off. Every clip's holds are looked at once

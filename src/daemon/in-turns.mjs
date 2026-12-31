@@ -15,7 +15,7 @@ import { asKind, filmReady, inSteps, lookedOver, readyAhead } from '../kept-over
 import { checkRowsSteps } from '../continuity.mjs';
 import { wordsReady } from '../footage/query.mjs';
 import { linesSteps } from '../happenings/search.mjs';
-import { peopleSteps } from '../people.mjs';
+import { groupedBefore, peopleSteps } from '../people.mjs';
 import { knownOf, sureSteps } from '../known.mjs';
 import { movingByClip } from '../seen-moving.mjs';
 import { turn } from '../turns.mjs';
@@ -60,8 +60,9 @@ export function* piecesOf(store, project, reader = OWNER_READER) {
 export async function readyFor(store, project, { kind, reader, run }) {
   await lookedAtFirst(store, project); await filmReady(store, project, kind); await lookedOver(store, project, (s, p) => piecesOf(s, p, reader()), { key: kind, run }); await grouped(store, project);
 }
-// Who is who, where faces were read since: grouped here with others answered in between, and not by the answer that needs it.
-async function grouped(store, project) { try { await inSteps(peopleSteps(store, project)); } catch { /* said by whoever asks for it */ } }
+// Who is who, where faces were read since: grouped here with others answered in between, and not by the answer that needs it. After a start it is
+// known from what was put down, and nobody waits for it.
+async function grouped(store, project) { try { if (groupedBefore(store, project)) await inSteps(peopleSteps(store, project)); } catch { /* said by whoever asks for it */ } }
 
 export async function readInTurns(store, p, project) {
   // The list of the films is made of what is known of each.
