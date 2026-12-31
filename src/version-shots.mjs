@@ -52,7 +52,7 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 // Whether a shot has a length: an unusable one may carry no in and out.
 const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
 // What kind of clip a file's name says it is, by its type: null for a name that gives none cut0 reads.
-const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : null);
+export const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : null);
 
 // What a state of a file plays, in one text: the same text, the same cut. A shot that names no
 // piece (black, a title) is known by what it says. A rendered piece is its file: to say what is inside
