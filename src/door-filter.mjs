@@ -1,6 +1,7 @@
 // Door output filter and write-shape guard: blocks class N file paths and media file names from
 // leaving cut0, blanks any matching fields iteratively with prototype-pollution protection, and
 // refuses agent-written strings shaped like paths or media file names.
+import { songPaths } from './film-songs.mjs';
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, attachJsonBuf } from './media.mjs';
@@ -104,7 +105,7 @@ export function createOutputFilter({ store, dataDir, keyDir = null, footage = []
     const set = new Set([dataDir, keyDir, ...footage, ...notes].filter(Boolean));
     const folders = new Set(store.allFolders());
     // Every folder and media file path, and each file's name with its extension (names can carry people's names).
-    for (const p of [...store.allPaths(), ...store.allMediaPaths()]) {
+    for (const p of [...store.allPaths(), ...store.allMediaPaths(), ...songPaths(store)]) {
       set.add(p);
       if (!folders.has(p) && path.extname(p)) set.add(path.basename(p));
     }

@@ -110,7 +110,7 @@ const WRITTEN_MS = 10000; // a movie nothing was added to for so long is finishe
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
-  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null, heavy = openGate,
+  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null, heavy = openGate, songs = null,
 }) {
   const dir = path.join(dataDir, 'work-folders');
   const stateFile = path.join(dir, 'state.json');
@@ -532,6 +532,7 @@ export function createWorkFolders({
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
     const hash = sha(raw);
     const known = state.files[f.file];
+    if (known?.hash !== hash) songs?.named(sw.project, root, filmIn(root, sw.project), raw);
     if (known?.hash === hash && known.r === LIST_READER && !known.unsure && !known.no) { state.files[f.file] = { ...known, ...f.st }; dirty = true; return; }
     // A list of what the person liked or turned down is no edit, and is kept for their own page (marks.mjs).
     const marks = known?.id || ctx.named.has(f.file) ? null : readMoments(raw, stemOf(f.rel), { named: ctx.nameOf(f.rel).named, clip: editLists.clipIn(sw.project) });
@@ -562,6 +563,7 @@ export function createWorkFolders({
     const dirs = found.json.filter((f) => path.basename(f.rel) === 'cut0.project.json' && path.dirname(f.rel) !== '.').sort((a, b) => (b.st?.mtime ?? 0) - (a.st?.mtime ?? 0)).map((f) => path.dirname(f.rel));
     filmDirs.set(root, found.partial ? [...new Set([...dirs, ...(filmDirs.get(root) ?? [])])] : dirs);
     const { at: made, fmt } = formatIn(root, sw.project);
+    songs?.look(root, sw.project, { at: made, fmt });
     const making = begunIn(path.join(made, fmt.parts_dir ?? 'film/v1'), now()).map((x) => [x.part, x.name]).join('\n');
     if ((begun.get(root) ?? '') !== making) { begun.set(root, making); ver++; }
     const problem = found.truncated ? 'truncated' : null;

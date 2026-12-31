@@ -9,11 +9,12 @@ import { Refusal } from '../refusal.mjs';
 import { countsOf, passagesOf, readScene, rankSongs, sceneOfLength } from '../song-for-scene.mjs';
 import { clipOfRow } from '../sent-films.mjs';
 
-const FORM = 'the address is cut0://song/<project> for its songs, or cut0://song/<project>/<song>?at=<seconds>, with several seconds as at=12,40.5.';
+const FORM = 'the address is cut0://song/<project> for its songs, or cut0://song/<project>/<song>?at=<seconds>, where <song> is its id, its file name or its path in the work folder, with several seconds as at=12,40.5.';
 const FOR = 'for is a part of the newest cut that was sent, by its name, a part of another one as <cut>/<part>, or a version of a part ("b12").';
 export function songAsked(uri) {
   const [address, asked = ''] = uri.split(/\?(.*)/s); let [project, song] = [];
-  try { [project, song = null] = address.slice('cut0://song/'.length).split('/').map(decodeURIComponent); } catch { throw new Refusal({ field: 'uri', fix: FORM }); }
+  // A song may be named by its path in the work folder, with the strokes of it written as they are.
+  try { let rest; [project, ...rest] = address.slice('cut0://song/'.length).split('/').map(decodeURIComponent); song = rest.length ? rest.join('/') : null; } catch { throw new Refusal({ field: 'uri', fix: FORM }); }
   const query = new URLSearchParams(asked); const numbers = (k, of) => { const l = (query.get(k) ?? '').split(',').map((x) => x.trim()).filter(Boolean).map(Number); if (l.some((x) => !Number.isFinite(x) || x < 0) || l.length > 40) throw new Refusal({ field: k, fix: `${k} is up to 40 seconds of the ${of}, as ${k}=12,40.5.` }); return l; };
   const scene = query.get('for')?.trim() || null; if (query.has('for') && !scene) throw new Refusal({ field: 'for', fix: FOR }); const one = (k) => { const l = numbers(k, 'song'); if (l.length > 1) throw new Refusal({ field: k, fix: `${k} is one number of seconds.` }); return l[0] ?? null; };
   const long = one('long'); const then = query.get('then')?.trim() || null; if (long !== null && (long < 3 || long > 900)) throw new Refusal({ field: 'long', fix: 'long is how many seconds of the song are wanted, 3 to 900.' });
@@ -37,8 +38,25 @@ const KNOWN = {
   two: { measured: 'loudness and tempo of each, and where each is left and comes in', estimated: 'whether somebody sings there', guessed: 'what the change sounds like: worked out from those numbers, heard by nobody' },
 };
 const kindOf = (s) => (s.page ? { listened_to: s.page.host, heard_from_s: s.page.from_s, heard_s: s.page.heard_s } : {});
-export function songsTold(uri, list) {
-  return { uri, songs: list.map((s) => ({ song: s.ref, ...(s.page ? { label: s.name } : {}), ...(s.map ? { seconds: s.map.duration_s } : kindOf(s)) })), line: `${list.length} song${list.length === 1 ? '' : 's'}. Read cut0://song/<project>/<song>?at=<seconds> before you cut one.` };
+// What a song is called in an answer: its id, or the label of a page. Never the name of its file.
+const named = (s) => ({ song: s.ref, ...(s.page ? { label: s.name } : {}) });
+const soon = (s) => (s.about_s ? `in about ${s.about_s} s, or later while this Mac does other heavy work` : null);
+const waitsFor = (s) => ({ ...(s.still_to_hear ? { still_to_hear: true, about_s: s.about_s } : {}) }); const whyNot = (s) => `${s.why}${s.about_s ? `: read this again ${soon(s)}` : ''}`;
+// The address as it is told back: with the ids of the songs, also where a file's name was asked for. No answer names a file (docs/explanation/security.md).
+export function addressOf(uri, project, ref, then = null) {
+  const [, asked] = uri.split(/\?(.*)/s); let q = asked ? `?${asked}` : ''; if (then) { const p = new URLSearchParams(asked); p.set('then', then); q = `?${p}`; } return `${uri.slice(0, uri.indexOf('://') + 3)}${uri.slice(uri.indexOf('://') + 3).split('/')[0]}/${encodeURIComponent(project)}/${encodeURIComponent(ref)}${q}`;
+}
+const PUT = 'Put the audio files, each at least 30 s long, into a folder called songs in the work folder of the film.';
+const LIST = 'cut0 kit song . --names, in the folder of the film, says which file is which';
+const apart = (s) => (s.counts ? { beats_a_minute: s.counts.beats_a_minute ?? 'not known', sung: s.counts.sung_percent === null ? 'not known' : s.counts.sung_percent ? `${s.counts.sung_percent}% of it` : 'nobody was heard singing' } : {});
+export function songsTold(uri, { songs, short, unread, followed }) {
+  const n = songs.filter((s) => !s.measured && s.about_s).length; const last = Math.max(...songs.map((s) => s.about_s ?? 0)); const why = new Map(); for (const u of unread) why.set(u.why, (why.get(u.why) ?? 0) + 1);
+  return {
+    uri, songs: songs.map((s) => ({ ...named(s), ...(s.page ? kindOf(s) : { seconds: Math.round(s.seconds * 100) / 100, measured: s.measured ? 'yes' : s.about_s ? soon(s) : `no: ${s.why}`, ...apart(s) }), ...(s.also?.length ? { files: s.also.length + 1 } : {}), ...(s.same_sound_as ? { same_sound_as: s.same_sound_as.ref } : {}) })),
+    ...(why.size ? { not_read: [...why].map(([w, files]) => ({ files, why: w })) } : {}), ...(short ? { left_out: `${short} sound${short === 1 ? '' : 's'} shorter than 30 s` } : {}),
+    line: songs.length ? `${songs.length} song${songs.length === 1 ? '' : 's'}.${n ? ` cut0 is still measuring ${n}, all of them within about ${last} s.` : ''} ${LIST}. Read cut0://song/<project>/<song>?at=<seconds> before you cut one, with its id, its file name or its path. ${followed ? 'To add one, put it beside them in the folder songs.' : ''}`.trim()
+      : followed ? `This film has no songs yet. ${PUT} cut0 finds them there within seconds, reads them where they lie and changes nothing.` : `This film has no songs, and cut0 follows no work folder of it. ${PUT} The owner turns the folder on in cut0, under Settings.`,
+  };
 }
 // The phrases of what is played, where the music itself comes to an end of one; near seconds that are held back nothing is told.
 function playedPhrases(s) {
@@ -46,7 +64,7 @@ function playedPhrases(s) {
   return all.length ? all.map((p) => `${p.from_s !== null && p.at_s - p.from_s > 0.5 ? `${p.from_s}-` : 'ends at '}${p.at_s}${p.confidence !== null && p.confidence !== undefined && p.confidence < 0.6 ? ' perhaps' : ''}`) : s.page ? 'not measured of a page' : 'none found, which does not say that there are none';
 }
 export function songTold(uri, s, at = []) {
-  const head = { uri, song: s.ref, ...(s.page ? { label: s.name } : {}), ...kindOf(s) }; if (!s.cutter) return { ...head, ...(s.still_to_hear ? { still_to_hear: true } : {}), line: `Where somebody sings in it is not known: ${s.why}.` };
+  const head = { uri, ...named(s), ...kindOf(s) }; if (!s.cutter) return { ...head, ...waitsFor(s), line: `Where somebody sings in it is not known: ${whyNot(s)}.` };
   const m = s.cutter; const { lines, pauses } = m.singing; const first = lines[0];
   const line = [m.singing.known || lines.length ? first ? `The first voice is at ${first.from_s} s${how(first)}` : 'Nobody was heard singing' : 'Whether somebody sings is not known', m.full_hits.length ? `the full band comes in at ${m.full_hits.slice(0, 6).map((h) => h.at_s).join(', ')} s` : 'no second stands out as the full band coming in', `${m.can_stop.length} place${m.can_stop.length === 1 ? '' : 's'} to stop at`].join('; ');
   return {
@@ -75,7 +93,7 @@ const sceneTold = (name, cut, scene) => ({ ...(name ? { name } : {}), ...(cut ? 
 // Which passage of one song fits a scene, or a length: from which second to which, and why.
 export async function passagesFor(uri, { store, project, filmCut, song, scene: asked, long, on, reader }) {
   store.needProject(project); const s = asked === null ? null : rowsOf(store, project, filmCut, asked, reader); const scene = s ? await readScene({ store, project, ...s, reader, on }) : sceneOfLength(long, on); const of = await filmCut.songs.of(project, song, reader);
-  const head = { uri, song: of.ref, ...(of.page ? { label: of.name } : {}), scene: sceneTold(s?.name, s?.cut, scene) }; if (!of.cutter) return { ...head, ...(of.still_to_hear ? { still_to_hear: true } : {}), line: `Which passage fits is not known: ${of.why}.` };
+  const head = { uri: addressOf(uri, project, of.ref), ...named(of), scene: sceneTold(s?.name, s?.cut, scene) }; if (!of.cutter) return { ...head, ...waitsFor(of), line: `Which passage fits is not known: ${whyNot(of)}.` };
   const plain = (l) => (s ? l : l.map((x) => x.replaceAll('the scene', 'the passage'))); const list = passagesOf(scene, { ...of, off: of.page?.from_s ?? 0 }).map((x) => ({ ...x, for: plain(x.for), against: plain(x.against) })); const [a] = list; const where = s ? `under ${s.name}` : `for ${scene.seconds} s`;
   return {
     ...head, line: a ? `Best ${where} as far as it is measured: ${a.song_s} to ${a.to_s} s of the song${a.enters_s ? `, coming in at ${a.enters_s} s of the scene` : ''}. ${a.for.length ? `For it: ${a.for.join('; ')}.` : 'Nothing measured speaks for it.'}${a.against.length ? ` Against it: ${a.against.join('; ')}.` : ''}` : `No passage of it can be laid ${where}.`,
@@ -86,7 +104,7 @@ export async function passagesFor(uri, { store, project, filmCut, song, scene: a
 
 // How a song follows another: how loud each is there, their tempo, and whether somebody sings, with what that likely sounds like.
 export async function twoFor(uri, { store, project, filmCut, song, then, at, into, reader }) {
-  store.needProject(project); const [a, b] = await Promise.all([song, then].map((x) => filmCut.songs.of(project, x, reader))); const named = (s) => ({ song: s.ref, ...(s.page ? { label: s.name } : {}) }); const waits = [a, b].filter((s) => !s.cutter); if (waits.length) return { uri, first: named(a), then: named(b), ...(waits.some((s) => s.still_to_hear) ? { still_to_hear: true } : {}), line: `How they follow each other is not known: ${waits.map((s) => `${s.ref}, ${s.why}`).join('; ')}.` };
+  store.needProject(project); const [a, b] = await Promise.all([song, then].map((x) => filmCut.songs.of(project, x, reader))); uri = addressOf(uri, project, a.ref, b.ref); const waits = [a, b].filter((s) => !s.cutter); if (waits.length) return { uri, first: named(a), then: named(b), ...(waits.some((s) => s.still_to_hear) ? { still_to_hear: true, about_s: Math.max(...waits.map((s) => s.about_s ?? 0)) } : {}), line: `How they follow each other is not known: ${waits.map((s) => `${s.ref}, ${whyNot(s)}`).join('; ')}.` };
   const last = a.cutter.can_stop.at(-1); const out = at[0] ?? last?.last_struck_s ?? last?.at_s ?? a.cutter.from_s + a.cutter.seconds; const come = into ?? b.cutter.from_s; for (const [s, t, k] of [[a, out, 'at'], [b, come, 'in']]) if (t < s.cutter.from_s || t > s.cutter.from_s + s.cutter.seconds) throw new Refusal({ field: k, fix: `${k} is a second of ${s.ref}, ${s.cutter.from_s} to ${s.cutter.from_s + s.cutter.seconds}.` });
   const level = (s, x, y) => levelIn(s.heard, x - (s.page?.from_s ?? 0), y - (s.page?.from_s ?? 0)); const [was, is] = [level(a, Math.max(a.cutter.from_s, out - 3), out), level(b, come, come + 4)]; const step = was === null || is === null ? null : Math.round((is - was) * 10) / 10; const [ca, cb] = [countsOf(a), countsOf(b)]; const [ta, tb] = [ca.beats_a_minute, cb.beats_a_minute];
   // Twice or half the beats is the same pulse, counted otherwise.
@@ -102,13 +120,13 @@ export async function twoFor(uri, { store, project, filmCut, song, then, at, int
 }
 const MOST = 6; const PARTS = { hits: 'full hits on the moments that count', words: 'nobody sings over the words', ending: 'it ends with the scene', energy: 'it grows with the pictures' };
 export async function songsFor(uri, { store, project, filmCut, scene: asked, on, reader }) {
-  store.needProject(project); const s = rowsOf(store, project, filmCut, asked, reader); const scene = await readScene({ store, project, ...s, reader, on }); const { root } = filmCut.reader(project); const list = filmCut.songs.songs(project, reader); const songs = await Promise.all(list.map((x) => filmCut.songs.of(project, x, reader)));
+  store.needProject(project); const s = rowsOf(store, project, filmCut, asked, reader); const scene = await readScene({ store, project, ...s, reader, on }); const { root } = filmCut.reader(project); const list = filmCut.songs.songs(project, reader).filter((x) => x.page || (x.seconds >= 30 && !x.no_song)); const songs = await Promise.all(list.map((x) => filmCut.songs.of(project, x, reader)));
   const said = new Map(saidOfSongs(store, project, list.map((x) => ({ asset: x.page ? null : x.ref, name: x.name })), { reader, root }).map((x) => [x.index, x])); const all = rankSongs(scene, songs, said); const word = (w) => ({ owner_said: `${w.says}${w.text ? `: "${w.text.slice(0, 200)}"` : ''}${w.id ? ` (${w.id})` : ''}` });
-  const one = (x) => ({ song: x.ref, ...(x.page ? { label: x.name } : {}), ...(x.word ? word(x.word) : {}), ...(x.best ? { lay: `its second ${x.best.song_s} at ${x.best.enters_s} s of the scene, up to ${Math.round(Math.min(x.ends_s, x.best.song_s + scene.seconds - x.best.enters_s) * 100) / 100} s of it`, for: x.best.for, against: x.best.against, measured: partsTold(x.best, scene) } : { not_ranked: x.why, ...(x.still_to_hear ? { still_to_hear: true } : {}) }), counts: x.counts });
+  const one = (x) => ({ ...named(x), ...(x.word ? word(x.word) : {}), ...(x.best ? { lay: `its second ${x.best.song_s} at ${x.best.enters_s} s of the scene, up to ${Math.round(Math.min(x.ends_s, x.best.song_s + scene.seconds - x.best.enters_s) * 100) / 100} s of it`, for: x.best.for, against: x.best.against, measured: partsTold(x.best, scene) } : { not_ranked: x.why, ...waitsFor(x) }), counts: x.counts });
   const took = all.filter((x) => x.word?.says === 'yes').length; const no = all.filter((x) => x.word?.says === 'no').length; const waits = all.filter((x) => x.still_to_hear).length;
   return {
     uri, scene: sceneTold(s.name, s.cut, scene),
-    line: `${all.filter((x) => x.best).length} of ${all.length} songs laid under ${s.name}, each at its best place, the best first.${no ? ` The owner said no to ${no}: ${no === 1 ? 'it stands' : 'they stand'} last.` : ''}${took ? ` They said yes to ${took}.` : ''}${waits ? ` ${waits} ${waits === 1 ? 'is' : 'are'} still being listened to: read this again in half a minute.` : ''} This is measured, and cut0 does not know what a song feels like: listen, and let the owner choose.`,
+    line: `${all.filter((x) => x.best).length} of ${all.length} songs laid under ${s.name}, each at its best place, the best first.${no ? ` The owner said no to ${no}: ${no === 1 ? 'it stands' : 'they stand'} last.` : ''}${took ? ` They said yes to ${took}.` : ''}${waits ? ` ${waits} ${waits === 1 ? 'is' : 'are'} still being listened to: read this again in about ${Math.max(...all.map((x) => x.about_s ?? 0))} s.` : ''} This is measured, and cut0 does not know what a song feels like: listen, and let the owner choose.`,
     songs: all.slice(0, MOST).map(one), ...(all.length > MOST ? { also: all.slice(MOST).map((x) => x.ref) } : {}),
     order: `${Object.entries(PARTS).map(([k, w]) => `${k}: ${w}`).join('. ')}. Each is 0 to 100 and counts the same, and what is not known counts as the middle.`,
     known_by: KNOWN.scene,

@@ -21,9 +21,10 @@ const MOST = 12;
 const r2 = (x) => Math.round(x * 100) / 100; const r1 = (x) => Math.round(x * 10) / 10;
 const clock = (s) => { const t = Math.round(s * 10) / 10; return `${formatClock(Math.floor(t + 1e-6), { hours: true, floor: true })}.${Math.round((t - Math.floor(t + 1e-6)) * 10) % 10}`; };
 
-export function songsPlayed(tl, isSong = () => false) {
+// songAt(file, media, { whole }): the song a row names by its file, where that is no clip of the film (song-ears.mjs songOf).
+export function songsPlayed(tl, isSong = () => false, songAt = () => null) {
   const rows = tl.parts.filter((p) => p.list && fs.existsSync(p.list)).flatMap((p) => parseEditTableTsv(fs.readFileSync(p.list, 'utf8')).rows.filter((r) => r.kind === 'snd' && r.rec_out > r.rec_in && r.src_out > r.src_in && r.level_db !== 'mute').flatMap((r) => {
-    const asset = tl.clip_of(r.file, r.media); if (!asset || !(isMusicRow(r) || isSong(asset))) return [];
+    const asset = songAt(r.file, r.media, { whole: true }) ?? tl.clip_of(r.file, r.media) ?? songAt(r.file, r.media, { music: isMusicRow(r) }); if (!asset || !(isMusicRow(r) || isSong(asset))) return [];
     const level = Number(r.level_db) || 0; const marks = marksOf(r.keys); const from_s = p.start_s + r.rec_in / tl.fps; const to_s = p.start_s + r.rec_out / tl.fps; const [up, down] = [(Number(r.fade_in) || 0) / tl.fps, (Number(r.fade_out) || 0) / tl.fps];
     const gain = (t) => { const x = Math.min(up ? (t - from_s) / up : 1, down ? (to_s - t) / down : 1, 1); return x <= 0 ? -120 : level + markAt(marks, (t - p.start_s) * tl.fps) + 20 * Math.log10(x); };
     return [{ asset, part: p.name, row: r.row, from_s, to_s, src_in: r.src_in, src_out: r.src_out, speed: (r.src_out - r.src_in) / (to_s - from_s), pieces: [{ from_s, to_s, gain }] }];
@@ -40,7 +41,7 @@ export function songsPlayed(tl, isSong = () => false) {
 }
 
 export async function songProblems(tl, reader, { project, ears }) {
-  const songs = ears.songs(project, reader); const known = new Map(); const found = []; const played = songsPlayed(tl, (id) => songs.some((s) => s.ref === id)); const waits = new Set();
+  const songs = ears.songs(project, reader); const known = new Map(); const found = []; const played = songsPlayed(tl, (id) => songs.some((s) => s.ref === id), ears.songOf(project, reader)); const waits = new Set();
   await Promise.all([...new Set(played.map((x) => x.asset))].map(async (id) => { const s = songs.find((x) => x.ref === id); const got = s ? await ears.of(project, s, reader) : null; if (got?.cutter) known.set(id, got); else waits.add(id); }));
   const partAt = (s) => tl.parts.find((p) => s >= p.start_s - 1e-6 && s < p.end_s - 1e-6)?.name ?? null; const say = (check, at_s, says, clips) => found.push({ source: 'songs', check, at_s: r2(at_s), part: partAt(Math.min(at_s, tl.duration_s - 0.01)), says, clips });
   const line = (id, t) => { const s = known.get(id); if (!s?.cutter.singing.known) return null; const c = clearNear(s.cutter, t); return c?.by_s ? { l: s.cutter.singing.lines.find((l) => t > l.from_s && t < l.to_s), to: c } : null; };
@@ -60,6 +61,6 @@ export async function songProblems(tl, reader, { project, ears }) {
     if (!x.fades_out && !out && !jumps && !follows) { const stop = nearest(s.cutter.can_stop, sb, (y) => (Math.abs((y.last_struck_s ?? y.at_s) - sb) < Math.abs(y.at_s - sb) ? y.last_struck_s : y.at_s)); const ended = sb >= s.cutter.from_s + s.cutter.seconds - ENDS_S; if (!ended && (stop === undefined || Math.abs(stop - sb) > ENDS_S)) say('song_stops_anywhere', b, `The song stops at ${r2(sb)} s of it, where nothing of it ends, and it is not faded.${stop === undefined ? '' : ` The nearest place it can stop is ${inCut(x, stop, b)}.`}`, [x.asset]); }
   });
   found.sort((p, q) => p.at_s - q.at_s);
-  const gone = [...waits].filter((id) => songs.some((s) => s.ref === id)).length; const vague = [...known.values()].filter((s) => !s.cutter.singing.known).length; const why = [gone ? `${gone} of its songs ${gone === 1 ? 'was' : 'were'} not listened to yet: ask again in half a minute` : null, vague ? `whether somebody sings in ${vague} of its songs is not known` : null].filter(Boolean);
+  const gone = [...waits].filter((id) => id.startsWith('new:') || songs.some((s) => s.ref === id)).length; const vague = [...known.values()].filter((s) => !s.cutter.singing.known).length; const why = [gone ? `${gone} of its songs ${gone === 1 ? 'was' : 'were'} not listened to yet: ask again in half a minute` : null, vague ? `whether somebody sings in ${vague} of its songs is not known` : null].filter(Boolean);
   return { found: found.slice(0, MOST), checked: why.length ? `${gone && gone === new Set(played.map((x) => x.asset)).size ? 'not checked' : 'in part'}: ${why.join('; ')}` : 'checked' };
 }

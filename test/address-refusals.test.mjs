@@ -66,7 +66,8 @@ test('an address that is none: the nearest, and what there is', async () => {
     }
     // One piece too many or too few is told the form, not that there is no such address.
     const long = await read(`${filled(forms.at(-1))}/x/y/z`);
-    if (kind !== 'range') assert.ok(long.status === 422 && forms.every((f) => long.line.includes(f)), `${kind}: ${long.line}`);
+    // One that ends in a file's name or its path takes the rest of the address as that.
+    if (!ADDRESSES[kind].open) assert.ok(long.status === 422 && forms.every((f) => long.line.includes(f)), `${kind}: ${long.line}`);
     if (!forms.some((f) => f === `cut0://${kind}`)) { const short = await read(`cut0://${kind}`); assert.ok(short.status === 422 && short.line.includes(forms[0]), `${kind}: ${short.line}`); }
   }
   for (const [tried, meant] of [['clips/film', 'cut0://footage/<project>'], ['search/film?q=x', 'cut0://footage/<project>'], ['speech_meta/film', 'cut0://speech-meta/<project>'], ['transcript/film', 'cut0://speech/<project>'], ['versions/film', 'cut0://story/<project>']]) {

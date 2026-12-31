@@ -121,6 +121,32 @@ export function heardShares(windows) {
   };
 }
 
+// What extract.mjs music() heard of a song, as it is kept: its tempo, its beats, and each part, mark, phrase, ending and entry with
+// its seconds (t, t_end).
+export function tempoHeard(out) {
+  const t = out.tempo;
+  return {
+    name: 'music.tempo', text: t ? `music tempo ${Math.round(t.bpm)} bpm` : '',
+    value: {
+      bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [],
+      ...(t?.half_bpm !== undefined ? { half_bpm: t.half_bpm } : {}),
+      ...(t?.double_bpm !== undefined ? { double_bpm: t.double_bpm } : {}),
+      ...(Array.isArray(t?.candidates) ? { candidates: t.candidates } : {}),
+      ...(t?.drifting !== undefined ? { drifting: !!t.drifting } : {}),
+      meter: out.meter, no_beat: out.no_beat, silent: out.silent,
+    },
+  };
+}
+export const beatsHeard = (out) => ({ beats: out.beats, downbeats: out.downbeats, meter: out.meter, unit: 's' });
+const MARK_TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift', accent: 'music accent' };
+export const partsHeard = (out) => [
+  ...out.sections.map((x, i) => ({ t: x.t, t_end: x.t_end, name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' })),
+  ...out.marks.map(({ t, t_end: tEnd, ...m }) => ({ t, t_end: tEnd, name: 'music.mark', value: m, text: MARK_TEXT[m.kind] ?? `music ${m.kind}` })),
+  ...(out.phrases ?? []).map((x) => ({ t: x.t, t_end: x.t_end, name: 'music.phrase', value: { n: x.n, bars: x.bars, confidence: x.confidence, level_db: x.level_db }, text: 'music phrase' })),
+  ...(out.endings ?? []).map(({ t, t_end: tEnd, ...e }) => ({ t, t_end: tEnd, name: 'music.ending', value: e, text: `music ending ${e.kind ?? ''}`.trim() })),
+  ...(out.entries ?? []).map(({ t, t_end: tEnd, ...e }) => ({ t, t_end: tEnd, name: 'music.entry', value: e, text: `music entry ${e.kind ?? ''}`.trim() })),
+];
+
 // Spans of speech from SoundAnalysis windows: windows at or over the gate, joined when under a second apart.
 export function speechSpans(windows) {
   const spans = [];

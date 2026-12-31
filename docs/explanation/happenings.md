@@ -82,7 +82,7 @@ ask, and only where your answer changes what goes into the film:
 | What is said | A line stands right before a laugh of several people, or brings a turn about, and at least two words that say something are still unsure after cut0 heard it a second time. A line of everyday words is never asked about |
 | What is funny | Several people laugh for a second and a half or longer, the seconds were seen in motion, and no line and no turn comes before it |
 | Who somebody is | Somebody without a name is in one of a hundred happenings and in three at least, or in the cut and in another happening too. Whoever only passes by is not asked about |
-| Whether there is a story to a thing | Somebody who looked said that it comes back, and it does so as often |
+| Whether there is a story to a thing | Somebody who looked said that it comes back, it does so as often, and in two happenings or more something happens to it: it is given, lost, passed on or laughed about. You see the three clearest clips at most. What is only worn or held is not asked about |
 | What an agent wrote | It added a range fact of the kind `question`: the label is the question, `value` may have `quote` and up to three `answers` |
 
 Whether several people laugh is told by their voices where cut0 can tell those apart, and else by how many are in the picture: three
@@ -94,7 +94,8 @@ more than four. What the film plays comes first, then what you kept. No more tha
 see is the number of those. Where nothing is worth asking you are asked nothing.
 
 A clip has one question at most, and a question is about one clip and its copies. It is about several clips only where one person or
-one thing is in all of them, with the clearest clip first, or where an agent asked the same of several. The same words in two clips
+one thing is in all of them, or where an agent asked the same of several. Of a person or a thing you see three clips at most, the
+clearest first, and of a person from different days where there are any. Your answer counts for all clips of that person. The same words in two clips
 are two moments. Nothing is asked about what is held back.
 
 Your answer stands with the clip as your words, with the time, in every film that uses the same file. The clip then counts as

@@ -61,7 +61,7 @@ Of a cut that was sent, much more can be said, by its clock too (`1:12: half as 
 A list can be read and changed by hand as well: [what each column is](../reference/list-of-shots.md). What it cannot say (another
 colour, a title) you make as a movie of the same length and name in `PIECES.tsv`: the list, your file, and from which frame to which it stands in.
 
-A song that is too long is not cut at a beat by hand. `cut0 kit song . --song old-street.m4a --length 90 --big-at 52` finds where
+`cut0 kit song . --names` says the songs of the film, each with its id and its file. A song that is too long is not cut at a beat by hand. `cut0 kit song . --song old-street.m4a --length 90 --big-at 52` finds where
 the same music comes again and says the ways to 90 s, big at second 52 and over on the song's own last chord: where the
 joins are, what is left out, how likely a join is heard, and by how much the length and the big moment miss what you asked.
 `--use 1` makes the file of the first one in `music/` and gives its row for the list. Where it can not be done with nothing to hear it
@@ -183,7 +183,8 @@ Where it is the song that is open, let them hear it: `cut0 kit audition . --part
 --on 15.8` makes that part once for each song, three at most, as versions they play side by side and choose from. Each song comes
 in at that second on a full hit of its own (`--with old-street.m4a@26.7` names another second of it), is set as loud as the
 quietest of them, and goes down under what is spoken. Which songs to offer, `cut0://song/<film>?for=Ending` says with reasons.
-Which one it is, they say: cut0 does not know what a song feels like.
+Which one it is, they say: cut0 does not know what a song feels like. Each version goes by the id
+of its song (`Song 1f0c from 0:26.7`), as no file is named to a chat. The command says which file that is, and the owner's page too.
 
 They choose on the Film page, or say it to you. `cut0 kit next . --told "The ending is the quieter one."` makes the next
 cut from what they chose there: that part as they chose it, every other one to the letter as it was, and sends it. When they

@@ -13,7 +13,7 @@ import { Refusal, checkProjectId, isStr, requestMeta, singleLine, unknownFields 
 import { LONG } from '../happenings/write.mjs';
 import { personOf, saidOf } from '../happenings/store.mjs';
 import { standing } from './answers.mjs';
-import { offered, openQuestions } from './open.mjs';
+import { offered, openQuestions, shownOf } from './open.mjs';
 import { CLIP_ANSWER } from './store.mjs';
 
 const MOST = 400;
@@ -50,7 +50,7 @@ export function createClipQuestions({ store }) {
     route(p, q) {
       if (p !== '/api/board/clip-questions') return undefined;
       const project = checkProjectId(q.get('project'), 'project'); store.needProject(project); const { questions, waiting } = offered(store, project, { more: q.get('more') === '1' });
-      return { project, questions: questions.map(({ key, kind, question, quote = null, about = null, answers, asked_by = null, clips }) => ({ key, kind, question, quote, about, answers, asked_by, clips: clips.map(({ asset, in_s, out_s, play, photo }) => { const { width, height } = store.getAsset(asset) ?? {}; return { asset, in_s, out_s, play, ...(width > 0 && height > 0 ? { size: [width, height] } : {}), ...(photo ? { photo } : {}) }; }) })), waiting };
+      return { project, questions: questions.map((q) => ({ ...q, clips: shownOf(q) })).map(({ key, kind, question, quote = null, about = null, answers, asked_by = null, clips }) => ({ key, kind, question, quote, about, answers, asked_by, clips: clips.map(({ asset, in_s, out_s, play, photo }) => { const { width, height } = store.getAsset(asset) ?? {}; return { asset, in_s, out_s, play, ...(width > 0 && height > 0 ? { size: [width, height] } : {}), ...(photo ? { photo } : {}) }; }) })), waiting };
     },
   };
 }

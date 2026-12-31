@@ -6,6 +6,7 @@
 //
 //   GET /api/board/assemble?project=<id>&song=<aid>[&from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=]
 //   read("cut0://assemble/<project>/<song>[?...]")
+import { filmSong, heardOf } from './film-songs.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
@@ -92,7 +93,8 @@ export function parseAssembleQuery(q, { requireSong = true } = {}) {
 function readSongMusic(store, project, songId, songAsset, songHold) {
   const db = store.db;
   const muted = mutedBy(store);
-  const rows = db.prepare(
+  const own = store.inProject(project, songId) ? null : heardOf(store, project, songId).filter((o) => o.name.startsWith('music.')).map((o) => ({ ...o, in_s: o.about.in_s, out_s: o.about.out_s, value: JSON.stringify(o.value) }));
+  const rows = own ?? db.prepare(
     "SELECT id, run, name, in_s, out_s, value FROM observations WHERE project = ? AND asset = ? AND name IN ('music.beats', 'music.tempo', 'music.mark', 'music.section', 'music.phrase', 'music.ending', 'music.entry') ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
   ).all(project, songId);
 
@@ -655,8 +657,8 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   if (typeof song !== 'string' || !ASSET_ID.test(song)) {
     throw new Refusal({ field: 'song', fix: 'song is an asset id like a0123456789abcdef.' });
   }
-  const songAsset = store.getAsset(song);
-  if (!songAsset || !store.inProject(project, song)) {
+  const file = filmSong(store, project, song); const songAsset = file ? { id: song, type: 'audio', duration: file.seconds } : store.getAsset(song);
+  if (!file && (!songAsset || !store.inProject(project, song))) {
     throw new Refusal({ field: 'song', fix: `no asset ${song} in project ${project}.` }, 404);
   }
   const ctx = createProjectContext(store, project, reader);
