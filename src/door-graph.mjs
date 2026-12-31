@@ -1180,7 +1180,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=&min_score=].' });
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
-      const reader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
+      const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
       return listed('moments', query, parseMomentsQuery(query), (asked) => {
         const out = rankMoments(store, proj, asked, reader); const told = seenTold(store, proj, reader);
         return inEvening(proj, { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) });
@@ -1189,7 +1189,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; let clip;
       try { [proj, clip] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])]; } catch { throw new Refusal({ field: 'uri', fix: 'seconds address is cut0://seconds/<project>/<clip>[?long=3].' }); }
-      return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }) };
     }
     if ((m = /^cut0:\/\/turns\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; try { proj = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'uri', fix: 'turns address is cut0://turns/<project>[?kind=joke&asset=<clip>].' }); }

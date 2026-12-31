@@ -59,6 +59,7 @@ import { byFilmed, zonesOf } from './footage/zones.mjs';
 import { peopleOf } from './people.mjs';
 import { wordsOfClip } from './words-read.mjs';
 import { doubtsOf, unsureOf } from './footage/doubt.mjs';
+import { answersOf } from './clip-questions/answers.mjs';
 import { clipTold, knownOfClip } from './known.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
@@ -653,7 +654,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       project, ...(numberOf(store, project, id) ? { number: numberOf(store, project, id) } : {}), asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
-      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), ...(q.get('known') === '1' ? { known: away ? null : clipTold(knownOfClip(store, project, targetAsset)) } : {}), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
+      camera: detail('camera'), taken: filmedAt(project, detail('taken')), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), ...(q.get('known') === '1' ? { known: away ? null : clipTold(knownOfClip(store, project, targetAsset)), answers: away ? [] : answersOf(store, project, targetAsset) } : {}), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,

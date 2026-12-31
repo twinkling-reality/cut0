@@ -18,6 +18,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { mergeSpans } from '../footage/common.mjs';
 import { describedIn } from '../footage/described.mjs';
+import { answerLine, answersOf } from '../clip-questions/answers.mjs';
 import { clipSaid, clipTold, knownLine, knownOf, knownOfClip, knownOfHappenings } from '../known.mjs';
 import { doubtsOf, unsureOf } from '../footage/doubt.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
@@ -124,7 +125,7 @@ export function told(x, k) {
     ...(people ? { people } : {}), ...(camera.length ? { camera } : {}),
     ...(silent ? { sound: { none: true } } : lufs !== null || peak !== null || heard.length ? { sound: { ...(lufs === null ? {} : { lufs }), ...(peak === null ? {} : { peak_db: peak }), ...(brokenBy(peak) ? { broken: brokenBy(peak) } : {}), ...(lufs !== null && lufs < VERY_QUIET ? { very_quiet: true } : {}), ...(heard.length ? { heard } : {}) } } : {}),
     ...(marks.length ? { on_the_picture: marks } : {}), ...(shots?.count > 1 ? { shots } : {}),
-    ...(k.known(a.id) ? { known: k.known(a.id) } : {}), ...(says.length ? { says } : talk.length ? { talk } : {}), ...((k.words.get(a.id)?.partly || !says.length && !talk.length) && k.words.has(a.id) ? { words: k.words.get(a.id) } : {}),
+    ...(k.known(a.id) ? { known: k.known(a.id) } : {}), ...(k.answered(a.id).length ? { person_says: k.answered(a.id) } : {}), ...(says.length ? { says } : talk.length ? { talk } : {}), ...((k.words.get(a.id)?.partly || !says.length && !talk.length) && k.words.has(a.id) ? { words: k.words.get(a.id) } : {}),
   };
 }
 
@@ -158,7 +159,7 @@ function clipLines(c, project) {
     ...line('sound', s.none ? 'none' : [loud, most((s.heard ?? []).map((h) => `${h.what}${when(h.ranges, lasts)}`), MOST.heard).join(', ')].filter(Boolean).join('; ')),
     ...line('on the picture', most(marks, MOST.marks).join('; ')),
     ...line('shots', c.shots ? `${c.shots.count} of its own, so somebody cut it before: ${spans(c.shots.each.slice(0, MOST.shots))}${c.shots.count > MOST.shots ? `, and ${c.shots.count - MOST.shots} more: cut0://asset/${c.media}` : ''}` : ''),
-    ...line('known', clipSaid(c.known)), ...line('people talk', c.talk ? spans(c.talk) : ''), ...line('what is said', wordless(c)),
+    ...line('the person says', c.person_says?.join(' ')), ...line('known', clipSaid(c.known)), ...line('people talk', c.talk ? spans(c.talk) : ''), ...line('what is said', wordless(c)),
     ...(c.says ? ['  says:', ...rows(c.says, MOST.lines, (l) => `${spans([[l.in_s, l.out_s]])}  ${speakers && l.speaker ? `${l.speaker}: ` : ''}${l.text}${l.doubtful ? ` (doubtful: ${l.doubtful})` : l.unsure ? ` (unsure: ${l.unsure})` : ''}`, `cut0://speech/${encodeURIComponent(project)}?asset=${c.media}&limit=${c.says.length}`)] : [])];
 }
 
@@ -226,7 +227,7 @@ export function gather(store, project, dir) {
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   const days = new Map(); for (const x of files) days.set(x.filmed.day, (days.get(x.filmed.day) ?? 0) + 1);
   const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
-  const k = { store, project, reader, profiles, talk, words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
+  const k = { store, project, reader, profiles, talk, words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), answered: (id) => answersOf(store, project, id, reader).filter((a) => a.said).map(answerLine), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
   return { reader, root, all, reading, songs, files, days, k, talk, asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
 }
 
