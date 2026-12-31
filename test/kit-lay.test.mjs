@@ -203,3 +203,13 @@ test('where it can not be big at the said second and end with the song too, the 
   const f = boatFilm(t); const out = await lay(f, 'film 25 fps\nsong Blue Water, 40 s, big at 38 s, ends with the song\nboat, 1-13\nsail\nsea\nrope\ndeck'); assert.doesNotMatch(out.line, /Everything that was said could be had/); assert.match(out.line, /the film does not end with the song, .* can not both be had of it at this length\. Leave out "big at" to have it end there, or "ends with the song"/); assert.doesNotMatch(out.line, /on its line has it end on its own last chord/);
   const g = boatFilm(t); assert.match((await lay(g, 'film 25 fps\nsong Blue Water, 40 s, big at 25 s\nboat, 1-13\nsail\nsea\nrope\ndeck')).line, /"ends with the song" on its line has it end on its own last chord/);
 });
+
+test('a clip whose sound is not measured yet is heard as it was recorded, and a stretch of it that is asked for stays whole', async (t) => {
+  const f = boatFilm(t); const id = 'a00000000000000fe'; const file = path.join(f.dir, 'Footage', 'fresh.mp4'); fs.writeFileSync(file, 'fresh');
+  f.store.recordAsset(extractorActor('probe', 'made', 'test'), P, { id, path: file, type: 'video', probe: { duration: 40, width: 1920, height: 1080, rate: '25', fps: 25, audio: 'aac' } });
+  const own = await lay(f, 'film 25 fps\nfresh, 2-6\nsea, 1-4'); assert.deepEqual(f.pics('Story').map((r) => r.level_db), [0, 'mute']);
+  assert.match(own.line, /the sound of fresh\.mp4 is not measured yet, so it is as loud as it was recorded/); assert.doesNotMatch(own.line, /has no sound/);
+  const out = await lay(f, `${HEAD}sea, 1-9\nfresh, 10-36, hear\nrope, 1-9, hear`); const [, pic] = f.pics('Story'); assert.ok(pic.src_in <= 10 && pic.src_out >= 36 - 0.04, `${pic.src_in} to ${pic.src_out}`);
+  const [voice] = f.sounds('Story'); assert.deepEqual([voice.media, voice.level_db], [id, 0]); near(voice.src_in, 10, 0.05); near(voice.src_out, 36, 0.05);
+  assert.match(out.line, /fresh\.mp4 is not measured yet/); assert.match(out.line, /rope\.mp4 has no sound/); assert.doesNotMatch(out.line, /fresh\.mp4 has no sound/);
+});

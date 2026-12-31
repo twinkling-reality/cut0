@@ -229,8 +229,14 @@ function onBeats(laid, fps) {
 }
 const lineOf = (s, fps, begins) => { const v = s.heard ?? []; return `${s.id}  ${clock((s.from - begins) / fps + begins / fps)}  ${s2((s.to - s.from) / fps)} s  ${srcOf(s)}${s.lands && !s.misses ? `  ${s.line.asks.land.at_s === undefined ? '' : `${s2(s.line.asks.land.at_s)} `}on ${sayOn(s.lands.on)}` : ''}${v.length ? `  heard ${v.map((x) => `${clock(x.from / fps)} to ${clock(x.to / fps)}`).join(', ')}` : ''}`; };
 
+// What is heard though it was not measured yet: no level could be worked out for it, and no song goes down under it.
+function unmeasured(shots, note) {
+  const of = new Set(shots.flatMap((s) => [...(s.level ? [s.clip] : []), ...(s.heard ?? []).map((v) => v.clip)]).filter((c) => c?.unmeasured).map((c) => c.name)); if (!of.size) return;
+  const some = [...of]; note.choose(`the sound of ${some.slice(0, 4).join(', ')}${some.length > 4 ? ` and ${some.length - 4} more` : ''} is not measured yet, so it is as loud as it was recorded and no song goes down under it. Lay the story again when it is`);
+}
+
 export function answer({ laid, parts, rate, note, asks, kept, only = null, more = null, before = [], small = false }) {
-  const fps = rate.fps; const shots = laid.flatMap((l) => l.shots); for (const l of laid) for (const v of l.voices) (v.shot.heard ??= []).push(v); if (!small) chosen(laid, note, fps); choseSeconds(laid, note);
+  const fps = rate.fps; const shots = laid.flatMap((l) => l.shots); for (const l of laid) for (const v of l.voices) (v.shot.heard ??= []).push(v); if (!small) chosen(laid, note, fps); choseSeconds(laid, note); unmeasured(only ? shots.filter(only) : shots, note);
   const long = parts.reduce((n, p) => n + p.frames, 0) / fps; const b = onBeats(laid, fps); const could = note.could_not; const name = (x) => (!x.shot?.id ? `line ${x.line}` : small || !x.line ? x.shot.id : `${x.shot.id} (line ${x.line})`); const told = only ? shots.filter(only) : shots;
   // Where the story leaves a shot open: { row, after, before, seconds, wanted }, for whoever picks. Nothing is picked here.
   for (const l of laid) l.shots.forEach((s, i) => { if (s.line?.kind === 'fits') note.open.push({ line: s.line, row: s.id, after: l.shots[i - 1]?.id, before: l.shots[i + 1]?.id, seconds: r4((s.to - s.from) / fps) }); });

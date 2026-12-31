@@ -51,6 +51,18 @@ export function picturesLike(store, project, reader, { dataDir, asset = null, wa
   };
 }
 
+// Where what is written of two happenings fits a question about as well, the pictures say which is meant: a game of cards looks like one, and
+// a health card does not. lines: as findLines gives them, whose score is raised here by how far a picture of the clip stands out for the whole
+// question. Nothing is looked up where one of them is clearly first, and nothing is found by this alone.
+const TIE = 0.15;
+export function tellApart(store, project, reader, lines, text, { dataDir, wanted }) {
+  const [top] = lines; const close = top ? lines.filter((x) => x.looked === top.looked && top.score - x.score <= TIE) : [];
+  if (new Set(close.map((x) => x.h.id)).size < 2 || !String(text ?? '').trim()) return;
+  const vec = keptVector(text, { modelsDir: defaultSiglipModelsDir(dataDir) }); if (!vec) { wanted.add(text); return; }
+  const { hitsByAsset, count, mean, apart } = searchVisualEmbeddings(store, project, vec, { reader }); if (count < ENOUGH || !(apart > 0)) return;
+  for (const x of close) { const far = ((hitsByAsset.get(x.asset)?.bestScore ?? mean) - mean) / apart; x.score += TIE * Math.max(0, Math.min(1, (far - OUT / 2) / (FAR - OUT / 2))); }
+}
+
 export const wanting = (res, wanted) => (wanted.size ? Object.defineProperty(res, WANTED, { value: [...wanted] }) : res);
 // Those of them that are not on their way already, and did not fail a moment ago.
 export function wantedOf(res, { dataDir }) {

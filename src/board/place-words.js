@@ -20,6 +20,8 @@ export const CONNECTION = {
   speech: 'Spoken Words', speechHow: 'Agents can search what is said in your footage. The words leave this Mac.',
   writes: (files) => `Writes ${files.join(' and ')}.`,
   yes: 'Connect', add: 'Add', notNow: 'Not Now',
+  // What he turned off is named with the yes, since a chat that is connected has no footage by that alone.
+  without: ({ clips = 0, stills = 0 }) => `Connected without ${[clips && n(clips, 'clip'), stills && n(stills, 'photo')].filter(Boolean).join(' and ') || 'your footage'}. To add ${clips + stills > 1 ? 'them' : 'it'} later, ask your chat.`,
   done: 'Connected. Keep talking to your chat.', failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it in Settings.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',
 };
 // Changes to the films themselves, asked by a chat as one question (src/setup/film-changes.mjs).

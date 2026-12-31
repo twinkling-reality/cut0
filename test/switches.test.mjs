@@ -222,7 +222,7 @@ test('UI: real switches, one-click save + Undo, visible Save button, This Film v
         speechOver: document.querySelector('.st-row[data-row="share.speech"]')?.previousElementSibling?.textContent,
         scopeButtons: [...document.querySelectorAll('.st-scope-btn')].map((e) => [e.dataset.scope, e.textContent, e.getAttribute('aria-pressed')]),
       };`);
-    assert.equal(swInfo.count, 10);
+    assert.equal(swInfo.count, 11);
     assert.equal(swInfo.allButtons, true);
     assert.equal(swInfo.allVisible, true);
     assert.equal(swInfo.speechOver, 'Shared with Agents · Leaves This Mac', 'said over it before it is pressed');
