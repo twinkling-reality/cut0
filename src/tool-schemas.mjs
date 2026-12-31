@@ -154,7 +154,7 @@ export const FULL_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
+        text: { type: 'string', description: 'words to look for. With project and no type: shots, as for a phrasing, and in records what else has all of the words. Else records that have them all; the last may be the start of a word' },
         phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'one sentence with all you look for, or several ways of saying it, by its name and by what one sees and hears; of several, a shot or a record needs only one, and some of its words' },
         pieces: { type: 'object', description: 'with project: the question taken apart, in place of a sentence or beside one, by the names asked.pieces gives; each must be so', properties: Object.fromEntries(Object.entries(PIECES).map(([k, description]) => [k, { description }])) },
         album: { type: 'object', description: 'with project: is all of an album here, by names with no ending. The names of its files, or how many it has and the folder it was saved to. Nothing is downloaded', properties: {

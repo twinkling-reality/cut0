@@ -386,7 +386,7 @@ export function unlookedChecker(store, project, reader = OWNER_READER) {
     return {
       shots, of, clips,
       line: `${shots} of ${of} ${of === 1 ? 'shot' : 'shots'} from clips nobody looked at`,
-      agentLine: `${shots} of ${of} ${of === 1 ? 'shot comes' : 'shots come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings if you have not seen them.`,
+      agentLine: `${shots} of ${of} ${of === 1 ? 'shot comes' : 'shots come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings.`,
     };
   };
 }

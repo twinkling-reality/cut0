@@ -172,7 +172,7 @@ export async function runKitCli(a, rest, opts = {}) {
 }
 
 // port: where cut0 answers on this Mac, for the address of a cut that was sent.
-async function runKit(a, rest, { usualData = null, port = null, keyDir = null } = {}) {
+async function runKit(a, rest, { usualData = null, port = null, keyDir = null, recounts = null } = {}) {
   const sub = rest[0];
   const args = rest.slice(1);
   // Where what the person is given to open opens: the Mac app, where it is there.
@@ -217,7 +217,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
     const { beginIn, MOST_WAIT_MS } = await import('./begin.mjs'); const dir = args[0] ?? '.'; let message = null;
     if (a.asked !== undefined) { if (typeof a.asked !== 'string') throw new Said('Say where their message is: --asked asked.txt, or --asked - for what is typed into it.'); try { message = fs.readFileSync(a.asked === '-' ? 0 : path.resolve(a.asked), 'utf8'); } catch { throw new Said(`${a.asked} is not there, or cannot be read. Nothing was kept.`); } }
     if (a.day === true) throw new Said('Say which day: --day 2026-07-04.');
-    const out = await beginIn(dir, { short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, origin, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
+    const out = await beginIn(dir, { recounts, short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, origin, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
     if (out.which) throw new Said(whichFilm(out.which));
     emit(a, out); return 0;
   }

@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import { Refusal } from './refusal.mjs';
 import { seconds, nearestFrame } from './time.mjs';
 import { ffmpeg, run, withQos, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
-import { picturesTo } from './on-chip.mjs';
+import { endsIt, picturesTo } from './on-chip.mjs';
+import { couldNot, mayTry, nextIn, notMade } from './not-made.mjs';
 import { PLAN_VERSION, CARD_KINDS, displaySizeOf, cutWindow } from './preview-plan.mjs';
 import { stillBox, stillAspect, stillArgs, stillMovieArgs, stillCardArgs, previewRate } from './preview-render.mjs';
 
@@ -148,7 +149,21 @@ export function createPreviewStills({
 
   const stillJobs = new Map();
   const stillIds = new Map();
-  const stillFailures = new Map();
+  // One that cannot be made is tried a few times and then left (not-made.mjs). Pages ask for it again every few seconds as long as it is
+  // said to have failed, and a page takes `none` as the last word: so that is what is said once it is left.
+  const noneFile = (key) => path.join(stillsDir, `${key}.none`);
+  const fromOf = (sp) => (sp.card ? null : sp.movie ? sp.movie.file : fileFor(sp.file)?.path ?? null);
+  const failureOf = (sp) => notMade(noneFile(sp.key), fromOf(sp));
+  const stillRests = new Map();
+  const rests = (sp) => Date.now() - (stillRests.get(sp.key) ?? 0) < retryMs || !mayTry(failureOf(sp), retryMs);
+  function stillFailed(sp, e) {
+    const nothing = e.code === 'ENOENT' || /received no packets/i.test(e.stderr ?? e.message ?? '');
+    const said = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200);
+    const what = sp.card ? `a ${sp.card}` : `${sp.movie ? 'a movie' : sp.file}${sp.still ? '' : ` at ${sp.movie ? sp.movie.at ?? 0 : seconds(sp.src).toNumber().toFixed(3)} s`}`;
+    let x; try { x = couldNot(noneFile(sp.key), fromOf(sp), nothing ? NONE_WHY.nothing : 'cannot be shown'); } catch { return; }
+    const next = x.left ? 'not tried again until the file is another' : `tried again in ${Math.round(nextIn(x, retryMs) / 60000)} min at the earliest`;
+    log(`still ${sp.key} of ${what} failed (${x.why}, try ${x.tries}, ${next}): ${said}`);
+  }
   const stillTurns = [];
   let stillsRunning = 0;
   let stillsMade = 0;
@@ -238,8 +253,7 @@ export function createPreviewStills({
       if (previewId) persistRemove('still', previewId);
       return 'ready';
     }
-    const failed = stillFailures.get(sp.key);
-    if (failed && Date.now() - failed < retryMs) {
+    if (!stillJobs.has(sp.key) && rests(sp)) {
       if (previewId) persistRemove('still', previewId);
       return 'failed';
     }
@@ -255,14 +269,15 @@ export function createPreviewStills({
           if (!isStopping()) {
             for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
             stillIds.delete(sp.key);
+            fs.rmSync(noneFile(sp.key), { force: true });
           }
           return 'ready';
         }, (e) => {
           if (!isStopping()) {
-            if (!e?.held) stillFailures.set(sp.key, Date.now());
             for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
             stillIds.delete(sp.key);
-            log(`still ${sp.key} failed: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200)}`);
+            // Stopped for the sake of the Mac, or without its program: that says nothing of the picture, so it only waits.
+            if (endsIt(e)) { stillRests.set(sp.key, Date.now()); log(`still ${sp.key} was not made: ${String(e.message).slice(0, 200)}`); } else if (!e?.held) stillFailed(sp, e);
           }
           return 'failed';
         });
@@ -292,6 +307,8 @@ export function createPreviewStills({
     const made = ensureStill(sp, { first, previewId, spec });
     const left = by - Date.now();
     const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
+    const none = status === 'failed' ? failureOf(sp) : null;
+    if (none?.left) return { id, status: 'none', why: none.why, final: true };
     const dims = status !== 'failed' ? { width: sp.box.w, height: sp.box.h, aspect: stillAspect(sp.box) } : {};
     return { id, status, ...dims, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
   }
@@ -336,7 +353,7 @@ export function createPreviewStills({
     if (!sp) return sendJson(res, 404, { error: 'no picture to show' });
     const status = await ensureStill(sp, rec ? { previewId: rec.id, spec: rec.spec } : {});
     if (status === 'waiting') return sendJson(res, 503, { status, line: STILL_WAITING_LINE }, { 'retry-after': '1' });
-    if (status !== 'ready') return sendJson(res, 500, { status });
+    if (status !== 'ready') return failureOf(sp)?.left ? sendJson(res, 404, { error: 'no picture to show' }) : sendJson(res, 500, { status });
     const file = stillOf(sp.key);
     touch(file);
     return serveFile(req, res, file, 'image/jpeg', { roots: [stillsDir], pathOf: of });
@@ -354,8 +371,9 @@ export function createPreviewStills({
         if (owner && !rec) save({ id, spec, made: new Date().toISOString(), key: null });
         return { id, status: 'ready', ...dims, ...(owner ? { url: stillUrl(id) } : {}) };
       }
-      const failed = stillFailures.get(sp.key);
-      if (failed && Date.now() - failed < retryMs) return { id, status: 'failed' };
+      const failed = failureOf(sp);
+      if (failed?.left) return { id, status: 'none', why: failed.why };
+      if (!stillJobs.has(sp.key) && rests(sp)) return { id, status: 'failed' };
       if (stillJobs.has(sp.key)) return { id, status: 'pending', ...dims };
       return { id, status: 'not made', ...dims };
     } catch (e) {

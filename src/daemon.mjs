@@ -426,7 +426,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const previews = createPreviews({
     store, dataDir: realData, log, secret: () => sessionMgr.getSession(), roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy, copies,
     pathOf: (fd, st) => pathOf(fd, st),
-    ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
+    ...(opts.stillRetryMs ? { retryMs: opts.stillRetryMs } : {}), ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
   // Work folders the owner turned on, followed read only (none by default): a version file an agent
   // saves there becomes a version of its part, with no call from the agent. The Claude Code

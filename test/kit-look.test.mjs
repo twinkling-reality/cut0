@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { keepFolders, writeKey } from '../src/agent-loop/connection.mjs';
-import { extractorActor } from '../src/store.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 import { CLIPS, P, harbourFilm, idOf } from './footage-told-made.mjs';
 import { boardGet, mint, ownerPost, startTestDaemon } from './helpers.mjs';
 import { cut0, freePort } from './loop-made.mjs';
@@ -64,4 +64,12 @@ test('footage that comes later is all that is left, and a page that shows what i
   const out = await good(); const list = given(out); assert.equal(list.length, 1); assert.equal(list[0].rows, 1); assert.match(out, /1 happening, 1 clip, on one page/); assert.equal(pictures().length, 1);
   assert.equal((await ownerPost(d, 'hold', { asset: id, project: P, hold: true })).status, 201); assert.match(await good(), /^Nothing is left to look at/); assert.equal(pictures().length, 0, 'the page showed it');
   assert.match((await look('--write', file(filled(list)))).err, /there is no happening/, 'what is held back since is written of by nobody');
+});
+
+test('before it says that nothing is left, it says what cut0 never took in, and of a share it does not', async () => {
+  const last = await good(); if (given(last).length) await good('--write', file(filled(given(last)))); assert.doesNotMatch(await good(), /never|clips cut0 has/);
+  const files = d.store.db.prepare('SELECT count(DISTINCT path) AS n FROM asset_paths WHERE project = ? AND path >= ? AND path < ?').get(P, `${f.dir}/`, `${f.dir}0`).n;
+  if (!d.store.folders(P).some((x) => x.path === f.dir)) d.store.addFolder(DAEMON, P, { path: f.dir }); const scan = d.store.enqueueJob({ project: P, ref: f.dir, kind: 'scan', data: { folder: f.dir } });
+  d.store.finishJob(scan.id, 'done', { data: { files, failed: 0, here: { files, fresh: 0, growing: 0, offline: 0, kinds: 0, left_out: 0, hidden: 0, links: 3, absent: 0, more: false, at: new Date().toISOString() } } });
+  const out = await good(); assert.match(out, /^Nothing is left to look at: /); assert.match(out, /That is of the clips cut0 has\. cut0 holds \d+ of about \d+ files of footage in its folder: 3 are links to files elsewhere\. Ask the person whether the film is to have them\./);
 });

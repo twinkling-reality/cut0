@@ -70,10 +70,11 @@ function measured(scene, song, enters, song_s) {
   return { enters_s: r2(enters), song_s: r2(song_s), parts, score: mean(Object.values(parts).map((v) => v ?? 0.5)) - (line ? 0.15 : 0) - 0.1 * Math.min(1, enters / Math.max(1, scene.seconds)), for: pro, against: con };
 }
 
-// Every place of a song under a scene that was tried, the best first. enter: the second of the scene at which it has to come in, on its full hit or a beginning of it; from: which second of it.
-export function placesUnder(scene, song, { enter = null, from = null } = {}) {
+// Every place of a song under a scene that was tried, the best first. enter: the second of the scene at which it has to come in, on its full hit or a beginning of it; from: which second of it. lines: from the beginning of every line, and up to the end of every one, too.
+export function placesUnder(scene, song, { enter = null, from = null, lines = false } = {}) {
   const m = song.cutter; const end = m.from_s + m.seconds; const hits = m.full_hits.map((h) => h.at_s); const begins = [m.from_s, ...m.singing.pauses.map((p) => p.from_s + 0.05), ...(song.map?.sections ?? []).map((x) => x.from_s)]; const list = [];
   if (from !== null) list.push([enter ?? 0, from]); else if (enter !== null) for (const h of hits.length ? hits : [m.from_s, ...(song.map?.sections ?? []).map((x) => x.from_s)]) list.push([enter, h]); else {
+    if (lines) { begins.push(...m.singing.lines.map((l) => Math.max(m.from_s, l.from_s - 0.05))); for (const l of m.singing.lines) { const s = l.to_s + 0.05 - scene.seconds; if (s >= m.from_s) list.push([0, s]); } }
     for (const b of begins) list.push([0, b]); for (const k of scene.marks) for (const h of hits) { if (h - k >= m.from_s) list.push([0, h - k]); list.push([k, h]); }
     // And so that its own end is the end of the scene.
     for (const x of m.can_stop) { const s = (x.last_struck_s ?? x.at_s) - scene.seconds; if (s >= m.from_s) list.push([0, s]); }
@@ -81,9 +82,25 @@ export function placesUnder(scene, song, { enter = null, from = null } = {}) {
   return list.filter(([, s]) => s >= m.from_s - 1e-6 && s < end - 2).map(([e, s]) => measured(scene, song, e, s)).sort((a, b) => b.score - a.score || a.song_s - b.song_s);
 }
 export const layUnder = (scene, song, o) => placesUnder(scene, song, o)[0] ?? null;
+// Whether a passage begins or ends in the middle of a sung line.
+const inside = (m, t) => m.singing.known && m.singing.lines.some((l) => t > l.from_s + 0.1 && t < l.to_s - 0.1); const cutsLine = (m, from, to) => inside(m, from) || (to < m.from_s + m.seconds && inside(m, to));
+// The nearest better passage of another length, for a scene that can give a second or two: it begins where nobody is in the middle of a
+// line, and ends where the song can stop or a line is over. { seconds, by_s, song_s, to_s, begins, ends, for, against } or null
+// where the best of the exact length does that already, or none within a share of it does.
+const NEAR = 0.15;
+export function nearLength(scene, song, exact) {
+  const m = song.cutter; const long = scene.seconds; const ends = m.can_stop.flatMap((x) => [x.at_s, x.last_struck_s].filter(isNum).map((s) => ({ s, stop: true, why: x.why }))); const lines = m.singing.known ? m.singing.lines : [];
+  if (exact && !cutsLine(m, exact.song_s, exact.to_s) && ends.some((e) => Math.abs(e.s - exact.to_s) <= STOPS_S)) return null;
+  const begins = [{ s: m.from_s, why: 'at its own beginning' }, ...lines.filter((l) => l.sure !== 'unsure').map((l, k) => ({ s: r2(Math.max(m.from_s, l.from_s - 0.05)), why: 'at a line', unsure: lines[k - 1]?.end && l.from_s - lines[k - 1].to_s < 0.35 })), ...m.full_hits.map((h) => ({ s: h.at_s, why: 'where the full band comes in' }))].filter((x) => !inside(m, x.s));
+  for (const l of lines) ends.push({ s: r2(l.to_s + 0.05), why: `a line is ${l.end ? `${l.end} ` : ''}over`, unsure: !!l.end });
+  const all = begins.flatMap((b) => ends.flatMap((e) => { const s = e.s - b.s; const off = Math.abs(s - long); if (off > NEAR * long || off < 0.05 || inside(m, e.s)) return []; return [{ b, e, s, worth: (e.stop ? 1 : 0.6) + (b.why === 'at a line' ? 0.1 : 0.15) - (b.unsure ? 0.15 : 0) - (e.unsure ? 0.15 : 0) - 0.8 * (off / (NEAR * long)) }]; })).sort((x, y) => y.worth - x.worth); if (!all.length) return null;
+  // Of the few that are nearest and end best, the one under which the scene measures best.
+  const best = all.slice(0, 12).map((x) => ({ ...x, at: measured({ ...scene, seconds: r2(x.s) }, song, 0, x.b.s) })).sort((x, y) => y.worth + y.at.score - x.worth - x.at.score)[0];
+  return { seconds: r2(best.s), by_s: r2(best.s - long), song_s: r2(best.b.s), to_s: r2(best.e.s), begins: best.b.why, ends: best.e.why === 'its own end' ? 'with its own end' : `where ${best.e.why}`, for: best.at.for, against: best.at.against };
+}
 // The best few passages of one song for a scene, none within 4 s of another: each as in placesUnder, with to_s, where the song is left.
 export function passagesOf(scene, song, most = 3) {
-  const end = song.cutter.from_s + song.cutter.seconds; const out = []; for (const x of placesUnder(scene, song)) { if (out.length < most && !out.some((y) => Math.abs(y.song_s - x.song_s) < 4)) out.push({ ...x, to_s: r2(Math.min(end, x.song_s + scene.seconds - x.enters_s)) }); } return out;
+  const end = song.cutter.from_s + song.cutter.seconds; const out = []; const all = placesUnder(scene, song, { lines: true }); const cut = (x) => (cutsLine(song.cutter, x.song_s, x.song_s + scene.seconds - x.enters_s) ? 1 : 0); for (const x of all.sort((a, b) => cut(a) - cut(b))) { if (out.length < most && !out.some((y) => Math.abs(y.song_s - x.song_s) < 4)) out.push({ ...x, to_s: r2(Math.min(end, x.song_s + scene.seconds - x.enters_s)) }); } return out;
 }
 // A length with no scene to it yet: only what the song itself says of a passage counts.
 export const sceneOfLength = (seconds, on = []) => ({ seconds, shots: null, talk: [], voices: [], lively: null, marks: on.filter((x) => x < seconds), marks_from: on.length ? 'you named them' : null });

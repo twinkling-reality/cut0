@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boardOf, P, standsFilm } from './stands-film.mjs';
 import { boardGet, tool } from './helpers.mjs';
-import { givesCause } from '../src/before-laid.mjs';
+import { givesCause, seenBy } from '../src/before-laid.mjs';
 
 test('a reason is one where it says something, and not where it only says that the shot is next', () => {
   for (const t of ['she heard the bark', 'the boat they spoke of', 'he answers her', 'then the rain starts']) assert.equal(givesCause(t), true, t);
@@ -50,9 +50,13 @@ test('an agent hears of a cut before it is made what is not settled in it, and t
 
   // The person: at most three short lines, and where each is behind them.
   const { cut } = (await boardGet(d, `/api/board/film-cut?project=${P}`)).json; assert.equal(cut.name, 'cut-2');
-  assert.deepEqual(cut.before.lines.map((l) => l.text), ['You said no to 3 things in it', '1 of 6 shots with no cause given', '3 of 6 shots from clips never seen in motion']);
+  assert.deepEqual(cut.before.lines.map((l) => l.text), ['You said no to 3 things in it', '1 of 6 shots with no cause given', '3 of 6 shots from clips never seen in motion, none of them looked at']);
   assert.deepEqual(cut.before.places.map((p) => [p.heading, p.list.length]), [['Turned Down', 3], ['No Cause Given', 1], ['Never Seen in Motion', 3]]);
   const story = (await boardGet(d, `/api/board/story?project=${P}`)).json; const find = (n) => [...(n.choices ?? []).flatMap((c) => c.options), ...(n.children ?? []).flatMap(find)]; const horn = find(story.film).find((o) => o.label === 'Horn first'); assert.deepEqual(horn.before.lines.map((l) => l.kind), ['said', 'cause', 'still']);
+
+  // How many of those nobody looked at stands in the same line, and alone where all of them were seen in motion.
+  const told = (still, unlooked) => seenBy({ cause: { none: 0, at: [] }, still: { of: 9, at: [], ...still }, said: [], unlooked }).lines.map((l) => l.text);
+  assert.deepEqual(told({ shots: 4, unlooked: 1 }, { shots: 1, of: 9 }), ['4 of 9 shots from clips never seen in motion, 1 of them not looked at']); assert.deepEqual(told({ shots: 4, unlooked: 0 }, null), ['4 of 9 shots from clips never seen in motion']); assert.deepEqual(told({ shots: 0, unlooked: 0 }, { shots: 2, of: 9 }), ['2 of 9 shots from clips nobody looked at']);
 
   const b1 = await boardOf(t, d); if (!b1) return; await b1.open();
   await b1.wait('!!document.querySelector(".cut-warned")'); assert.deepEqual(await b1.words('.cut-warned'), ['3 Warnings']); await b1.shot('film-1380-light');
@@ -63,6 +67,6 @@ test('an agent hears of a cut before it is made what is not settled in it, and t
   await b1.look({ dark: true }); await b1.shot('warnings-open-1380-dark');
   await b1.look({ width: 390, height: 844 }); await b1.shot('warnings-open-390-light'); await b1.look({ width: 390, height: 844, dark: true }); await b1.shot('warnings-open-390-dark');
   await b1.look(); await b1.open(); await b1.ev('[...document.querySelectorAll(".cut-side button")].find((x) => x.innerText.trim() === "Versions").click()'); await b1.wait('!!document.querySelector(".ver.now .ver-stands")');
-  assert.deepEqual(await b1.words('.ver.now .ver-stands'), ['You said no to 2 things in it', '1 of 4 shots with no cause given', '2 of 4 shots from clips never seen in motion']); await b1.shot('versions-1380-light');
+  assert.deepEqual(await b1.words('.ver.now .ver-stands'), ['You said no to 2 things in it', '1 of 4 shots with no cause given', '2 of 4 shots from clips never seen in motion, none of them looked at']); await b1.shot('versions-1380-light');
   assert.deepEqual(b1.errors, []);
 });

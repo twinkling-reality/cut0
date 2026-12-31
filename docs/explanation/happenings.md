@@ -46,7 +46,10 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
 - What is seen in a clip goes with it wherever clips are chosen: search, laughs, moments, what fits a place, and which seconds to take.
 - What is new in the footage is all that is left to look at later. Where to go on is kept nowhere: it is what has no words.
 - In a search the title of a happening weighs most, and of its clips those stand first whose own line has the word too. How it feels, what it is good for,
-  what comes back and the place are searched as well, and count less than the line of a clip.
+  what comes back and the place are searched as well, and count less than the line of a clip. A happening that is about a word, with it in the title
+  and in the lines of several clips, goes before one that says it in passing. A word that names another thing where it stands (a bank card, a
+  rubber band) counts little, and of "playing cards" the cards say more than the playing. Where two happenings fit about as well, the
+  pictures say which is meant, if [they can be searched](media.md#asking-the-footage) on this Mac. `test/find-scenes.test.mjs` measures it on a made film full of such words.
 - A search looks at these lines before it looks at the labels of the pictures, in everyday words too: "falls into the water" finds
   "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)). A label or a claim that says in words what
   happens at some seconds is read with them.

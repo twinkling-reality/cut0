@@ -486,7 +486,7 @@ test('owner-chosen template file names, effect display names and custom paramete
     for (const q of ['Secret Client Slider', 'Secret Effect Param', 'Jane and John Names', 'Acme Q3 Grade', 'Missing ID Secret Look', 'Spoofed Leaf Secret']) {
       const found = await tool(d, lane, 'find', { project: 'p-priv', text: q });
       assert.equal(found.status, 200);
-      assert.equal(found.json.items.length, 0, `agent find must not return ${q} once share.private is off`);
+      assert.equal([...found.json.items, ...(found.json.records ?? [])].filter((x) => x.type !== 'concept').length, 0, `agent find must not return ${q} once share.private is off`);
     }
     const seqAsset = d.store.listAssets('p-priv').find((a) => a.type === 'sequence');
     const readRes = await tool(d, lane, 'read', { uri: `cut0://asset/${seqAsset.id}` });
