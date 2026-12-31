@@ -19,7 +19,7 @@ export const CONNECTION = {
   footageHow: (s, out = 0) => `${s >= 60 ? `Read on this Mac only, in about ${roughly(s)}` : 'Read on this Mac only'}${out ? `. ${n(out, 'file')} there ${out === 1 ? 'is' : 'are'} left out` : ''}`,
   speech: 'Spoken Words', speechHow: 'Agents can search what is said in your footage. The words leave this Mac.',
   writes: (files) => `Writes ${files.join(' and ')}.`,
-  yes: 'Connect', add: 'Add', notNow: 'Not Now', busy: 'Connecting',
+  yes: 'Connect', add: 'Add', notNow: 'Not Now',
   // What he turned off is named with the yes, since a chat that is connected has no footage by that alone.
   without: ({ clips = 0, stills = 0 }) => `Connected without ${[clips && n(clips, 'clip'), stills && n(stills, 'photo')].filter(Boolean).join(' and ') || 'your footage'}. To add ${clips + stills > 1 ? 'them' : 'it'} later, ask your chat.`,
   done: 'Connected. Keep talking to your chat.', failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it in Settings.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',
@@ -27,14 +27,14 @@ export const CONNECTION = {
 // Changes to the films themselves, asked by a chat as one question (src/setup/film-changes.mjs).
 export const FILMS = {
   from: (folder, ago) => `From ${folder} · ${ago}`, facts: (list) => list.join(' · '),
-  yes: 'Make Changes', busy: 'Making Changes', notNow: 'Not Now', undo: 'Undo', undoing: 'Undoing', close: 'Close', row: 'Films Changed', none: 'No Films Changed',
+  yes: 'Make Changes', notNow: 'Not Now', undo: 'Undo', close: 'Close', row: 'Films Changed', none: 'No Films Changed',
   wrong: (value, why) => `${value}. ${why}`, declined: 'Nothing was changed.', changed: 'Something changed since this was asked. This is how it is now.',
 };
 export const QUESTION = { at: (i, k) => `${i} of ${k}`, later: 'Later', show: 'Show it in the film', sent: (chat) => `Sent to ${whom(chat)}.` };
 export const CHAT = {
-  working: 'Working', waits: 'Waits for your answer', notConnected: NOT_CONNECTED, since: (t) => `${NOT_CONNECTED} since ${t}`, connect: 'Connect', reconnect: 'Reconnect', connecting: 'Connecting',
+  working: 'Working', waits: 'Waits for your answer', notConnected: NOT_CONNECTED, since: (t) => `${NOT_CONNECTED} since ${t}`, connect: 'Connect', reconnect: 'Reconnect',
   again: 'Connected again. It hears you from its next step.', say: 'Say this in that chat:', line: 'Use cut0 for this film.', copy: 'Copy', copied: 'Copied',
-  none: 'Nothing made today.', more: (k) => `${k} more today`, show: 'Show it in the film', ask: 'Ask', stop: 'Stop', stopping: 'Stopping',
+  none: 'Nothing made today.', more: (k) => `${k} more today`, show: 'Show it in the film', ask: 'Ask', stop: 'Stop',
   chats: (k) => `${k} more chat${k === 1 ? '' : 's'}`, settings: 'Chat Settings',
 };
 export const NOBODY = { line: 'No chat is connected to this film.', how: 'Say this in your chat:', then: 'Its question then stands here.' };

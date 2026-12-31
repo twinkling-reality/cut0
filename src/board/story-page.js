@@ -20,6 +20,7 @@
 import { h, fill, sawBy, toLines } from './view.js';
 import { frameOf, frameBar, frameLine, filmTitle, viewsRow } from './frame.js';
 import { sheet, lost } from './live.js';
+import { waiting } from './waiting.js';
 import { stillsKeeper, clipAsk } from './grid.js';
 import { icon } from './icons.js';
 import { calmNow } from './motion.js';
@@ -36,6 +37,7 @@ export function closeStory() {
   const me = P;
   if (!me) return;
   P = null;
+  me.wait.done();
   me.path.stop();
   me.player.end();
   me.pictures.stop();
@@ -117,6 +119,7 @@ export async function openStory({ api, project, title, connect = () => {}, film 
   me.keys = h('div', {});
   me.said = h('p', { class: 'sp-said', role: 'status' });
   me.el = h('section', { class: 'cut sp', 'aria-label': 'Story' }, me.top, h('div', { class: 'sp-page' }, me.names, me.own, me.card, me.pool, me.side), me.said, me.keys);
+  me.wait = waiting(me.el, waitPlaces);
   // Asked for while the page's looks are still on their way.
   const asked = askAll(me);
   await Promise.all([sheet('cut'), sheet('story-page')]);
@@ -166,6 +169,7 @@ async function read(asked = askAll(P)) {
   me.there = there.wrong ? null : !!there.there;
   const first = !me.ready;
   me.ready = true;
+  me.wait.done();
   settle(first);
   look(false);
   draw();
@@ -350,7 +354,7 @@ function send(op, id = null) {
   me.line = me.line.then(async () => {
     let done = null;
     let wrong = null;
-    try { done = await me.api.act([op]); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
+    try { done = await me.api.act([op], { shown: op.op === 'story_change' }); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
     if (await arrived(me, wrong)) return;
     const now = arr(done?.stories);
     for (const s of now) {
@@ -448,7 +452,7 @@ function right(op, now) {
   draw();
   me.line = me.line.then(async () => {
     let wrong = null;
-    try { await me.api.act([op]); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
+    try { await me.api.act([op], { shown: true }); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
     if (!await arrived(me, wrong)) await read();
   });
 }
@@ -483,11 +487,13 @@ async function say(text = draftNow().trim(), about = true) {
   me.wrong = null;
   drawSide();
   const at = about ? { ...(me.story ? { story: me.story } : {}), ...(me.hand ? { happening: me.hand } : {}) } : {};
-  try { await me.api.act([{ op: 'ask_agent', project: me.project, text, ...at }]); me.asked = { text, time: new Date().toISOString(), happening: about ? me.hand : null }; if (about) me.drafts.delete(place); } catch (e) { me.wrong = e?.line ?? 'cut0 could not be reached. Nothing was sent.'; }
+  let sent = false;
+  try { await me.api.act([{ op: 'ask_agent', project: me.project, text, ...at }]); sent = true; me.asked = { text, time: new Date().toISOString(), happening: about ? me.hand : null }; if (about) me.drafts.delete(place); } catch (e) { me.wrong = e?.line ?? 'cut0 could not be reached. Nothing was sent.'; }
   if (P !== me) return;
   me.sending = false;
   draw();
-  storyChanged();
+  // What was refused changed nothing, and why stays there.
+  if (sent) storyChanged();
 }
 
 // ---------- play ----------
@@ -538,12 +544,8 @@ async function cutTwo(m) {
   if (!t || !me.stories.some((s) => s.state === 'in the film')) return null;
   const facts = await me.api.read(`/api/board/craft?${new URLSearchParams({ project: me.project, technique: m.technique.id, clip: t.asset, in: t.in_s, out: t.out_s })}`).catch(() => null);
   if (!facts?.without || !facts.shot || P !== me) return null;
-  me.making = true;
-  drawSide();
   const pair = await me.api.post('/api/board/craft/pair', { project: me.project, name: facts.cut, technique: m.technique.id, shot: facts.shot }).catch(() => null);
   if (P !== me) return null;
-  me.making = false;
-  drawSide();
   return pair?.id ? pair : null;
 }
 // Where theirs differs from the one it was made from, at the place in hand.
@@ -837,6 +839,16 @@ function shownStories() {
   return own.flatMap((s) => [s, ...stories.filter((x) => x.state === 'yours' && x.from === s.id)]);
 }
 
+// What stands in while it is read (waiting.js): the story's name and its card, what happened under it, and the one in hand.
+function waitPlaces(W, H) {
+  if (small()) return [{ line: [20, 58, W * 0.3] }, { line: [20, 78, W * 0.55] }, { pic: [10, 110, W - 20, 150] }, { line: [20, 282, W * 0.4] }, ...[0, 1, 2].map((k) => ({ pic: [10 + k * 118, 310, 110, 62] }))];
+  const { names, card, pool, side } = layStory(W, H, { own: true });
+  return [
+    { line: [names.x, names.y, 90] }, { line: [names.x, names.y + 20, 220] }, { pic: [card.x, card.y, card.w, card.h] },
+    { line: [pool.x, pool.y, 150] }, ...Array.from({ length: Math.max(0, Math.floor((pool.w + 8) / 134)) }, (_, k) => ({ pic: [pool.x + k * 134, pool.y + 30, 126, 71] })),
+    { pic: [side.x, side.y, side.w, side.h] },
+  ];
+}
 function draw() {
   const me = P;
   if (!me?.el.isConnected) return;
@@ -847,6 +859,7 @@ function draw() {
   me.own.hidden = !own;
   // Until it is known what there is, nothing stands there that would be another thing a moment later.
   me.el.classList.toggle('waits', !me.ready);
+  me.wait.draw();
   me.el.classList.toggle('bare', !storyNow() && !me.begins);
   me.el.classList.toggle('small', phone);
   me.el.classList.toggle('playing', !!me.plays);
@@ -925,7 +938,7 @@ function drawEmpty() {
   let line;
   let acts = [];
   if (me.begins || s) line = small() ? 'Press what happened, in the order you want.' : 'Press what happened below, in the order you want.';
-  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; if (!me.wrong) acts = [act('film', 'Add Footage', true, () => me.film())]; }
+  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; acts = [me.wrong ? act('again', 'Try Again', true, () => read()) : act('film', 'Add Footage', true, () => me.film())]; }
   else if (working) line = working;
   else if (sent) line = me.there === false ? 'Your agent hears it once a chat is connected.' : 'Your agent has been asked.';
   else if (!told) {
@@ -1067,7 +1080,7 @@ function drawSide() {
     : [
       both ? h('p', { class: 'sp-both' }, act('both', `Play yours, then \u201c${nameOf(both.from)}\u201d`, false, () => playBoth())) : null,
       words('sp-why', heldWords), m?.why ? h('p', { class: 'sp-why' }, m.job ? h('b', { text: m.job }) : null, m.job ? ` ${m.why}` : m.why) : null, stands,
-      m?.technique ? h('button', { class: 'sp-tech', type: 'button', 'data-act': 'technique', title: 'Play it with this and without (T)', 'aria-busy': me.making ? 'true' : null, onmousedown: quiet, onclick: () => playTwo() }, h('b', { text: m.technique.name }), ` ${m.technique.what ?? ''}`) : null,
+      m?.technique ? h('button', { class: 'sp-tech', type: 'button', 'data-act': 'technique', title: 'Play it with this and without (T)', onmousedown: quiet, onclick: () => playTwo() }, h('b', { text: m.technique.name }), ` ${m.technique.what ?? ''}`) : null,
       m?.technique && had ? h('p', { class: 'sp-what' }, h('button', { class: 'sp-had', type: 'button', 'data-act': 'before', title: 'Play this one, then that one', onmousedown: quiet, onclick: () => playBefore(m, had) }, `You had it in \u201c${had.film}\u201d too`)) : words('sp-what', tech?.line),
       mark && !me.plays ? words('sp-what', [`${mark.words}${mine ? `: \u201c${mine}\u201d` : '.'}`, gains && `Your agent: ${gains}`].filter(Boolean).join(' ')) : null,
       line('what', x, 'What Happens', 'sp-what'),
@@ -1191,9 +1204,11 @@ function drawShows() {
 function drawSaid() {
   const me = P;
   const bare = !momentsNow().length;
-  const text = me.wrong ?? (bare ? '' : workingWords() ?? '');
+  // Where nothing could be read, the page says why in its place, with the way to try again.
+  const unread = me.ready && !!me.wrong && !me.happenings.length;
+  const text = unread ? '' : me.wrong ?? (bare ? '' : workingWords() ?? '');
   me.said.textContent = text;
-  me.said.classList.toggle('fault', !!me.wrong);
+  me.said.classList.toggle('fault', !!me.wrong && !unread);
   if (me.lay) Object.assign(me.said.style, { left: `${me.lay.fr.left}px`, top: `${me.lay.fr.barTop + 2}px` }); else Object.assign(me.said.style, { left: '', top: '' });
 }
 function drawKeys() {

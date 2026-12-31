@@ -19,7 +19,6 @@ export function createFirstFlow({
   draw, reread, goView, goTo, goNext, openFilm, goFilm, gone, askFromPlace,
 }) {
   let looking = 0;
-  let trying = false;
   let madeElsewhere = false;
 
   // Before there is a cut, with nothing made yet, it is the footage and the story (before-cut.js); over a film that has
@@ -236,15 +235,14 @@ export function createFirstFlow({
   // A folder where something failed, tried again by the engine, which looks at the Mac and the files
   // first. What is wrong still stands there with its fix, so a refusal that says only that says less.
   async function tryAgain(folder) {
-    if (trying || !folder) return;
-    trying = true;
+    if (!folder) return;
     try {
       await api.post('/api/owner/try-again', { project: st.project, folder });
       st.said = '';
     } catch (e) {
       if (e instanceof Refused && e.gone) st.gone = true;
       st.said = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was tried.' : /^(Refused: )?Not tried: /.test(e.line) ? 'Not tried.' : e.line;
-    } finally { trying = false; }
+    }
     await reread();
     draw();
   }
@@ -278,7 +276,6 @@ export function createFirstFlow({
 
   function reset() {
     clearTimeout(looking);
-    trying = false;
     madeElsewhere = false;
     firstRules.forget();
   }

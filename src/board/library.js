@@ -25,6 +25,7 @@ import { calledOf, nameIn, nameOf, withoutEnding } from './clip-name.js';
 import { plainLabels, spaced as words, whoIs } from './label-words.js';
 import { onClip } from './on-clip.js';
 import { picturesIn, waiting } from './waiting.js';
+import { lastWins } from './answered.js';
 import { CLOSE, FEW, foundAt, foundBy, headOf, pictureAt, withoutOf } from './found.js';
 import { momentAsk } from './ask-moment.js';
 import { createLinkRows, linkRows } from './link-rows.js';
@@ -70,7 +71,7 @@ const has = (c, name) => !!c.has?.includes(name);
 export function clipsRoom(page, { api, project, film = () => null, runs = () => [], goPart = () => {}, see = () => {}, nameOf = () => null, ask = () => {}, questions = () => {}, onHeld = () => {} }) {
   const me = L = {
     page, api, project, film, goPart, onHeld, askPanel: ask, questions, asks: 0, answering: null,
-    clips: [], byId: new Map(), needs: new Map(), told: false, said: '',
+    clips: [], holds: lastWins(), before: new Map(), byId: new Map(), needs: new Map(), told: false, said: '',
     narrow: {}, rowAt: new Map(), sound: null, best: null, delivery: null,
     happenings: null, hpTimer: 0, hpExpire: 0, hpBusy: false, hpAgain: false,
     list: [], chosen: 0, results: null, rchosen: 0,
@@ -85,7 +86,7 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
   return {
     el: me.el, read: read(me), shows: false, sections, chosen: () => [...L.rowAt].filter(([, r]) => r.on).map(([k]) => k),
     take(key, press) { dropResults(); if (press) pick(key); }, show: dropResults,
-    draw, commands, command, key: onKey, back, count, status: lookStatus, marks: knownMarks, said: () => L.said, hand: () => chosenClip()?.id,
+    draw, commands, command, key: onKey, back, count, status: lookStatus, marks: knownMarks, said: () => L.said, again: () => (L.unread ? () => read(me) : null), hand: () => chosenClip()?.id,
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && /lib-(rename|answer-field)/.test(ev.target.className) : !!(L.renaming || L.answering)),
     looking: () => !!L.results, look: runSearch,
     // The clips of one person, thing or place: { key, text, ids }.
@@ -109,6 +110,7 @@ async function read(me) {
     const clips = await readClips(me);
     if (L !== me) return;
     me.clips = clips;
+    if (me.unread) Object.assign(me, { unread: false, said: '' });
     // Another file of a clip is found by its own id and shown as the clip.
     me.byId = new Map(clips.flatMap((c) => c.files.map((id) => [id, c])));
     refilter();
@@ -120,6 +122,7 @@ async function read(me) {
   } catch (e) {
     if (L !== me) return;
     me.said = `The clips could not be read. ${e?.line ?? ''}`.trim();
+    me.unread = true;
   }
   me.wait.done();
   me.page.draw();
@@ -309,7 +312,7 @@ function regroup(me) {
   clearTimeout(me.settling);
   me.settling = setTimeout(async () => {
     const turn = (me.turn = (me.turn ?? 0) + 1);
-    const still = () => L === me && me.turn === turn && !me.holding;
+    const still = () => L === me && me.turn === turn && !me.before.size;
     const clips = await readClips(me).catch(() => []);
     if (!still()) return;
     for (const c of clips) if (me.byId.has(c.id)) Object.assign(me.byId.get(c.id), { has: c.has, used: c.used });
@@ -515,7 +518,7 @@ const PENDING_MS = 250;
 const AGAIN_MS = 1000;
 const FAILED_MS = 15000;
 // Nothing is asked of a clip while it is being held or let go: the answer could be of before.
-function stillFor(box, key, ask) { if (ask.of?.asset !== L.holding) L.shows.get(box).set(key, ask); }
+function stillFor(box, key, ask) { if (!L.before.has(ask.of?.asset)) L.shows.get(box).set(key, ask); }
 // What is shown now without its still, each with when it is next due.
 function wanted() {
   const out = new Map();
@@ -566,7 +569,7 @@ async function askStills() {
 // A clip's poster, the picture the media read names for it: shown once loaded. A poster that does
 // not load (not made yet, or none) gives way to a still asked of the daemon, which says which.
 function posterOf(c, place) {
-  if (typeof c?.poster !== 'string' || !c.poster.startsWith('/media/') || c.id === L.holding) return undefined;
+  if (typeof c?.poster !== 'string' || !c.poster.startsWith('/media/') || L.before.has(c.id)) return undefined;
   const k = `${place}\u0000${c.id}`;
   let p = L.posters.get(k);
   if (!p) {
@@ -678,7 +681,8 @@ function count() {
 const WAIT_ROWS = 4;
 const WAIT_UNDER = 34;
 function waitPlaces(W, H) {
-  const lay = placesOf(W, H);
+  // Where the page has them now: what is known of the clips stands over them.
+  const lay = L?.lay ?? placesOf(W, H);
   const { grid, cols, cw } = lay;
   const high = Math.round((cw * 9) / 16);
   const pitch = high + GAP + WAIT_UNDER;
@@ -1212,7 +1216,7 @@ async function saveRename(text) {
   const next = text.trim() || null;
   const me = L;
   me.page.draw();
-  try { await me.api.act([{ op: 'asset_label', project: me.project, asset: r.id, label: next }]); } catch (e) {
+  try { await me.api.act([{ op: 'asset_label', project: me.project, asset: r.id, label: next }], { shown: true }); } catch (e) {
     if (L !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
     // What he typed is in its field again, while what it names is still in hand.
@@ -1302,27 +1306,30 @@ function heldLines(c, room) {
 async function holdOrLetGo() {
   const c = chosenClip();
   const me = L;
-  if (!c?.told || me.holding) return;
-  me.holding = c.id;
-  const [held, like, rec] = [c.held, c.like, me.records.get(c.id)];
+  if (!c?.told) return;
+  const going = me.holds.going(c.id);
+  // As it was before the first press of them: what a refusal brings back.
+  if (!going) me.before.set(c.id, { held: c.held, like: c.like, rec: me.records.get(c.id), name: { label: c.label, label_source: c.label_source, label_short: c.label_short } });
+  const { held, like, rec, name } = me.before.get(c.id);
   const hold = !heldBack(c);
-  const name = { label: c.label, label_source: c.label_source, label_short: c.label_short };
-  Object.assign(c, { held: hold ? 'held' : 'open', like: null }, hold && c.label_source === 'analysis' ? { label: c.file_name, label_source: 'filename', label_short: null } : {});
+  Object.assign(c, name, { held: hold ? 'held' : 'open', like: null }, hold && c.label_source === 'analysis' ? { label: c.file_name, label_source: 'filename', label_short: null } : {});
   if (rec) me.records.set(c.id, { ...rec, hold: hold || null, like: null });
   if (hold) stopPlay();
   forget(me, c);
   me.said = '';
   me.page.draw();
-  try { await me.api.act([hold ? { op: 'hold', project: me.project, asset: c.id, hold: true } : { op: 'release', project: me.project, asset: c.id }]); } catch (e) {
+  const over = me.holds.set(c.id, hold, () => me.api.act([hold ? { op: 'hold', project: me.project, asset: c.id, hold: true } : { op: 'release', project: me.project, asset: c.id }], { shown: true }));
+  if (going) return;
+  const out = await over;
+  me.before.delete(c.id);
+  if (!out.ok) {
     Object.assign(c, { held, like }, name);
     if (rec) me.records.set(c.id, rec);
-    me.holding = null;
     if (L !== me) return;
-    me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    me.said = `Nothing was changed. ${out.error?.line ?? ''}`.trim();
     me.page.draw();
     return;
   }
-  me.holding = null;
   if (L !== me) return;
   for (const x of me.clips) if (x.told && x !== c) { if (me.cells.has(x.id)) me.needs.set(x.id, x); else x.told = false; }
   me.needs.set(c.id, c);
@@ -1338,10 +1345,10 @@ async function holdOrLetGo() {
 async function showInFinder() {
   const c = chosenClip();
   const me = L;
-  if (!away(c) || me.finder?.going) return;
-  me.finder = { clip: c.id, going: true, said: null };
+  if (!away(c)) return;
+  me.finder = { clip: c.id, said: null };
   const said = await me.api.post('/api/owner/show-in-finder', { project: me.project, asset: c.id }).then((r) => (r?.shown ? null : 'cut0 cannot open Finder on this Mac.'), (e) => e?.problems?.[0]?.fix ?? e?.line ?? 'cut0 does not answer.');
-  me.finder = { clip: c.id, going: false, said };
+  me.finder = { clip: c.id, said };
   if (L === me) me.page.draw();
 }
 

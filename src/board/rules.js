@@ -228,7 +228,7 @@ export function createRules({ api, project, changed, went }) {
   const sectionOf = (reach) => (HEADINGS[reach.level] ? reach.level : `${reach.level}:${reachName(reach)}`);
   const unchecked = (key) => key.startsWith('r:') && !find(key).item.checked.length;
   function sections() {
-    if (R.failed) return [{ key: 'work', heading: HEADINGS.work, rows: [], empty: 'Your rules could not be read.' }];
+    if (R.failed) return [{ key: 'work', heading: HEADINGS.work, rows: [], empty: 'Your rules could not be read.', again: () => load().then(() => { if (!gone) changed(); }) }];
     if (!R.data) return [];
     const add = { key: NEW, skip: true, node: h('span', { class: 'tq-new' }, h('span', { text: 'New Rule' }), h('span', { class: 'frame-key', text: 'N' })) };
     // A number and its unit stay on one line of the row.

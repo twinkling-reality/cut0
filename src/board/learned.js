@@ -252,10 +252,10 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
   const did = (e, what) => act({ op: 'learned_did', project, entry: e.id, ...(e.note?.id ? { note: e.note.id } : {}), ...what });
   async function keep(i) {
     const e = entry();
-    if (phaseOf(e) !== 'ask' || L.busy) return;
+    if (phaseOf(e) !== 'ask' || L.busy === e.id) return;
     const s = sidesOf(e)[i];
     const before = L.parts.sides.map((x) => x.el.getBoundingClientRect());
-    L.busy = true;
+    L.busy = e.id;
     L.line = null;
     stop();
     const done = await did(e, { did: earlier(e) ? 'used-later' : 'told-apart', right: s.is === 'right', ...(s.version ? { version: s.version.id } : {}) });
@@ -299,12 +299,10 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
   const heard = async (e) => { if (await act({ op: 'heard', id: e.note.id, about: e.note.version.id })) { await load(); changed(); } };
   const drop = async (e) => { stop(); if (await act({ op: 'learned_drop', project, entry: e.id })) { await load(); changed(); } };
   // One he said in a chat, that an agent passed on: his press has it checked, as far as it reaches already.
-  const check = async (e) => { if (L.busy) return; if (await act({ op: 'rule', project, rule: e.agents.rule.id, level: e.agents.rule.level })) { await load(); changed(); } };
+  const check = async (e) => { if (await act({ op: 'rule', project, rule: e.agents.rule.id, level: e.agents.rule.level })) { await load(); changed(); } };
   // What cut0 found, made a rule of his: the entry goes on as that rule's.
   const RULE = 'Never cut inside a word.';
   async function makeRule(e) {
-    if (L.busy) return;
-    L.busy = true;
     if (!await act({ op: 'rule', project, text: RULE, level: 'work' })) return;
     const known = new Set(L.entries.map((x) => x.id));
     await load();
@@ -338,8 +336,8 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
   }
   async function say(so) {
     const f = L.finding;
-    if (!f || f.said !== null || L.busy) return;
-    L.busy = true;
+    if (!f || f.said !== null || L.busy === L.at) return;
+    L.busy = L.at;
     stop();
     if (!await did(entry(), { did: 'found', right: so === f.place.so, version: f.place.version.id, shot: f.place.shot })) return;
     f.said = so;

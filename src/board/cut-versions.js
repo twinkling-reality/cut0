@@ -134,10 +134,10 @@ export function createVersions({ play, choose, changed }) {
   function row(r, x, on) {
     const { node } = r;
     const state = stateOf(node, x);
-    const picked = !!node.wanted;
+    const picked = x.picks(node);
     const inFilm = node.cuts.includes(x.newest);
     // The one in the film goes on being there: its round is there only to take it back from another.
-    const round = !node.making && x.nodes.length > 1 && (picked || !inFilm || x.nodes.some((n) => n.wanted));
+    const round = !node.making && x.nodes.length > 1 && (picked || !inFilm || x.nodes.some(x.picks));
     const differs = node.making ? null : x.differs(node, r.direct);
     // What stands against it: all of it on the one in hand, three lines at most, and the first of the others'.
     const stands = (node.before?.lines ?? []).slice(0, on ? 3 : 1).map((l) => l.text);

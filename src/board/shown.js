@@ -20,6 +20,8 @@ import { filmTitle, frameOf, frameLine, frameBar, commandButton, viewsRow, messa
 import { boxesOf, phone } from './cut-layout.js';
 import { PAGES } from './page-words.js';
 import { sheet } from './live.js';
+import { lastWins } from './answered.js';
+import { notRead, readingLines } from './waiting.js';
 import { stillsKeeper, clipAsk } from './grid.js';
 import { icon } from './icons.js';
 import { clock } from './film-shape.js';
@@ -42,7 +44,7 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
     several: null, // the clips that are answered together, by their i, or null
     acts: Promise.resolve(), wrong: null, unplayed: null, copies: new Map(), later: 0, // wrong: of an answer; unplayed: of the whole clip
     whole: false, wants: false, url: null, from: null, // what the video plays, whether he wants it to, and where it begins
-    k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null,
+    k: stillsKeeper(api, () => draw()), speech: lastWins(() => draw()), speechSaved: null, speechError: null,
   };
   await Promise.all([sheet('cut'), sheet('shown')]);
   if (S !== me) return;
@@ -50,7 +52,10 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  try { me.read = await me.again(); } catch (e) { me.gone = e?.status === 404; me.line = e?.line ?? 'cut0 could not be reached.'; }
+  await first(me);
+}
+async function first(me) {
+  try { me.read = await me.again(); me.line = null; } catch (e) { me.gone = e?.status === 404; me.line = e?.line ?? 'cut0 could not be reached.'; }
   if (S !== me) return;
   me.list = me.read?.items ?? [];
   if (me.read && !me.list.length) me.line = me.read.held ? 'Everything asked for is held.' : 'Nothing was found.';
@@ -76,7 +81,7 @@ function build() {
   const video = me.video = h('video', { playsinline: '', preload: 'auto' });
   const line = h('input', { type: 'range', min: '0', step: '0.1', 'aria-label': 'Position', oninput: (ev) => seek(Number(ev.currentTarget.value)), onpointerup: (ev) => ev.currentTarget.blur() });
   me.parts = {
-    top: h('header'), speech: h('div', { class: 'shown-speech', hidden: true }), none: h('p', { class: 'cut-none', role: 'status' }), still: h('span', { class: 'shown-still' }), ways: h('div', { class: 'shown-ways' }),
+    top: h('header'), speech: h('div', { class: 'shown-speech', hidden: true }), none: h('div', { class: 'cut-none' }), still: h('span', { class: 'shown-still' }), ways: h('div', { class: 'shown-ways' }),
     line, track: h('div', { class: 'shown-track' }, h('i', { class: 'shown-part' }), h('i', { class: 'cut-now' }), line), side: h('aside', { class: 'cut-side' }), strip: h('div', { class: 'shown-strip' }), few: h('div', { class: 'shown-few' }), commands: h('div'),
   };
   const P = me.parts;
@@ -94,21 +99,15 @@ function build() {
 
 async function toggleSpeech(next, { isUndo = false } = {}) {
   const me = S;
-  if (!me || me.speechBusy || !me.read) return;
+  if (!me?.read) return;
   const prev = me.read.speech_shared === true;
-  me.speechBusy = true;
-  me.speechError = null;
-  draw();
-  try {
-    await me.api.act([{ op: 'setting', project: me.project, name: 'share.speech', value: next }]);
-    if (S !== me) return;
-    me.read.speech_shared = next;
-    me.speechSaved = isUndo ? { line: 'Undone', undoValue: null } : { line: 'Saved', undoValue: prev };
-  } catch (e) {
-    if (S !== me) return;
-    me.speechError = e?.line ?? 'cut0 could not be reached. Nothing was changed.';
-  }
-  me.speechBusy = false;
+  Object.assign(me, { speechError: null, speechSaved: null });
+  const out = await me.speech.set('speech', next, () => me.api.act([{ op: 'setting', project: me.project, name: 'share.speech', value: next }], { shown: true }));
+  if (S !== me) return;
+  if (out.ok) {
+    me.read.speech_shared = out.value;
+    me.speechSaved = isUndo ? { line: 'Undone', undoValue: null } : prev === out.value ? null : { line: 'Saved', undoValue: prev };
+  } else me.speechError = out.line;
   draw();
 }
 
@@ -161,7 +160,7 @@ function save(list, says, stepsOf) {
     const acts = [[]];
     for (const steps of list.map(stepsOf)) { if (acts.at(-1).length + steps.length > MOST) acts.push([]); acts.at(-1).push(...steps); }
     let line = null;
-    try { for (const ops of acts) if (ops.length) await me.api.act(ops); } catch (e) { line = refusalLine(e); }
+    try { for (const ops of acts) if (ops.length) await me.api.act(ops, { shown: true }); } catch (e) { line = refusalLine(e); }
     const now = await me.again().catch(() => null);
     for (const { i, answer, notes, in_film } of now?.items ?? []) Object.assign(me.list.find((x) => x.i === i) ?? {}, { answer, notes, in_film });
     for (const x of list) x.doing = null;
@@ -285,7 +284,7 @@ function draw() {
   }
   const x = here();
   P.none.hidden = !!x || !!me.gone;
-  fill(P.none, [me.line ?? 'Loading']);
+  fill(P.none, [me.line && !me.read ? notRead(me.line, () => first(me)) : me.line ?? readingLines()]);
   box(P.none, { x: fr.left, y: fr.top + under, w: fr.right - fr.left });
   for (const el of [me.player, P.side, P.few, P.strip]) el.hidden = !x;
   me.k.wants.clear();
@@ -311,13 +310,13 @@ function drawSpeech() {
   const { speech } = me.parts;
   speech.hidden = me.read?.unsearched !== 'speech';
   if (speech.hidden) return;
-  const on = me.read.speech_shared === true;
+  const on = me.speech.at('speech', me.read.speech_shared === true);
   const undo = me.speechSaved?.undoValue ?? null;
   fill(speech, [
     h('div', { class: 'shown-speech-words' }, h('b', { text: 'Spoken Words' }), h('span', { text: 'What people say was not searched. Agents can search what is said in your footage. The words leave this Mac.' }), me.speechError ? h('span', { class: 'shown-speech-wrong', role: 'alert', text: me.speechError }) : null),
     me.speechSaved ? h('span', { class: 'shown-speech-saved', role: 'status', text: me.speechSaved.line }) : null,
-    undo !== null ? h('button', { type: 'button', class: 'shown-speech-undo', 'data-undo': 'shown-speech', disabled: me.speechBusy, text: 'Undo', onclick: () => toggleSpeech(undo, { isUndo: true }) }) : null,
-    h('button', { type: 'button', class: 'st-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Spoken Words', 'data-speech-switch': 'shown', disabled: me.speechBusy, onclick: () => toggleSpeech(!on) }, h('span', { class: `switch-sign${on ? ' on' : ''}` })),
+    undo !== null ? h('button', { type: 'button', class: 'shown-speech-undo', 'data-undo': 'shown-speech', text: 'Undo', onclick: () => toggleSpeech(undo, { isUndo: true }) }) : null,
+    h('button', { type: 'button', class: 'st-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Spoken Words', 'data-speech-switch': 'shown', onclick: () => toggleSpeech(!on) }, h('span', { class: `switch-sign${on ? ' on' : ''}` })),
   ]);
 }
 

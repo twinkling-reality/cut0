@@ -3,6 +3,7 @@
 import { h, fill } from './view.js';
 import { frameOf, frameLine, viewsRow } from './frame.js';
 import { sheet } from './live.js';
+import { notRead, readingLines } from './waiting.js';
 
 let FC = null;
 export const faceCheckOpen = () => !!FC;
@@ -28,7 +29,7 @@ export async function openFaceCheck({ api, project, title, closed = () => {} }) 
     api, project, title, closed,
     el: null, top: null, body: null,
     data: null, idx: 0, verdicts: new Map(), stills: new Map(),
-    saving: false, saved: null, err: '',
+    saved: null, err: '', unread: '',
   };
   const me = FC;
   await sheet('face-check');
@@ -63,7 +64,7 @@ async function loadSamples(me) {
   try {
     const data = await me.api.read(`/api/board/faces/precision-sample?${q}`);
     if (FC !== me) return;
-    me.data = data;
+    Object.assign(me, { data, unread: '' });
     me.saved = data?.measured_precision ?? null;
     draw();
     // Ask stills for samples that carry sample_still requests.
@@ -82,7 +83,7 @@ async function loadSamples(me) {
     }
   } catch (e) {
     if (FC !== me) return;
-    me.err = e?.line || 'Could not load face samples.';
+    me.unread = e?.line || 'The faces could not be read.';
     draw();
   }
 }
@@ -98,18 +99,15 @@ function recordVote(me, verdict) {
 
 async function savePrecision(me) {
   const list = [...me.verdicts.values()];
-  if (!list.length || me.saving) return;
-  me.saving = true;
+  if (!list.length) return;
   me.err = '';
   draw();
   try {
     await me.api.act([{ op: 'face_precision', project: me.project, verdicts: list }]);
     if (FC !== me) return;
-    me.saving = false;
     await loadSamples(me);
   } catch (e) {
     if (FC !== me) return;
-    me.saving = false;
     me.err = e?.line || 'Could not save face precision.';
     draw();
   }
@@ -140,7 +138,7 @@ function draw() {
 
   const samples = me.data?.samples ?? [];
   if (!me.data) {
-    kids.push(h('p', { class: 'fc-sub', text: 'Loading face samples...' }));
+    kids.push(me.unread ? notRead(me.unread, () => loadSamples(me)) : readingLines());
   } else if (!me.data.enabled) {
     kids.push(h('p', { class: 'fc-sub', text: me.data.line || 'Find Faces is off for this film.' }));
   } else if (!samples.length) {
@@ -186,8 +184,7 @@ function draw() {
         class: 'fc-btn fc-btn-primary',
         type: 'button',
         'data-testid': 'save-face-precision',
-        disabled: me.saving,
-        text: me.saving ? 'Saving precision...' : `Save measured precision (${live.reviewed} checked)`,
+        text: `Save measured precision (${live.reviewed} checked)`,
         onclick: () => savePrecision(me),
       }) : null,
     ));

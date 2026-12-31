@@ -10,4 +10,3 @@
 .once-acts button { box-sizing: border-box; min-height: 32px; padding: 7px 16px; border: 0; border-radius: var(--corner); background: var(--button); font: inherit; font-weight: 500; letter-spacing: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .once-acts button:is(:hover, :focus-visible) { background: var(--hair); color: var(--ink); }
 .once-acts button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
-.once.busy .once-acts button { pointer-events: none; color: var(--ink-3); }

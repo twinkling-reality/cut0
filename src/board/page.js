@@ -22,7 +22,7 @@
 //   draw(lay)       the middle and the right
 //   count()         what stands beside the film's name
 //   marks()         more counts, in a quiet line under the field, or null
-//   said()          what went wrong, in a line
+//   said()          what went wrong, in a line; again() reads it once more where it could not be read, else null
 //   commands(), command(id), key(ev), back()   what can be done with what is in hand; key and back say whether
 //                   they did anything
 //   typing(ev)      a field of its own has the keys: every key is its own
@@ -265,7 +265,8 @@ export function openPage({ name, label, here, title, order = [], field = true, r
     for (const w of el.querySelectorAll(WORDS)) { w.classList.toggle('scroll-fade', P.small); if (P.small) fadeHead(w); }
     const said = P.front.said?.() || '';
     parts.said.hidden = !said;
-    if (parts.said.textContent !== said) parts.said.textContent = said;
+    const again = said && P.front.again?.();
+    fill(parts.said, [said, again && ' ', again && h('button', { class: 'said-more', type: 'button', text: 'Try Again', onclick: () => again() })]);
     // On the commands' line, at the left, where nothing stands; on a phone over them.
     Object.assign(parts.said.style, lay.small ? { left: '18px', bottom: `${DOCK + TOUCH + 20}px`, width: `${lay.fr.W - 36}px` } : { left: `${lay.fr.left}px`, bottom: `${lay.fr.H - lay.fr.barTop - lay.fr.keys + 2}px`, width: `${lay.right.x - lay.fr.left - 40}px` });
     drawCommands(lay);

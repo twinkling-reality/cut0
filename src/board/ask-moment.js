@@ -106,14 +106,12 @@ export function momentAsk({ page, api, project, film = () => null, runs = () => 
   }
   // The one press on an answer: sent once, to who answered.
   async function put(a, m, got) {
-    if (S.sending) return;
-    Object.assign(S, { sending: a.id, wrong: null });
+    S.wrong = null;
     page.drawSoon();
     try {
       await api.act([{ op: 'ask_agent', project, text: `${m.head}: ${PUT}, as you answered: "${firstWords(got.text)}" cut0://post/${got.ref} ${m.address}`, lane: got.by }]);
       await read();
     } catch (e) { S.wrong = { id: a.id, line: refusalLine(e) }; }
-    S.sending = null;
     if (!S.gone) page.drawSoon();
   }
 
@@ -155,7 +153,7 @@ export function momentAsk({ page, api, project, film = () => null, runs = () => 
           !said && !made && a.status === 'answered' ? h('p', { class: 'lib-asked', text: `${who(a.answered_by)}: ${answerWords(a)}` }) : null,
           line,
           press && S.wrong?.id === a.id ? h('p', { class: 'lib-asked lib-wrong', text: S.wrong.line }) : null,
-          press ? h('button', { class: 'lib-do', type: 'button', text: PUT, disabled: S.sending === a.id, onclick: () => put(a, m, said) }) : null,
+          press ? h('button', { class: 'lib-do', type: 'button', text: PUT, onclick: () => put(a, m, said) }) : null,
         ].filter(Boolean);
       });
     },

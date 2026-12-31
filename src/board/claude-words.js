@@ -5,7 +5,7 @@ const listed = (l) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')}
 const counts = (x) => listed([x.versions && `${n(x.versions, 'version')} of ${x.versions === 1 ? 'a part' : 'its parts'}`, x.clips && n(x.clips, 'clip'), x.stills && n(x.stills, 'picture')].filter(Boolean));
 
 export const ONCE = {
-  title: 'Connect Claude to cut0', line: 'One press, for every chat and every film from now on.', yes: 'Connect Claude', busy: 'Connecting', other: 'Add Footage Without Claude',
+  title: 'Connect Claude to cut0', line: 'One press, for every chat and every film from now on.', yes: 'Connect Claude', other: 'Add Footage Without Claude',
   done: 'Claude is connected', say: 'Say "use cut0" in a chat of Claude Code. Its film opens here by itself.',
   among: 'One press connects every chat of Claude Code, now and later.', then: 'Its film then opens here by itself.',
   failed: 'cut0 could not be reached. Nothing was changed.',
@@ -19,5 +19,5 @@ export const TOOK = {
   },
   // How far it is, under the line that says what is being read.
   reading: (line) => line.replace(/^Reading in, /, ''), outside: (a) => `${counts(a).replace(' ', ' more ')} ${a.clips + a.stills === 1 ? 'is' : 'are'} in ${listed(a.from)}, outside this folder.`,
-  readIn: (a) => `Add ${counts(a)} from ${listed(a.from)}`, undo: 'Undo', keep: 'Close', undoing: 'Undoing', busy: 'Adding',
+  readIn: (a) => `Add ${counts(a)} from ${listed(a.from)}`, undo: 'Undo', keep: 'Close',
 };

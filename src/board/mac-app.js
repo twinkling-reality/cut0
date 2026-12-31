@@ -1,16 +1,19 @@
 // The Mac app around this page, where there is one (mac/App.swift): it opens the Mac's own window for
 // choosing a folder and gives the full path of the one chosen. In a browser there is none, and a
 // folder's path is typed.
+import { sends } from './answered.js';
+
 const bridge = () => globalThis.webkit?.messageHandlers?.folder ?? null;
 export const canChoose = () => !!bridge();
 // null when none was chosen. One window at a time. what: 'chat' for the folder Claude Code works in, 'agent'
 // for that of another agent, 'versions' for one agents save versions in, else the one with footage.
+export const CHOOSES = 'Choose the folder in the window on this Mac.';
 let open = false;
 export async function chooseFolder(what = 'footage') {
   if (open || !canChoose()) return null;
   open = true;
   try {
-    const p = await bridge().postMessage(what);
+    const p = await sends(bridge().postMessage(what), { waits: CHOOSES });
     return typeof p === 'string' && p.startsWith('/') ? p : null;
   } catch { return null; } finally { open = false; }
 }
@@ -30,12 +33,12 @@ export async function tryAllowed(api, project, folders) {
   return ready.length > 0;
 }
 // Claude Code, opened in its own window, where it asks its person to sign in. Whether there was one to open.
-export const openClaude = async () => { try { return (await bridge()?.postMessage('claude')) === true; } catch { return false; } };
+export const openClaude = async () => { try { return (await sends(Promise.resolve(bridge()?.postMessage('claude')))) === true; } catch { return false; } };
 // Open the current board in the user's default browser (e.g. for WebAuthn passkeys / Touch ID).
 export const openInBrowser = async () => { try { return (await bridge()?.postMessage('browser')) === true; } catch { return false; } };
 // Whether the app can go back to a copy: it started this cut0, so it can stop it and start it again. With
 // the copy's name it does that, and opens this page anew on the film as it was then.
-export const goBackTo = async (name = null) => { try { return (await bridge()?.postMessage(name ? `back ${name}` : 'back')) === true; } catch { return false; } };
+export const goBackTo = async (name = null) => { try { return (await sends(Promise.resolve(bridge()?.postMessage(name ? `back ${name}` : 'back')))) === true; } catch { return false; } };
 // A page in the app that cut0 does not know signs itself in: the app reads the newest one-time link, which
 // is its person's, and gives the code in it. Whether cut0 knows the page now.
 export async function signIn() {

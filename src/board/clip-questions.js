@@ -13,6 +13,8 @@ import { h, fill } from './view.js';
 import { filmTitle, frameOf, frameLine, viewsRow } from './frame.js';
 import { phone } from './cut-layout.js';
 import { sheet } from './live.js';
+import { lastWins } from './answered.js';
+import { readingLines } from './waiting.js';
 import { stillsKeeper, clipAsk } from './grid.js';
 import { playSign } from './icons.js';
 import { refusalLine } from './kept.js';
@@ -27,7 +29,7 @@ export const clipQuestionsOpen = () => !!Q;
 export async function openClipQuestions({ api, project, title, nameOf = () => null, closed = () => {}, back = () => {} } = {}) {
   if (Q || !api || !project) return;
   const me = Q = {
-    api, project, title, nameOf, closed, back, list: null, waiting: 0, at: 0, clip: 0, said: new Map(), line: null, wrong: null, busy: false,
+    api, project, title, nameOf, closed, back, list: null, waiting: 0, at: 0, clip: 0, said: new Map(), line: null, wrong: null, wins: lastWins(() => draw()),
     copies: new Map(), later: 0, wants: true, url: null, drawn: null, // drawn: what the video has a picture of
      k: stillsKeeper(api, () => draw()),
   };
@@ -131,14 +133,17 @@ const go = (at) => { Object.assign(Q, { at, clip: 0, wants: true, wrong: null })
 async function say(what) {
   const me = Q;
   const q = here();
-  if (!q || me.busy) return;
-  Object.assign(me, { busy: true, wrong: null });
-  draw();
-  let line = null;
-  try { await sayAnswer(me.api, me.project, q.key, what); } catch (e) { line = refusalLine(e) ?? 'cut0 could not be reached. Nothing was saved.'; }
+  if (!q) return;
+  me.wrong = null;
+  const going = me.wins.going(q.key);
+  const over = me.wins.set(q.key, what, () => sayAnswer(me.api, me.project, q.key, what));
+  // Another answer while one is on its way: the last one is what is saved, and the page goes on once.
+  if (going) return;
+  const out = await over;
+  what = out.value ?? what;
+  const line = out.ok ? null : refusalLine(out.error) ?? 'cut0 could not be reached. Nothing was saved.';
   if (what.text && !line) drafts.delete(q.key);
   if (Q !== me) return;
-  me.busy = false;
   if (line) { me.wrong = line; return draw(); }
   if (what.take_back) { me.said.delete(q.key); return draw(); }
   me.said.set(q.key, what);
@@ -204,6 +209,7 @@ function drawPlayer(q, c, small, fr) {
 function drawQuestion(q) {
   const me = Q;
   const said = me.said.get(q.key);
+  const now = me.wins.at(q.key, said);
   const words = drafts.get(q.key) ?? '';
   const own = said?.text && !q.answers.some((a) => a.text === said.text) ? said.text : null;
   const whose = q.asked_by ? `Asked by ${me.nameOf(q.asked_by) ?? 'an agent'}.` : null;
@@ -216,13 +222,13 @@ function drawQuestion(q) {
     h('div', { class: 'asks-foot' },
       said ? h('p', { class: 'asks-said', role: 'status', text: said.skip ? 'You skipped this one.' : own ? `You said: ${own}` : 'You answered this one.' }) : null,
       me.wrong ? h('p', { class: 'asks-wrong', role: 'alert', text: me.wrong }) : null,
-      q.answers.length ? h('ol', { class: 'asks-answers' }, ...q.answers.map((a, i) => h('li', {}, h('button', { class: `asks-answer${said?.text === a.text ? ' on' : ''}`, type: 'button', 'data-answer': String(i + 1), 'aria-pressed': String(said?.text === a.text), disabled: me.busy, onclick: () => say({ text: a.text }) },
+      q.answers.length ? h('ol', { class: 'asks-answers' }, ...q.answers.map((a, i) => h('li', {}, h('button', { class: `asks-answer${now?.text === a.text ? ' on' : ''}`, type: 'button', 'data-answer': String(i + 1), 'aria-pressed': String(now?.text === a.text), disabled: me.busy, onclick: () => say({ text: a.text }) },
         h('span', { class: 'asks-key', 'aria-hidden': 'true', text: String(i + 1) }), h('span', { class: 'asks-answer-text', text: a.right ? 'Right as Written' : a.text }), noteOf(a) ? h('span', { class: 'asks-note', text: noteOf(a) }) : null)))) : null,
       h('div', { class: 'asks-say' },
         h('textarea', { class: 'asks-field', rows: '1', maxlength: '400', enterkeyhint: 'send', placeholder: q.answers.length ? 'Other Words' : 'Your Answer', 'aria-label': 'Your Answer', oninput: (ev) => { drafts.set(q.key, ev.currentTarget.value); draw(); } }),
-        button('Save', send, { first: true, off: me.busy || !words.trim() })),
+        button('Save', send, { first: true, off: !words.trim() })),
       h('div', { class: 'asks-acts' },
-        said ? button('Take Back', () => say({ take_back: true }), { off: me.busy }) : button('Skip', () => say({ skip: true }), { off: me.busy }),
+        said ? button('Take Back', () => say({ take_back: true })) : button('Skip', () => say({ skip: true })),
         me.at ? button('Previous', () => go(me.at - 1)) : null,
         said ? button('Next', () => go(me.at + 1)) : null,
         h('span', { class: 'asks-gap' }), button('Not Now', leave))),
@@ -238,7 +244,7 @@ function drawEnd() {
   const me = Q;
   const n = [...me.said.values()].filter((x) => x.text).length;
   fill(me.parts.side, me.line ? [h('p', { class: 'asks-about', role: 'alert', text: me.line }), h('div', { class: 'asks-acts' }, button('Try Again', () => more(false), { first: true }), button('Close', leave))]
-    : !me.list ? [h('p', { class: 'asks-about', role: 'status', text: 'Loading' })]
+    : !me.list ? [readingLines()]
       : [h('div', { class: 'asks-words' },
         h('h1', { class: 'asks-question', text: me.waiting ? 'That is enough for now.' : 'No question is open.' }),
         h('p', { class: 'asks-about', text: [n ? `${n} ${n === 1 ? 'answer was' : 'answers were'} saved with your clips.` : null, me.waiting ? `${countWords(me.waiting).toLowerCase()} more can wait.` : null].filter(Boolean).join(' ') })),

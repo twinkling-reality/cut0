@@ -152,7 +152,6 @@
 .sp .sp-tech { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 0; background: none; text-align: left; color: var(--ink-2); cursor: pointer; }
 .sp-tech > b { font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .sp-tech:hover > b { text-decoration-color: var(--ink); }
-.sp-tech[aria-busy] { opacity: 0.5; }
 .sp .sp-had { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; cursor: pointer; }
 .sp .sp-had:hover { color: var(--ink); }
 .sp-asked { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 10px 0 0; color: var(--ink-3); }

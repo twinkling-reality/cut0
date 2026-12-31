@@ -772,7 +772,7 @@ function act(on, shown, ops, done = () => {}) {
   draw();
   me.acts = me.acts.then(async () => {
     try {
-      await me.api.act(ops());
+      await me.api.act(ops(), { shown: true });
       if (R !== me) return;
       me.changed = true;
       done();

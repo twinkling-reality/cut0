@@ -14,6 +14,7 @@ import { sheet } from './live.js';
 import { nameNow } from './one-place.js';
 import { FIELD } from './place-words.js';
 import { UNTITLED } from './chat-words.js';
+import { sends } from './answered.js';
 
 // So many places of it as pictures beside the one in hand; the strip has them all.
 const PLACES = 6;
@@ -65,7 +66,6 @@ export function createCraft({ api, player = null, moved = () => {}, playFrom = (
     for (const b of both.children) {
       b.setAttribute('aria-pressed', String(b.dataset.side === (on?.side ?? at?.wants ?? 'with')));
       b.setAttribute('aria-label', `${b.dataset.side === 'with' ? 'With' : 'Without'} the ${at?.t.label ?? ''}`);
-      b.toggleAttribute('aria-busy', b.dataset.side === at?.wants);
     }
     player?.classList.toggle('crafting', !!on);
     // Their own play stands there while they do, in the place of the film's.
@@ -135,7 +135,7 @@ export function createCraft({ api, player = null, moved = () => {}, playFrom = (
     else {
       mine.wants = to;
       draw();
-      const pair = await (mine.asked ??= made(mine));
+      const pair = await sends(mine.asked ??= made(mine), { sign: true });
       if (!same(mine) || mine.wants !== to || !pair?.id) { if (same(mine) && !pair?.id) mine.wants = null; return draw(); }
       mine.wants = null;
       starts();

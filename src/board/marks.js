@@ -192,12 +192,9 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   // ---------- what he does ----------
 
   async function keep(way, moments, on) {
-    if (M.busy) return;
-    M.busy = true;
     M.line = null;
     const act = way === ALL_FILMS ? { op: 'reference', retire: moments[0] } : { op: 'marks_keep', project, way, ...(moments ? { moments } : {}), keep: on };
     try { await api.act([act]); } catch (err) { M.line = err?.line ?? err?.message ?? 'That could not be kept.'; }
-    M.busy = false;
     if (M.ended) return;
     await load();
     if (!M.ended) changed();

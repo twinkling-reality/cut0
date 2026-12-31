@@ -2,7 +2,8 @@
 // app the app opens the window (mac/App.swift) and cut0 is never asked for a second one; in a browser
 // cut0 opens it (src/ingest/choose.mjs). Where neither can, the path is typed.
 import { Refused } from './api.js';
-import { shut } from './mac-app.js';
+import { CHOOSES, shut } from './mac-app.js';
+import { sends } from './answered.js';
 
 const app = () => globalThis.webkit?.messageHandlers?.folder ?? null;
 let inApp = false;
@@ -14,12 +15,12 @@ export async function chooseFolder(api, what = 'footage') {
     if (inApp) return null;
     inApp = true;
     try {
-      const p = await app().postMessage(what);
+      const p = await sends(app().postMessage(what), { waits: CHOOSES });
       return typeof p === 'string' && p.startsWith('/') ? { folder: p } : null;
     } catch { return null; } finally { inApp = false; }
   }
   try {
-    const a = await api.post('/api/owner/choose-folder', { what });
+    const a = await api.post('/api/owner/choose-folder', { what }, { waits: CHOOSES });
     return a?.none ? { none: true } : a?.folder ? { folder: a.folder } : null;
   } catch (e) {
     if (!(e instanceof Refused) || e.gone) throw e;

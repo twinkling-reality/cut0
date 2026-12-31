@@ -285,8 +285,6 @@ async function readKeeps(me) {
 }
 
 async function letGo(me, kept) {
-  if (me.saving) return;
-  me.saving = true;
   me.err = '';
   me.toast = '';
   drawControls();
@@ -304,7 +302,6 @@ async function letGo(me, kept) {
     if (WP !== me) return;
     me.err = e?.line || 'Nothing was changed.';
   }
-  me.saving = false;
   drawLost(me);
   drawControls();
 }
@@ -324,7 +321,7 @@ async function saveKeep(me, op, shot, words) {
 }
 
 async function submitWatchNote(me, chipOverride = null) {
-  if (me.saving || !me.active) return;
+  if (!me.active || me.saving) return;
   const chip = chipOverride || me.chip;
   const src = me.active;
   const t = me.pausedAt ?? msOf(me.video?.currentTime ?? me.currentTime);
@@ -511,7 +508,7 @@ function renderNoteComposer(me) {
     ? h('div', { class: 'wp-shot-pill', 'data-testid': 'resolved-shot' },
         kept ? h('span', { class: 'wp-kept', 'data-testid': 'shot-kept' },
           h('span', { text: 'You keep this shot' }),
-          h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': kept.id, text: 'Stop Keeping It', disabled: me.saving, onclick: () => letGo(me, kept) })) : null,
+          h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': kept.id, text: 'Stop Keeping It', onclick: () => letGo(me, kept) })) : null,
         h('strong', { text: [shot.part, shot.row ? `Row ${shot.row}` : null, fmtExact(t)].filter(Boolean).join(' · ') }),
         h('span', { class: 'wp-shot-sub', text: [
           shot.media,
@@ -551,8 +548,7 @@ function renderNoteComposer(me) {
     class: 'wp-btn wp-btn-primary',
     type: 'button',
     'data-testid': 'watch-save-btn',
-    disabled: me.saving,
-    text: me.saving ? 'Saving...' : `Save ${chipInfo.label}`,
+    text: `Save ${chipInfo.label}`,
     onclick: () => submitWatchNote(me),
   });
 
@@ -639,7 +635,7 @@ function renderLost(me) {
         x.state === 'gone' ? 'gone' : `${x.lost_s.toFixed(1)} s shorter`,
         x.text ? `"${x.text}"` : null,
       ].filter(Boolean).join(' · ') }),
-      h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': x.id, text: 'Stop Keeping It', disabled: me.saving, onclick: () => letGo(me, x) }))),
+      h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': x.id, text: 'Stop Keeping It', onclick: () => letGo(me, x) }))),
   );
 }
 

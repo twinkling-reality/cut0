@@ -319,6 +319,31 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .wait-line { height: var(--text-size); margin-top: calc((var(--text-line) - var(--text-size)) / 2); }
 .wait-line.label { height: var(--label-size); margin-top: calc((var(--label-line) - var(--label-size)) / 2); }
 
+/* The same in a panel (waiting.js readingLines), and what could not be read, with the way to try again (notRead). */
+.wait-lines { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 28em; padding: 4px 0; visibility: hidden; animation: opening-on 1ms 200ms forwards; }
+.wait-lines > i { height: var(--text-size); background: var(--chapter-empty); }
+.not-read { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap); }
+.not-read > p { margin: 0; max-width: 34em; text-wrap: pretty; }
+.not-read > .only-action { margin-top: 0; }
+
+/* What was pressed works (answered.js): in its own place and size its words give way to three small frames, lit one after
+   the other as those of cut0's name are while it opens. What is wide keeps its words, pale, with the frames at its end;
+   what is high has them in its middle. */
+.works { position: fixed; z-index: 95; left: 0; top: 0; display: flex; gap: 3px; pointer-events: none; }
+.works[hidden] { display: none; }
+.works > i { width: 4px; height: 4px; background: currentColor; opacity: 0.3; animation: works-lit 0.9s steps(1, end) infinite; }
+.works > i:nth-child(2) { animation-delay: 0.3s; }
+.works > i:nth-child(3) { animation-delay: 0.6s; }
+@keyframes works-lit { 0% { opacity: 1; } 33%, 100% { opacity: 0.3; } }
+[data-works] { cursor: default; }
+[data-works=in] { -webkit-text-fill-color: transparent; }
+[data-works=in] > * { opacity: 0; }
+[data-works]::placeholder { -webkit-text-fill-color: transparent; }
+[data-works=in] > .frame-key { opacity: 1; -webkit-text-fill-color: currentColor; }
+:is([data-works=end], [data-works=over]) { opacity: 0.55; }
+.works-said { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { .works > i { opacity: 0.8; animation: none; } }
+
 /* A list longer than its box (fade.js): a thin position bar at its right, as the Library's; it fades
    out over its last 32 px while more is below, and over its first 32 px once scrolled. */
 .scroll-fade { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }

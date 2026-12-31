@@ -5,6 +5,7 @@
 // /api/owner/begin and /finish as before.
 import { sseParser } from './model.js';
 import { ANSWER_MS, opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
+import { reads, sends } from './answered.js';
 import { canChoose, signIn } from './mac-app.js';
 
 const APP_PASSKEY_MSG = 'Passkeys and Touch ID are not available in the Mac app window. Choose File → Open in Browser (⌘⇧B) to sign with a passkey.';
@@ -87,38 +88,56 @@ function reading(path, init) {
   return p;
 }
 
+// What changes something, by what it says: asked for again while it is on its way, by a second press or by its key, it
+// is that one, and goes once.
+const going = new Map();
+function once(key, ask, how) {
+  if (!going.has(key)) going.set(key, sends(ask().finally(() => going.delete(key)), how));
+  return going.get(key);
+}
+// Pictures come into the places they have, and nothing waits for them. What plays is made when it is asked for.
+const STILLS = '/api/board/stills';
+const MADE = /^\/api\/board\/(preview|film-cut\/movie)/;
+
 export function createApi() {
   // The reads that are sent as a POST (pictures and previews asked for) are under /api/board.
-  const post = (path, body = {}) => (path.startsWith('/api/board/') ? reading : call)(path, {
+  const ask = (path, body = {}) => (path.startsWith('/api/board/') ? reading : call)(path, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
+  const post = (path, body = {}, how = {}) => (path.startsWith('/api/owner/') || path === '/api/session/logout' ? once(`${path} ${JSON.stringify(body)}`, () => ask(path, body), how) : path === STILLS ? ask(path, body) : reads(ask(path, body), { made: MADE.test(path) }));
   return {
     status: () => call('/api/session/status', { credentials: 'same-origin', signal: AbortSignal.timeout(ANSWER_MS) }),
     // This Mac asks him whether this browser may come in: what stands on the window, then his answer, for
     // which is asked again as long as the window is open (sign-in-ask.mjs).
-    askMac: () => post('/api/session/ask'),
-    waitMac: (ask) => post('/api/session/ask/wait', { ask }),
+    askMac: () => ask('/api/session/ask'),
+    waitMac: (id) => ask('/api/session/ask/wait', { ask: id }),
     async open(code) {
-      await post('/api/session', { code });
+      await ask('/api/session', { code });
     },
     async signInPasskey() {
-      const begin = await post('/api/session/passkey/begin', {});
+      const begin = await ask('/api/session/passkey/begin');
       const cred = await getPasskeyAssertion(begin.publicKey, 'Sign-in cancelled: the passkey was not given.');
-      return post('/api/session/passkey/finish', { assertion: cred.toJSON() });
+      return ask('/api/session/passkey/finish', { assertion: cred.toJSON() });
     },
-    read: (path) => reading(path, { credentials: 'same-origin' }).then((x) => { opened(); return x; }),
+    read: (path) => reads(reading(path, { credentials: 'same-origin' }).then((x) => { opened(); return x; })),
     post,
-    async act(ops) {
-      const begin = await post('/api/owner/begin', { ops });
-      const body = { challenge: begin.challenge, events: begin.events };
-      if (begin.publicKey) {
-        const cred = await getPasskeyAssertion(begin.publicKey, 'Nothing was changed: the passkey was not given.');
-        body.assertion = cred.toJSON();
-      }
-      return post('/api/owner/finish', body);
+    // One act of his, or several that are one: begun, signed where a passkey is asked for, and finished. shown: the page
+    // shows it as done already, and puts it back when cut0 does not take it (answered.js).
+    act(ops, { shown = false } = {}) {
+      let signs = null;
+      return once(JSON.stringify(ops), async () => {
+        const begin = await ask('/api/owner/begin', { ops });
+        const body = { challenge: begin.challenge, events: begin.events };
+        if (begin.publicKey) {
+          signs = 'Waiting for your passkey.';
+          const cred = await getPasskeyAssertion(begin.publicKey, 'Nothing was changed: the passkey was not given.').finally(() => { signs = null; });
+          body.assertion = cred.toJSON();
+        }
+        return ask('/api/owner/finish', body);
+      }, { shown, waits: () => signs });
     },
     // The live stream: each message parsed, then given to onMessage. It reconnects after the
     // server's retry with the last id read, or once cut0 answers again where it does not; a busy

@@ -12,6 +12,7 @@ import { commandButton } from './frame.js';
 import { stillsKeeper, clipAsk } from './grid.js';
 import { setPicture, shapeOf } from './picture.js';
 import { Refused } from './api.js';
+import { sends } from './answered.js';
 
 // The moment's two pictures side by side over the width, as high as the rows and the words leave room for.
 const PICTURE = { most: 160, least: 72, gap: 12 };
@@ -65,7 +66,7 @@ export function becameOf(a) {
 
 // `draw` draws the screen again; `there` whether the keys are this list's now.
 export function createFirstRules({ api, draw, there }) {
-  const R = { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null, busy: false, at: -Infinity };
+  const R = { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null, at: -Infinity };
   const stills = stillsKeeper(api, draw);
   let turn = 0;
   let later = 0;
@@ -73,7 +74,7 @@ export function createFirstRules({ api, draw, there }) {
   function forget() {
     turn += 1;
     clearTimeout(later);
-    Object.assign(R, { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null, busy: false });
+    Object.assign(R, { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null });
   }
   async function read(project) {
     if (R.project !== project) Object.assign(R, { project, data: null, all: false, on: null, dropped: new Map(), text: null, line: null });
@@ -90,16 +91,21 @@ export function createFirstRules({ api, draw, there }) {
   const openOf = (list) => list.find((x) => x.key === R.on) ?? (R.on === '' ? null : list.find((x) => x.kind === 'offer')) ?? null;
 
   async function send(list, after) {
-    if (R.busy || performance.now() - R.at < QUIET_MS) return;
+    if (performance.now() - R.at < QUIET_MS) return;
     const { project } = R;
-    R.busy = true;
+    // One after another: what is pressed while another goes is sent after it.
+    const before = R.sends ?? Promise.resolve();
+    let over;
+    R.sends = new Promise((r) => { over = r; });
     R.line = null;
     draw();
     let refused = null;
-    try { await api.act(list); } catch (e) { refused = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was changed.'; }
-    if (R.project !== project) return;
+    const mine = before.then(() => api.act(list));
+    sends(mine);
+    try { await mine; } catch (e) { refused = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was changed.'; }
+    if (R.project !== project) return over();
     if (refused) R.line = refused; else { after?.(); Object.assign(R, { text: null, on: null }); }
-    R.busy = false;
+    over();
     await read(R.project);
     R.at = performance.now();
     draw();
@@ -164,7 +170,7 @@ export function createFirstRules({ api, draw, there }) {
         h('input', { class: 'first-rules-field', type: 'text', maxlength: String(MOST), value: R.text, 'aria-label': 'The rule in your words', oninput: (ev) => { R.text = ev.target.value; },
           onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save(row); } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); go(row.key); } } }),
         h('div', { class: 'first-rules-answers' }, commandButton({ id: 'save', keys: ['Return'], label: 'Save' }, () => save(row)), commandButton({ id: 'cancel', keys: ['Esc'], label: 'Cancel' }, () => go(row.key))))
-        : h('ol', { class: 'reading-answers first-rules-answers' }, ...answersFor(row, R.project).map((a, i) => h('li', {}, h('button', { class: 'reading-choice', type: 'button', 'data-answer': a.id, disabled: R.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => press(row, a) }, key(String(i + 1)), h('span', { class: 'reading-answer', text: a.label }))))),
+        : h('ol', { class: 'reading-answers first-rules-answers' }, ...answersFor(row, R.project).map((a, i) => h('li', {}, h('button', { class: 'reading-choice', type: 'button', 'data-answer': a.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => press(row, a) }, key(String(i + 1)), h('span', { class: 'reading-answer', text: a.label }))))),
     ].filter(Boolean);
   }
   // The list in `box` { x, y, w, high }, or null when this film starts with none.

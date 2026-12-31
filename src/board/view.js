@@ -1,4 +1,5 @@
 import { keepTrying } from './live.js';
+import { goesOn } from './answered.js';
 
 // What an element does is kept on it (`hears`), so that one left standing does what the newest drawing says.
 function hear(ev) { return this.hears?.[ev.type]?.call(this, ev); }
@@ -28,7 +29,9 @@ export function h(tag, props = {}, ...kids) {
 // press begun on the one ends on the other, and no words typed for it.
 export function fill(el, kids, of = undefined) {
   const next = kids.flat().filter((k) => k != null && k !== false).map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
-  if (el.filled !== of) { el.filled = of; el.replaceChildren(...next); return el; }
+  const on = document.activeElement;
+  const held = on !== el && el.contains(on) && on.matches('button, a') ? on : null;
+  if (el.filled !== of) { el.filled = of; el.replaceChildren(...next); keepKeys(el, held); return el; }
   const same = new Set(next);
   const old = new Map();
   for (const o of el.childNodes) if (!same.has(o)) { const k = called(o); if (old.has(k)) old.get(k).push(o); else old.set(k, [o]); }
@@ -40,10 +43,18 @@ export function fill(el, kids, of = undefined) {
   if (out.length && out[at].parentNode !== el) el.prepend(out[at]);
   for (let i = at + 1; i < out.length; i++) if (out[i - 1].nextSibling !== out[i]) out[i - 1].after(out[i]);
   for (let i = at - 1; i >= 0; i--) if (out[i + 1].previousSibling !== out[i]) out[i + 1].before(out[i]);
+  keepKeys(el, held);
   return el;
 }
-// data-still says how far a picture is, not which one it is; and an attribute without a value says how a box stands (data-more: there is more below).
-const called = (n) => (n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.classList[0], ...Object.entries(n.dataset).filter(([k, v]) => k !== 'still' && v !== '').flat()].join(' '));
+// The keys were on a button that was made again: they are on the one that is called as it was.
+const labelOf = (b) => b.getAttribute('aria-label') ?? b.textContent;
+function keepKeys(el, was) {
+  if (!was || was.isConnected || !el.isConnected) return;
+  const is = called(was);
+  [...el.querySelectorAll(was.tagName)].find((b) => called(b) === is && labelOf(b) === labelOf(was))?.focus({ preventScroll: true });
+}
+// data-still says how far a picture is, not which one it is, and data-works that it works (answered.js); and an attribute without a value says how a box stands (data-more: there is more below).
+const called = (n) => (n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.classList[0], ...Object.entries(n.dataset).filter(([k, v]) => k !== 'still' && k !== 'works' && v !== '').flat()].join(' '));
 // What was put on an element beside its attributes. A browser counts the choices of a select among them: those are
 // its children.
 const ownOf = (n) => (n.nodeName === 'SELECT' ? Object.keys(n).filter((k) => !/^\d+$/.test(k)) : Object.keys(n));
@@ -59,6 +70,7 @@ export function become(o, n) {
   for (const k of ownOf(o)) if (!own.includes(k)) delete o[k];
   for (const k of own) o[k] = n[k];
   for (const type of Object.keys(n.hears ?? {})) o.addEventListener(type, hear);
+  goesOn(o);
   return o;
 }
 

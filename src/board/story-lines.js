@@ -117,7 +117,7 @@ export function createStoryLines({ api, project, premise, film, changed, rested,
     S.saving = true;
     S.turn++;
     let wrong = null;
-    try { if (list.length) await api.act(list); } catch (e) {
+    try { if (list.length) await api.act(list, { shown: true }); } catch (e) {
       S.refused = !!e?.line;
       wrong = !e?.line ? 'Not saved yet: cut0 is not there.' : /lyrics/.test(e.line) ? 'Not saved: song lyrics are not kept.' : `Not saved. ${e.line}`;
     }

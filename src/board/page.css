@@ -10,6 +10,8 @@
 .page .pg-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .page .pg-status { z-index: 2; display: flex; align-items: center; }
 .page .pg-said { margin: 0; color: var(--ink); font-size: var(--text-size); line-height: var(--text-line); }
+/* On a phone it stands over the list. */
+.page.small .pg-said { z-index: 2; padding: 8px 0; background: var(--ground); }
 
 /* The one field, its key at its end until he is in it. */
 .pg-search > .field { width: 100%; }

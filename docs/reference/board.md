@@ -641,6 +641,33 @@ A preview, which has sound, is made when the owner presses `Space` and never for
 (`POST /api/board/preview` with the request the read gives). It plays large, over the film, once
 it is made. A preview's address expires, and a fresh one is asked for before it does.
 
+## While cut0 has not answered yet
+
+Every press is answered within 100 ms, whatever cut0 is doing. One module holds that for every page
+(`src/board/answered.js`): what is sent goes through `api.js`, which tells it, so a new control needs nothing of its own.
+
+| What is pressed | What it shows until cut0 answers |
+| --- | --- |
+| A button that sends something, or its key | Three small frames in the place of its words, lit one after the other, in the button's own size. Pressed again it does nothing, so nothing goes twice. |
+| A switch or a choice | The new state. Pressed again meanwhile, the last choice is what is saved. |
+| `Return` in a field | The same three frames at the end of the field. |
+| What has something read | The same three frames, where nothing else on the page changed by the press. |
+
+It works until what is read again because of it is there. Refused, it is as before, with why it was refused. After ten
+seconds the top line says what is waited for: cut0, the folder window on this Mac, or the passkey. How far it is is never
+shown there, as cut0 does not know it. What goes to an agent, and what cannot be undone, is
+shown as done only once cut0 has it.
+
+A page has its frame at once. From 200 ms on, still grey shapes stand where its pictures and lines will be
+(`src/board/waiting.js`). One that could not be read says so, with `Try Again`.
+
+Who listens to the page hears that a button works, that it is done, and why it was not. The keys stay where they were.
+With Reduce motion on, the three frames stand still.
+
+For whoever builds a page: `api.act(ops, { shown: true })` where the page shows it as done at once, `lastWins()` for what
+is on or off, `readingLines()` and `notRead(line, again)` for a panel. `test/press-seen.test.mjs` presses what the page has
+with the answers held back, and fails for a control that shows nothing.
+
 ## Keys
 
 At most four commands stand bottom right, on the film two. One that has no room there keeps its key. These keys work in

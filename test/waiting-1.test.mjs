@@ -1,6 +1,6 @@
 // What stands in a view's places while its first read is on its way (src/board/waiting.js), in headless Chrome on
 // the stand-in daemon of techniques-made.mjs, its reads answered late:
-//   - Techniques shows nothing in its places for its first 300 ms, then the empty picture fill where its pictures
+//   - Techniques shows nothing in its places for its first 200 ms, then the empty picture fill where its pictures
 //     will stand and bars of it where its lines will, under its field and top line; still, with no words
 //   - when the reads come the real pictures, names and headings take the places the stand-ins had, and they go
 //   - opened again with its reads there at once, it shows no stand-in at all
@@ -65,7 +65,7 @@ async function opened(chrome, url, { width, height }) {
 }
 
 for (const [width, height] of [[1440, 900], [1024, 768]]) {
-  test(`Techniques at ${width} by ${height}: stand-ins from 300 ms in its own places, still, then the real things in those places; none when opened again`, { skip, timeout: 120000 }, async () => {
+  test(`Techniques at ${width} by ${height}: stand-ins from 200 ms in its own places, still, then the real things in those places; none when opened again`, { skip, timeout: 120000 }, async () => {
     const d = await serveTechniques(madeTechniques(), { hold: HOLD });
     const chrome = await launchChrome();
     try {
@@ -73,7 +73,7 @@ for (const [width, height] of [[1440, 900], [1024, 768]]) {
       const seen = await wait('return window.seen.shown !== null && window.seen;');
       const after = seen.shown - seen.opened;
       // The browser's timers and its clock are up to a few milliseconds apart.
-      assert.ok(after >= 295, `not before 300 ms: ${after}`);
+      assert.ok(after >= 195, `not before 200 ms: ${after}`);
       assert.ok(after < HOLD - 300, `long before the reads come: ${after}`);
       const stands = await ev(STANDS);
       const list = await ev(LIST);
@@ -118,13 +118,13 @@ for (const [width, height] of [[1440, 900], [1024, 768]]) {
   });
 }
 
-test('the clips stand in the same way: from 300 ms, their places, then the clips in them', { skip, timeout: 120000 }, async () => {
+test('the clips stand in the same way: from 200 ms, their places, then the clips in them', { skip, timeout: 120000 }, async () => {
   const d = await serveTechniques(madeTechniques(), { hold: HOLD });
   const chrome = await launchChrome();
   try {
     const { errors, ev, wait } = await opened(chrome, `${d.url}?view=library`, { width: 1440, height: 900 });
     const seen = await wait('return window.seen.shown !== null && window.seen;');
-    assert.ok(seen.shown - seen.opened >= 295 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
+    assert.ok(seen.shown - seen.opened >= 195 && seen.shown - seen.opened < HOLD - 300, `from 200 ms: ${seen.shown - seen.opened}`);
     const look = await ev(LOOK);
     assert.deepEqual([look.words, look.fills, look.moving, look.field], ['', [look.empty], 0, true]);
     const first = (await ev(STANDS)).find((s) => s.pic);
@@ -137,13 +137,13 @@ test('the clips stand in the same way: from 300 ms, their places, then the clips
   } finally { await chrome.close(); await d.close(); }
 });
 
-test('who and what is in the footage stands in from 300 ms, still, and they go when its reads come', { skip, timeout: 120000 }, async () => {
+test('who and what is in the footage stands in from 200 ms, still, and they go when its reads come', { skip, timeout: 120000 }, async () => {
   const d = await serveTechniques(madeTechniques(), { hold: HOLD });
   const chrome = await launchChrome();
   try {
     const { errors, ev, wait } = await opened(chrome, `${d.url}?view=breakdown`, { width: 1440, height: 900 });
     const seen = await wait('return window.seen.shown !== null && window.seen;');
-    assert.ok(seen.shown - seen.opened >= 295 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
+    assert.ok(seen.shown - seen.opened >= 195 && seen.shown - seen.opened < HOLD - 300, `from 200 ms: ${seen.shown - seen.opened}`);
     const look = await ev(LOOK);
     assert.deepEqual([look.words, look.fills, look.moving], ['', [look.empty], 0]);
     const list = await ev(LIST);

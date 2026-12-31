@@ -63,7 +63,7 @@ const api = { ...mac, read: forThis(mac.read), post: forThis(mac.post), act: for
 
 // All the page holds of the film that is open, as it is before anything of it is read.
 const nothingYet = () => ({
-  project: null, read: null, explain: null, title: null, unread: null, film: normalize(null), said: '', seen: null, opBusy: false,
+  project: null, read: null, explain: null, title: null, unread: null, film: normalize(null), said: '', seen: null, answering: new Set(), opBusy: false,
   sayings: [], learned: null, cost: null, motion: null, rowsAt: null, deep: null, blueTo: null,
   media: new Map(), stills: new Map(), stillsRefused: 0,
   made: new Map(),
@@ -231,7 +231,7 @@ async function act(make) {
   setRead(made.read);
   draw();
   try {
-    await api.act([made.op]);
+    await api.act([made.op], { shown: true });
   } catch (e) {
     if (gone(e)) return;
     setRead(before);
@@ -433,7 +433,7 @@ function chapterDo(id) {
   if (post) { if (st.posts.has(post)) goThing(id, post); return; }
   if (id === 'change') {
     const key = ch.done?.change ? ch.done.key : ch.thing?.act === 'read' ? ch.thing.key : null;
-    if (st.opBusy || !key || !canChange(st.posts.get(key.slice(5)))) return;
+    if (!key || !canChange(st.posts.get(key.slice(5)))) return;
     Object.assign(st.chap, { done: null, again: key, why: false }, ch.part ? { thing: key } : {});
     st.said = '';
     draw();
@@ -448,32 +448,30 @@ function chapterDo(id) {
 }
 
 async function answer(x, question, { send: sendBody, done }, here = true) {
-  if (st.opBusy) return null;
-  st.opBusy = true;
-  if (done) {
-    st.sent.add(x.key);
-    if (here) Object.assign(st.chap, { done: { key: x.key, label: done, question, time: new Date().toISOString(), change: x.kind === 'post' && !!x.of.asks }, why: false });
-  }
-  if (here) st.said = '';
-  rowOut();
-  draw();
+  if (st.answering.has(x.key)) return null;
+  st.answering.add(x.key);
+  if (here && st.said) { st.said = ''; draw(); }
   const revert = (line) => {
-    st.opBusy = false;
-    st.sent.delete(x.key);
-    if (here && st.chap.done?.key === x.key) st.chap.done = null;
-    rowOut();
+    st.answering.delete(x.key);
     if (here) say(line); else draw();
   };
   try {
     if (sendBody.route) await api.post(sendBody.route, sendBody.body); else await api.act([sendBody].flat());
   } catch (e) {
-    if (gone(e)) { st.opBusy = false; return null; }
+    if (gone(e)) { st.answering.delete(x.key); return null; }
     const line = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(sendBody.op) ? refusalWords(sendBody, e, st.film, x.kind === 'question') : e.line;
     revert(line);
     if (e instanceof Refused) liveSync.reread();
     return line;
   }
-  st.opBusy = false;
+  st.answering.delete(x.key);
+  // It goes to whoever asked, so it stands as answered only now that cut0 has it.
+  if (done) {
+    st.sent.add(x.key);
+    if (here) Object.assign(st.chap, { done: { key: x.key, label: done, question, time: new Date().toISOString(), change: x.kind === 'post' && !!x.of.asks }, why: false });
+    rowOut();
+    draw();
+  }
   if (x.kind === 'listen') st.listens = st.listens.filter((l) => l.id !== x.of.id);
   await Promise.all([liveSync.reread(), x.kind === 'post' ? readPost(x.of.id) : null]);
   st.sent.delete(x.key);

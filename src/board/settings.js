@@ -40,6 +40,7 @@
 // chats while Chats is open (chats.js). Connecting a chat is not here: its row opens the one panel (one-place.js).
 import { h, fill, modelName as modelOf, wordsWhole } from './view.js';
 import { Refused } from './api.js';
+import { lastWins } from './answered.js';
 import { notSaving } from './live.js';
 import { forgetSince, signedSince } from './sign-in.js';
 import { fadeHead } from './fade.js';
@@ -225,7 +226,7 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     open: 'film', start: open, at: {}, from: 0, scope: 'film',
     editing: null, field: null, said: new Map(), saved: new Map(), typed: new Map(),
     // The rows whose change is on its way, and what he pressed that the reads do not say yet (turn).
-    going: new Set(), pressed: new Map(), marks: new Map(), leaving: null, notSaved, toFilm,
+    going: new Set(), wins: lastWins(), pressed: new Map(), marks: new Map(), leaving: null, notSaved, toFilm,
     groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null, still: 0, which: 'only_new',
   };
   const rows = h('div', { class: 'st-rows pg-mid scroll-fade' });
@@ -1315,7 +1316,7 @@ function ownAt(r, e, label, displayValue) {
     return h('dd', {},
       h('span', { class: 'st-num-row' },
         h('span', { text: displayValue }),
-        h('button', { type: 'button', class: 'st-inline-btn', 'data-edit-num': num.name, disabled: onItsWay(r), text: 'Change', onclick: () => openNumberEditor(r, num) })));
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-edit-num': num.name, text: 'Change', onclick: () => openNumberEditor(r, num) })));
   }
   return null;
 }
@@ -1385,7 +1386,7 @@ function drawDetail(lay, r) {
       || (r.change.kind === 'choice' && !turns(r) && !onSpot(r) && (r.change.options?.length ?? 0) > 0)
     );
     // A folder of footage has its way out of the film beside it.
-    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: onItsWay(r) }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: onItsWay(r) }) : null].filter(Boolean);
+    const does = [showAction ? doButton(r.change.label ?? 'Change', () => change()) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask' }) : null].filter(Boolean);
     if (does.length) kids.push(does.length > 1 ? h('div', { class: 'st-acts' }, ...does) : does[0]);
     for (const text of r.notes ?? []) kids.push(h('p', { class: 'st-d-sentence', 'data-note': r.key, text }));
     // It keeps the keyboard while it waits, so it is not `disabled`.
@@ -1416,7 +1417,7 @@ function commandsOf(r) {
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
-  if (r && !r.unknown && !onItsWay(r)) {
+  if (r && !r.unknown && (turns(r) || !onItsWay(r))) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse Again' });
     else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
     else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
@@ -1696,18 +1697,17 @@ function turn(r, c, value, { op = c.op(value), undone = false } = {}) {
   me.said.delete(r.key);
   me.saved.delete(r.key);
   me.marks.delete(id);
-  const going = me.going.has(id);
+  const first = !me.going.has(id);
   me.going.add(id);
+  const sent = me.wins.set(id, value, () => me.api.act([op], { shown: true }));
   if (S === me) me.page.draw();
-  if (!going) sendPressed(me, r, c, id, w);
+  if (first) sendPressed(me, r, c, id, w, sent);
 }
-async function sendPressed(me, r, c, id, w) {
+async function sendPressed(me, r, c, id, w, sent) {
   const show = () => { if (S === me) me.page.draw(); };
   const slow = setTimeout(() => { me.marks.set(id, 'Saving'); show(); }, SLOW_MS);
-  let why = null;
-  try {
-    for (let sent = null; sent !== w.op;) { sent = w.op; await me.api.act([sent]); }
-  } catch (e) { why = plain(e?.line ?? '', me.project) || 'cut0 did not answer, so what it has is read again.'; }
+  const out = await sent;
+  const why = out.ok ? null : plain(out.error?.line ?? '', me.project) || 'cut0 did not answer, so what it has is read again.';
   clearTimeout(slow);
   me.going.delete(id);
   me.marks.delete(id);

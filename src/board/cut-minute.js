@@ -5,11 +5,11 @@ import { clock } from './film-shape.js';
 
 const ANSWERS = [{ says: 'yes', label: 'Yes' }, { says: 'no', label: 'No' }];
 // named: whether its name stands there, which it does not where the cut itself is called so.
-export function minutePress(is, { named, busy, say, play }) {
+export function minutePress(is, { named, says, say, play }) {
   if (!is) return [];
   return [h('div', { class: 'cut-minute', role: 'group', 'aria-label': 'First Minute' },
     named ? h('button', { class: 'cut-minute-name', type: 'button', 'data-act': 'minute', title: `Play to ${clock(is.end_s)}`, text: 'First Minute', onclick: play }) : null,
-    ...ANSWERS.map((a) => h('button', { class: `cut-minute-says${is.says === a.says ? ' on' : ''}`, type: 'button', 'data-minute': a.says, 'aria-pressed': String(is.says === a.says), disabled: busy ? '' : null, text: a.label, onclick: () => say(is.says === a.says && is.id ? null : a.says) })))];
+    ...ANSWERS.map((a) => h('button', { class: `cut-minute-says${says === a.says ? ' on' : ''}`, type: 'button', 'data-minute': a.says, 'aria-pressed': String(says === a.says), text: a.label, onclick: () => say(says === a.says && (is.id || says !== is.says) ? null : a.says) })))];
 }
 // What is written down for it. A new answer takes the place of the one before.
 export function minuteSays(project, is, says) {

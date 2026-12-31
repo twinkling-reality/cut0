@@ -4,6 +4,7 @@
 import { h, fill } from './view.js';
 import { frameOf, frameLine, viewsRow } from './frame.js';
 import { sheet } from './live.js';
+import { notRead, readingLines } from './waiting.js';
 
 let SN = null;
 export const sentOpen = () => !!SN;
@@ -34,7 +35,7 @@ export async function openSent({ api, project, title, onWatch = null, closed = (
     api, project, title, onWatch, closed,
     el: null, top: null, body: null,
     ledger: null, selected: null, prev: null, cur: null,
-    diff: null, diffLoading: false, err: '',
+    diff: null, diffLoading: false, err: '', unread: '',
   };
   const me = SN;
   await sheet('sent');
@@ -69,7 +70,7 @@ async function loadLedger(me) {
   try {
     const ledger = await me.api.read(`/api/board/sent-films?${q}`);
     if (SN !== me) return;
-    me.ledger = ledger;
+    Object.assign(me, { ledger, unread: '' });
     const films = ledger?.films ?? [];
     const curFilm = films.find((f) => f.current) ?? films.at(-1) ?? null;
     me.selected = curFilm?.name ?? null;
@@ -81,7 +82,7 @@ async function loadLedger(me) {
     if (me.prev && me.cur) await loadDiff(me, me.prev, me.cur);
   } catch (e) {
     if (SN !== me) return;
-    me.err = e?.line || 'Could not load sent cuts.';
+    me.unread = e?.line || 'The sent cuts could not be read.';
     draw();
   }
 }
@@ -100,15 +101,15 @@ async function loadDiff(me, prev, cur) {
   const q = new URLSearchParams({ project: me.project, prev, cur }).toString();
   try {
     const diff = await me.api.read(`/api/board/sent-compare?${q}`);
-    if (SN !== me) return;
+    if (SN !== me || me.prev !== prev || me.cur !== cur) return;
     me.diff = diff;
     me.diffLoading = false;
     draw();
   } catch (e) {
-    if (SN !== me) return;
+    if (SN !== me || me.prev !== prev || me.cur !== cur) return;
     me.diff = null;
     me.diffLoading = false;
-    me.err = e?.line || 'Could not compare those cuts.';
+    me.err = e?.line || 'Those cuts could not be compared.';
     draw();
   }
 }
@@ -140,9 +141,9 @@ function renderDiffPanel(me, films) {
   ];
 
   if (me.diffLoading) {
-    kids.push(h('p', { class: 'sn-muted', text: 'Comparing cuts...' }));
+    kids.push(readingLines());
   } else if (me.err) {
-    kids.push(h('p', { class: 'sn-fault', text: me.err }));
+    kids.push(notRead(me.err, () => loadDiff(me, me.prev, me.cur)));
   } else if (!me.diff) {
     kids.push(h('p', { class: 'sn-muted', text: 'Pick two cuts to compare shots and credits photos.' }));
   } else {
@@ -205,13 +206,13 @@ function draw() {
 
   const timelineKids = [
     h('div', { class: 'sn-panel-head' },
-      h('h2', { class: 'sn-h2', text: `Sent cuts (${films.length})` }),
+      h('h2', { class: 'sn-h2', text: SN.ledger ? `Sent cuts (${films.length})` : 'Sent cuts' }),
       SN.ledger?.current ? h('span', { class: 'sn-pill', text: `Current: ${SN.ledger.current}` }) : null,
     ),
   ];
 
   if (!SN.ledger) {
-    timelineKids.push(h('p', { class: 'sn-muted', text: SN.err || 'Loading sent ledger...' }));
+    timelineKids.push(SN.unread ? notRead(SN.unread, () => loadLedger(SN)) : readingLines());
   } else if (!films.length) {
     timelineKids.push(h('p', { class: 'sn-muted', text: 'No sent cuts recorded for this film yet.' }));
   } else {
@@ -279,7 +280,7 @@ function draw() {
   fill(SN.body, [
     h('div', { class: 'sn-grid' },
       h('section', { class: 'sn-panel sn-timeline', 'data-testid': 'sent-timeline' }, ...timelineKids),
-      renderDiffPanel(SN, SN.ledger?.films ?? []),
+      SN.ledger ? renderDiffPanel(SN, SN.ledger.films ?? []) : null,
     ),
   ]);
 }

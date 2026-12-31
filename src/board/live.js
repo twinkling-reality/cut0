@@ -31,7 +31,7 @@ const SLEPT_MS = 30000;
 const READ_MS = 2000;
 
 const fault = (text) => ({ text, fault: true });
-const K = { open: false, down: null, closed: false, other: false, log: null, asleep: false, page: null, way: null, notice: null, says: null };
+const K = { open: false, down: null, closed: false, other: false, log: null, asleep: false, page: null, way: null, notice: null, waits: null, says: null };
 // What a page that cut0 does not know any more says in its top line and of a refused ask.
 export const SIGNED_OUT = 'You are signed out.';
 // What the two buttons here do, given by the page (app.js): signing in from the top line, and why cut0
@@ -44,6 +44,8 @@ export const whyNot = (f) => { why = f; };
 export function wayIn(parts) { K.way = parts; tell(); }
 // A transient page-level notice (e.g. a view that failed to load, with a Retry button); null clears it.
 export function notice(parts) { K.notice = parts; tell(); }
+// What a press waits for, once that takes long (answered.js); null when it does not wait any more.
+export function waitsFor(text) { K.waits = text; tell(); }
 // Why cut0 cannot save: { full } or { doctor }, the line for Terminal; null while it can.
 export const notSaving = () => K.log && (K.log.full ? K.log : { doctor: K.says?.doctor_line ?? null });
 // Short enough to stand at the narrowest window (about 310 pixels).
@@ -55,7 +57,7 @@ function words() {
   if (K.closed) return (K.way ?? [SIGNED_OUT, { text: 'Sign In', run: () => signs(K.says) }]).filter(Boolean);
   if (K.other) return ['cut0 was updated.', 'Reload this page.'];
   if (K.asleep) return ['This Mac was asleep.', 'Catching up.'];
-  return K.notice;
+  return K.notice ?? (K.waits && [K.waits]);
 }
 let said = null;
 let line = () => {};

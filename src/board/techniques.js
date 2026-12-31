@@ -123,7 +123,7 @@ export function techniquesRoom(page, { api, project, title, half = 'techniques',
   me.wait = rules ? null : waiting(me.el, waitPlaces);
   me.room = {
     el: me.el, shows: true, sections: rules ? ruleSections : sections, mark, chosen: () => [T.q ? null : T.open],
-    pages: (row) => T.rules.page(row), take, load, ready: rules ? () => { if (onLearned() && !me.learned.there()) standOn(null); } : () => { load(); settle(); }, draw, commands, command, key: onKey, back, count, said: () => T.said, hand: () => `${T.open} ${chosenConcept()?.id} ${T.rules.panel?.mode}`,
+    pages: (row) => T.rules.page(row), again: () => (T.unread ? () => readAll(T) : null), take, load, ready: rules ? () => { if (onLearned() && !me.learned.there()) standOn(null); } : () => { load(); settle(); }, draw, commands, command, key: onKey, back, count, said: () => T.said, hand: () => `${T.open} ${chosenConcept()?.id} ${T.rules.panel?.mode}`,
     typing: (ev) => T.rules.typing() || (!!ev && T.ask.on && ev.target instanceof HTMLInputElement), passes: (ev) => T.ask.on && ev.target instanceof HTMLInputElement,
     beside: () => onRule() && !!T.shots?.length, solo: onRule,
     field: rules ? null : { words: 'Search Techniques', look, enter: () => { page.draw(); }, done: { id: 'search', keys: ['Return'], label: 'Techniques' } },
@@ -153,7 +153,9 @@ async function readAll(me) {
     if (T !== me) return;
     me.wait?.done();
     const why = concepts?.failed ?? places?.failed;
-    if (me.half === 'techniques' && (why || !Array.isArray(concepts?.concepts))) me.said = `The techniques could not be read. ${why?.line ?? ''}`.trim();
+    if (me.unread) me.said = '';
+    me.unread = me.half === 'techniques' && !!(why || !Array.isArray(concepts?.concepts));
+    if (me.unread) me.said = `The techniques could not be read. ${why?.line ?? ''}`.trim();
     me.concepts = Array.isArray(concepts?.concepts) ? concepts.concepts : [];
     me.places = places?.failed ? null : places;
     me.lists = listsOf();
