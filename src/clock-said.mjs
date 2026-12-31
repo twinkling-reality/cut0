@@ -15,7 +15,8 @@ import { photoTimes } from './clock-photos.mjs';
 import { OWNER_READER } from './footage/common.mjs';
 import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
-import { timesOf } from './footage/together.mjs';
+import { timesOf, timesSteps } from './footage/together.mjs';
+import { inSteps } from './kept-over.mjs';
 
 const DAY_S = 86400;
 const folded = new WeakMap();
@@ -114,9 +115,11 @@ export function timesToWrite(store, project, { photos = false, now = Date.now() 
   }
   return out;
 }
-// Writes them down. Gives how many.
-export function writeTimes(store, project) {
-  return [false, true].reduce((n, photos) => { const list = timesToWrite(store, project, { photos }); if (list.length) store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return n + list.length; }, 0);
+// Writes them down. Gives how many. The photos go by where the clips are then, which takes seconds to work out in a large film: others are answered in between.
+export async function writeTimes(store, project) {
+  const write = (photos) => { const list = timesToWrite(store, project, { photos }); if (list.length) store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return list.length; };
+  const films = write(false); if (!filesSaid(store, project).some((f) => f.own && f.type === 'image')) return films;
+  await inSteps(timesSteps(store, project, projectClipProfiles(store, project, OWNER_READER), OWNER_READER, true)); return films + write(true);
 }
 // What a search found. Of a camera the owner has spoken of nothing is looked for, and what was found of it before is kept for when they take that back.
 export const foundClocks = (store, project, list) => { const { found, sets } = clockActs(store, project); const was = found.cameras; const cameras = [...list, ...was.filter((c) => sets.has(c.camera) && !list.some((x) => x.camera === c.camera))]; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };

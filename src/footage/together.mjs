@@ -8,7 +8,7 @@ import { playedIn } from '../moments.mjs';
 import { picturesByClip } from '../visual-search.mjs';
 import { OWNER_READER, DERIVED_ANALYZER_VERSION, mergeSpans, n, round2, round3, subtractSpanList } from './common.mjs';
 import { AUDIO_SYNC_ANALYZER, correlateAudioEnvelopes } from './derived-audio.mjs';
-import { clocksFrom, clocksOf, heardTheSame, meet } from './clocks.mjs';
+import { clocksFrom, clocksSteps, heardTheSame, meet } from './clocks.mjs';
 import { differences, filmedAgain, measuresOf, retakesLine } from './retakes.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { keepClocks, keptClocks } from '../kept-over.mjs';
@@ -27,7 +27,7 @@ const KEPT = 6;
 const numbers = new WeakMap(); let last = 0;
 const numberOf = (env) => { if (!env) return 0; if (!numbers.has(env)) numbers.set(env, last += 1); return numbers.get(env); };
 // Over a stop it is kept beside the records (kept-over.mjs), where every curve names the run that measured it.
-export function settled(store, project, clips) {
+export function* settledSteps(store, project, clips) {
   let by = worked.get(store);
   if (!by) worked.set(store, by = new Map());
   // The curve is made anew with whatever else is found in its clip: the run that measured it tells whether it is another.
@@ -35,7 +35,7 @@ export function settled(store, project, clips) {
   let was = by.get(key);
   if (!was) {
     const lasting = clips.every((c) => !c.env || c.env.run); const kept = lasting ? keptClocks(store, project, key) : null;
-    was = kept ? clocksFrom(kept) : clocksOf(clips);
+    was = kept ? clocksFrom(kept) : yield* clocksSteps(clips);
     if (lasting && !kept) keepClocks(store, project, key, { cameras: was.cameras, at: was.at });
   }
   by.delete(key); by.set(key, was);
@@ -86,12 +86,13 @@ const memo = new WeakMap();
 // The video clips that have a time, one for every clip that is there in more than one file, in the order
 // they were filmed: { items, clocks, of }, start and end in seconds. Kept with the profiles of the reader.
 // files: the clip in each of its files. held: the parts of it this reader is told nothing of.
-function timed(store, project, profiles, reader, includeInferred) {
+function timed(...given) { const steps = timesSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+export function* timesSteps(store, project, profiles, reader, includeInferred) {
   let by = memo.get(profiles);
   if (!by) memo.set(profiles, by = new Map());
   if (by.has(includeInferred)) return by.get(includeInferred);
   const { clips, canonicalOf } = clipsTimed(store, project, profiles, { includeInferred });
-  const clocks = settled(store, project, clips);
+  const clocks = yield* settledSteps(store, project, clips);
   const against = new Map(clocks.cameras.map((x) => [x.camera, x.against]));
   const borneOut = new Set(clocks.cameras.filter((x) => x.pairs).map((x) => x.against));
   const items = [];

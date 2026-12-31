@@ -24,7 +24,7 @@ export function createClockWork({ store, heavy = openGate, onMade = () => {}, lo
   // One film, now. Gives how many clips have another time since.
   async function look(project) {
     const upto = last(project).event ?? 0; const was = q.was.get(project); const began = performance.now(); const got = await heavy.run({ kind: 'looking for clocks that are off', back: true, yields: true, film: project }, () => search(project, was?.key ?? null)); if (!got || closed) return 0;
-    let moved = 0; store.atomic(() => { if (!got.same) foundClocks(store, project, got.cameras); moved = writeTimes(store, project); }); q.put.run(project, upto, got.key, new Date().toISOString(), Math.round(performance.now() - began)); if (moved) onMade(project); return moved;
+    if (!got.same) foundClocks(store, project, got.cameras); const moved = await writeTimes(store, project); if (closed) return moved; q.put.run(project, upto, got.key, new Date().toISOString(), Math.round(performance.now() - began)); if (moved) onMade(project); return moved;
   }
   async function all() {
     for (const { id } of store.listProjects()) {

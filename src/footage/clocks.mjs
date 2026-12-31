@@ -114,20 +114,26 @@ function compare(a, b, c, into) {
   }
 }
 
+const inOne = (steps) => { let x; do x = steps.next(); while (!x.done); return x.value; };
+
 // ---------- one difference that many pairs agree on ----------
 
-// The half seconds of a difference, all at nothing: one list for every asking, which is left at nothing again.
+// The half seconds of a difference, all at nothing: one list goes round, and whoever has it gives it back at nothing again. Another that asks meanwhile,
+// between two steps, gets one of its own.
 let halves = new Float32Array(0);
-const halfSeconds = (n) => { if (halves.length < n) halves = new Float32Array(n); return halves; };
+const halfSeconds = (n) => { const mine = halves.length < n ? new Float32Array(n) : halves; halves = new Float32Array(0); return mine; };
 // mine: clips of one camera, { start, env }, start in seconds as its clock says. others: clips whose time is
 // settled. What to add to the clock of mine, looked for within `half` seconds of `around`: { add, score,
 // next }, with the agreement there and at the next best place, or null where there is nothing to compare.
-export function differenceOf(mine, others, { around = 0, half = FAR_S } = {}) {
+export function differenceOf(...given) { return inOne(differenceSteps(...given)); }
+function* differenceSteps(mine, others, { around = 0, half = FAR_S } = {}) {
   const long = Math.ceil((2 * half) / BIN_S) + 1; const sum = halfSeconds(long); const heard = [];
   const far = half + PIECE * STEP_S;
+  for (const o of others) if (!prepared.has(o.env)) { piecesOf(o.env); yield; }
   const pieces = others.flatMap((o) => piecesOf(o.env).map((p) => ({ p, start: o.start + p.at }))).sort((a, b) => a.start - b.start);
   let compared = 0;
   for (const m of mine) {
+    yield;
     for (const a of piecesOf(m.env)) {
       const t = m.start + a.at;
       let from = 0;
@@ -150,14 +156,14 @@ export function differenceOf(mine, others, { around = 0, half = FAR_S } = {}) {
       }
     }
   }
-  if (!compared) return null;
+  if (!compared) { halves = sum; return null; }
   // Only where a pair said something, and just before it: of two days in half seconds that is next to nothing.
   const run = (i) => { let v = 0; for (let k = 0; k < SPREAD; k += 1) v += i + k < long ? sum[i + k] : 0; return v; };
   const places = [...new Set(heard.flatMap((b) => Array.from({ length: SPREAD }, (_, k) => b - k)))].filter((i) => i >= 0).sort((a, b) => a - b); const runs = places.map(run);
   let best = -1; let score = 0; places.forEach((i, n) => { if (runs[n] > score) { score = runs[n]; best = i; } });
   let next = 0; places.forEach((i, n) => { if (Math.abs(i - best) > SPREAD + 1) next = Math.max(next, runs[n]); });
   let at = 0; for (let k = 0; k < SPREAD; k += 1) at += (best + k) * (best + k < long ? sum[best + k] : 0);
-  for (const b of heard) sum[b] = 0;
+  for (const b of heard) sum[b] = 0; halves = sum;
   if (best < 0) return { add: around, score: 0, next: 0, compared };
   return { add: around - half + (at / score) * BIN_S, score, next, compared };
 }
@@ -245,14 +251,14 @@ const isSure = (c, least) => (c.pairs >= least && c.pairs * 4 >= c.of) || c.best
 
 // mine, others as above, others in the order of their times; order: every day the camera filmed on. Returns Map of a day to { add, pairs, of,
 // from }, from being 'sound', or 'near' for a day that has the difference of the days beside it; or null.
-function dayByDay(mine, others, order) {
+function* dayByDay(mine, others, order) {
   const byDay = new Map(order.map((d) => [d, []]));
   for (const m of mine) byDay.get(m.day).push(m);
   const found = new Map();
   const take = (day, d, least) => { const c = checked(byDay.get(day), others, d.add); if (isSure(c, least)) found.set(day, { ...c, from: 'sound' }); };
-  for (const day of order) { const d = differenceOf(byDay.get(day), others); if (d?.score >= ENOUGH / 2) take(day, d, isClear(d) ? 2 : 3); }
+  for (const day of order) { const d = yield* differenceSteps(byDay.get(day), others); if (d?.score >= ENOUGH / 2) take(day, d, isClear(d) ? 2 : 3); }
   if (!found.size && order.length > 1) {
-    const d = differenceOf(mine, others); const c = isClear(d) ? checked(mine, others, d.add) : null;
+    const d = yield* differenceSteps(mine, others); const c = isClear(d) ? checked(mine, others, d.add) : null;
     if (c && isSure(c, 2)) for (const day of order) take(day, { add: c.add }, 1);
   }
   if (!found.size) return null;
@@ -261,7 +267,8 @@ function dayByDay(mine, others, order) {
     if (found.has(day)) continue;
     const heard = (x) => found.get(x)?.from === 'sound';
     const side = [order.slice(0, i).reverse().find(heard), order.slice(i + 1).find(heard)].filter(Boolean).map((x) => found.get(x).add);
-    const tried = side.map((around) => differenceOf(byDay.get(day), others, { around, half: 30 })).filter((d) => d && d.score >= ENOUGH_NEAR && d.score >= CLEARER * d.next).sort((a, b) => b.score - a.score)[0];
+    const near = []; for (const around of side) near.push(yield* differenceSteps(byDay.get(day), others, { around, half: 30 }));
+    const tried = near.filter((d) => d && d.score >= ENOUGH_NEAR && d.score >= CLEARER * d.next).sort((a, b) => b.score - a.score)[0];
     if (tried) take(day, tried, 1);
     if (!found.has(day) && (side.length === 1 || Math.abs(side[0] - side[1]) <= SAME_SETTING_S * 3)) {
       const add = side.reduce((x, y) => x + y, 0) / side.length;
@@ -285,12 +292,12 @@ function settingsOf(days) {
 // wrong reading is off by the length of each clip, so it fits only a few pairs, and other ones every day: the
 // one that fits most pairs with the fewest settings of the clock stands. When a clip began stands unless
 // another says clearly more, as two clips of about one length fit every way.
-function daysOf(cam, refs) {
+function* daysOf(cam, refs) {
   const order = [...new Set(cam.list.map((c) => c.day))].sort();
   const ended = cam.heard.map((c) => ({ ...c, start: c.start - c.dur }));
   let plain = null; let other = null;
   for (const ref of refs) for (const end of [false, true]) {
-    const days = dayByDay(end ? ended : cam.heard, ref.others, order);
+    const days = yield* dayByDay(end ? ended : cam.heard, ref.others, order);
     if (!days) continue;
     const settings = settingsOf(days); const pairs = settings.reduce((x, s) => x + s.pairs, 0);
     const it = { days, settings, end, refEnd: ref.end, pairs, worth: pairs - settings.length + 1 };
@@ -304,7 +311,7 @@ const FEW = 3;
 // The other cameras held against one, each in turn, and against those that were settled before it. settled gets
 // the start of every clip that could be placed; returns what there is to say of each camera by name, the first
 // of them the one the others are held against.
-function heldAgainst(first, rest, settled) {
+function* heldAgainst(first, rest, settled) {
   const out = new Map([[first.cam, { camera: first.cam, clips: first.list.length, state: 'reference' }]]);
   for (const c of first.list) settled.set(c.asset, c.start);
   const firsts = (end) => first.heard.map((c) => ({ start: c.start - (end ? c.dur : 0), env: c.env })).sort((a, b) => a.start - b.start);
@@ -313,7 +320,7 @@ function heldAgainst(first, rest, settled) {
   for (let more = first.heard.length > 0; more && left.length;) {
     more = false;
     for (const cam of left) {
-      const told = daysOf(cam, refs);
+      const told = yield* daysOf(cam, refs);
       if (!told) continue;
       const { days, settings, end, refEnd } = told;
       if (refEnd) {
@@ -344,7 +351,9 @@ function heldAgainst(first, rest, settled) {
 // have shared something with each other, and then there is a reference for those as well.
 // timeOf(clip) is the settled start of a clip, or null where its camera could not be placed, or a day of it
 // that lies between two settings of its clock and has no pair to tell which.
-export function clocksOf(clips) {
+// In steps, a clip at a time, as thousands of clips take many seconds.
+export function clocksOf(clips) { return inOne(clocksSteps(clips)); }
+export function* clocksSteps(clips) {
   const by = new Map();
   for (const c of clips) { if (!by.has(c.cam)) by.set(c.cam, []); by.get(c.cam).push(c); }
   const cams = [...by].map(([cam, list]) => ({ cam, list: list.sort((a, b) => a.start - b.start || (a.asset < b.asset ? -1 : 1)), heard: list.filter((c) => c.env), zoned: list.filter((c) => c.zone).length * 2 > list.length, loose: list.filter((c) => c.loose).length * 2 > list.length }));
@@ -356,7 +365,7 @@ export function clocksOf(clips) {
     const [first, ...rest] = left;
     const own = new Map();
     const main = !cameras.length;
-    const out = main || first.heard.length >= FEW ? heldAgainst(first, rest, own) : new Map();
+    const out = main || first.heard.length >= FEW ? yield* heldAgainst(first, rest, own) : new Map();
     if (main || out.size > 1) {
       for (const [asset, at] of own) settled.set(asset, at);
       cameras.push(...[...out.values()].map((c) => ({ ...c, against: first.cam })));

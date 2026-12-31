@@ -14,6 +14,7 @@ import { partedSteps, readHappenings, seenByClip } from '../happenings.mjs';
 import { asKind, filmReady, inSteps, lookedOver, readyAhead } from '../kept-over.mjs';
 import { checkRowsSteps } from '../continuity.mjs';
 import { wordsReady } from '../footage/query.mjs';
+import { timesSteps } from '../footage/together.mjs';
 import { linesSteps } from '../happenings/search.mjs';
 import { peopleSteps } from '../people.mjs';
 import { knownOf, sureSteps } from '../known.mjs';
@@ -49,7 +50,7 @@ const HERE = '/api/board/';
 
 // The pieces an answer about the whole film is made of, for this reader, the longest apart.
 export function* piecesOf(store, project, reader = OWNER_READER) {
-  copyIndexOf(store, project); yield; projectClipProfiles(store, project); yield; yield* visualSteps(store, project); picturesByClip(store, project); yield; yield* partedSteps(store, project); yield; projectClipProfiles(store, project, reader); yield;
+  copyIndexOf(store, project); yield; projectClipProfiles(store, project); yield; yield* visualSteps(store, project); picturesByClip(store, project); yield; yield* partedSteps(store, project); yield; const mine = projectClipProfiles(store, project, reader); yield; yield* timesSteps(store, project, mine, reader, true); yield;
   readHappenings(store, project, reader); yield; yield* doubtedSteps(store, project); wordsByClip(store, project, { owner: !!reader.owner }); yield; seenByClip(store, project, reader); yield; movingByClip(store, project); yield;
   yield* sureSteps(store, project, reader); yield; knownOf(store, project, reader); yield; clipNumbers(store, project); yield; songPaths(store); yield; yield* wordsReady(store, project, reader); yield; yield* linesSteps(store, project, reader); yield;
   // Who is who, and what the checks of a version read, is asked by the page alone.

@@ -127,6 +127,6 @@ export function createClocks({ store }) {
       if (!wallTime(filmed)) throw new Refusal({ field: 'filmed', fix: 'filmed is a day and a time, as 2024-06-02T14:05.' }); const point = pointOf(store, project, { clip, filmed }); return { project, line: moveLine(point.camera, movedBy(store, project, clocksStanding(store, project, point), point.camera)) };
     },
     // The times go by it at once.
-    written(events) { const one = store.db.prepare("SELECT project FROM events WHERE id = ? AND kind = 'clock'"); const films = new Set((events ?? []).map((e) => one.get(e.id)?.project).filter(Boolean)); return films.size ? { clocks: { files: [...films].reduce((n, project) => n + writeTimes(store, project), 0) } } : {}; },
+    async written(events) { const one = store.db.prepare("SELECT project FROM events WHERE id = ? AND kind = 'clock'"); const films = new Set((events ?? []).map((e) => one.get(e.id)?.project).filter(Boolean)); if (!films.size) return {}; let files = 0; for (const project of films) files += await writeTimes(store, project); return { clocks: { files } }; },
   };
 }

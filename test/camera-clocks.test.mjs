@@ -2,7 +2,7 @@
 // same-moment.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clocksOf, differenceOf } from '../src/footage/clocks.mjs';
+import { clocksOf, clocksSteps, differenceOf } from '../src/footage/clocks.mjs';
 import { buildAudioEnvelope } from '../src/footage/derived-audio.mjs';
 import { curveOf, dice, heardBy, place } from './two-cameras-made.mjs';
 
@@ -43,6 +43,9 @@ test('a clock hours off, that drifts, of a camera that writes when a clip ended:
     assert.deepEqual([of.A.against, of.B.against, of.C.against, of.D.against], ['A', 'A', 'C', 'C'], said);
     assert.ok(Math.abs(of.D.settings[0].add_s + 400) <= 1.6 && of.D.pairs >= 4, said);
     assert.deepEqual([of.E.state, of.E.why, timeOf(clips.at(-1))], ['unplaced', 'nothing_shared', null], said);
+    // In steps, with others going on in between, it is the same.
+    const two = [clocksSteps(clips), clocksSteps(clips.slice(0, 20))]; const got = [null, null]; let steps = 0; while (got.some((x) => !x)) two.forEach((g, i) => { if (got[i]) return; const x = g.next(); steps += 1; if (x.done) got[i] = x.value; });
+    assert.ok(steps > clips.length, String(steps)); assert.equal(JSON.stringify(got[0].cameras), said); assert.deepEqual(got[1].cameras, clocksOf(clips.slice(0, 20)).cameras);
   }
 });
 

@@ -1,8 +1,9 @@
 // The clocks of the cameras are worked out once, not again with every finding in a clip (src/footage/together.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settled } from '../src/footage/together.mjs';
+import { settledSteps } from '../src/footage/together.mjs';
 
+const settled = (...given) => { const steps = settledSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; };
 const curve = (run) => ({ run, step: 0.1, len: 100, env: new Float32Array(100), diff: new Float32Array(100) });
 const clips = (more = {}) => ['one', 'two'].map((cam, i) => ({ asset: `a${i}`, cam, start: 1000 + i, dur: 10, day: '2026-01-02', zone: true, env: curve(`r${i}`), ...more }));
 
