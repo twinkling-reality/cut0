@@ -2,6 +2,7 @@
 // Swift tool (native/cut0-extract.swift, built on first use with swiftc) runs Apple's SoundAnalysis,
 // SpeechTranscriber and Vision, and measures the shape of songs with Accelerate. Every tool runs
 // niced, reads only local files and reports progress.
+import { alive } from './folder-lock.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -31,6 +32,17 @@ export async function modelsLeft(pid, dir = os.tmpdir()) {
   for (const n of left) await fsp.rm(path.join(dir, n), { recursive: true, force: true });
   return left.length;
 }
+// cut0 may end before such a program has: then nobody is there to do it. So the numbers of the programs are kept in a file,
+// and what those left that have ended since is taken away before the next one starts. One whose number still runs is kept.
+export async function modelsOfEnded(file, dir = os.tmpdir()) {
+  const noted = readersNoted(file); const ended = noted.filter((pid) => !alive(pid)); let n = 0;
+  for (const pid of ended) n += await modelsLeft(pid, dir);
+  if (ended.length) noteReaders(file, readersNoted(file).filter((pid) => !ended.includes(pid)));
+  return n;
+}
+const readersNoted = (file) => { try { const l = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(l) ? l.filter((pid) => Number.isInteger(pid) && pid > 1) : []; } catch { return []; } };
+const noteReaders = (file, pids) => fs.writeFileSync(file, JSON.stringify([...new Set(pids)]));
+export const noteReader = (file, pid) => { if (Number.isInteger(pid)) noteReaders(file, [...readersNoted(file), pid]); };
 export const FACES_REID_SCRIPT = path.join(HERE, '..', 'native', 'faces-reid.py');
 
 export function findOnnxPython() {
@@ -505,6 +517,7 @@ export function createExtractor({
   let reidQueue = [];
   let reidIdleTimer = null;
   let reidSeq = 0;
+  const readersFile = resolvedDataDir && path.join(resolvedDataDir, 'face-readers.json');
 
   function stopFacesReidWorker() {
     if (reidIdleTimer) { clearTimeout(reidIdleTimer); reidIdleTimer = null; }
@@ -534,6 +547,10 @@ export function createExtractor({
     stopFacesReidWorker();
     const py = findOnnxPython();
     const proc = spawn(...nicedCmd(py, [FACES_REID_SCRIPT, '--models', mDir, '--batch']), { stdio: ['pipe', 'pipe', 'pipe'] });
+    if (readersFile) {
+      try { noteReader(readersFile, proc.pid); } catch (e) { log(`the number of the face reader could not be kept: ${e.message}`); }
+      modelsOfEnded(readersFile).catch((e) => log(`what an ended face reader left could not be taken away: ${e.message}`));
+    }
     reidProc = proc;
     reidModelsDir = mDir;
     reidBuf = '';
@@ -565,7 +582,7 @@ export function createExtractor({
       }
     });
     proc.on('close', (code) => {
-      modelsLeft(proc.pid).catch(() => {});
+      (readersFile ? modelsOfEnded(readersFile) : modelsLeft(proc.pid)).catch(() => {});
       if (reidProc === proc) {
         reidProc = null;
         const pending = reidQueue;
