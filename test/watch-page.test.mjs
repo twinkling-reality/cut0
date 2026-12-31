@@ -54,6 +54,13 @@ test('what is noted on Watch is of what is on the screen, however late the answe
     await p.done();
   });
 
+  await t.test('scrolled down, nothing of the page lies over the names of the pages at the top', async () => {
+    const p = await open();
+    const r = await p.ev(`const s = document.querySelector('.wp-scroll'); s.style.maxHeight = '300px'; s.scrollTop = 200; await new Promise((go) => setTimeout(go, 100)); const row = document.querySelector('.wp-top .frame-title').getBoundingClientRect(); const y = row.top + row.height / 2; const over = [40, innerWidth / 2, innerWidth - 40].map((x) => !!document.elementFromPoint(x, y)?.closest('.wp-scroll')); return [s.scrollTop > 50, s.getBoundingClientRect().top >= row.bottom, ...over];`);
+    assert.deepEqual(r, [true, true, false, false, false]);
+    await p.done();
+  });
+
   await t.test('two cuts chosen one after the other: the shots are those of the second', async () => {
     const p = await open([['name=cut-1', 700]]);
     const choose = (name) => p.ev(`const e = document.querySelector('.wp-select'); e.value = 'sent:${name}'; e.dispatchEvent(new Event('change'))`);
