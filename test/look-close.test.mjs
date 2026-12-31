@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownerPost, startTestDaemon, ROOT } from './helpers.mjs';
 import { kitFilmFolder } from './kit-film.mjs';
+import { PAGE, fillPage, layPages } from '../src/kit/pages.mjs';
 import { DAEMON, extractorActor, openStore } from '../src/store.mjs';
 
 const film = kitFilmFolder({ Opening: ['white', 'gray'], Ending: ['blue'] }); const clip = (n) => path.join(film, 'Footage', n);
@@ -80,4 +81,15 @@ test('what is held back of one copy is on no sheet of the other, nor of a cut or
   assert.match(await refused('--file', again), /holds back all of/); assert.ok((await seen('--file', made)).times.every((t) => t < 2 || t >= 4));
   // Lists that were written into since say nothing of the cut that was made before.
   fs.appendFileSync(path.join(film, 'film/v1/OPENING.tsv'), '\n'); assert.match((await seen('--file', made)).line, /does not know what is in cut-1\.mp4/);
+});
+
+test('a few stills fill the page: as large as they go in as many rows as that takes, all of one size, and no page costs more than a full one', async () => {
+  const of = (n, width = 1920, height = 1080, more = {}) => ({ clip: { width, height, label: 'x', ...more }, times: Array.from({ length: n }, (_, i) => i) });
+  const still = (list, kind = 'wide') => { const f = fillPage(list); const [page, more] = layPages(f.list, { size: f.size, w: f.w }); assert.equal(more, undefined); assert.ok(f.w <= PAGE.w && page.h <= PAGE.h, `${f.w}x${page.h}`); return f.size[kind]; };
+  assert.deepEqual([4, 9, 12].map((n) => still([of(n)])), [[972, 546], [644, 362], [644, 362]]); assert.deepEqual([4, 9, 12].map((n) => still([of(n, 2160, 3840)], 'upright')), [[508, 906], [386, 688], [332, 592]]);
+  for (const n of [1, 2, 3, 5, 7, 16, 24]) for (const s of [[1920, 1080], [1080, 1920], [1440, 1080], [3840, 1608]]) still([of(n, ...s)]);
+  // None larger than the clip is, or than what there is of it; several clips all of one size; too many for one page are laid as before.
+  assert.ok(still([of(1, 640, 360)])[0] <= 640); assert.ok(still([of(1, 3840, 2160, { most: 640 })])[0] <= 640); assert.ok(still([of(1), of(1), of(1)])[0] > 900); still([of(4), of(4, 1080, 1920)]); assert.equal(fillPage(Array.from({ length: 24 }, () => of(24))), null);
+  // On a sheet: the still that was asked for is as wide as the clip itself, the page no wider than it.
+  const r = await seen('--clip', 'white.mp4:1-2'); assert.match(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width', '-of', 'csv=p=0', r.sheet], { encoding: 'utf8' }), /^320/);
 });

@@ -430,6 +430,8 @@ begins by saying how much there is and about how many tokens that is: 400 clips 
   its second on it. The clip is named by its file name, with or without its ending, its number or its id. It is made from the small copy
   cut0 keeps of the clip: 12 stills of a 4K phone clip take about one second of the processor's time and 0.6 s in all, and
   only this clip and its copies are read of the film, however many clips it has.
+- The stills are as large as they go on one page of 1948 by 1880 dots, in as many rows as that takes, and never larger than the clip
+  itself: four wide ones are 972 by 546 each, twelve 644 by 362. The large ones are read from the copy that plays or from the clip.
 - `--clip` can be given up to 24 times, each with its own seconds after its name. All of them go on one picture where they fit, each under
   its name, and else on several. One that cannot be shown is said, and the others are.
 - `--file` shows any video file in the same way, also one of no film, and writes nothing of it down but the picture. Where the file is a
