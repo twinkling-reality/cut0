@@ -18,7 +18,9 @@ import { inPart, problemsAt, problemsOf } from './problems.mjs';
 import { findRepeats } from './repeat-finder.mjs';
 import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
 import { shotEndsInFilm } from './continuity/shot-ends.mjs';
+import { sceneProblems } from './problems-scene.mjs';
 import { stretchLine, stretchesOf } from './stretches.mjs';
+import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
 
@@ -30,6 +32,7 @@ const SHAPE_MS = 8000;
 const clock = (s) => formatClock(s, { hours: true, floor: true });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+const sizeOf = (store, project, root) => { const f = root ? readProjectFormat(root, store, project) : null; return f?.width > 0 && f?.height > 0 ? { width: f.width, height: f.height } : undefined; };
 const partAt = (parts, s) => parts.find((p) => s >= p.from_s - 1e-6 && s < p.to_s - 1e-6) ?? null;
 
 // The places each moment plays at, a moment once: of pairs that share a place, all their places.
@@ -107,6 +110,11 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   for (const x of used) moment(x, { check: 'no_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they said no to that moment` });
   for (const x of unsure) moment(x, { check: 'unsure_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they were not sure about that moment` });
   for (const x of missed) moment(x, { check: 'yes_left_out', says: `They said yes to ${momentWords(x)}, and no cut has had it` });
+
+  // How the scenes are told, as far as it is measured: waits, faces, the way to a laugh, a clip in two parts, a sentence without what comes of it.
+  const scene = sceneProblems(store, project, tl, reader, { size: sizeOf(store, project, root) });
+  for (const x of scene.found) add(x);
+  checked.scene = scene.checked;
 
   // Its song, its parts and its story, where they are others than they agreed to: said, and for them to decide.
   for (const x of asAgreed(store, project, tl, { reader, root })) add({ source: 'agreed', part: x.at_s === undefined ? null : partAt(parts, x.at_s)?.name ?? null, ...x });
