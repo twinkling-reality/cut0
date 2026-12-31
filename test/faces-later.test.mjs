@@ -1,5 +1,5 @@
 // Who is in a clip is told by the finer face reader where its model is here: a new clip is read by it right after the
-// plain one, and those that missed it at the next start, before all else that is caught up on. A stand-in answers
+// plain one, and those that missed it at the next start, before all that is caught up on but file details. A stand-in answers
 // in place of the reader, and the model's files are empty ones.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -60,7 +60,7 @@ test('a new clip is read by the finer face reader right after the plain one, whe
   off.store.close();
 });
 
-test('clips the finer reader has not read are queued once at a start, the newest first, before all else that is caught up on', async () => {
+test('clips the finer reader has not read are queued once at a start, the newest first, before all that is caught up on but the details of the files', async () => {
   const f = film('faces-start', [[1], [2], [3], [4, { file: false }], [5], [6], [7]]);
   const { store } = f;
   store.ownerFinish(store.ownerBegin([{ op: 'hold', asset: id(3), hold: true }]));
@@ -85,8 +85,9 @@ test('clips the finer reader has not read are queued once at a start, the newest
   for (const j of store.listJobs({ status: 'queued' })) if (j.tier < LATER_TIER) store.finishJob(j.id, 'skipped');
   const order = [];
   for (let j = store.nextJob(); j; j = store.nextJob()) { if (j.tier >= LATER_TIER) order.push(j.kind); store.startJob(j.id); store.finishJob(j.id, 'done'); }
-  assert.deepEqual(order.slice(0, 3), ['faces-reid', 'faces-reid', 'faces-reid']);
-  assert.ok(['twin', 'visual-embed'].every((k) => order.indexOf(k) >= 3), String(order));
+  assert.ok(order.lastIndexOf('meta') < order.indexOf('faces-reid'), String(order));
+  assert.deepEqual(order.filter((k) => k !== 'meta').slice(0, 3), ['faces-reid', 'faces-reid', 'faces-reid']);
+  assert.ok(['twin', 'visual-embed'].every((k) => order.indexOf(k) > order.lastIndexOf('faces-reid')), String(order));
   store.close();
 });
 
