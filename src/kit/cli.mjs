@@ -153,7 +153,7 @@ function fromRecords(a, usual, ask) {
   let store = null; try { store = openStore(file, { readOnly: true }); return ask(store); } catch { return null; } finally { store?.close(); }
 }
 // The commands that go by the lists of the film.
-const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'next', 'inspect', 'export'];
+const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export'];
 
 // What went wrong, in one line and with no trace of the program. Somebody waits for every one of these commands, so what
 // they make is made on all cores that are free, behind the apps in front (withQos, media.mjs).
@@ -218,7 +218,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
   // They stand in the folder that is on, and the film is made in one inside it.
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
-  const { store, project, unread, films, close } = openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'next', 'inspect'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -339,6 +339,16 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
         return 0;
       }
       if (out.send) out.line += `\nThen send it: ${out.send}`;
+      emit(a, out);
+      return 0;
+    }
+
+    if (sub === 'audition') {
+      if (!store) throw new Said('Say which film it is: cut0 kit audition . --project <id>.');
+      const text = (k) => (typeof a[k] === 'string' ? a[k] : null); const { auditionIn } = await import('./audition.mjs'); const dir = args[0] ?? '.';
+      const out = await auditionIn(dir, { store, project, part: text('part'), songs: a.with, on: text('on'), asked: text('asked'), from: text('from'), encoder: text('encoder') ?? 'auto' });
+      const ids = []; for (const v of out.versions) { v.version = await versionInCut0(store, project, path.resolve(dir, v.file)); if (v.version) ids.push(v.version); }
+      if (origin) { out.for_person = `${out.part} with ${out.versions.length === 1 ? 'the song' : `${out.versions.length} songs`} is ready to listen to: ${ids.length === out.versions.length ? linkTo(origin, ids) : filmAt(origin, project)}`; out.line += `\nEnd your answer to the person with this line, in the language you speak with them. The address opens on this Mac.\n${out.for_person}`; }
       emit(a, out);
       return 0;
     }

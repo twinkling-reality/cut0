@@ -148,6 +148,7 @@ const USAGE = `usage: cut0 <command> [options]
              | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
              | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
              | try <dir> --part <part> --name <name> --why <text> [--asked <their words>] [--from <cut or version>] [--list <file>] [--encoder auto|hw|sw] [--project <id>] [--force]
+             | audition <dir> --part <part> --with <song>[@<s>]... [--on <s>] [--asked <their words>] [--from <cut or version>] [--encoder auto|hw|sw] [--project <id>]   (one part with up to three songs, to choose from)
              | next <dir> [--use "<part>=<version>"]... [--from <cut>] [--name <ver>] [--told <text>] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
              | export <dir> [--to <file>] [--name <ver>] [--res 720p|1080p|4k] [--color hlg|sdr] [--codec h264|prores] [--encoder auto|hw|sw] [--preview <file>] [--no-verify] [--project <id>] [--force]
              | inspect <dir> [--prev <ver>] [--cur <ver>] [--declared <parts>] [--project <id>]

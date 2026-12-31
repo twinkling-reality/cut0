@@ -86,6 +86,7 @@ export const COMMANDS = {
       preview: takes({ values: 'name declared told replies set-ups encoder data keys project', lists: 'why happens', flags: 'sent no-clock force json', count: 1 }),
       send: takes({ values: 'name declared told replies set-ups encoder data keys project', lists: 'why happens', flags: 'instead no-clock force json', count: 1 }),
       try: takes({ values: 'part name asked from list encoder data keys project', lists: 'why', flags: 'force json', count: 1 }),
+      audition: takes({ values: 'part on from asked encoder data keys project', lists: 'with', flags: 'json', count: 1 }),
       next: takes({ values: 'from name told encoder data keys project', lists: 'use', flags: 'no-clock json', count: 1 }),
       export: takes({ values: 'name res color codec encoder preview to data keys project', flags: 'no-verify force json', count: 1 }),
       inspect: takes({ values: 'prev cur declared data keys project', flags: 'json', count: 1 }),

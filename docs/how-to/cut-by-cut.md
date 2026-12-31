@@ -176,6 +176,12 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   cut0 (`--from b12`). Without it, it is the part as the newest cut has it.
 - Try two or three ways where a sentence can mean more than one thing, each with its own name and reason.
 
+Where it is the song that is open, let them hear it: `cut0 kit audition . --part Ending --with old-street.m4a --with paper-boats.m4a
+--on 15.8` makes that part once for each song, three at most, as versions they play side by side and choose from. Each song comes
+in at that second on a full hit of its own (`--with old-street.m4a@26.7` names another second of it), is set as loud as the
+quietest of them, and goes down under what is spoken. Which songs to offer, `cut0://song/<film>?for=Ending` says with reasons.
+Which one it is, they say: cut0 does not know what a song feels like.
+
 They choose on the Film page, or say it to you. `cut0 kit next . --told "The ending is the quieter one."` makes the next
 cut from what they chose there: that part as they chose it, every other one to the letter as it was, and sends it. When they
 said it to you: `--use "Ending=quieter"`. The same brings an earlier version back (`--use "Ending=lake-v1"`), or a whole

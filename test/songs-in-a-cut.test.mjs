@@ -3,8 +3,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { ROOT, boardGet, mint, ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
+import { choicesOf } from '../src/choices.mjs';
 import { layUnder } from '../src/song-for-scene.mjs';
 import { extractorActor } from '../src/refusal.mjs';
 import { songFilm } from './songs-made.mjs';
@@ -50,4 +51,17 @@ test('a song that grows where the pictures do stands before one that does not, a
   const song = (loud) => ({ off: 0, heard: { step: 0.05, mix: Array.from({ length: 800 }, (_, i) => (loud(i * 0.05) ? -12 : -24)) }, cutter: { from_s: 0, seconds: 40, singing: { known: false, lines: [], pauses: [] }, full_hits: [], can_stop: [] } });
   const scene = { seconds: 30, talk: [[2, 4]], marks: [], lively: Array.from({ length: 30 }, (_, s) => (s < 15 ? 0.5 : 4)) }; const [up, down] = [layUnder(scene, song((t) => t > 15), { enter: 0, from: 0 }), layUnder(scene, song((t) => t < 15), { enter: 0, from: 0 })];
   assert.ok(up.parts.energy > 0.9 && down.parts.energy < 0.1 && up.score > down.score); assert.equal(up.parts.words, null); assert.match(up.against.join(), /not known/); assert.equal(layUnder({ ...scene, lively: null }, song(() => true), { enter: 0, from: 0 }).parts.energy, null);
+});
+
+test('one call makes a scene with two songs, each in on its full hit, equally loud and down under the words, and the owner chooses one of them', async (t) => {
+  const none = await kit('audition', made.at, '--part', 'Harbour', '--project', P); assert.notEqual(none.code, 0); assert.match(none.err, /one to 3 songs/);
+  const r = await kit('audition', made.at, '--part', 'Harbour', '--with', 'paper-boats.wav@24', '--with', 'old-street.wav', '--on', '1', '--asked', 'let me hear it with music', '--encoder', 'sw', '--project', P, '--json'); assert.equal(r.code, 0, r.err); const out = JSON.parse(r.out); t.diagnostic(out.line); await look();
+  assert.equal(out.versions.length, 2); assert.ok(out.versions.every((v) => v.on_full_hit && v.enters_s === 1), JSON.stringify(out.versions)); assert.ok(out.versions.every((v) => v.ducked), 'somebody speaks from 2.5 to 4.3 s');
+  const pcm = (file) => { const b = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { maxBuffer: 1 << 28 }); const x = new Int16Array(b.buffer, b.byteOffset, b.length >> 1); return (a, c) => { let s = 0; for (let i = a * 8000 | 0; i < c * 8000; i++) s += x[i] ** 2; return 10 * Math.log10(s / ((c - a) * 8000) + 1e-9) - 90.3; }; };
+  const loud = out.versions.map((v) => pcm(path.join(made.at, v.movie))); const [a, b] = loud.map((l) => ({ before: l(0.2, 0.9), first: l(1.02, 1.3), under: l(2.7, 4.2), after: l(5.4, 8), whole: l(1.1, 30) })); t.diagnostic(JSON.stringify([a, b]));
+  for (const x of [a, b]) { assert.ok(x.before < -60, 'nothing plays before it'); assert.ok(x.first > x.before + 30, 'it is in at once'); assert.ok(x.under < x.after - 6, 'and down under the words'); } assert.ok(Math.abs(a.whole - b.whole) < 2, 'equally loud');
+  // Both stand beside the part on the board, the owner uses one, and the choice holds as any other.
+  const shown = (await boardGet(d, `/api/board/film-cut/versions?project=${P}`)).json.parts.find((x) => x.name === 'Harbour'); assert.equal(shown.others.length, 2); const pick = shown.others[0]; const id = pick.made[0]; assert.ok(id);
+  assert.equal((await ownerPost(d, 'precedent', { project: P, kind: 'note', scope: 'item', text: `Use Harbour: ${out.versions[0].name}.`, origin: `made:${id}` })).status, 201); assert.equal(choicesOf(d.store, P, ['Harbour'])[0].version, id);
+  const again = await kit('audition', made.at, '--part', 'Harbour', '--with', 'paper-boats.wav@24', '--on', '1', '--project', P, '--json'); assert.equal(again.code, 0, again.err); assert.equal(JSON.parse(again.out).versions[0].file, out.versions[0].file, 'the same asked twice is made once');
 });
