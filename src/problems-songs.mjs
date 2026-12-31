@@ -1,7 +1,7 @@
 // What somebody would hear go wrong with the songs of a cut, measured from its lists and from what is known of each song (song-ears.mjs),
 // for the list of what is wrong with a cut (problems-cut.mjs): a song that begins, stops or jumps in the middle of a sung line, one that
 // comes in quietly right after a loud one, and one that stops where nothing of it ends. Each with its second in the cut and the nearest
-// better one. None of it holds a cut up: which song, and where, is the owner's to say.
+// better one, and how sure where it rests on hearing a voice. None of it holds a cut up: which song, and where, is the owner's to say.
 //
 //   songsPlayed(tl, isSong)                      every stretch of a song in a cut: where it plays, what of the song, and how it begins and ends
 //   songProblems(tl, reader, { project, ears })  { found: [{ source: 'songs', check, at_s, says, clips }], checked }

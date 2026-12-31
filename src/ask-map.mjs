@@ -48,7 +48,7 @@ export const ASK = Object.freeze([
     ['frame_lookup', 'which clip and time a screenshot or a photo of the screen shows'],
   ] },
   { want: 'cut to music', ask: [
-    ['cut0://song/<p>/<song>?at=<s>', 'before a cut: sung lines, full hits, stops'],
+    ['cut0://song/<p>/<song>?at=<s>', 'before a cut: lines, hits, stops; ?for=<part>'],
     ['cut0://song/<p>?for=<part>', 'which song for a scene'],
     ['cut0://song-maps/<p>', 'beats, sections, joins of parts'],
     ['lay_shots', 'a first cut from a story in words, a line for each shot, on the beats, in whole sentences'],

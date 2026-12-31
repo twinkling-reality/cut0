@@ -65,3 +65,17 @@ test('one call makes a scene with two songs, each in on its full hit, equally lo
   assert.equal((await ownerPost(d, 'precedent', { project: P, kind: 'note', scope: 'item', text: `Use Harbour: ${out.versions[0].name}.`, origin: `made:${id}` })).status, 201); assert.equal(choicesOf(d.store, P, ['Harbour'])[0].version, id);
   const again = await kit('audition', made.at, '--part', 'Harbour', '--with', 'paper-boats.wav@24', '--on', '1', '--project', P, '--json'); assert.equal(again.code, 0, again.err); assert.equal(JSON.parse(again.out).versions[0].file, out.versions[0].file, 'the same asked twice is made once');
 });
+
+test('of one song: which passage fits a scene or a length and why, where its phrases lie, how another follows it, and what of it is a guess', async (t) => {
+  const byName = (n) => d.store.listAssets(P).find((x) => d.store.assetPaths(x.id, P)[0].path.endsWith(n)).id; const [boats, street] = ['paper-boats.wav', 'old-street.wav'].map(byName); const { truth } = made.one;
+  const p = await read(`cut0://song/${P}/${boats}?for=Harbour&on=${made.mark.toFixed(2)}`); t.diagnostic(JSON.stringify(p)); const [a, ...more] = p.passages;
+  assert.ok(Math.abs(a.from_s - made.from) < 0.15 && Math.abs(a.to_s - truth.last_chord) < 0.15 && a.comes_in_at_s === 0, p.line); assert.equal(a.for.length, 3); assert.ok(more.every((x) => Math.abs(x.from_s - a.from_s) >= 4)); assert.ok(p.known_by.measured && p.known_by.guessed);
+  const l = await read(`cut0://song/${P}/${boats}?long=20`); t.diagnostic(l.line); assert.ok(l.passages.length && l.passages.every((x) => x.to_s - x.from_s <= 20.01)); assert.equal(l.passages[0].measured.words, 'no spoken words known in it');
+  const s = await read(`cut0://song/${P}/${boats}`); t.diagnostic(JSON.stringify([s.phrases, s.unheard])); assert.ok(s.phrases.played); assert.ok(s.unheard.includes(`--song ${boats}`)); assert.ok(s.known_by.estimated);
+  // From the last loud bars of the one into the quiet verse of the other: planted 5 dB down, and 122 beats a minute after 112.
+  const two = await read(`cut0://song/${P}/${boats}?then=${street}&at=33.5&in=${made.quiet.toFixed(2)}`); t.diagnostic(JSON.stringify(two)); assert.ok(Math.abs(two.louder_by_db + 5) < 0.6, two.line); assert.ok(two.faster_by_percent <= -7 && two.faster_by_percent >= -12); assert.match(two.line, /heard as a drop.*slower.*middle of a sung line.*Nobody heard it/); assert.match(two.key, /not measured/); assert.equal(two.first.voice, 'inside a sung line');
+  const usual = await read(`cut0://song/${P}/${street}?then=${boats}`); assert.match(usual.first.chosen, /last place to stop/); assert.match(usual.line, /comes to an end of its own/); for (const x of [p, l, s, two]) assert.ok(!/paper-boats|old-street/.test(JSON.stringify(x)), 'no file is named');
+  // The command it names makes a passage of another length, and says how likely its join is heard.
+  const cut = await kit('song', made.at, '--song', boats, '--length', '45', '--start', '8.35', '--ends', 'any', '--project', P); t.diagnostic(cut.out.slice(0, 900) + cut.err); assert.equal(cut.code, 0, cut.err); assert.match(cut.out, /heard|no join/);
+  for (const [q, field] of [['?long=1', 'long'], ['?then=nothing', 'song'], [`?then=${street}&in=999`, 'in']]) { const r = await tool(d, token, 'read', { uri: `cut0://song/${P}/${boats}${q}` }); assert.ok(r.status >= 400 && r.status < 500, q); assert.equal(r.json.problems[0].field, field, r.text); }
+});

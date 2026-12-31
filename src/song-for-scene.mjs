@@ -6,6 +6,7 @@
 //
 //   readScene({ store, project, rows, fps, clipOf, reader })   { seconds, talk, voices, lively, marks, marks_from }
 //   layUnder(scene, song, { enter, from })                     the best place of one song: { enters_s, song_s, parts, for, against }
+//   passagesOf(scene, song)                                    the best few passages of it, from which second to which
 //   rankSongs(scene, songs, said)                              all of them, the best first, those they said no to last
 import { copyIndexOf } from './copies.mjs';
 import { measuredOf, movesIn } from './film-shape-read.mjs';
@@ -69,16 +70,23 @@ function measured(scene, song, enters, song_s) {
   return { enters_s: r2(enters), song_s: r2(song_s), parts, score: mean(Object.values(parts).map((v) => v ?? 0.5)) - (line ? 0.15 : 0) - 0.1 * Math.min(1, enters / Math.max(1, scene.seconds)), for: pro, against: con };
 }
 
-// The best place of a song under a scene. enter: the second of the scene at which it has to come in, on its full hit or a beginning of it; from: which second of it.
-export function layUnder(scene, song, { enter = null, from = null } = {}) {
+// Every place of a song under a scene that was tried, the best first. enter: the second of the scene at which it has to come in, on its full hit or a beginning of it; from: which second of it.
+export function placesUnder(scene, song, { enter = null, from = null } = {}) {
   const m = song.cutter; const end = m.from_s + m.seconds; const hits = m.full_hits.map((h) => h.at_s); const begins = [m.from_s, ...m.singing.pauses.map((p) => p.from_s + 0.05), ...(song.map?.sections ?? []).map((x) => x.from_s)]; const list = [];
   if (from !== null) list.push([enter ?? 0, from]); else if (enter !== null) for (const h of hits.length ? hits : [m.from_s, ...(song.map?.sections ?? []).map((x) => x.from_s)]) list.push([enter, h]); else {
     for (const b of begins) list.push([0, b]); for (const k of scene.marks) for (const h of hits) { if (h - k >= m.from_s) list.push([0, h - k]); list.push([k, h]); }
     // And so that its own end is the end of the scene.
     for (const x of m.can_stop) { const s = (x.last_struck_s ?? x.at_s) - scene.seconds; if (s >= m.from_s) list.push([0, s]); }
   }
-  return list.filter(([, s]) => s >= m.from_s - 1e-6 && s < end - 2).map(([e, s]) => measured(scene, song, e, s)).sort((a, b) => b.score - a.score || a.song_s - b.song_s)[0] ?? null;
+  return list.filter(([, s]) => s >= m.from_s - 1e-6 && s < end - 2).map(([e, s]) => measured(scene, song, e, s)).sort((a, b) => b.score - a.score || a.song_s - b.song_s);
 }
+export const layUnder = (scene, song, o) => placesUnder(scene, song, o)[0] ?? null;
+// The best few passages of one song for a scene, none within 4 s of another: each as in placesUnder, with to_s, where the song is left.
+export function passagesOf(scene, song, most = 3) {
+  const end = song.cutter.from_s + song.cutter.seconds; const out = []; for (const x of placesUnder(scene, song)) { if (out.length < most && !out.some((y) => Math.abs(y.song_s - x.song_s) < 4)) out.push({ ...x, to_s: r2(Math.min(end, x.song_s + scene.seconds - x.enters_s)) }); } return out;
+}
+// A length with no scene to it yet: only what the song itself says of a passage counts.
+export const sceneOfLength = (seconds, on = []) => ({ seconds, shots: null, talk: [], voices: [], lively: null, marks: on.filter((x) => x < seconds), marks_from: on.length ? 'you named them' : null });
 
 const share = (n, of) => (of > 0 ? Math.round((n / of) * 100) : null);
 // What of a song can be held against another: beats a minute, how much of it is sung, how far its loud parts are over its quiet ones.
@@ -88,6 +96,6 @@ export function countsOf(song) {
 }
 // songs: as song-ears.mjs gives them. said: Map of a song's place in the list to { says, text, id } (as-agreed.mjs).
 export function rankSongs(scene, songs, said = new Map()) {
-  const out = songs.map((s, i) => { const word = said.get(i) ?? null; const song = s.cutter ? { ...s, off: s.page?.from_s ?? 0 } : null; const best = song ? layUnder(scene, song) : null; return { ref: s.ref, page: s.page ?? null, name: s.name, why: s.cutter ? null : s.why ?? 'it was not listened to yet', still_to_hear: !!s.still_to_hear, word, best, counts: countsOf(s) }; });
+  const out = songs.map((s, i) => { const word = said.get(i) ?? null; const song = s.cutter ? { ...s, off: s.page?.from_s ?? 0 } : null; const best = song ? layUnder(scene, song) : null; return { ref: s.ref, page: s.page ?? null, name: s.name, why: s.cutter ? null : s.why ?? 'it was not listened to yet', still_to_hear: !!s.still_to_hear, word, best, ends_s: s.cutter ? s.cutter.from_s + s.cutter.seconds : null, counts: countsOf(s) }; });
   const place = (x) => (x.word?.says === 'no' ? 2 : x.best ? 0 : 1); return out.sort((a, b) => place(a) - place(b) || (b.best?.score ?? 0) - (a.best?.score ?? 0));
 }

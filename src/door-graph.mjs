@@ -83,7 +83,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
-import { songAsked, songsFor, songsTold, songTold } from './door-tools/song.mjs';
+import { passagesFor, songAsked, songsFor, songsTold, songTold, twoFor } from './door-tools/song.mjs';
 import { fitsAsked, fitsTold } from './door-tools/fits.mjs';
 import { happeningsForAgent } from './door-tools/happenings.mjs';
 import { askedOf, whereElse } from './where-else.mjs';
@@ -1135,7 +1135,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return filmShape.read(proj, cut, { owner: false, seen, shown, lane: calling.getStore() ?? null }).then((r) => ({ uri, ...r }));
     }
     if (uri.startsWith('cut0://song/') && filmCut?.songs) {
-      const { project, song, at, scene, on } = songAsked(uri); const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      const { project, song, at, scene, on, long, then, into } = songAsked(uri); const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      if (song !== null && then) return twoFor(uri, { store, project, filmCut, song, then, at, into, reader });
+      if (song !== null && (scene !== null || long !== null)) return passagesFor(uri, { store, project, filmCut, song, scene, long, on, reader });
       if (scene !== null) return songsFor(uri, { store, project, filmCut, scene, on, reader });
       return song === null ? songsTold(uri, filmCut.songs.songs(project, reader)) : filmCut.songs.of(project, song, reader).then((s) => songTold(uri, s, at));
     }
