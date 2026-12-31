@@ -19,6 +19,7 @@ import argparse
 import base64
 import json
 import os
+import signal
 import sys
 import time
 import numpy as np
@@ -257,6 +258,9 @@ def main():
     ap.add_argument("--batch", action="store_true")
     ap.add_argument("--info", action="store_true")
     args = ap.parse_args()
+
+    # Told to end, it ends as usual: only then CoreML takes away the models it laid down in the temporary folder.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     t0 = time.monotonic()
     ext = AuraFaceExtractor(args.models, score_thresh=args.score_thresh, use_coreml=not args.cpu_only)
