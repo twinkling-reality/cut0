@@ -6,7 +6,7 @@
 //     rows:     [{ key, text, count, fault, lead, node, pale, skip, over }]
 //     alone:    nothing is set in under it: the heading itself is what is chosen, by the section's key;
 //               `skip` on it is the same as on a row
-//     empty:    a pale line shown, when open, in place of rows that cannot be listed
+//     empty:    a pale line shown, when open, in place of rows that cannot be listed; again: reads them once more
 //     fold:     past this many rows, the rest folded behind one "and N more" row, unless unfolded
 //               or the chosen row or the keys are past the fold
 //     more:     { text, count }, what that row says instead where the rest has a name of its own
@@ -90,7 +90,7 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
       ? h('div', { class: 'grp-strip open still', 'data-section': s.key }, ...parts)
       : h('button', { class: `grp-strip${on ? ' open' : ''}${still ? ' still' : ''}`, type: 'button', 'data-section': s.key, ...(s.alone ? { 'aria-current': on ? 'true' : null } : { 'aria-expanded': on ? 'true' : 'false' }), onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ strip: s.key }) }, ...parts));
     if (!on || s.alone) continue;
-    if (s.empty) { kids.push(pale(s.empty, { 'data-empty': s.key })); continue; }
+    if (s.empty) { kids.push(pale(s.empty, { 'data-empty': s.key }), ...(s.again ? [h('button', { class: 'said-more grp-again', type: 'button', text: 'Try Again', onclick: () => s.again() })] : [])); continue; }
     const rows = s.rows ?? [];
     const past = (k) => rows.findIndex((r) => r.key === k) >= s.fold;
     const shown = s.fold == null || s.unfolded || rows.length <= s.fold || [...chosen].some(past) || past(data.cur) ? rows.length : s.fold;

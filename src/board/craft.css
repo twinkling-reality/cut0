@@ -17,7 +17,6 @@
 /* As wide as when it is the one, so that neither moves. */
 .craft-side::after { content: attr(data-name); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .craft-side[aria-pressed="true"] { background: rgb(255 255 255 / 0.2); opacity: 1; font-weight: 600; }
-.craft-side[aria-busy] { opacity: 0.5; }
 .cut .craft-side:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
 /* It stays while the film plays: it is what is watched for. So does the button that says whether it plays. */
 .cut-player.playing:not(.awake) .cut-controls:has(> .craft-switch:not([hidden])):not(:has(:focus-visible)) > :is(.craft-switch, .cut-glass:has(> [data-control="play"])) { opacity: 1; translate: none; pointer-events: auto; }

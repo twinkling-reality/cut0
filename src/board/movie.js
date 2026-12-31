@@ -61,7 +61,7 @@ export function movieCell(movie, on) {
   const w = movieWords(movie);
   const link = { class: 'reading-download', type: 'button', onmousedown: (ev) => ev.preventDefault() };
   const bits = [w.file && h('a', { class: 'reading-download', href: w.file.url, download: w.file.name, text: w.file.name }), w.text && h('span', { class: 'movie-said', text: w.text }),
-    ...w.acts.map((a) => h('button', { ...link, 'data-movie': a.id, ...(movie.busy ? { disabled: '' } : {}), onclick: () => on?.movie?.(a) }, a.label))].filter(Boolean);
+    ...w.acts.map((a) => h('button', { ...link, 'data-movie': a.id, onclick: () => on?.movie?.(a) }, a.label))].filter(Boolean);
   return h('dd', { class: `reading-movie${w.line ? ' line' : ''}` }, h('span', {}, ...bits.flatMap((b, i) => (i ? [w.file && i === 1 ? ', ' : ' ', b] : [b]))));
 }
 
@@ -77,7 +77,7 @@ export async function readMovie(api, st, draw) {
     st.movie?.project === project && st.movie.waits ? api.post('/api/owner/deliver/look', { project }).catch(() => null) : null,
   ]);
   if (st.project !== project) return;
-  if (st.movie?.project !== project) st.movie = { project, view: null, waits: null, busy: false };
+  if (st.movie?.project !== project) st.movie = { project, view: null, waits: null };
   const { movie } = st;
   const was = JSON.stringify([movie.view, movie.waits?.problems]);
   const making = live(movie.view);
@@ -94,15 +94,12 @@ export async function readMovie(api, st, draw) {
 // made. Gives a line only where cut0 could not be asked or refused for another reason.
 export async function movieAct(api, st, act, draw) {
   const { movie, project } = st;
-  if (!movie || movie.busy) return null;
-  movie.busy = true;
-  draw();
+  if (!movie) return null;
   let line = null;
   movie.waits = null;
   try { await api.post(`/api/owner/deliver/${act.id === 'stop' ? 'stop' : 'make'}`, { project, ...(act.body ?? {}) }); } catch (e) {
     if (e.answer?.status === 'waits') movie.waits = e.answer; else line = e.line ?? 'cut0 could not be reached. Nothing was made.';
   }
-  movie.busy = false;
   if (st.movie === movie) { if (!movie.waits) await readMovie(api, st, draw); draw(); }
   return line;
 }

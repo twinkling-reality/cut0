@@ -1,5 +1,6 @@
 // Film reads, live SSE stream sync, navigation history, reconnect, and boot flow (app.js).
 import { Refused } from './api.js';
+import { letGo } from './answered.js';
 import { sheet } from './live.js';
 import { lacksClips } from './model.js';
 import { PAGES } from './page-words.js';
@@ -191,6 +192,7 @@ export function createLiveSync({
     playback.reset();
     seenNow();
     bumpOpened();
+    letGo();
     for (const t of [soon, clipsSoon, opening]) clearTimeout(t);
     clipsSoon = 0;
     firstFlow.reset();

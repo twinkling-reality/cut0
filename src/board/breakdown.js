@@ -92,7 +92,7 @@ export function breakdownRoom(page, { api, project, openClips = () => {} }) {
     page, api, project, openClips,
     // What is known of the film (counts, parts), and of each list read so far: how many it has, its
     // members where they are read, and the pages asked for.
-    sum: null, known: new Map(), reading: true, said: '', lists: [], list: null,
+    sum: null, known: new Map(), reading: true, said: '', again: null, lists: [], list: null,
     open: 'film:people', next: null, chosen: 0, renaming: null, moments: new Map(), moment: -1, songs: null, clips: new Map(),
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(), cells: new Map(),
   };
@@ -109,7 +109,7 @@ export function breakdownRoom(page, { api, project, openClips = () => {} }) {
   return {
     el: me.el, read: me.read, shows: true, sections, chosen: () => [B.lists.some((x) => x.key === B.open) ? B.open : null],
     take: (key) => { openList(key); }, show: (heading) => { const k = KINDS.find((x) => x.key === heading); if (k) openList(`film:${k.kind}`); },
-    draw, commands, command, key: onKey, back, said: () => B.said,
+    draw, commands, command, key: onKey, back, said: () => B.said, again: () => B.again,
     // Beside the film's name: how long it is, or how many clips nobody was looked for in yet, while there are some.
     count: () => (B.list?.kind === 'people' && B.sum?.to_read) || (B.sum?.duration_s == null ? '' : span(B.sum.duration_s)), hand: () => `${B.list?.key} ${chosenItem()?.id} ${B.moment}`,
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('bd-rename') : !!B.renaming),
@@ -146,9 +146,9 @@ async function readAll(me) {
     const open = me.open === 'film:songs' ? null : me.open;
     const [sum] = await Promise.all([ask(me), open ? readPage(me, open, 0) : null]);
     me.sum = sum ?? null;
-    me.said = '';
+    Object.assign(me, { said: '', again: null });
   } catch (e) {
-    if (!me.sum) me.said = `Who and what is seen could not be read. ${e?.line ?? ''}`.trim();
+    if (!me.sum) Object.assign(me, { said: `Who and what is seen could not be read. ${e?.line ?? ''}`.trim(), again: () => readAll(me).then(() => { if (B === me) me.page.draw(); }) });
   }
 }
 // A page of a list, read once. Its members stand at their own places, so that one scrolled or stepped to
@@ -682,8 +682,9 @@ async function openList(key) {
   if (key === me.open) return;
   // Opened with its members there, not before them; the last one asked for is the one that opens.
   if (key !== 'film:songs') {
-    try { await readPage(me, key, 0); me.said = ''; } catch (e) { me.said = `Who and what is seen could not be read. ${e?.line ?? ''}`.trim(); }
+    try { await readPage(me, key, 0); Object.assign(me, { said: '', again: null }); } catch (e) { Object.assign(me, { said: `Who and what is seen could not be read. ${e?.line ?? ''}`.trim(), again: () => openList(key) }); }
     if (B !== me || me.next !== key) return;
+    if (me.again) return me.page.draw();
   }
   B.open = key;
   B.chosen = 0;
@@ -711,10 +712,10 @@ async function showClips() {
   if (!item || !ONE[me.list.kind]) return;
   const key = `${me.list.key} ${item.id}`;
   if (!me.clips.has(key)) {
-    const r = await ask(me, { list: me.list.key, clips: item.id }).catch((e) => { me.said = `The clips could not be read. ${e?.line ?? ''}`.trim(); return null; });
+    const r = await ask(me, { list: me.list.key, clips: item.id }).catch((e) => { Object.assign(me, { said: `The clips could not be read. ${e?.line ?? ''}`.trim(), again: showClips }); return null; });
     if (B !== me) return;
     if (!r) return me.page.draw();
-    me.said = '';
+    Object.assign(me, { said: '', again: null });
     me.clips.set(key, r.clips);
     if (chosenItem()?.id !== item.id) return;
   }

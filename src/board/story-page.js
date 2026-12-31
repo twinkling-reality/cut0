@@ -350,7 +350,7 @@ function send(op, id = null) {
   me.line = me.line.then(async () => {
     let done = null;
     let wrong = null;
-    try { done = await me.api.act([op]); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
+    try { done = await me.api.act([op], { shown: op.op === 'story_change' }); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
     if (await arrived(me, wrong)) return;
     const now = arr(done?.stories);
     for (const s of now) {
@@ -448,7 +448,7 @@ function right(op, now) {
   draw();
   me.line = me.line.then(async () => {
     let wrong = null;
-    try { await me.api.act([op]); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
+    try { await me.api.act([op], { shown: true }); } catch (e) { wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was changed.' : 'That was not changed.'); }
     if (!await arrived(me, wrong)) await read();
   });
 }
@@ -538,12 +538,8 @@ async function cutTwo(m) {
   if (!t || !me.stories.some((s) => s.state === 'in the film')) return null;
   const facts = await me.api.read(`/api/board/craft?${new URLSearchParams({ project: me.project, technique: m.technique.id, clip: t.asset, in: t.in_s, out: t.out_s })}`).catch(() => null);
   if (!facts?.without || !facts.shot || P !== me) return null;
-  me.making = true;
-  drawSide();
   const pair = await me.api.post('/api/board/craft/pair', { project: me.project, name: facts.cut, technique: m.technique.id, shot: facts.shot }).catch(() => null);
   if (P !== me) return null;
-  me.making = false;
-  drawSide();
   return pair?.id ? pair : null;
 }
 // Where theirs differs from the one it was made from, at the place in hand.
@@ -925,7 +921,7 @@ function drawEmpty() {
   let line;
   let acts = [];
   if (me.begins || s) line = small() ? 'Press what happened, in the order you want.' : 'Press what happened below, in the order you want.';
-  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; if (!me.wrong) acts = [act('film', 'Add Footage', true, () => me.film())]; }
+  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; acts = [me.wrong ? act('again', 'Try Again', true, () => read()) : act('film', 'Add Footage', true, () => me.film())]; }
   else if (working) line = working;
   else if (sent) line = me.there === false ? 'Your agent hears it once a chat is connected.' : 'Your agent has been asked.';
   else if (!told) {
@@ -1067,7 +1063,7 @@ function drawSide() {
     : [
       both ? h('p', { class: 'sp-both' }, act('both', `Play yours, then \u201c${nameOf(both.from)}\u201d`, false, () => playBoth())) : null,
       words('sp-why', heldWords), m?.why ? h('p', { class: 'sp-why' }, m.job ? h('b', { text: m.job }) : null, m.job ? ` ${m.why}` : m.why) : null, stands,
-      m?.technique ? h('button', { class: 'sp-tech', type: 'button', 'data-act': 'technique', title: 'Play it with this and without (T)', 'aria-busy': me.making ? 'true' : null, onmousedown: quiet, onclick: () => playTwo() }, h('b', { text: m.technique.name }), ` ${m.technique.what ?? ''}`) : null,
+      m?.technique ? h('button', { class: 'sp-tech', type: 'button', 'data-act': 'technique', title: 'Play it with this and without (T)', onmousedown: quiet, onclick: () => playTwo() }, h('b', { text: m.technique.name }), ` ${m.technique.what ?? ''}`) : null,
       m?.technique && had ? h('p', { class: 'sp-what' }, h('button', { class: 'sp-had', type: 'button', 'data-act': 'before', title: 'Play this one, then that one', onmousedown: quiet, onclick: () => playBefore(m, had) }, `You had it in \u201c${had.film}\u201d too`)) : words('sp-what', tech?.line),
       mark && !me.plays ? words('sp-what', [`${mark.words}${mine ? `: \u201c${mine}\u201d` : '.'}`, gains && `Your agent: ${gains}`].filter(Boolean).join(' ')) : null,
       line('what', x, 'What Happens', 'sp-what'),

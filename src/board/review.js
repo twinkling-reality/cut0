@@ -521,6 +521,12 @@ export async function openReview({ api, project, title, film = null, at = null, 
     relist();
     draw();
   });
+  await readBoth(at);
+}
+// The checks and the notes: what stands at the left, and the row that is open at first.
+async function readBoth(at = null) {
+  const me = R;
+  const { api, project } = me;
   const [cont, notes] = await Promise.all([
     api.read(`/api/board/findings?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
     api.read(`/api/board/notes?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
@@ -925,10 +931,10 @@ function groups() {
   const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? sum(noteRows) : null;
   const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? sum(checkRows) : null;
   sections.push({ key: 'notes', heading: 'Notes', count: notesN, rows: loaded ? noteRows.map(row) : [],
-    empty: emptyOf('notes') });
+    empty: emptyOf('notes'), again: unreadOf('notes') ? () => readBoth() : null });
   const none = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? R.checks.nothing : [];
   sections.push({ key: 'checks', heading: 'Checks', count: checksN, rows: loaded ? checkRows.map(row) : [], fold: ROWS_SHOWN,
-    empty: emptyOf('checks'),
+    empty: emptyOf('checks'), again: unreadOf('checks') ? () => readBoth() : null,
     extra: none.length ? [h('button', { class: 'grp-row grp-more hover-band rv-nothing', type: 'button', 'data-nothing': '', onmousedown: (ev) => ev.preventDefault(), onclick: () => { R.nothingOpen = !R.nothingOpen; draw(); } },
       h('span', { class: 'grp-text', text: !checkRows.length ? `All ${plural(none.length, 'check')} found nothing` : `${plural(none.length, 'check')} found nothing` })),
     ...(R.nothingOpen ? none.map((k) => h('p', { class: 'grp-pale rv-none', 'data-kind': k, text: KINDS[k]?.name ?? words(k) })) : [])] : [] });
@@ -947,6 +953,7 @@ function groups() {
   return sections;
 }
 // What stands in the place of a heading's rows when it has none to list.
+const unreadOf = (key) => (key === 'notes' ? R.notes : R.cont)?.failed !== undefined;
 function emptyOf(key) {
   if (R.cont === null) return null;
   if (key === 'notes') return R.notes?.failed !== undefined ? 'The notes could not be read.' : !(R.notes?.notes ?? []).length ? 'No notes.' : null;
@@ -1250,7 +1257,7 @@ function ruleOf(x) {
   const dr = R.ruleDraft;
   if (dr?.kind !== x.kind) {
     return h('div', { class: 'rv-more', 'data-testid': 'rule-suggestion' }, h('p', { class: 'rv-can', text: sug.prompt || 'Make this a rule for this film?' }), h('div', { class: 'rv-acts' }, button('Make Rule', () => {
-      R.ruleDraft = { kind: x.kind, measure: sug.measure, label: sug.label || words(x.kind), scope: 'film', part, exemptMarked: true, condition: { ...sug.suggested_condition }, busy: false };
+      R.ruleDraft = { kind: x.kind, measure: sug.measure, label: sug.label || words(x.kind), scope: 'film', part, exemptMarked: true, condition: { ...sug.suggested_condition } };
       draw();
     }, { 'data-testid': 'make-rule-btn' })));
   }
@@ -1260,7 +1267,7 @@ function ruleOf(x) {
     h('select', { class: 'field rv-select', 'data-testid': 'rule-scope-select', 'aria-label': 'Where it holds', onchange: (ev) => { dr.scope = ev.target.value; } },
       ...[['film', 'This Film'], part && ['part', `Only in ${part}`], ['kind', `Only ${dr.label}`]].filter(Boolean).map(([value, text]) => h('option', { value, text, selected: dr.scope === value }))),
     h('label', { class: 'rv-check' }, h('input', { type: 'checkbox', checked: dr.exemptMarked, onchange: (ev) => { dr.exemptMarked = ev.target.checked; } }), 'Allow agent-marked exceptions'),
-    h('div', { class: 'rv-acts' }, button(dr.busy ? 'Saving' : 'Save Rule', saveSuggestedRule, { disabled: dr.busy, 'data-testid': 'save-suggested-rule' }), button('Cancel', () => { R.ruleDraft = null; draw(); })));
+    h('div', { class: 'rv-acts' }, button('Save Rule', saveSuggestedRule, { 'data-testid': 'save-suggested-rule' }), button('Cancel', () => { R.ruleDraft = null; draw(); })));
 }
 
 // The sign of a player on the picture of what can be played: Play, or Pause while it plays. Where the picture is a
@@ -1340,7 +1347,7 @@ function drawChosen(lay, H) {
 // ---------- commands and keys ----------
 
 function noteActions(x) {
-  if (x?.kind !== 'note' || R.sending) return [];
+  if (x?.kind !== 'note') return [];
   const st = STATE(x.raw);
   return [
     st === 'open' && { id: 'answered', keys: ['A'], label: 'Answered' },
@@ -1399,7 +1406,7 @@ async function wave() {
   reveal();
   draw();
   const op = { op: 'finding_fine', project: me.project, check: x.kind, mark: x.raw.mark, ...(back ? { fine: false } : {}) };
-  const failed = await (me.acts = me.acts.then(() => me.api.act([op])).then(() => null, (e) => e?.line ?? ''));
+  const failed = await (me.acts = me.acts.then(() => me.api.act([op], { shown: true })).then(() => null, (e) => e?.line ?? ''));
   me.owed -= 1;
   if (R !== me) return;
   if (failed != null) me.said = `Nothing was changed. ${failed}`.trim();
@@ -1423,8 +1430,7 @@ async function actIntent(factId, checked) {
 async function saveSuggestedRule() {
   const me = R;
   const dr = me?.ruleDraft;
-  if (!dr || dr.busy) return;
-  dr.busy = true;
+  if (!dr) return;
   me.said = '';
   draw();
   const condition = { ...(dr.condition || {}), exempt_marked_intent: dr.exemptMarked };
@@ -1441,7 +1447,6 @@ async function saveSuggestedRule() {
     await me.api.act([op]);
   } catch (e) {
     if (R !== me) return;
-    dr.busy = false;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
     draw();
     return;
@@ -1483,17 +1488,15 @@ async function readAgain() {
 }
 async function act(id) {
   const x = chosen();
-  if (x?.kind !== 'note' || R.sending || !noteActions(x).some((c) => c.id === id)) return;
+  if (x?.kind !== 'note' || !noteActions(x).some((c) => c.id === id)) return;
   const op = id === 'answered' ? { op: 'note_status', project: R.project, note: x.id, status: 'answered', verified: false }
     : id === 'verify' ? { op: 'note_verify', project: R.project, note: x.id }
       : { op: 'note_reopen', project: R.project, note: x.id };
   const me = R;
-  me.sending = true;
   me.said = '';
   draw();
   try { await me.api.act([op]); } catch (e) {
     if (R !== me) return;
-    me.sending = false;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
     draw();
     return;
@@ -1501,7 +1504,6 @@ async function act(id) {
   if (R !== me) return;
   const notes = await me.api.read(`/api/board/notes?${new URLSearchParams({ project: me.project })}`).catch(() => null);
   if (R !== me) return;
-  me.sending = false;
   if (notes) me.notes = notes;
   relist();
   draw();

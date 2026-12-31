@@ -10,7 +10,12 @@
 import { h } from './view.js';
 import { pictureCorner } from './picture.js';
 
-export const WAIT_MS = 300;
+export const WAIT_MS = 200;
+
+// In a panel or a page of words: bars where its lines will stand, from WAIT_MS on (board.css), for who listens too.
+export const readingLines = (shares = [0.7, 0.45, 0.6]) => h('div', { class: 'wait-lines', role: 'status', 'aria-label': 'Loading' }, ...shares.map((s) => h('i', { style: { width: `${s * 100}%` } })));
+// What could not be read says so where it would stand, with the way to try again.
+export const notRead = (line, again) => h('div', { class: 'not-read' }, h('p', { role: 'alert', text: line }), again && h('button', { class: 'only-action', type: 'button', text: 'Try Again', onclick: () => again() }));
 
 // A grid of pictures as the views draw theirs: in places `cw` wide and `high` high (square unless said), `gap` apart,
 // `rows` rows `pitch` apart from (x, y), each picture wide (16 by 9; `tall` its height over its width) standing on its row's line

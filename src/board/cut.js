@@ -54,6 +54,7 @@ export function closeCut() {
 }
 
 import { BESIDE, HEAD, INSET, PHONE, STRIP, boxesOf, phone } from './cut-layout.js';
+import { lastWins } from './answered.js';
 export { boxesOf };
 // A version's own shots under it: as high as the strip, each wide enough to see where there is room.
 const BRANCH = { shot: 44 };
@@ -86,7 +87,7 @@ export async function openCut({ api, project, title, read, front = () => true, p
     read, // what the page shows (/api/board/film-cut)
     at: 0, // where it stands, in seconds
     hand: null, // the shot in hand, by its number
-    draft, wrong: null, saving: false,
+    draft, wrong: null, saving: Promise.resolve(), saying: null, wins: lastWins(() => draw()),
     menu: false, // the cuts are open under the name of this one
     held: null, // what Review has of the film, reached from the same menu
     versions: null, // each part's other versions (/api/board/film-cut/versions)
@@ -380,11 +381,18 @@ function press(t) { const me = C; seek(t); if (me.video.paused && !me.other) tak
 async function like() {
   const me = C;
   const s = likable();
-  if (!s || me.saving) return;
-  const kept = keptIn(me.other ? versionNow() : me.read.cut, s);
-  await write(kept.length ? unlike(me.project, kept)
-    : [{ op: 'keep', project: me.project, asset: s.asset, in: s.src_in_s, out: s.src_out_s, ...(me.other ? { origin: originOf(me.other, me.other.from + s.in_s + INTO) } : {}) }]);
+  if (!s) return;
+  const at = me.other?.id;
+  let kept = [];
+  const ops = (on) => {
+    if (me.other?.id === at) kept = keptIn(at ? versionNow() : me.read.cut, s);
+    return on === !!kept.length ? [] : kept.length ? unlike(me.project, kept) : [like1];
+  };
+  const like1 = { op: 'keep', project: me.project, asset: s.asset, in: s.src_in_s, out: s.src_out_s, ...(me.other ? { origin: originOf(me.other, me.other.from + s.in_s + INTO) } : {}) };
+  await choice(likeOf(s), !likedHere(s), ops);
 }
+const likeOf = (s) => `like ${C.other?.id ?? C.read.cut.name} ${s.index}`;
+const likedHere = (s) => !!s && C.wins.at(likeOf(s), !!keptHere(s));
 const keptHere = (s) => keptOf(s, C.other ? versionNow() : C.read.cut);
 const likable = () => { const s = C.other ? C.other.url && shotAt(pos(), versionNow().list) : inHand() ?? shotAt(C.at); return s?.asset && Number.isFinite(s.src_in_s) && s.src_out_s > s.src_in_s ? s : null; };
 // To the shot of a version after the one it stands in, or the one before.
@@ -401,9 +409,12 @@ function stepOther(d) {
 async function say() {
   const me = C;
   const text = me.draft.trim();
-  if (!text || me.saving) return;
+  // Said once, however often Return is pressed while it goes.
+  if (!text || me.saying === text) return;
+  me.saying = text;
   const before = new Set((me.versions?.parts ?? []).flatMap((p) => p.others.flatMap((o) => o.made)));
   const done = await write([{ op: 'precedent', project: me.project, kind: 'note', scope: 'item', text, origin: me.other ? originOf(me.other, me.video.currentTime) : `watch:${me.read.cut.name}:${stamp(me.at, shotAt(me.at)?.in_s)}` }]);
+  me.saying = null;
   if (!done || C !== me) return;
   if (me.draft.trim() === text) me.draft = '';
   me.chose = null;
@@ -413,16 +424,39 @@ async function say() {
   draw();
   [...me.side.querySelectorAll('.cut-comment.now')].at(-1)?.scrollIntoView({ block: 'nearest' });
 }
-async function write(ops) {
+// One after another: what is pressed while something is saved is saved after it.
+function write(ops) {
   const me = C;
-  me.saving = true;
+  const mine = me.saving.then(() => save(me, ops));
+  me.saving = mine.catch(() => null);
+  return mine;
+}
+async function save(me, ops) {
+  if (C !== me) return null;
   me.wrong = null;
   let done = null;
-  try { done = await me.api.act(ops); } catch (e) { me.wrong = e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was saved.' : 'Nothing was saved.'); }
+  try { done = await me.api.act(ops); } catch (e) { me.wrong = await notSaved(e); }
   if (C !== me) return null;
-  me.saving = false;
   if (done) { await rereadCut(); await readVersions(); } else draw();
   return done;
+}
+const notSaved = async (e) => e?.line ?? ((await lost()) ? 'cut0 is not there. Nothing was saved.' : 'Nothing was saved.');
+// What is on or off, by its name: it stands as pressed at once, and the last press is what is saved. `ops`: what that takes from
+// what cut0 has by then.
+async function choice(id, value, ops) {
+  const me = C;
+  const going = me.wins.going(id);
+  me.wrong = null;
+  const over = me.wins.set(id, value, async () => {
+    const list = ops(value);
+    if (list.length) await me.api.act(list, { shown: true });
+    if (C === me) { await rereadCut(); await readVersions(); }
+  });
+  if (going) return;
+  const out = await over;
+  if (C !== me || out.ok) return;
+  me.wrong = await notSaved(out.error);
+  if (C === me) draw();
 }
 
 // The commands: what can be done now, and one way back.
@@ -508,7 +542,7 @@ export function draw() {
       : me.read.cuts.length < 2 && !me.held ? h('span', { class: 'cut-name', text: cutName(cut.name) })
       : h('button', { class: 'cut-name', type: 'button', 'data-act': 'cuts', 'aria-haspopup': 'true', 'aria-expanded': String(me.menu), onclick: () => { me.menu = !me.menu; me.standsOpen = null; draw(); } }, h('span', { text: cutName(cut.name) }), icon('down')),
     opensLonger(h('button', { class: 'cut-told', type: 'button', text: baseTold, onclick: (ev) => ev.currentTarget.classList.toggle('all') }), 'all'),
-    ...(o ? [] : minutePress(cut.first_minute, { named: !cut.name.startsWith('first-minute'), busy: me.saving, say: (says) => write(minuteSays(me.project, cut.first_minute, says)), play: () => playFrom(0, cut.first_minute.end_s) })),
+    ...(o ? [] : minutePress(cut.first_minute, { named: !cut.name.startsWith('first-minute'), says: me.wins.at('minute', cut.first_minute?.says ?? null), say: (says) => choice('minute', says, (to) => (to === (me.read.cut.first_minute?.says ?? null) ? [] : minuteSays(me.project, me.read.cut.first_minute, to))), play: () => playFrom(0, cut.first_minute.end_s) })),
     ...(warned ? [h('button', { class: 'cut-warned', type: 'button', 'data-act': 'stands', 'aria-expanded': String(!!me.standsOpen), text: warned, onclick: () => { me.standsOpen = me.standsOpen ? null : 'none'; me.menu = false; draw(); } })] : []),
     h('span', { class: 'cut-clock', text: clockText() })], `${o ? o.id : cut.name} ${me.hand} ${cut.first_minute?.says}`);
   me.controls.draw({ there: o ? !!me.other.url : !!cut.video_url });
@@ -839,7 +873,6 @@ function allEl() {
   const { id, how, more } = k.for_all;
   // The row that comes in its place keeps the keys, where the press was one of theirs: after one with the pointer they are the film's.
   const press = async (op, button) => {
-    if (me.saving) return;
     const keys = document.activeElement === button && me.pressed !== button;
     await write([op]);
     if (keys && C === me) me.side.querySelector('.cut-all > button:last-child')?.focus({ preventScroll: true });
@@ -885,7 +918,7 @@ function atNow() {
   const typed = !!me.draft.trim();
   const b = say.querySelector('.cut-like');
   const can = likable();
-  const on = !!keptHere(can);
+  const on = likedHere(can);
   b.hidden = typed || !can;
   b.setAttribute('aria-pressed', String(on));
   const want = on ? 'liked' : 'like';
@@ -973,7 +1006,7 @@ const goPart = (p) => { C.hand = null; seek(p.start_s + INTO); draw(); };
 async function choose(o) {
   const me = C;
   const part = partNow();
-  if (me.saving || !part) return;
+  if (!part) return;
   const all = nodesOf(part.name);
   const before = all.map((x) => x.wanted).filter(Boolean);
   const back = !!o.wanted || o.cuts.includes(me.read.newest);

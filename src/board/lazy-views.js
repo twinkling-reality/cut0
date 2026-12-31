@@ -4,6 +4,8 @@
 // load (storyShots, rereadCut, seeInCut), and uses sequence counters so rapid switching
 // never opens a stale view after close() or another open().
 
+import { reads } from './answered.js';
+
 const cache = new Map();
 const loaded = new Map();
 let pendingView = null;
@@ -22,7 +24,7 @@ function load(path) {
     });
     cache.set(path, p);
   }
-  return p;
+  return reads(p);
 }
 
 const get = (path) => loaded.get(path) ?? null;
