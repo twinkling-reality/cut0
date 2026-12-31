@@ -32,7 +32,7 @@ test('Footage has the four counts under the field, and the clip in hand its own 
   let known = { clips: 5000, photos: 12, seen_in_stills: 4876, seen_in_motion: 0, talk: 3033, lines: 9120, heard_clearly: 1197, words_not_measured: 230, not_listened: 1014, confirmed_by_person: 12 };
   lib.happenings = async () => ({ happenings: [], looked: 0, total: 0, looking: 0, known });
   const counts = (p) => p.ev("return [...document.querySelectorAll('.lib-known > li')].map((e) => e.textContent)");
-  const ALL = ['Seen In Stills 4,876 of 5,000', 'Seen In Motion 0 of 4,988', 'Heard Clearly 1,197 of 9,120 Lines', 'Confirmed by You 12 of 5,000', 'Not Listened To 1,014 of 4,988'];
+  const ALL = ['Seen in Stills 4,876 of 5,000', 'Seen in Motion 0 of 4,988', 'Heard Clearly 1,197 of 9,120 Lines', 'Confirmed by You 12 of 5,000', 'Not Listened To 1,014 of 4,988'];
   for (const [w, h] of [[1380, 900], [1100, 760], [390, 844]]) {
     const p = await footage(d.url, w, h); await p.wait("return document.querySelectorAll('.lib-known > li').length === 5 && document.querySelectorAll('.lib-cell').length > 6");
     assert.deepEqual(await counts(p), ALL); await pause(200);
@@ -49,7 +49,7 @@ test('Footage has the four counts under the field, and the clip in hand its own 
   const p = await footage(d.url, 1380, 900); await p.wait("return document.querySelectorAll('.lib-known > li').length === 5");
   await p.wait(`const c = document.querySelector('.lib-cell[data-clip="${talks.id}"]'); c?.click(); return !!c`);
   const own = await p.wait("return document.querySelector('.lib-facts [data-row=known]')?.textContent.replaceAll('\\u00a0', ' ')");
-  assert.equal(own, 'Seen In Stills \u00b7 Partly Seen In Motion \u00b7 Words Unsure \u00b7 Not Confirmed');
+  assert.equal(own, 'Seen in Stills \u00b7 Partly Seen in Motion \u00b7 Words Unsure \u00b7 Not Confirmed');
   const marks = () => p.ev("return [...document.querySelectorAll('.lib-facts [data-row=said] .lib-said-unsure')].map((e) => [e.textContent.trim(), e.title])");
   assert.deepEqual((await marks())[0], ['Unsure', 'both recognisers agree on 40 of 100 words']);
   await p.ev("document.querySelector('.lib-facts [data-row=said]').click()"); await pause(200); assert.deepEqual((await marks())[1], ['Not Measured', 'not measured']);

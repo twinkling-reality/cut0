@@ -13,7 +13,7 @@
 //
 // "No cause given" is what is counted, never "no cause": whether one shot leads to the next is for whoever watches. A cause is given where the list says
 // why the shot is there in words that say something; where one moment that was found (moments-read.mjs) holds both; where the clip goes on
-// where it stopped; or where a known link joins the two (joinsOf). What they turned down is known by the clip and its seconds, by the version
+// where it stopped; or where a link that is likely joins the two (linkedIn). What they turned down is known by the clip and its seconds, by the version
 // itself or by the name of the song in their own words, and never by what sounds alike.
 import { saidOfSongs } from './as-agreed.mjs';
 import { copyIndexOf } from './copies.mjs';
@@ -27,6 +27,7 @@ import { readSentFilmTimeline } from './sent-films.mjs';
 import { movingByClip } from './seen-moving.mjs';
 import { noReason } from './says-why.mjs';
 import { round6 } from './records.mjs';
+import { joinsOf } from './story-links.mjs';
 import { seconds } from './time.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 
@@ -51,20 +52,17 @@ export function givesCause(text) {
   return words.some((w) => !ONLY_AFTER.has(w) && !NUMBERED.test(w) && noReason(w) === null);
 }
 
-// Links between clips that somebody or something wrote: a function (a, b) => { why, kind } or null of two shots, the earlier first. A second list of
-// them is one more function here. Only those that say that the second comes of the first, or answers it, are a cause: the same person or place, or
-// two pictures of one shape, are none.
-const LINKS = [];
-const CAUSES = new Set(['cause', 'answer', 'joke', 'back', 'missing']);
-export const addLinks = (of) => { LINKS.push(of); };
-const joinsOf = (store, project, reader) => { const all = LINKS.map((of) => of(store, project, reader)).filter(Boolean); return (a, b) => { for (const f of all) { const x = f(a, b); if (x && CAUSES.has(x.kind)) return x; } return null; }; };
+// A link that was found between two clips (story-links.mjs) is a cause where it says that the second comes of the first, or answers it: the same person or
+// place, or two pictures of one shape, are none. Links are found by what is said and seen, so one that is less likely than not counts for nothing here.
+const CAUSES = new Set(['cause', 'answer', 'joke', 'back', 'missing']); const LIKELY = 0.5;
+const linkedIn = (store, project, reader) => { const of = joinsOf(store, project, reader); return (a, b) => { const x = of(a, b); return x && CAUSES.has(x.kind) && x.sure >= LIKELY ? x : null; }; };
 
 // ---------- all of it ----------
 
 export function beforeLaid(store, project, reader = OWNER_READER, { root = null, cutOf = (name) => readSentFilmTimeline(store, project, { name, root }) } = {}) {
   const { canonicalOf } = copyIndexOf(store, project); const one = (id) => canonicalOf.get(id) ?? id;
   const lazy = (make) => { let is; let done = false; return () => { if (!done) { is = make(); done = true; } return is; }; };
-  const linked = lazy(() => joinsOf(store, project, reader)); const looked = lazy(() => unlookedChecker(store, project, reader));
+  const linked = lazy(() => linkedIn(store, project, reader)); const looked = lazy(() => unlookedChecker(store, project, reader));
   const moments = lazy(() => Map.groupBy(momentsFound(store, project, reader), (m) => one(m.asset)));
   // What was seen of a clip in motion, in any of its files.
   const moving = lazy(() => { const all = new Map(); for (const [id, m] of movingByClip(store, project)) { const k = one(id); const was = all.get(k); all.set(k, { seen: was?.seen || m.state === 'seen', spans: [...was?.spans ?? [], ...m.spans] }); } return all; });

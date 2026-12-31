@@ -28,6 +28,7 @@ import { createDays, byDay, dayWords } from './story-days.js';
 import { createPlayer } from './story-play.js';
 import { against, bothAt, changed, cutOtherwise, otherwise, feltIn, happeningOf, keyed, laterOf, partnerOf, finder, inShort, madeOf, saidOfOrder, takeOf, takeOfClip, withAndWithout } from './story-moves.js';
 import { cutName } from './cut-versions.js';
+import { createLinkRows, linkRows } from './link-rows.js';
 
 let P = null;
 export const storyOpen = () => !!P;
@@ -38,6 +39,7 @@ export function closeStory() {
   me.path.stop();
   me.player.end();
   me.pictures.stop();
+  me.links.end();
   clearTimeout(me.rest);
   clearTimeout(me.soon);
   clearTimeout(me.met);
@@ -53,7 +55,7 @@ export function storyChanged() {
   const me = P;
   if (!me) return;
   clearTimeout(me.soon);
-  me.soon = setTimeout(() => { if (P === me) read(); }, 250);
+  me.soon = setTimeout(() => { if (P === me) { me.links.forget(); read(); } }, 250);
 }
 
 const PHONE = 720;
@@ -88,6 +90,7 @@ export async function openStory({ api, project, title, connect = () => {}, film 
     rest: 0, soon: 0, met: 0,
     reads: null, // the answer of an agent that is read whole
   };
+  me.links = createLinkRows({ api, project, changed: () => { if (P === me) drawSide(); } });
   me.pictures = stillsKeeper(api, () => drawSoon());
   me.posters = new Map();
   me.top = h('div', {});
@@ -1069,7 +1072,7 @@ function drawSide() {
       mark && !me.plays ? words('sp-what', [`${mark.words}${mine ? `: \u201c${mine}\u201d` : '.'}`, gains && `Your agent: ${gains}`].filter(Boolean).join(' ')) : null,
       line('what', x, 'What Happens', 'sp-what'),
       m ? null : words('sp-why', upper(x.good_for)),
-      whoRow(x),
+      whoRow(x), linksRow(x),
     ];
   // What can be done with it stands at one place whatever is in hand: beside the field.
   const does = me.plays ? null : clip ? (m && !now ? act('use', 'Use This One', true, () => useClip()) : null) : m ? act('out', 'Take Out', false, () => takeOut()) : (s || me.begins) && x.held !== 'held' ? act('put', me.begins ? 'Put it at the end' : 'Put In', true, () => (me.begins ? begin(x.id) : putIn())) : null;
@@ -1114,6 +1117,14 @@ function whoRow(x) {
     onblur: (ev) => { if (P?.naming === w.key) nameThem(w.key, ev.currentTarget.value); } });
   return h('p', { class: 'sp-who' }, 'In it: ', ...who.flatMap((w, i) => [i && me.naming !== who[i - 1].key ? ', ' : null,
     h('button', { class: 'sp-person', type: 'button', 'data-who': w.key, title: w.name ? w.looks : 'Name', text: w.name ?? w.looks, onmousedown: quiet, onclick: () => { me.naming = w.key; drawSide(); } }), me.naming === w.key ? field(w) : null]));
+}
+// What the seconds in hand go with in another happening: a press takes that one in hand.
+function linksRow(x) {
+  const me = P;
+  const t = me.plays || x.held === 'held' ? null : takeHere(keyNow());
+  if (!t?.asset) return null;
+  const of = (asset) => me.happenings.find((y) => y.id !== x.id && y.held !== 'held' && y.clips.some((c) => c.asset === asset));
+  return linkRows(me.links.of(t.asset, t.in_s ?? null), { nameOf: (l) => { const y = of(l.asset); return y ? titleOf(y.id) : null; }, go: (l) => { const y = of(l.asset); if (y) take(y.id); } });
 }
 // What is remembered of a technique: where they asked for it or met it before. One they looked at long enough was met.
 function techniqueOf(id) {

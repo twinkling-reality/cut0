@@ -33,7 +33,7 @@ one you chose at the right. On a phone they come one after the other, and the li
 
 | Heading in Footage | What it holds |
 | --- | --- |
-| Clips | Every clip. The one in hand stands large, with its moments and facts |
+| Clips | Every clip. The one in hand stands large, with its moments and facts, and under them up to three [links](../explanation/media.md#links-between-moments): what it goes with elsewhere and why. A press goes to that second. Story has the same under the one in hand |
 | People, Things, Places | Who and what was filmed: those in the film with how long each is on the screen, then those not used. One in hand says in how many clips it is and in which parts of the film, and a press on the number shows the clips |
 | Said, Sound, Taken | The clips by what is said, by what is heard with the songs the film plays, and by when and where they were taken |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with how many places; then those that only other versions have. With nothing cut yet, those found in the footage. The one in hand says what it is, or what cut0 measured there once you know it, plays with it and without it, and opens how it is done and where to try it |
@@ -63,7 +63,7 @@ it is used once you choose that version. With Techniques open the field searches
 
 | Heading in Settings | What it holds |
 | --- | --- |
-| General, Permissions, Runs | The film's title, its Final Cut projects and its clips, what agents may do, and what runs may cost |
+| General, Permissions, Runs | The film's title, its Final Cut projects and its clips, and Appearance: System, Light or Dark, for every film on this device. What agents may do, and what runs may cost |
 | Folders | The folders of footage, those followed for versions, and those of Claude Code |
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
@@ -310,6 +310,7 @@ A browser that is not signed in offers "Open In App" first where the app is ther
 | Make the film's movie file | "Make Movie File" on the film | `POST /api/owner/deliver/make` |
 | Name a person or a clip | `R` in Footage | `name_person`, `asset_label` |
 | Give a person the letter agents call them by | `R` on the person, then the letter | `name_person` with `letter` |
+| Answer a question about a clip, skip it, or take that back | "4 Questions" in the panel or on Footage | `clip_answer` |
 | Check whether strangers are strangers | "Strangers" in Settings, Analysed | `face_precision` |
 | Hold a clip back from every agent, or let it go | `H` in Footage | `hold`, `release` |
 | Look at a held clip, whose pictures cut0 does not show | `O` in Footage | `POST /api/owner/show-in-finder` |
@@ -353,7 +354,7 @@ button. It goes on by itself to the address it was opened with.
 | It says | When |
 | --- | --- |
 | Sign in to cut0 | Nobody is signed in in this browser. Sign in opens a window on this Mac with a number, and the page shows the same one: Allow there signs this browser in ([how that is kept safe](../explanation/security.md#signing-in-on-this-mac)). With a passkey enrolled, that comes first. Another way goes on to the next. |
-| Sign in with a link | The last way, and the only one where cut0 may open no window: the whole line for Terminal that prints a [one-time link](cli.md#board-link). |
+| Sign in with a link | The last way, and the only one where cut0 may open no window: Copy Command copies the whole line for Terminal that prints a [one-time link](cli.md#board-link), and Show Command shows it. Back goes to the first way, where there is another; where the Mac app is, Open In App stands there. |
 | cut0 is not running, cut0 is busy, cut0 is starting | Nothing answers, with how this cut0 is started again: by itself where it is the Mac's service, else the whole line for Terminal, as it was when this browser was last signed in; it takes the call and says nothing; it still reads its log, with how much of it is read, in percent. |
 | The page could not open, The film could not open | cut0 answered with a refusal, and its reason where it gave one. |
 | There is no page here | The address names no page of cut0's. |
@@ -509,6 +510,19 @@ that waits is. A chat's sentence is the step it marked in its own list or wrote 
 While cut0 itself measures picture and sound for new clips it stands among those who work, as `cut0`, with how many
 are left, and that it still finds the clips of a new folder; when it waits it says why: this Mac is short of memory, or
 busier than the limit you gave cut0. Where other programs use nearly all of this Mac it says that it takes longer.
+
+## Questions about clips
+
+What cut0 cannot know of a clip it asks you ([What only you can tell](../explanation/happenings.md#what-only-you-can-tell)). The panel
+and the top line of Footage say how many, for example 4 Questions. Nothing opens by itself. A press starts them, one after another:
+
+- The clip plays beside the question, on a phone above it, from a second before to a second after, with sound. A press on it plays it again. Next Clip goes on
+  where one question is about several.
+- An answer is one press, or a few words of your own and Return. A guess says that it is one. `1` to `3` press the answers, `Space` plays.
+- Skip puts it away until something new is known. Previous shows what you said, to change it or to Take Back. Not Now or `Esc` leaves
+  the rest open.
+
+In Footage the answers stand under the clip's name, with Change and Take Back. The act is `clip_answer`.
 
 ## Who answers an ask
 

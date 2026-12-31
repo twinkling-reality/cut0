@@ -46,6 +46,7 @@ import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
 import { withEvening } from './happenings/evening.mjs';
 import { happeningsOf } from './happenings/given.mjs';
 import { parsePairs, tellPairs } from './pairs.mjs';
+import { parseLinks, tellLinks } from './story-links.mjs';
 import { parseTurns, tellTurns } from './moments-told.mjs';
 import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
@@ -185,7 +186,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null, heavy = null, filmShape = null, filmCut = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null, heavy = null, filmShape = null, filmCut = null, compareLinks = null }) {
   followMovies(store, workFolders);
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
@@ -1182,7 +1183,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=&min_score=].' });
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
-      const reader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
+      const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
       return withWritten(proj, reader, listed('moments', query, parseMomentsQuery(query), (asked) => {
         const out = rankMoments(store, proj, asked, reader); const told = seenTold(store, proj, reader);
         return inEvening(proj, { ...out, moments: out.moments.map((x) => ({ ...x, ...told(x.asset, x.in_s, x.out_s) })) });
@@ -1191,7 +1192,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; let clip;
       try { [proj, clip] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])]; } catch { throw new Refusal({ field: 'uri', fix: 'seconds address is cut0://seconds/<project>/<clip>[?long=3].' }); }
-      return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }) };
     }
     if ((m = /^cut0:\/\/turns\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
       let proj; try { proj = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'uri', fix: 'turns address is cut0://turns/<project>[?kind=joke&asset=<clip>].' }); }
@@ -1201,6 +1202,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj; let of;
       try { [proj, of] = [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null]; } catch { throw new Refusal({ field: 'uri', fix: 'pairs address is cut0://pairs/<project>[/<happening>][?kind=boast].' }); }
       const query = new URLSearchParams(m[3] ?? ''); return { uri, ...tellPairs(store, proj, of, parsePairs(query), { ...reader(), lane: calling.getStore() ?? null }) };
+    }
+    if ((m = /^cut0:\/\/links\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
+      let proj; try { proj = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'uri', fix: 'links address is cut0://links/<project>[?asset=<clip>&t=<second>&kind=joke].' }); }
+      const out = { uri, ...tellLinks(store, proj, parseLinks(new URLSearchParams(m[2] ?? '')), { ...reader(), lane: calling.getStore() ?? null }) }; compareLinks?.(proj); return out;
     }
     if (uri.startsWith('cut0://coverage/')) {
       const qIdx = uri.indexOf('?');

@@ -135,6 +135,12 @@ export const openFaceCheck = (...args) => openOverlay('face-check', FACE_CHECK, 
 export const faceCheckOpen = () => !!get(FACE_CHECK)?.faceCheckOpen();
 export const closeFaceCheck = () => { viewSeq++; pendingView = null; get(FACE_CHECK)?.closeFaceCheck(); };
 
+// ---------- Clip Questions ----------
+const CLIP_QUESTIONS = './clip-questions.js';
+export const openClipQuestions = (...args) => openOverlay('clip-questions', CLIP_QUESTIONS, 'openClipQuestions', args);
+export const clipQuestionsOpen = () => !!get(CLIP_QUESTIONS)?.clipQuestionsOpen();
+export const closeClipQuestions = () => { viewSeq++; pendingView = null; get(CLIP_QUESTIONS)?.closeClipQuestions(); };
+
 // ---------- Cut ----------
 const CUT = './cut.js';
 let cutSeq = 0;
@@ -190,7 +196,7 @@ export const seeInCut = (ids, otherwise) => {
 const VIEW_MODULES = {
   footage: FOOTAGE, library: FOOTAGE, breakdown: FOOTAGE, techniques: FOOTAGE,
   review: REVIEW, story: STORY, settings: SETTINGS, shots: SHOTS,
-  shown: SHOWN, sent: SENT, watch: WATCH, 'face-check': FACE_CHECK,
+  shown: SHOWN, sent: SENT, watch: WATCH, 'face-check': FACE_CHECK, 'clip-questions': CLIP_QUESTIONS,
 };
 
 // Preload a deep-linked view module in parallel with initial board state fetch.

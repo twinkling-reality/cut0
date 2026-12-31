@@ -130,7 +130,7 @@ const SHEET = `const root = document.querySelector('.page');
       if (!['400', '500', '600'].includes(cs.fontWeight)) out.push('weight ' + cs.fontWeight + ' on ' + c);
       if (!INKS.includes(rgb(cs.color))) out.push('text colour ' + cs.color + ' on ' + c);
     }
-    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
+    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.pg-groups .chosen-band') && cs.backgroundColor === 'rgba(30, 105, 254, 0.13)') && !(e === root && f === '236,237,239') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
     if (/gradient/.test(cs.backgroundImage)) out.push('gradient on ' + c);
     if (cs.boxShadow !== 'none') out.push('shadow on ' + c);
     if (parseFloat(cs.borderTopWidth) + parseFloat(cs.borderLeftWidth) > 0) { const b = rgb(parseFloat(cs.borderTopWidth) > 0 ? cs.borderTopColor : cs.borderLeftColor); if (b && !EDGES.includes(b)) out.push('edge ' + b + ' on ' + c); }

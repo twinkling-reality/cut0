@@ -2,7 +2,7 @@
    sheets stands under the button, its right edge on the button's. Measured on frames b3 to b5 of the
    references: a third of the window, 12 between the sheets, rows parted by hairlines. */
 .place { position: fixed; inset: 0; z-index: 30; pointer-events: none; font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); color: var(--ink); }
-.place-behind { position: absolute; inset: 0; pointer-events: auto; background: color-mix(in srgb, var(--page) 76%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.place-behind { position: absolute; inset: 0; pointer-events: auto; background: color-mix(in srgb, var(--page) 55%, transparent); }
 /* On a phone the button in the corner closes what it opened (one-place.js). */
 .place-button.closes { display: grid; place-items: center; width: 44px; padding: 0; }
 .place-column { position: absolute; outline: none; display: flex; flex-direction: column; gap: var(--gap); pointer-events: none; }
@@ -13,7 +13,7 @@
 .place-list[data-more] { margin-bottom: 0; padding-bottom: 0; }
 .place-list > * { pointer-events: auto; flex: none; }
 .place .place-away { padding: 0 20px; color: var(--ink-3); }
-.place-card { padding: 0 20px; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); }
+.place-card { padding: 0 20px; border-radius: 14px; background: var(--float); box-shadow: var(--lift-over); }
 @supports (corner-shape: squircle) { .place-card { corner-shape: squircle; border-radius: 22px; } }
 .place h2, .place p { margin: 0; }
 .place h2 { font-size: inherit; line-height: inherit; font-weight: 600; }

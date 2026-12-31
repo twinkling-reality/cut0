@@ -141,7 +141,7 @@ export const TEXTS = `${rectJs}
 
 // The design sheet (src/board/style.html) on everything Settings draws: what is outside
 // its two text sizes, three weights, three inks, the fault colour on a word or a value that says what is wrong (and the ground, on the cap of the choice it is on),
-// letter spacings, fills and edges; any gradient fill or shadow, so any blue but on what is chosen; a key cap not at 5; a field not 24 high
+// letter spacings, fills and edges (the page itself is the window's edge, --ground, and the chosen row there a tint of it); any gradient fill or shadow, so any blue but on what is chosen; a key cap not at 5; a field not 24 high
 // with a corner of half its height (8 where the browser draws no squircle); a button with another corner than 6; any other corner.
 const SHEET = `const root = document.querySelector('.settings-page');
   const INKS = ['17,18,18', '69,71,71', '106,107,107', '246,246,246'];
@@ -162,7 +162,7 @@ const SHEET = `const root = document.querySelector('.settings-page');
       const track = cs.letterSpacing === 'normal' ? 0 : Math.round(parseFloat(cs.letterSpacing) * 100) / 100;
       if (![-0.13, 0.66, 0.78, 0].includes(track) && !(track === -0.11 && e.matches('.grp-strip > .grp-count'))) out.push('letter spacing ' + track + ' on ' + c);
     }
-    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here, .st-scope-btn.on, .st-seg-btn.on, .st-choice.on, .st-choice.on .frame-key') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
+    const f = rgb(cs.backgroundColor); if (f && !FILLS.includes(f) && !(e.matches('.frame-view-bar, .grp-bar.here, .st-scope-btn.on, .st-seg-btn.on, .st-choice.on, .st-choice.on .frame-key') && f === '30,105,254') && !(e.matches('.chosen-band') && f === '236,240,248') && !(e.matches('.pg-groups .chosen-band') && cs.backgroundColor === 'rgba(30, 105, 254, 0.13)') && !(e === root && f === '236,237,239') && !(e.matches('.grp-bar') && f === '140,141,141')) out.push('fill ' + cs.backgroundColor + ' on ' + c);
     if (/gradient/.test(cs.backgroundImage)) out.push('gradient on ' + c);
     if (cs.boxShadow !== 'none') out.push('shadow on ' + c);
     if (cs.textShadow !== 'none') out.push('text shadow on ' + c);

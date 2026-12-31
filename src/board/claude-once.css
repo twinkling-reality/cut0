@@ -1,6 +1,6 @@
 /* What cut0 took in by itself, and the one press that lets it (claude-once.js): one small sheet under the top
    line, its right edge on the page's. It lies over the film and under every other view. */
-.once { position: fixed; z-index: 5; box-sizing: border-box; max-width: 400px; padding: 14px 20px 16px; background: var(--page); border-radius: 14px; box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); color: var(--ink-2); }
+.once { position: fixed; z-index: 5; box-sizing: border-box; max-width: 400px; padding: 14px 20px 16px; background: var(--float); border-radius: 14px; box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); color: var(--ink-2); }
 @supports (corner-shape: squircle) { .once { corner-shape: squircle; border-radius: 22px; } }
 .once p { margin: 0; overflow-wrap: anywhere; }
 .once .once-head { margin-bottom: 4px; font-weight: 600; color: var(--ink); }

@@ -46,7 +46,7 @@ test('six people are the people, who is seen in passing stands apart from them, 
     const lists = "return [...document.querySelectorAll('.pg-groups .grp-row')].map((e) => [e.dataset.row, ...[...e.children].map((x) => x.textContent)]);";
     const notUsed = (yes) => presence.unused.people.filter((x) => !!x.passing === yes).length;
     assert.deepEqual(await ev(lists), [['film:people', 'In the Film', '4'], ['unused:people', 'Not Used', String(notUsed(false))], ['film:passing', 'In the Film', String(inFilm)], ['unused:passing', 'Not Used', String(notUsed(true))]]);
-    assert.deepEqual(await ev("const o = [...document.querySelectorAll('.pg-groups .grp-over')]; return [o.length, o[0].textContent, o[0].previousElementSibling.dataset.row, o[0].nextElementSibling.dataset.row];"), [1, 'Seen In Passing', 'unused:people', 'film:passing'], 'those seen in passing stand under their own words');
+    assert.deepEqual(await ev("const o = [...document.querySelectorAll('.pg-groups .grp-over')]; return [o.length, o[0].textContent, o[0].previousElementSibling.dataset.row, o[0].nextElementSibling.dataset.row];"), [1, 'Seen in Passing', 'unused:people', 'film:passing'], 'those seen in passing stand under their own words');
     await shot('1-people');
     await ev("document.querySelector('.pg-groups .grp-row[data-row=\"film:passing\"]').click();");
     const cells = "return [...document.querySelectorAll('.bd-grid [data-id]')].map((e) => e.dataset.id);";

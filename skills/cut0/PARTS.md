@@ -88,7 +88,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   somebody is by how they look (`P1`), never by a name you guess. The person's own words stand over yours.
 - **Find what is funny between people**: it is seldom in one clip. First the evening: each clip a search gives says which
   `happening` it is of, and `cut0://happenings/<project>/<happening>` has all that was filmed around it, in order.
-  `cut0://pairs/<project>/<happening>` gives leads there: something said, and what came otherwise. Then one clock:
+  `cut0://pairs/<project>/<happening>` gives leads there: something said, and what came otherwise. What
+  belongs together weeks apart is in `cut0://links/<project>?asset=<clip>&t=<second>`: what could come next, and why. Then one clock:
   `cut0://range/<asset>/<in>-<out>?view=clock` shows which word and which movement fall on the same instant. Then look at the
   pictures of those seconds yourself. Then ask the person whether it is one. A lead, a laugh, a quote or a file name is never
   a joke that was found: do not offer it as one, and say what you have not looked at.
@@ -331,7 +332,8 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
 - A precedent with `overridden_here` is set aside in this work by the owner. Follow the override.
 - Show every item in `conflicts` to the owner. Never pick a side yourself.
 - Everything you record is at level work. To ask the owner to lift a precedent, propose
-  `lifts` and cite the other works where the same call came up. `board_inbox` tells you when
+  `lifts` and cite the other works where the same call came up. When the owner asked for it to hold in all
+  their films, give their words as `asked` in place of `works`: it waits for their yes. `board_inbox` tells you when
   the owner lifts it or declines.
 - Platform facts are not taste. Record one with `facts`, with its source and date.
 - When you plan a work, read the open setups. Record `setups` on ranges, and `payoffs` that

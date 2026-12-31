@@ -75,8 +75,8 @@ Nothing is held up by it.
 > They said no to the song Blue Water: "too sweet" (4 July, t85).
 
 - **No cause given** is what is counted, never "no cause". A cause is given where the line of a shot says why it is there after its bar, in
-  words that say more than "next" or "transition"; where one moment that was found in a clip holds both shots; or where the clip goes on where
-  it stopped. `V5: | she heard the bark` gives one to a shot that is laid, and moves nothing. The first shot follows none and needs none.
+  words that say more than "next" or "transition"; where one moment that was found in a clip holds both shots; where a [link](../explanation/media.md#links-between-moments)
+  that is more likely than not says that the second comes of the first or answers it; or where the clip goes on where it stopped. `V5: | she heard the bark` gives one to a shot that is laid, and moves nothing. The first shot follows none and needs none.
 - **Never seen in motion** counts the videos of which nobody looked at the seconds that play with four pictures a second or more
   ([Seen in motion](../explanation/media.md)). A photo is not counted.
 - **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or

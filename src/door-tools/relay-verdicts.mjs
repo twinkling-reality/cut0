@@ -145,7 +145,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   for (let i = 0; i < verdicts.length; i++) {
     const v = verdicts[i];
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
-      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
+      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?, "words_kind"?: "verbatim" or, where the words are yours, "paraphrase"}.' });
     }
     const vBad = unknownFields(v, [
       'text', 'verdict', 'version', 'scene', 'part', 'scope', 'kind_of', 'topics',

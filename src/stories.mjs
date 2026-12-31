@@ -41,7 +41,9 @@ function text(v, field, most, { need = null } = {}) {
   }
   if (typeof v !== 'string') throw new Refusal({ field, fix: `${field} is words.` });
   const s = v.replace(/\s+/g, ' ').trim();
-  if ([...s].length > most) throw new Refusal({ field, fix: `${field} is at most ${most} characters, and this is ${[...s].length}.` });
+  // As the agent wrote it: an id of another film stands in it as the longer id of nothing (own-film.mjs), and its length would tell that.
+  const long = [...asTyped(s)].length;
+  if (long > most) throw new Refusal({ field, fix: `${field} is at most ${most} characters, and this is ${long}.` });
   return s;
 }
 // A technique by its id or its name, or null.
