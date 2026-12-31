@@ -484,6 +484,12 @@ read the clip where there is none. Each picture in it is at the second it has in
 A clip with anything held back has none: the copy goes when something is held, and is made again when nothing is any more. A copy
 nobody looked at for 30 days is put away with the playback copies, and is made again after somebody wanted it. They count as
 playback copies in Settings. A clip whose picture begins later than its sound has none, as its seconds would not be those of the clip.
+Where the pictures of a clip are over before the clip is (its sound goes on, its last picture comes early in a varying rate, its file was cut
+off), the copy ends with them. One that lacks pictures the clip has is not used, and is not made again while the clip is the same file.
+One that fails is tried once each time cut0 runs, three times in all.
+
+The first pictures the pages show are tried three times too, with 5 minutes and then half an hour between (`src/not-made.mjs`). After that a page is told
+that there is none and why, until the file or the second asked for is another.
 
 ## Frame lookup
 
