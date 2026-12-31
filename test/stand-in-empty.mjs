@@ -36,6 +36,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/setup': { offers: [] },
   '/api/board/claude': { program: 'Claude', there: false, can: false, on: false, folders: 0 },
   '/api/board/said': { said: [] },
+  '/api/board/links': { project: 'film', asset: null, links: [] },
   '/api/board/learned': { entries: [] },
   '/api/board/marks': { project: 'film', lists: [] },
   '/api/board/loved': { items: [] },
