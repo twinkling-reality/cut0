@@ -138,10 +138,12 @@ const places = (list) => { const l = list.slice(0, MOST).map((x) => [x.name, x.a
 // head: how the lines begin. skip: what of it that answer says itself. nameOf: what a clip is called there.
 export function toldTo(out, { files = true, how = 'Say of each why it follows the one before', head = 'Before it is made, and nothing is held up by it', skip = [], nameOf = (id) => id } = {}) {
   if (!out) return null; const { cause, still, unlooked } = out; const said = out.said.filter((x) => !skip.includes(x.what)); if (!cause.none && !still.shots && !said.length && !unlooked) return null;
+  // Where the shots nobody looked at are the ones never seen in motion too, one line says both.
+  const both = Boolean(unlooked && still.shots && still.shots === unlooked.shots && still.unlooked === still.shots);
   const lines = [
     cause.none ? `${cause.none} of ${shots_(cause.of)} ${cause.none === 1 ? 'has' : 'have'} no cause given${places(cause.at)}: nothing says why ${cause.none === 1 ? 'it follows' : 'they follow'} the one before. ${how}, or take another.${cause.links ? ` ${cause.links}` : ''}` : null,
-    still.shots ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
-    unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings if you have not seen them.` : null,
+    still.shots && !both ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
+    unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet${both ? `, and never seen in motion${places(still.at)}` : ''}. Look first with cut0 kit look or look_at_happenings.` : null,
     ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${x.text ? `: ${quoted(x.text, 160)}` : ''}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,
   ].filter(Boolean);
   const cap = ({ unlooked: _, ...x }) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
