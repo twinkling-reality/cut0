@@ -1,6 +1,7 @@
 // The shots of a story laid out in the film, for `cut0 kit lay`: each line with its clip becomes something with a length, the
 // plan (lay-plan.mjs) says where the cuts lie, and out of that come the frames of every shot, of every voice and of the
 // song. Everything that could not be had, or was chosen where nothing was said, is written down on the way.
+import { damageShort } from '../damaged.mjs';
 import { spansOutside } from '../holds.mjs';
 import { clearOfWords, loudOver, wordsAt } from './lay-know.mjs';
 import { planStretch, filmAt, sourceFor } from './lay-plan.mjs';
@@ -68,7 +69,7 @@ export function roomOf(clip, { from_s = null, to_s = null, anchor = null }) {
   room = side ? side : anchor === null ? [...shots].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0] : near(shots, anchor) ?? near(open, anchor);
   room ??= open[0] ?? [0, end];
   const [lo, hi] = [from_s === null ? room[0] : Math.max(room[0], from_s), to_s === null ? room[1] : Math.min(room[1], to_s)];
-  if (hi - lo < 0.2) return { problem: `${clip.name} has no shot ${[from_s !== null && `from ${s1(from_s)}`, to_s !== null && `to ${s1(to_s)}`, anchor !== null && `with ${s1(anchor)}`].filter(Boolean).join(' ')} s in it: ${clip.limits.length ? `it changes to another shot at ${clip.limits.slice(0, 4).map(([a]) => s1(a)).join(', ')} s` : `it is ${s1(clip.seconds)} s long`}.` };
+  if (hi - lo < 0.2) return { problem: `${clip.name} has no shot ${[from_s !== null && `from ${s1(from_s)}`, to_s !== null && `to ${s1(to_s)}`, anchor !== null && `with ${s1(anchor)}`].filter(Boolean).join(' ')} s in it: ${clip.damaged?.spans ? `its file is damaged, with ${damageShort(clip.damaged)}` : clip.limits.length ? `it changes to another shot at ${clip.limits.slice(0, 4).map(([a]) => s1(a)).join(', ')} s` : `it is ${s1(clip.seconds)} s long`}.` };
   return { lo, hi, note, all: room };
 }
 

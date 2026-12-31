@@ -33,6 +33,7 @@ import { doubtsOf, unsureOf } from './doubt.mjs';
 import { clipLine, knownLine, knownOf, knownOfClip, sureLine } from '../known.mjs';
 import { findingClips } from '../kit/files-in.mjs';
 import { countedMark, footageHere } from '../footage-here.mjs';
+import { damagedIn, damagedLine, unbroken, wholly } from '../damaged.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
 import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, heardOf, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
@@ -244,6 +245,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const inFilm = against?.versions ? (c) => against.uses.has(c.asset.id) : (c) => c.in_film === true;
   // What shows a moment from another side is asked of the clips on that side; a clip asked for may be on either.
   const chosen = { ...among(store, project, prof.clips, view === 'angles' ? { ...opts, asset: null } : opts, inFilm), has: inFilm, against };
+  // Nothing of a file that cannot be read is offered, unless that clip is asked for itself.
+  const damaged = damagedIn(store, project); const usable = (c) => !wholly(damaged.get(c.asset.id)) || c.asset.id === opts.asset;
+  if (damaged.size) { const { fits } = chosen; Object.assign(chosen, { fits: (c) => usable(c) && fits(c), clips: chosen.clips.filter(usable), gone: (id) => wholly(damaged.get(id)) && id !== opts.asset }); }
   const together = { windowS: opts.window_s ?? 60, diffCameraOnly: opts.diff_camera ?? true, includeInferred: opts.include_inferred ?? true, asset: opts.asset ?? null, limit: opts.limit ?? DEFAULT_LIMIT };
   const coming = (out) => (finding ? { ...out, line: joined(out.line, MORE_COME) } : out);
   if (view === 'takes') return coming(detectTakeGroups(store, project, together, reader, chosen));
@@ -420,6 +424,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
     let spans = opts.within ? intersectSpanLists([[0, round6(baseDur)]], [opts.within]) : [[0, round6(baseDur)]];
+    spans = unbroken(spans, damaged.get(aid));
+    if (!spans.length) continue;
 
     // 1. Person filter (single person) and multi-person AND filter (people_has=E,F)
     const matchFaceFact = (f, want, rawTok = want) => f.kind === 'face_appearance' && (
@@ -811,6 +817,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
+  const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null });
   const here = opts.asset ? null : footageHere(store, project, { owner: isOwner });
   const coverage = covered(prof, descriptionsOf, files, lost, opts.asset);
   const close = ways ? new Set(matches.map((m) => m.asset)).size : null;
@@ -854,13 +861,13 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(store, project, prof, pictures, files, opts.asset) : null,
       opts.speech_q || opts.no_speech || opts.has_speech || (close ?? finalList.length) < LITTLE ? unspoken : null,
     ),
-    ...(here ? { footage_here: here.line } : {}),
+    ...(here ? { footage_here: here.line } : {}), ...(broken ? { damaged: broken } : {}),
     ...(missed ? { short_events: missed } : {}), ...(missed && !isOwner ? { next: LOOK_AT_THEM } : finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {

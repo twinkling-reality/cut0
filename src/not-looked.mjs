@@ -14,7 +14,7 @@ export const BY_PICTURE = ['visual-embed'];
 const BUSY = 'this Mac had too much to do';
 const OLDER = 'an older cut0 could not open the picture';
 const WHY = {
-  damaged: 'the file is damaged', gone: 'the file is not where it was', link: 'a link is where the file was',
+  damaged: 'the file is damaged and has to be fetched again', gone: 'the file is not where it was', link: 'a link is where the file was',
   denied: 'macOS did not let cut0 open the file', closed: 'the permissions do not let cut0 read the file', kind: 'cut0 does not read this kind of file',
   disk: 'the disk was almost full', other: 'the step that looks at it failed',
 };

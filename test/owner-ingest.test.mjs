@@ -344,7 +344,7 @@ test('a failure in the middle is said plainly: a folder that went, a file that i
   ok(await add({ project: 'made-film', folder: broken }));
   await follow('made-film', broken);
   const mixed = await rowOf('made-film', broken);
-  assert.deepEqual([mixed.ingest.state, mixed.ingest.line, mixed.ingest.unreadable, mixed.ingest.wrong, mixed.count], ['partly', '1 file damaged', 1, '1 file is damaged, or no clip at all. Fix: Put a good copy in its place.', 1]);
+  assert.deepEqual([mixed.ingest.state, mixed.ingest.line, mixed.ingest.unreadable, mixed.ingest.wrong, mixed.count], ['partly', '1 file damaged', 1, '1 file is damaged, or no clip at all. Fix: Fetch it again and put it in its place.', 1]);
   // Added again it is looked at again, and the clip that is in is not read a second time.
   const steps = mixed.ingest.steps.total;
   fs.rmSync(path.join(broken, 'not-a-clip.mp4'));

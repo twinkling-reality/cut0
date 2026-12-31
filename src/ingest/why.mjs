@@ -27,6 +27,7 @@ import { NEEDS, STEP_NEEDS, needSaid } from '../needs.mjs';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT } from '../media.mjs';
 import { SET_IN, plainly } from '../heavy/job.mjs';
 import { stillAt } from './place.mjs';
+import { damagedIn } from '../damaged.mjs';
 
 export const isNeed = (why) => typeof why === 'string' && Object.hasOwn(NEEDS, why);
 export const FILE_WHYS = Object.freeze(['denied', 'closed', 'gone', 'link', 'damaged', 'kind']);
@@ -135,7 +136,7 @@ const ONE = {
   closed: { line: 'Its file cannot be opened: the permissions do not let cut0 read it.', fix: PERMIT },
   gone: { line: 'Its file is not where it was.', fix: 'Put it back.' },
   link: { line: 'A link is where its file was: it is not read.', fix: 'Put the file itself there.' },
-  damaged: { line: 'Its file is damaged, or is no clip at all.', fix: 'Put a good copy in its place.' },
+  damaged: { line: 'Its file is damaged, or is no clip at all.', fix: 'Fetch the file again and put it in its place.' },
   kind: { line: 'Its file is of a kind cut0 does not read.', fix: 'Put a copy in the folder as MP4, MOV, JPEG or WAV.' },
 };
 // Of steps that were stopped at a limit: `because` says why, where they themselves are the reason, and
@@ -164,7 +165,7 @@ const MANY = {
   closed: { row: (x) => `${x} closed`, line: (x) => `${cap(x)} cannot be opened: the permissions do not let cut0 read.`, fix: () => PERMIT, now: (x) => `${cap(x)} can be opened now.` },
   gone: { row: (x) => `${x} not there`, line: (x, n) => `${cap(x)} ${is(n)} not where ${n === 1 ? 'it was' : 'they were'}.`, fix: (n) => `Put ${them(n)} back.`, now: (x, n) => `${cap(x)} ${is(n)} back.` },
   link: { row: (x) => `${x} now a link`, line: (x, n) => `${cap(x)} ${is(n)} a link now: ${n === 1 ? 'it is' : 'they are'} not read.`, fix: (n) => (n === 1 ? 'Put the file itself there.' : 'Put the files themselves there.'), now: (x) => `${cap(x)} can be opened now.` },
-  damaged: { row: (x) => `${x} damaged`, line: (x, n) => `${cap(x)} ${is(n)} damaged, or no clip at all.`, fix: (n) => (n === 1 ? 'Put a good copy in its place.' : 'Put good copies in their place.'), now: (x) => `${cap(x)} changed since.` },
+  damaged: { row: (x) => `${x} damaged`, line: (x, n) => `${cap(x)} ${is(n)} damaged, or no clip at all.`, fix: (n) => (n === 1 ? 'Fetch it again and put it in its place.' : 'Fetch them again and put them in their place.'), now: (x) => `${cap(x)} changed since.` },
   kind: { row: (x) => `${x} not read`, line: (x, n) => `${cap(x)} ${is(n)} of a kind cut0 does not read.`, fix: (n) => `Put ${n === 1 ? 'a copy' : 'copies'} in the folder as MP4, MOV, JPEG or WAV.` },
 };
 const EMPTY = { row: 'Nothing read in', line: 'No clips, stills or sound were found in the folder.', fix: 'Put clips, stills or sound in it.' };
@@ -362,5 +363,12 @@ export function tallySteps(tally, store, project, { folder = null, needs = null,
     const { why, ready, file } = look(s);
     const ofFile = FILE_WHYS.includes(why);
     tally.add(why, ready, { steps: 1, ...(why === 'other' ? { said: s.error } : {}), ...(ofFile ? { ref: s.ref, name: file ? (folder ? path.relative(folder, file) : path.basename(file)) : null } : {}) });
+  }
+  // Those with some seconds of the picture gone: no step failed on them.
+  const at = folder ? under(folder) : null;
+  for (const [id, x] of damagedIn(store, project)) {
+    if (!x.spans) continue;
+    const file = store.assetPaths(id, project).map((p) => p.path).find((p) => p.startsWith('/') && (!at || (p >= at[0] && p < at[1])));
+    if (file) tally.add('damaged', false, { ref: id, name: folder ? path.relative(folder, file) : path.basename(file) });
   }
 }

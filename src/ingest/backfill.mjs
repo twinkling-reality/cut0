@@ -1,4 +1,5 @@
 // Startup backfills, failed-job retries, and non-destructive layer re-analysis queuing.
+import { DAMAGE } from '../damaged.mjs';
 import { NO_DECODER_RE } from '../media.mjs';
 import { heardHeld } from '../holds.mjs';
 import { LATER_TIER } from '../store-schema.mjs';
@@ -288,6 +289,19 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
         store.enqueueJob({ project, ref, kind: 'segment', after: looks.map((j) => j.id), later: true });
       }
     });
+    return rows.length;
+  }
+
+  // Videos with far fewer pictures decoded than are in the file, measured before cut0 looked where they are missing (damaged.mjs):
+  // measured once more, behind all other work. One whose pictures are all to be had is only what its camera or an edit made of it.
+  function backfillDamage() {
+    const rows = store.db.prepare(`SELECT o.project, o.asset, json_extract(o.value, '$.frames') AS got, json_extract(a.data, '$.frames') AS has FROM observations o JOIN assets a ON a.id = o.asset
+      WHERE o.name = 'motion.summary' AND a.type = 'video' AND json_extract(o.value, '$.frames') < 0.9 * json_extract(a.data, '$.frames')
+      AND EXISTS (SELECT 1 FROM asset_paths p WHERE p.project = o.project AND p.asset = o.asset AND p.path LIKE '/%')
+      AND NOT EXISTS (SELECT 1 FROM observations d WHERE d.project = o.project AND d.asset = o.asset AND d.name = ?)
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'motion' AND j.ref = o.asset AND j.project = o.project AND (j.status IN ('queued', 'running') OR json_extract(j.data, '$.gaps') = 1))
+      GROUP BY o.project, o.asset`).all(DAMAGE).filter((r) => store.heldOf(r.asset) !== true && localFile(r.project, r.asset));
+    store.atomic(() => { for (const { project, asset } of rows) store.enqueueJob({ project, ref: asset, kind: 'motion', data: { gaps: true }, later: true }); });
     return rows.length;
   }
 
@@ -591,6 +605,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     takeUpStopped,
     backfillUndecoded,
     backfillRefusedPrints,
+    backfillDamage,
     backfillFaces,
     backfillFinerFaces,
     retryFailed,

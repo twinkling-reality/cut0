@@ -50,6 +50,14 @@ one second of sound. Where that reads, or another step read the clip before, the
 What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
 `cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
 
+A clip of which nothing can be decoded, or some seconds of the picture cannot, is called damaged (`src/damaged.mjs`): on its picture and in
+its facts on the Footage page, in Settings under its folder, and to agents in `find`, `cut0://footage`, `cut0://asset` and `cut0 kit`, each time
+with what puts it right: fetch the file again. Which seconds is measured with the movement of a clip, where every picture is decoded anyway: no
+picture for half a second or longer, and the decoder of the processor says of those seconds that the file is at fault. A recording of a
+screen, which has a picture only when something changes, is whole. Nothing that cannot be read is offered for a cut or laid in one. A clip
+measured before cut0 looked for this is measured once more where far fewer pictures came out than are in the file. What a decoder makes up
+in place of a broken picture, and says nothing of, is not found.
+
 Pictures are decoded by the video chip of the Mac first: stills, picture sheets, previews, playback copies and copies with a part
 blacked out (`src/on-chip.mjs`). The chip makes them small before they are brought over, by halves, so one still of a 4K clip in 10-bit
 HEVC takes about 0.15 s of the processor instead of 3 to 4. ffmpeg does not turn what stays on the chip, so the turn is read from

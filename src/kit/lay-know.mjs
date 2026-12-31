@@ -6,6 +6,7 @@ import path from 'node:path';
 import { askedOutInFiles } from '../asks-out.mjs';
 import { shotLimits, shotsOf } from '../clip-cuts.mjs';
 import { helpersOf } from '../continuity/context.mjs';
+import { damageSaid, damagedIn, wholly } from '../damaged.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { facesOfFrame, saliencyOfFrame } from '../face-box.mjs';
 import { mutedBy, overlaps, underHold } from '../holds.mjs';
@@ -74,14 +75,16 @@ export function knowledge(store, project, { root, files, reading = false }, { re
   const shared = reader.speechSeen(project, 'P');
   let ctx = null; const spoken = (asset) => { ctx ??= createProjectContext(store, project, reader); return helpersOf(ctx).speechInfoOf(asset); };
   let meta = null; const linesOf = (asset) => { meta ??= speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines; return meta.filter((l) => l.asset === asset); };
-  const found = new Map();
+  const found = new Map(); let damaged = null;
 
   // One clip or song by what the story calls it: { clip } or { problem }.
   function clip(name) {
     const hit = names.get(nameKey(name)) ?? [];
     if (!hit.length) return { problem: `There is no clip "${name}".` };
     if (hit.length > 1) return { problem: `"${name}" is the name of ${hit.length} files: ${hit.map((f) => (by_id ? f.clip.media : f.clip.file)).join(', ')}. Say which${by_id ? '' : ', with its folder'}.` };
-    const f = hit[0]; if (!found.has(f)) found.set(f, read(f));
+    const f = hit[0]; damaged ??= damagedIn(store, project); const broken = damaged.get(f.asset.id);
+    if (wholly(broken)) return { problem: `${by_id ? f.clip.media : path.basename(f.clip.file)} cannot be used. ${damageSaid(broken)}` };
+    if (!found.has(f)) found.set(f, read(f));
     return { clip: found.get(f) };
   }
   function read({ asset, clip: c }) {
@@ -94,7 +97,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
     const loud = value('loudness.momentary'); const summary = value('loudness.summary'); const seen = value('vision.frames');
     return {
       ...base, heard: !!loud?.values?.length, loud, peak_db: summary?.true_peak ?? null, lufs: summary?.integrated ?? null,
-      limits: Array.isArray(shots?.changes) ? shotLimits(shots) : [], shots: Array.isArray(shots?.changes) ? shotsOf(shots) : [], rate: shots?.rate ?? c.fps, marks: value('clip.marks'), frames: seen?.frames ?? [],
+      limits: [...(Array.isArray(shots?.changes) ? shotLimits(shots) : []), ...(damaged?.get(asset.id)?.spans ?? [])].sort((a, b) => a[0] - b[0]), damaged: damaged?.get(asset.id) ?? null, shots: Array.isArray(shots?.changes) ? shotsOf(shots) : [], rate: shots?.rate ?? c.fps, marks: value('clip.marks'), frames: seen?.frames ?? [],
       get words() { return spoken(asset.id).words; }, get voice() { return spoken(asset.id).voice; }, get lines() { return linesOf(asset.id); },
       get moments() { try { return rankMoments(store, project, { asset: asset.id, limit: 12 }, reader).moments; } catch { return []; } },
     };

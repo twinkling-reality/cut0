@@ -216,14 +216,14 @@ const every = (store, project, reader) => ({ fits: () => true, some: false, has:
 const BESIDE = 2;
 
 export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly = true, includeInferred = true, limit = 50 } = {}, reader = OWNER_READER, chosen = every(store, project, reader)) {
-  const { fits, some, has, against } = chosen;
+  const { fits, some, has, against, gone = () => false } = chosen;
   const profiles = projectClipProfiles(store, project, reader);
   const t = timed(store, project, profiles, reader, includeInferred);
   const kept = `${windowS}|${diffCameraOnly}`;
   t.pairs ??= new Map();
   if (!t.pairs.has(kept)) { if (t.pairs.size >= KEPT) t.pairs.clear(); t.pairs.set(kept, pairsOf(t, { windowS, diffCameraOnly })); }
   const ok = (id) => t.of.get(id).files.some(fits);
-  const pairs = some ? t.pairs.get(kept).filter((p) => p.takes.some((x) => ok(x.asset))) : t.pairs.get(kept);
+  const pairs = t.pairs.get(kept).filter((p) => (!some || p.takes.some((x) => ok(x.asset))) && !p.takes.some((x) => gone(x.asset)));
   const exact = pairs.filter((p) => p.timing_sources.every((x) => x === 'meta.taken'));
   const together = pairs.filter((p) => p.overlap_s > 0).length;
   const synced = pairs.filter((p) => p.told_by === 'sound').length;
