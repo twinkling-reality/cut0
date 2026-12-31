@@ -39,6 +39,9 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 // What names a thing in the footage, not a record of the story.
 const FOOTAGE_TYPES = new Set(['asset', 'observation', 'fact', 'range_fact']);
 
+// What the lines of find beside its lists take of its budget, in tokens: how many fit, what is not all given, and how to read on.
+const SAID = 250;
+
 export function createProposeTools({
   store, graph, checks, need, sameLane, env, hourAgo, boundOf, views, handed, askedFirst,
 }) {
@@ -110,7 +113,7 @@ export function createProposeTools({
       // The shots go before them where both would be too long for one answer.
       const told = fitList({ records: listing }, 'records', BUDGET.find * (typed.length ? 0.3 : 0.6)).records;
       const byName = withWhen(a.project, named.filter((n) => !typed.some((t) => t.asset === n.asset)));
-      const { items, items_left_out: cut, ...others } = fitFindBudget({ items: [...byName, ...typed].slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: withWhen(a.project, shots.near) } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: told, ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find - tokensOf({ looked: shots.looked, asked: shots.asked ?? null }) });
+      const { items, items_left_out: cut, ...others } = fitFindBudget({ items: [...byName, ...typed].slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: withWhen(a.project, shots.near) } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: told, ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find - SAID - tokensOf({ looked: shots.looked, asked: shots.asked ?? null }) });
       const { total_clips: all, near, near_clips: some } = shots;
       const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
       const fit = !all && byName.length ? `${plural(byName.length, 'clip')} by name.${part ? ` ${part}` : ''}` : !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
