@@ -182,12 +182,12 @@ export function madeOf(p) {
 const is = (p, ...kinds) => kinds.includes(madeOf(p).kind); const sung = (p) => is(p, 'sung'); const spoken = (p) => is(p, 'said', 'talk', 'plain');
 // No music in either: as cut0 heard it, or by the flag where it did not listen.
 const firm = (p) => is(p, 'plain') || (is(p, 'said', 'talk') && !(p.a.music || p.b.music || p.a.tuned || p.b.tuned)) || (is(p, 'other') && !(p.a.talk && p.b.talk));
-// Whether pairs say it by more than music: three evenings, two where one of the pairs has none, or one where none was heard at all. A loud song has words too, and people
+// Whether pairs say it by more than music: three evenings, two where none of the pairs has any, or one where none was heard at all. A loud song has words too, and people
 // who talk over it on two evenings share those: with the same songs on many evenings two by two they come to lie on one line, three never did.
 // Weak pairs come by chance now and then, so all of them together are one evening at most.
 // beside: that another setting stands already, as one evening is too little to say that the clock was set anew.
 const weak = (p) => p.short || p.z < 6;
-function tells(line, beside = false) { const many = Math.min(evenings(line.pairs).length, evenings(line.pairs.filter((p) => !weak(p))).length + 1); return many >= 3 || (many === 2 ? line.pairs.some((p) => firm(p) && !weak(p)) : !beside && line.pairs.some((p) => is(p, 'plain')) && line.pairs.every(spoken)); }
+function tells(line, beside = false) { const many = Math.min(evenings(line.pairs).length, evenings(line.pairs.filter((p) => !weak(p))).length + 1); return many >= 3 || (many === 2 ? line.pairs.every(firm) && !line.pairs.every(weak) : !beside && line.pairs.some((p) => is(p, 'plain')) && line.pairs.every(spoken)); }
 // Whether what lies side by side by a line bears it out: a third of it, and where the line rests on two evenings half of all evenings on which something does.
 function borneOut(line, mine, others) { const { pairs, of, beside } = pairsNear(mine, others, (c) => offAt(line, c.start)); return pairs.length * 3 >= of && (evenings(line.pairs).length > 2 || evenings([...pairs, ...line.pairs]).length * 2 >= evenings([...beside, ...line.pairs]).length); }
 // certain: a pair the person said is one, which needs no other to bear it out.
