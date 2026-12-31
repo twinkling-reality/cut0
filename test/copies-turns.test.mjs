@@ -26,6 +26,6 @@ test('the clips are read and compared in turns, once for all who ask, and the an
   const t = performance.now(); await lookedAtFirst(d.store, P); await lookedAtFirst(d.store, 'no-such-film'); await lookedAtFirst(d.store, null); assert.ok(performance.now() - t < 50, 'after it there is nothing left to do');
 });
 
-test('an agent and the board get their answers through it', async () => {
+test('an agent gets its answer through it', async () => {
   const r = await tool(d, await mint(d, 'reader', ['read']), 'read', { uri: `cut0://copies/${P}` }); assert.equal(r.status, 200, r.text); assert.equal(r.json.groups.length, 3);
 });

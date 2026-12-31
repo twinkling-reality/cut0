@@ -620,7 +620,8 @@ nothing else is to be done.
 
 **What it misses.** On a made-up half year of 79 clips all ten planted links came back, and nothing else. The rules were made on that set, and
 made narrower after the first links of a real film were read, most of which did not hold. With the same ten links among 1,000 clips, whose words come as often as words do in talk, all ten came
-back among 26 links, seven of them the first seven, with three of the first ten not planted. In 3,500 clips there were 37. Those films are made up too, and what the rest is
+back among 26 links, seven of them the first seven, with three of the first ten not planted. In 3,500 clips eight of the ten came
+back among 37, with four of the first ten not planted. Those films are made up too, and what the rest is
 worth in a real one is for whoever reads it. On two sets written without sight of the rules, and only measured on, two and none of ten came back
 with their kind, among five and four links. That is the price: few are told, and most that somebody would see are missed. People say a thing in other words the second time, and ordinary code does not
 see that "not a single puncture" and a wheel in a ditch are one story.
