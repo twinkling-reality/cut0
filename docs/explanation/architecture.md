@@ -48,6 +48,11 @@ may be deleted at any time. Beside it stand the event it was true at, that event
 the code that made it. Where any of them does not match, all of it is thrown away and made anew in a
 thread of its own, while everybody else is answered. What came since that event is read on from there.
 
+Once half of the memory cut0 may have is in use, what it holds of the films is let go. The table stays, and
+the film that is asked for next is taken up from it again. Soon after a start the film something happened in
+last is read before anybody asks, and the others only while a third of that memory is not in use yet. The app
+for the Mac gives cut0 an eighth of the memory of a Mac with 32 GB or more, 8 GB at most.
+
 A clip that is held back takes its rows out of the table with the very event that says so. A change of
 what is shared takes out the rows of every agent, and a clip that leaves the film takes out those of the
 whole film. This also holds for what is written while cut0 is off. Every clip's holds are looked at once

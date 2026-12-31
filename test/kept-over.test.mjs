@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectClipProfiles, profileCacheStats } from '../src/footage/profile-cache.mjs';
 import { groupsOf } from '../src/happenings.mjs';
-import { asKind, filmReady } from '../src/kept-over.mjs';
+import { asKind, filmReady, readyAhead } from '../src/kept-over.mjs';
+import { forgetAll } from '../src/newest.mjs';
 import { readKey } from '../src/key-folder.mjs';
 import { createOwnerIngest } from '../src/ingest/owner.mjs';
 import { DAEMON, openStore } from '../src/store.mjs';
@@ -75,4 +76,21 @@ test('what does not match is thrown away and made anew', async () => {
   // One that was stopped while it wrote.
   off((store) => { store.db.prepare("DELETE FROM kept_over WHERE what = 'head'").run(); store.db.prepare("UPDATE kept_over SET value = X'00' WHERE what = 'clips O'").run(); }); const b = await start(); b.store.close(); assert.deepEqual(b.of, a.of);
   const c = await start(); c.store.close(); assert.ok(c.stats.every((s) => s.assets_built === 0)); assert.deepEqual(c.of, a.of);
+});
+
+test('what is let go for want of room stays put down, and is taken up again from there', async () => {
+  const a = await start(); const before = rows(a.store).length; assert.ok(before > 0);
+  forgetAll(a.store.db, { room: true }); assert.equal(rows(a.store).length, before);
+  for (const k of TWO) await filmReady(a.store, project, k);
+  const again = TWO.map((k) => asKind(a.store, k, (reader) => profileCacheStats(a.store, project, reader))); assert.ok(again.every((s) => s.assets_built === 0), JSON.stringify(again));
+  assert.deepEqual(Object.fromEntries(TWO.map((k) => [k, told(a.store, k)])), a.of);
+  // Something found wrong takes with it what was made from it.
+  forgetAll(a.store.db); assert.equal(rows(a.store).length, 0); for (const k of TWO) await filmReady(a.store, project, k); assert.ok(rows(a.store).length > 0);
+  assert.deepEqual(Object.fromEntries(TWO.map((k) => [k, told(a.store, k)])), a.of); a.store.close();
+});
+
+test('ahead of any question the film something happened in last is read, and others only where there is room', async () => {
+  const store = open(); for (const id of ['older', 'oldest']) if (!store.getProject(id)) store.createProject(DAEMON, { id, title: 'Made up' });
+  const order = async (room) => { const seen = []; await readyAhead(store, { signal: new AbortController().signal, room, first: async (id) => { seen.push(id); } }); return seen; };
+  const all = await order(() => true); assert.equal(all.length, store.db.prepare('SELECT count(*) AS n FROM projects').get().n); assert.deepEqual(await order(() => false), [all[0]]); store.close();
 });

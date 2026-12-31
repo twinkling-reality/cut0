@@ -25,6 +25,7 @@ import { clipsOut } from './clips-out.mjs';
 import { entryAgain, entryPlain, profileMarks, profilesMade, profilesThere, projectClipProfiles, putProfiles } from './footage/profile-cache.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { madeTables } from './link-verdicts.mjs';
+import { roomAhead } from './memory-kept.mjs';
 import { keptOver, whenForgotten } from './newest.mjs';
 import { within } from './own-film.mjs';
 import { turn } from './turns.mjs';
@@ -51,9 +52,12 @@ function table(store) {
   if (!tables.has(db)) { madeTables(store, TABLE); if (!store.readOnly) db.exec(AT_ONCE); tables.add(db); }
   return db;
 }
-// Something kept was found wrong (newest.mjs): what is put down of it was made from the same, and goes too.
-whenForgotten((db, project) => {
-  if (!tables.has(db)) return;
+// What is kept in memory of a film is gone (newest.mjs): whoever asks next waits for it as after a start. Where it was found wrong, what is put
+// down of it was made from the same, and goes too. Where only the room was needed, that is what it is read again from.
+whenForgotten((db, project, { room }) => {
+  if (project === null) { readiness.delete(db); looked.delete(db); }
+  else { readiness.get(db)?.delete(project); for (const k of [...(looked.get(db)?.keys() ?? [])]) if (k.startsWith(`${project}\0`)) looked.get(db).delete(k); }
+  if (room || !tables.has(db)) return;
   try { if (project === null) db.exec('DELETE FROM kept_over'); else db.prepare('DELETE FROM kept_over WHERE project = ?').run(project); } catch { /* one that may only read */ }
 });
 
@@ -237,11 +241,12 @@ export async function lookedOver(store, project, steps, { key = 'O', run = (fn) 
   }
   await of.get(name).done;
 }
-export async function readyAhead(store, { signal, log = () => {}, first = async () => {}, then = async () => {} }) {
+export async function readyAhead(store, { signal, log = () => {}, room = roomAhead, first = async () => {}, then = async () => {} }) {
   const last = store.db.prepare("SELECT max(id) AS id FROM events WHERE project = ? AND class <> 'N'");
   const films = store.db.prepare('SELECT id FROM projects').all().map(({ id }) => ({ id, at: last.get(id).id ?? 0 })).sort((a, b) => b.at - a.at);
   for (const { id } of films) {
-    if (signal.aborted) return;
+    // The film something happened in last is always read. The others are where that leaves room, and else once they are asked for.
+    if (signal.aborted || (id !== films[0].id && !room())) return;
     try {
       await first(id); await filmReady(store, id, 'O', { signal, log });
       // A chat that asked of the film something happened in last is likely to ask again.

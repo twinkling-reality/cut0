@@ -104,7 +104,8 @@ export function forgettable() {
 
 // The things that are kept over a stop as well.
 export const keptOver = () => things.filter((t) => t.disk);
-// Called with (db, project) where something kept was found wrong or no longer holds, project null for all films.
+// Called with (db, project, { room }) where something kept was found wrong or no longer holds, project null for all films. room: nothing was
+// wrong with it, and only the memory was needed.
 const forgets = [];
 export const whenForgotten = (fn) => { forgets.push(fn); };
 
@@ -112,9 +113,9 @@ const plain = (key, v) => (v instanceof Map ? { map: [...v] } : v instanceof Set
 
 // Everything kept of the films of this store is made again when it is next asked for, and what was made
 // from it: for when clips left a film, or are back in it, which no event says of itself.
-export function forgetAll(db) {
+export function forgetAll(db, { room = false } = {}) {
   for (const t of things) t.films(db).clear();
-  for (const fn of forgets) fn(db, null);
+  for (const fn of forgets) fn(db, null, { room });
   turn++;
   for (const empty of answers) empty();
 }
@@ -134,7 +135,7 @@ export async function compareKept(store, { between = () => new Promise((r) => { 
       if (now !== full) {
         differed.push({ what: t.name, project });
         t.films(store.db).delete(project);
-        for (const fn of forgets) fn(store.db, project);
+        for (const fn of forgets) fn(store.db, project, { room: false });
         turn++;
         for (const empty of answers) empty();
       }

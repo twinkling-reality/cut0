@@ -11,7 +11,7 @@ import path from 'node:path';
 import { tmpDir, waitFor } from './helpers.mjs';
 import { CLONE, ENGINE, alive, copies, link, person } from './mac-person.mjs';
 import { freePort, isUp, sleep } from './service-made.mjs';
-import { asking, createKeeper, shortPath, whyLine, builtName, bringTools } from '../mac/keeper.mjs';
+import { asking, createKeeper, shortPath, whyLine, builtName, bringTools, roomFor } from '../mac/keeper.mjs';
 import { holdFolder } from '../src/folder-lock.mjs';
 import { usualData } from '../src/usual-data.mjs';
 
@@ -567,4 +567,9 @@ test('a slow cut0 on the usual port (>3s silent probe) with custom keys is joine
   });
   assert.equal(otherProg.do, 'start');
   assert.equal(otherProg.port, 4757);
+});
+
+test('a Mac with much memory gives cut0 more of it, and one with little is left as it is', () => {
+  const GB = 2 ** 30; assert.deepEqual([8, 16, 24].map((n) => roomFor(n * GB)), [[], [], []]);
+  assert.deepEqual([32, 48, 64, 128].map((n) => roomFor(n * GB)), [4096, 6144, 8192, 8192].map((mb) => [`--max-old-space-size=${mb}`]));
 });
