@@ -84,7 +84,9 @@ const restBetween = (a, b) => b[0].start - endOf(a);
 
 // items: [{ id, start, end (seconds), look (its middle picture as numbers of length 1, or null), at ({ lat, lon } or null) }],
 // all with a time. -> { groups: [[item]], rest (how long a rest parts, in seconds, over the film), kinds, scale }.
-export function partInto(items) {
+export function partInto(items) { const steps = partSteps(items); let x; do x = steps.next(); while (!x.done); return x.value; }
+// The same a day at a time.
+export function* partSteps(items) {
   const all = [...items].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
   if (!all.length) return { groups: [], rest: null, scale: null };
   const gaps = []; let end = all[0].end;
@@ -103,7 +105,7 @@ export function partInto(items) {
       const place = elsewhere(now, next);
       if (gap > TOUCH_S * 5 && saysNew(own, gap) + look * 2 + place > 0) made.push(now = [all[i]]); else now.push(all[i]);
     }
-    groups.push(...joinAlike(joinLone(made, longRest(own), scale), scale).flatMap((g) => partLarge(g, scale)));
+    groups.push(...joinAlike(joinLone(made, longRest(own), scale), scale).flatMap((g) => partLarge(g, scale))); yield;
   }
   return { groups, rest: longRest(film), kinds: film, scale };
 }

@@ -13,7 +13,7 @@ import {
   round2, round3, dayOf, cellOf,
   canSeeSpeech, canSeeClass, safeJson, loadRunsIndex, analyzerMetaOfRun,
 } from './common.mjs';
-import { countedPeople } from './described.mjs';
+import { countedAgain, countedPeople, countedPlain } from './described.mjs';
 import {
   deriveVisionLabelFacts, deriveCameraMotionFacts, deriveVisualQualityFacts,
   deriveShotChangeFacts, deriveShotFramingFacts, deriveVlmShotFacts, summarizeVlmFacts,
@@ -84,20 +84,49 @@ function readProfileWatermarks(store, project, facesEnabled) {
   };
 }
 
+// Whose profiles they are: the person's, or those of whoever may have the same classes of the film and hears of the same films.
+export const profileKind = (reader, project) => (reader.owner ? 'O'
+  : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`);
+
+// What is kept of them over a stop (kept-over.mjs): the marks they were true at with who is in them, and an entry for each clip.
+const MARKS = ['obsMaxEv', 'obsCount', 'obsKey', 'runsKey', 'facesKey', 'placeNamesKey', 'filmUsesKey', 'faceOut', 'peopleIndex', 'peopleByAsset', 'placeNameMap', 'filmUses'];
+export function profilesMade(store, project, kind) {
+  const pc = profileCache.get(store)?.get(`${project}\0${kind}`);
+  return pc?.result ? { marks: Object.fromEntries(MARKS.map((k) => [k, pc[k]])), entries: pc.perAsset } : null;
+}
+// One entry in plain fields, and back.
+export const entryPlain = ({ facts, ...e }) => ({ ...e, counted: countedPlain(e.counted) });
+export const entryAgain = (e) => ({ ...e, counted: countedAgain(e.counted), facts: e.clip.facts });
+export const profilesThere = (store, project, kind) => !!profileCache.get(store)?.get(`${project}\0${kind}`)?.result;
+// Put back as if they had been worked out when the log ended with that event. What is held back and which clips the film has is looked at
+// anew for every clip at the next read, and an entry whose clip is held otherwise, or is gone, falls away there.
+export function putProfiles(store, project, kind, { marks, entries }) {
+  let of = profileCache.get(store);
+  if (!of) profileCache.set(store, (of = new Map()));
+  const key = `${project}\0${kind}`;
+  if (of.get(key)?.result) return;
+  const pc = { ...emptyProfiles(), ...marks, perAsset: entries, result: {} };
+  of.set(key, pc);
+}
+// What makes the faces grouped anew, or the clips looked through: as it is now.
+export const profileMarks = (store, project) => { const { facesKey, assetKey, holdKey } = readProfileWatermarks(store, project, store.settingOf(project, 'vision.faces') === true); return { facesKey, assetKey, holdKey }; };
+
+const emptyProfiles = () => ({
+  headHash: null, kept: -1, obsMaxEv: -1, obsCount: -1, obsKey: null, runsKey: null, holdKey: null, assetKey: null, facesKey: null, placeNamesKey: null, filmUsesKey: null,
+  assets: [], assetById: new Map(), faceOut: { enabled: false, clusters: [] }, peopleIndex: [], peopleByAsset: new Map(), placeNameMap: new Map(), filmUses: new Map(),
+  perAsset: new Map(), // assetId -> { assetSig, holdSig, peopleSig, placeSig, clip, facts }
+  result: null, stats: { hits: 0, partial_rebuilds: 0, full_rebuilds: 0, assets_built: 0 },
+});
+
 export function profileCacheStats(store, project, reader = OWNER_READER) {
-  const isOwner = !!reader.owner;
-  const visKey = isOwner
-    ? 'O'
-    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`;
+  const visKey = profileKind(reader, project);
   const slot = profileCache.get(store)?.get(`${project}\0${visKey}`);
   return slot ? { ...slot.stats, cached_assets: slot.perAsset.size } : null;
 }
 
 export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const isOwner = !!reader.owner;
-  const visKey = isOwner
-    ? 'O'
-    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`;
+  const visKey = profileKind(reader, project);
   const key = `${project}\0${visKey}`;
   const headHash = store.head?.()?.hash ?? null;
   const turn = keptTurn();
@@ -115,29 +144,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const wm = readProfileWatermarks(store, project, facesEnabled);
   if (!pc) {
     if (storeMap.size >= MAX_CACHE) storeMap.clear();
-    pc = {
-      headHash: null,
-      kept: -1,
-      obsMaxEv: -1,
-      obsCount: -1,
-      obsKey: null,
-      runsKey: null,
-      holdKey: null,
-      assetKey: null,
-      facesKey: null,
-      placeNamesKey: null,
-      filmUsesKey: null,
-      assets: [],
-      assetById: new Map(),
-      faceOut: { enabled: false, clusters: [] },
-      peopleIndex: [],
-      peopleByAsset: new Map(),
-      placeNameMap: new Map(),
-      filmUses: new Map(),
-      perAsset: new Map(), // assetId -> { assetSig, holdSig, peopleSig, placeSig, clip, facts }
-      result: null,
-      stats: { hits: 0, partial_rebuilds: 0, full_rebuilds: 0, assets_built: 0 },
-    };
+    pc = emptyProfiles();
     storeMap.set(key, pc);
   }
 
@@ -316,6 +323,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       const pSig = JSON.stringify(peopleByAsset.get(a.id) ?? []);
       if (prev.peopleSig !== pSig) { dirtyAssets.add(a.id); continue; }
       // Refresh cheap overlays on clean cached entries
+      prev.clip.asset = a;
       const fu = filmUses.get(a.id) ?? null;
       prev.clip.in_film = !!fu;
       prev.clip.film_seconds = fu ? round2(fu.s) : 0;

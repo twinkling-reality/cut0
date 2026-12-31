@@ -59,6 +59,12 @@ function partlyOf(store, project, asset, event) {
   const why = partlyRead(rows.find((r) => r.name === 'speech.voice')?.stretches ?? [], rows.filter((r) => r.name === 'speech.text')); all.set(key, { event, why }); return why;
 }
 
+// What is kept of each clip that somebody talks in, a few clips at a time, before all of them are asked for at once.
+export function* doubtedSteps(store, project) {
+  let n = 0; const rows = store.db.prepare("SELECT asset, max(event) AS event FROM observations WHERE project = ? AND name = 'speech.text' AND asset IS NOT NULL GROUP BY asset").all(project); yield;
+  for (const r of rows) if (!store.heldOf(r.asset)) { partlyOf(store, project, r.asset, r.event); if (++n % 50 === 0) yield; }
+}
+
 // Every clip of a film that has a length, each with its state: Map(asset, { state, why? }). Kept until the log goes on or a step that
 // listens changes its state, since every search of the footage asks for it.
 const kept = forgettable();

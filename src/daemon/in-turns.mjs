@@ -8,7 +8,12 @@ import { compareInTurns, copyIndexOf, lookedAtFirst } from '../copies.mjs';
 import { signalsOf, rankMoments } from '../moments.mjs';
 import { projectClipProfiles } from '../footage/profile-cache.mjs';
 import { presenceOfProject } from '../presence.mjs';
-import { readHappenings } from '../happenings.mjs';
+import { partedSteps, readHappenings, seenByClip } from '../happenings.mjs';
+import { filmReady, lookedOver, readyAhead } from '../kept-over.mjs';
+import { knownOf, sureSteps } from '../known.mjs';
+import { movingByClip } from '../seen-moving.mjs';
+import { picturesByClip } from '../visual-search.mjs';
+import { doubtedSteps, wordsByClip } from '../words-read.mjs';
 
 const copies = async (s, p) => { await compareInTurns(s, p); copyIndexOf(s, p); };
 const names = (s, p) => { found(s, p); fileLinks(s, p); };
@@ -35,8 +40,21 @@ const NEEDS = {
 };
 const HERE = '/api/board/';
 
+// The pieces an answer about the whole film is made of, for this reader, the longest apart.
+export function* piecesOf(store, project, reader = OWNER_READER) {
+  copyIndexOf(store, project); yield; projectClipProfiles(store, project); yield; picturesByClip(store, project); yield; yield* partedSteps(store, project); yield; projectClipProfiles(store, project, reader); yield;
+  readHappenings(store, project, reader); yield; yield* doubtedSteps(store, project); wordsByClip(store, project, { owner: !!reader.owner }); yield; seenByClip(store, project, reader); yield; movingByClip(store, project); yield; yield* sureSteps(store, project, reader); yield; knownOf(store, project, reader); yield;
+}
+
+// What is known of a film as this chat may have it, there to be asked (door.mjs readerIn: how it reads).
+export async function readyFor(store, project, { kind, reader, run }) {
+  await lookedAtFirst(store, project); await filmReady(store, project, kind); await lookedOver(store, project, (s, p) => piecesOf(s, p, reader()), { key: kind, run });
+}
+
 export async function readInTurns(store, p, project) {
-  try { await lookedAtFirst(store, project); } catch { /* said by the route */ }
+  // The list of the films is made of what is known of each.
+  const films = p === `${HERE}films` ? store.db.prepare('SELECT id FROM projects').all().map((r) => r.id) : [project];
+  try { for (const id of films) { await lookedAtFirst(store, id); await filmReady(store, id); await lookedOver(store, id, piecesOf); } } catch { /* said by the route */ }
   const list = NEEDS[p.slice(HERE.length).split('/')[0]];
   if (!list || !project || !store.getProject(project)) return;
   for (const read of list) {
@@ -47,8 +65,5 @@ export async function readInTurns(store, p, project) {
   }
 }
 
-// The first look at the clips of all films soon after a start, one after the other, before anybody asks: the one something happened in last comes first.
-export async function lookAhead(store, { signal }) {
-  const films = store.db.prepare('SELECT project FROM events WHERE project IS NOT NULL GROUP BY project ORDER BY max(id) DESC').all();
-  for (const { project } of films) { if (signal.aborted) return; try { await lookedAtFirst(store, project); } catch { return; } await new Promise((go) => { setImmediate(go); }); }
-}
+// The same soon after a start, for all films, before anybody asks: the one something happened in last comes first.
+export const lookAhead = (store, { signal, log }) => readyAhead(store, { signal, log, first: (project) => lookedAtFirst(store, project), then: (project) => lookedOver(store, project, piecesOf) });

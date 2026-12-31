@@ -61,7 +61,7 @@ const asked = kept('who asks to stay out',
   (store, project, was, since) => {
     const news = store.db.prepare("SELECT DISTINCT about_asset AS asset FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('speech.text', 'speech.also') AND about_asset IS NOT NULL").all(since, project);
     return news.length ? readClips(store, project, was, news.map((r) => r.asset)) : was;
-  });
+  }, { disk: { parts: (v) => [v], add: (_, v) => v } });
 
 // ---------- what the person said of it ----------
 
