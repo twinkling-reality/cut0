@@ -592,8 +592,10 @@ holds of that moment. What was put right since is left out for agents until the 
 set is there it says that what joins clips was not looked at.
 
 **What it costs.** Measured on made-up footage and a Mac that was busy with other work. For 3,500 clips in 1,000 happenings one set took 13
-to 19 seconds on that thread, and the comparison of all 6.1 million pairs of clips 14 seconds, once. Meanwhile cut0 went on answering: what
-joins the shots of a page took under 10 ms right after a write, and a read of the links about 90 ms, most of it to see which clips are copies.
+to 33 seconds on that thread, and the comparison of all 6.1 million pairs of clips 14 to 25 seconds, once. With both, cut0 used between 1.2
+and 2 GB of memory. Meanwhile it went on answering: what joins the shots of a page took about 1 ms right after a write, and a read of the
+links up to 94 ms, most of it to see which clips are copies. That is known only after the first look at the copies after a start, which
+held cut0 for 2.4 to 2.8 seconds here, whoever asks for it first.
 A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and only runs when
 nothing else is to be done.
 
