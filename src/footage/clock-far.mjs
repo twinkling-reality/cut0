@@ -340,7 +340,7 @@ export function farClocks(clips, { done = new Set() } = {}) {
   for (const [cam, list] of [...by].toSorted((p, q) => q[1].length - p[1].length)) {
     if (done.has(cam) || (placed.has(cam) && list.every((c) => settled.has(c.asset)))) continue; const mine = list.some((c) => here.has(c));
     const held = (all) => {
-      const others = all.filter((c) => c.cam !== cam); const those = list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)); const tell = (part) => { const by = settingsOf(part, others, span); if (by.some((s) => !s.asks)) return by; const more = settingsOf(part, others, span, true); return more.some((s) => !s.asks) || !by.length ? more : by; }; // what one pair said is not lost where the longer search says nothing
+      const others = all.filter((c) => c.cam !== cam); const those = list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)); const tell = (part) => { const by = settingsOf(part, others, span); const says = (list) => Math.max(0, ...list.map((s) => (s.asks ? 1 : s.own ? 3 : 2))); if (says(by) === 3) return by; const more = settingsOf(part, others, span, true); return says(more) > says(by) ? more : by; }; // the longer search also where it is not known how fast the clock runs, and nothing that was found is lost by it
       const got = tell(those);
       // What was not reached is looked at by itself, as the clock may have been set to something else, of which less is heard.
       const has = new Set(got.flatMap((s) => s.clips.map((c) => c.asset))); const rest = those.filter((c) => !c.known && !has.has(c.asset) && !(c.start >= span[0] - DAY_S && c.start <= span[1] + DAY_S)); const real = got.filter((s) => !s.asks); if (!real.length || !rest.length) return got.filter(worth);
