@@ -332,7 +332,8 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
 - A precedent with `overridden_here` is set aside in this work by the owner. Follow the override.
 - Show every item in `conflicts` to the owner. Never pick a side yourself.
 - Everything you record is at level work. To ask the owner to lift a precedent, propose
-  `lifts` and cite the other works where the same call came up. `board_inbox` tells you when
+  `lifts` and cite the other works where the same call came up. When the owner asked for it to hold in all
+  their films, give their words as `asked` in place of `works`: it waits for their yes. `board_inbox` tells you when
   the owner lifts it or declines.
 - Platform facts are not taste. Record one with `facts`, with its source and date.
 - When you plan a work, read the open setups. Record `setups` on ranges, and `payoffs` that

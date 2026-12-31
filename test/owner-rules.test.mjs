@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { startTestDaemon, boardGet, ownerPost, mint, tool, request, board, bearer, tmpDir } from './helpers.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import { atOdds, readRule } from '../src/owner-rules.mjs';
+import { ruleWords } from '../src/board/rules.js';
 
 const A = 'harbour';
 const B = 'orchard';
@@ -332,6 +333,18 @@ test('a rule an agent asks to lift: kept in this film or taken to all his work',
   await take({ suggestion: u2, level: 'person' }, B);
   assert.equal(d.store.db.prepare('SELECT status FROM level_records WHERE id = ?').get(u2).status, 'lifted');
   assert.equal(byText(await rules(A), 'Let the gate breathe').made_in, 'Orchard film');
+});
+
+test('a rule the owner asked for in all their work needs no other film, only their yes, and shows their words only where they are on record', async () => {
+  const id = (await owned('precedent', { project: B, kind: 'rule', scene: 'whole film', scope: 'rule', text: 'End on the river, not on a face' })).ref;
+  const lift = (more) => tool(d, lane, 'propose', { project: B, lifts: [{ precedent: id, level: 'person', why: 'asked for in chat', ...more }] });
+  const bare = await lift({}); assert.equal(bare.status, 422, bare.text); assert.match(bare.text, /as asked in place of works/);
+  const own = await lift({ works: [B] }); assert.match(own.text, /give their words as asked/);
+  const made = await lift({ asked: 'keep that one for every film I make' }); assert.equal(made.status, 201, made.text); const u = made.json.records.lifts[0];
+  const s = (await rules(B)).suggested.find((x) => x.id === u); assert.deepEqual([s.from, s.told, s.quote ?? null, s.reach], ['lift', true, null, { level: 'person' }]);
+  assert.match(ruleWords(s, { project: B }).who, /^Pacing says you asked for it in all your work, /);
+  assert.equal(byText(await rules(B), 'End on the river, not on a face').reach.level, 'work', 'nothing holds wider before the yes');
+  await take({ suggestion: u, level: 'person' }, B); assert.equal(byText(await rules(A), 'End on the river, not on a face').made_in, 'Orchard film');
 });
 
 test('a no of his that a check holds stops holding when dropped, and holds again when the drop is taken back', async () => {
