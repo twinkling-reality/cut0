@@ -29,6 +29,7 @@ const table = {
   copies: of('copies', [P], 'asset'),
   analyzers: of('analyzers', [P], 'asset layer extractor run_a run_b limit'),
   flags: of('flags', [P], 'kind asset limit'),
+  song: of('song', [P, `${P}/<song>`], 'at for on long then in'),
   'song-maps': of('song-maps', [P, `${P}/<song>`], 'song'),
   references: of('references', [P], 'asset version'),
   assemble: of('assemble', [`${P}/<song>`], 'from to reference max_s in_film target_shot_s start_s end_s limit speech_aware split_edits split_s duck_music duck_db'),

@@ -11,8 +11,9 @@
 //   anything else    is installed but not running
 // `browser` names com.test.player as the default browser. With STUB_OPENED set to a path,
 // com.test.player and com.test.browser make sound only once that file exists (the page opened).
+// With STUB_SOUND set to a file of raw samples, a capture by --pid gives that sound.
 // A capture by --pid streams until stopped (see below); with STUB_TAP_FAILS set it is refused.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const RATE = 48000;
@@ -86,13 +87,14 @@ if (args[0] === 'play') {
     // stub player with "silent" in its address gives zeros.
     let silent = false;
     try { silent = execFileSync('ps', ['-o', 'args=', '-p', opt('--pid')], { encoding: 'utf8' }).includes('silent'); } catch { /* gone */ }
+    const own = process.env.STUB_SOUND ? readFileSync(process.env.STUB_SOUND) : null;
     let i0 = 0;
     const chunk = RATE / 2;
     const timer = setInterval(() => {
       const out = new Float32Array(chunk);
       for (let k = 0; k < chunk; k++, i0++) {
         const t = i0 / RATE;
-        out[k] = silent ? 0 : (t < 2 ? 0 : t < 30 ? 0.005 : 0.1) * Math.sin((2 * Math.PI * 997 * i0) / RATE);
+        out[k] = own ? (i0 * 4 + 4 <= own.length ? own.readFloatLE(i0 * 4) : 0) : silent ? 0 : (t < 2 ? 0 : t < 30 ? 0.005 : 0.1) * Math.sin((2 * Math.PI * 997 * i0) / RATE);
       }
       process.stdout.write(Buffer.from(out.buffer));
     }, 50);

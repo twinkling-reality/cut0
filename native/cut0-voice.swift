@@ -16,6 +16,10 @@
 //            stdin: one audio file per line. How sure SoundAnalysis is, in each second and every half a second as cut0-extract
 //            sound has them, of talking, and of what else a person is heard to do (laughing, breathing, coughing, crying).
 //            {"file", "windows": [{"t", "d", "speech": 0..1, "top": [[label, 0..1]]}]}.
+//   cut0-voice song [--rate 48000]
+//            stdin: the sound itself, one channel of 32 bit floats, for as long as it comes. Only numbers come out, once it is over, and
+//            nothing of the sound is written anywhere: {"step", "seconds", "mix": [dB], "voice": [dB] or null where this Mac cannot
+//            take a voice out, "windows": [[at second, singing 0..1, talking 0..1]]}, dB being RMS over each step.
 import AVFoundation
 import AudioToolbox
 import Foundation
@@ -210,6 +214,90 @@ func sounds() throws {
     emit(["done": true, "files": files.count])
 }
 
+// ---------- a song ----------
+
+let SONG_STEP = 0.05
+let SINGING = ["singing", "choir_singing", "rapping", "humming", "yodeling"]
+final class Sung: NSObject, SNResultsObserving {
+    var list: [[Double]] = []
+    func request(_ request: SNRequest, didProduce result: SNResult) {
+        guard let r = result as? SNClassificationResult else { return }
+        let sure = { (names: [String]) in names.map { r.classification(forIdentifier: $0)?.confidence ?? 0 }.max() ?? 0 }
+        list.append([round3(r.timeRange.start.seconds), round3(sure(SINGING)), round3(sure(["speech"]))])
+    }
+    func request(_ request: SNRequest, didFailWithError error: Error) {}
+}
+// The level of what comes in, step by step.
+struct Levels {
+    let each: Int; var list: [Double] = []; var sum = 0.0; var n = 0
+    init(_ rate: Double) { each = Int((SONG_STEP * rate).rounded()) }
+    mutating func take(_ p: UnsafePointer<Float>, _ count: Int) {
+        for i in 0..<count { let v = Double(p[i]); sum += v * v; n += 1; if n == each { list.append(db()); sum = 0; n = 0 } }
+    }
+    func db() -> Double { max(-120, (100 * log10(sum / Double(max(1, n)) + 1e-12)).rounded() / 10) }
+}
+func song(_ args: [String]) throws {
+    guard let rate = Double(option(args, "--rate") ?? "48000"), rate >= 8000, rate <= 192000,
+          let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { throw fail("--rate is samples a second") }
+    let block = 1024
+    let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+    // The voice alone: null where this Mac has no such unit, and the rest is told all the same.
+    var alone = true; var skip = 0
+    let unit = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_AUSoundIsolation,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+    do {
+        engine.attach(player); engine.attach(unit)
+        engine.connect(player, to: unit, format: format); engine.connect(unit, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: AVAudioFrameCount(block))
+        guard AudioUnitSetParameter(unit.audioUnit, AudioUnitParameterID(kAUSoundIsolationParam_SoundToIsolate), kAudioUnitScope_Global, 0, Float(kAUSoundIsolationSoundType_HighQualityVoice), 0) == noErr,
+              AudioUnitSetParameter(unit.audioUnit, AudioUnitParameterID(kAUSoundIsolationParam_WetDryMixPercent), kAudioUnitScope_Global, 0, 100, 0) == noErr else { throw fail("no voice") }
+        try engine.start(); player.play()
+        var late: Float64 = 0; var size = UInt32(MemoryLayout<Float64>.size)
+        AudioUnitGetProperty(unit.audioUnit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &late, &size)
+        // Late by as much as the unit says, and by one block, since the player begins with the block after the one it is given in.
+        skip = Int((late * rate).rounded()) + block
+    } catch { alone = false }
+    let heard = Sung(); let analyzer = SNAudioStreamAnalyzer(format: format)
+    if let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) {
+        request.windowDuration = CMTime(seconds: 1.0, preferredTimescale: 1000); request.overlapFactor = 0.5
+        try? analyzer.add(request, withObserver: heard)
+    }
+    guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block)) else { throw fail("no memory for the sound") }
+    var mix = Levels(rate), voice = Levels(rate); var at: AVAudioFramePosition = 0; var left = skip
+    // One block through the unit; what it is late by is left off the front.
+    func through(_ b: AVAudioPCMBuffer) {
+        guard alone else { return }
+        player.scheduleBuffer(b)
+        guard (try? engine.renderOffline(b.frameLength, to: out)) == .success, let c = out.floatChannelData else { alone = false; return }
+        let n = Int(out.frameLength); let first = min(n, left); left -= first; voice.take(c[0] + first, n - first)
+    }
+    let input = FileHandle.standardInput; var rest = Data(); let bytes = block * 4
+    func buffer(_ d: Data?, _ n: Int) -> AVAudioPCMBuffer? {
+        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)), let c = b.floatChannelData else { return nil }
+        b.frameLength = AVAudioFrameCount(n)
+        if let d { d.withUnsafeBytes { _ = memcpy(c[0], $0.baseAddress!, n * 4) } } else { memset(c[0], 0, n * 4) }
+        for i in 0..<n where !c[0][i].isFinite { c[0][i] = 0 }
+        return b
+    }
+    func take(_ d: Data) throws {
+        let n = d.count / 4; guard n > 0, let b = buffer(d, n), let c = b.floatChannelData else { return }
+        mix.take(c[0], n); analyzer.analyze(b, atAudioFramePosition: at); at += AVAudioFramePosition(n); through(b)
+    }
+    while true {
+        let more = autoreleasepool { input.availableData }
+        if more.isEmpty { break }
+        rest.append(more)
+        while rest.count >= bytes { let d = rest.prefix(bytes); try autoreleasepool { try take(Data(d)) }; rest.removeFirst(bytes) }
+    }
+    try take(Data(rest.prefix(rest.count / 4 * 4)))
+    // What it still holds back comes out with silence behind it.
+    var tail = skip; while alone, tail > 0 { if let b = buffer(nil, block) { through(b) }; tail -= block }
+    analyzer.completeAnalysis()
+    let steps = mix.list.count
+    emit(["step": SONG_STEP, "seconds": round3(Double(at) / rate), "mix": mix.list, "voice": alone && voice.list.count >= steps ? Array(voice.list.prefix(steps)) as Any : NSNull(), "windows": heard.list])
+}
+
 let mainArgs = CommandLine.arguments
 do {
     switch mainArgs.count > 1 ? mainArgs[1] : "" {
@@ -220,7 +308,8 @@ do {
     case "guesses": try await guesses(mainArgs)
     case "isolate": try isolateAll(mainArgs)
     case "sounds": try sounds()
-    default: throw fail("usage: cut0-voice version|times|guesses|isolate|sounds")
+    case "song": try song(mainArgs)
+    default: throw fail("usage: cut0-voice version|times|guesses|isolate|sounds|song")
     }
 } catch let e as Failure {
     FileHandle.standardError.write(Data("\(e.message)\n".utf8))

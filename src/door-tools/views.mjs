@@ -76,6 +76,7 @@ export function summarize(o) {
   const v = o.value;
   if (!v || typeof v !== 'object') return v;
   if (o.name === 'loudness.momentary') { const vals = v.values.filter((x) => x > -120); return { points: v.values.length, step: v.step, max: vals.length ? Math.max(...vals) : null, unit: v.unit }; }
+  if (o.name === 'music.heard' || o.name === 'listen.song') return { seconds: v.seconds, step: v.step, voice: v.voice !== null, more: 'in words, with exact seconds: cut0://song' };
   if (o.name === 'motion.ydif') return { frames: v.values.length };
   if (o.name === 'sound.windows') return { windows: v.windows.length };
   if (o.name === 'vision.frames') return { frames: v.frames.length };

@@ -35,7 +35,7 @@ export function laughWindows(windows) {
   }
   return out.some((w) => w.sure) ? out.sort((a, b) => a.t - b.t) : null;
 }
-function laughsOf(windows) {
+export function laughsOf(windows) {
   const out = [];
   for (const w of windows) {
     if (!w.sure) continue;
@@ -158,6 +158,8 @@ function rowsFor(store, project, isOwner) {
 }
 
 const memo = new WeakMap();
+// Of each clip by the laughs heard in it: they are the same list for as long as nothing new is found in the clip (profile-cache.mjs).
+const ofLaughs = new WeakMap();
 // Every line of a film that ends in a laugh, the cleanest first: { lines, clips }, clips being what there is
 // to say of each clip that has a laugh. prof: the film's profiles as this reader has them.
 export function laughsOfFilm(store, project, prof, reader = OWNER_READER) {
@@ -170,8 +172,9 @@ export function laughsOfFilm(store, project, prof, reader = OWNER_READER) {
   for (const [id, windows] of prof.laughs) {
     const c = prof.clips.get(id);
     if (!c) continue;
-    const said = rows(id);
-    const found = said ? ofClip(c, windows, wordsSaid(said), { text }) : { out: [], alone: 0 };
+    const by = ofLaughs.get(windows) ?? {}; const way = `${id} ${!!reader.owner} ${text}`;
+    if (!by[way]) { const said = rows(id); by[way] = said ? ofClip(c, windows, wordsSaid(said), { text }) : { out: [], alone: 0 }; ofLaughs.set(windows, by); }
+    const found = by[way];
     for (const l of found.out) lines.push({ ...l, ...(c.day ? { day: c.day } : {}), ...(c.device ? { camera: c.device } : {}) });
     clips.set(id, { alone: found.alone, written: !!c.analyzers.speech });
   }

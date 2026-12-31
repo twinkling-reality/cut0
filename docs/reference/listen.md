@@ -12,7 +12,10 @@ The `listen` tool (scope `propose`) measures the sound of a clip while it plays 
 | `start_s` | Where in the video to start, in seconds, 0 by default. |
 | `seconds` | How long to listen: a whole number from 1 to 600. cut0 listens in real time. |
 | `label` | What the clip is, in a few words, at most 120 characters. Searched by `find`. |
+| `song` | `true` for a song that may go into the cut. Then it is also measured where somebody sings, where the full band comes in and where it can stop, and `cut0://song/<project>/<observation>` tells it at the seconds of the page. The voice is taken out in memory, by macOS, and only its level is kept, twenty times a second. |
 | `id` | With nothing else: the status of a listen. A lane sees its own listens; a run's token sees its own project's alone, and another project's answers as one that does not exist. |
+
+Where the owner turned on Listen to Songs for the film (Settings, Permissions: `agent.songs`), a request with `song: true` for a page of a site songs are on (`SONG_PAGES` in `src/listen.mjs`) starts at once, or when the listen before it is over, and its answer has `allowed_by`. Turned off, those that have not begun wait for a yes like any other.
 
 An agent gives a page and a length, nothing else: cut0 chooses how to play it. A request returns
 `{"id": "listen-<n>", "status": "waiting", "host", "consent", ...}`. `{"id"}` returns its status:

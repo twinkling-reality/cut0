@@ -110,6 +110,7 @@ import { createSpeechMetaViews } from './speech-meta.mjs';
 import { createFusionViews } from './signal-fusion.mjs';
 import { createFlagsViews } from './flag-proposals.mjs';
 import { createPlacesViews } from './places-infer.mjs';
+import { createSongEars } from './song-ears.mjs';
 import { createSongMapsViews } from './song-maps.mjs';
 import { createEditTableViews } from './edit-table.mjs';
 import { createTasteViews } from './taste-rules.mjs';
@@ -444,7 +445,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const marks = marksOf(store);
   marks.follow(workFolders);
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
-  const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
+  const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, songEar: () => extractor.voiceTool(), ...(opts.listen ?? {}) });
   // What a chat shows the person of their footage, from this Mac (chat-view.mjs).
   const chatView = createChatView({
     store, previews, dataDir: realData, log, api: `http://127.0.0.1:${port}`, boardOrigin, opens, pathOf: (fd, st) => pathOf(fd, st),
@@ -460,7 +461,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, small: small.dir, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   // A yes typed in a chat, for what the owner lets one be enough for (said-yes.mjs).
   const saidYes = createSaidYes({ store, dataDir: realData, root: claudeRoot ?? defaultRoot(), skip: claudeCode.skips, log });
-  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), reader: (...a) => filmCut.reader(...a), listOf: (...a) => filmCut.listOf(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, songs: { of: (...a) => songEars.of(...a), songs: (...a) => songEars.songs(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -589,6 +590,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const cutStory = createCutStory({ store, filmCut });
   const storyWays = createStories({ store, cutStory });
   const cutOpened = createCutOpened({ store, cuts: (project) => readSentLedger(store, project).films.map((f) => f.name) });
+  // The songs of the film as a cutter needs them (song-cutter.mjs).
+  const songEars = createSongEars({ store, extractor, sourceOf: ingest.sourceOf, heavy, log });
   const filmStory = createFilmStory({ store, followed: workFolders, filmCut });
   // What fits a place in a cut (fits.mjs). Words are held against pictures where the model for it is on this Mac.
   const modelsDir = defaultSiglipModelsDir(realData);

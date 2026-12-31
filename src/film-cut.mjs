@@ -513,6 +513,8 @@ export function createFilmCut({ store, followed = null }) {
   return {
     pictureOf: (id) => pictures.get(id) ?? null,
     versionAt, playing, cutsWith,
+    // The list a version was made from: { list, frame }, null where cut0 has none.
+    listOf: (project, id) => followed?.versionOf(project, id) ?? null,
     // For the story of a cut (film-story.mjs).
     reader, partsOf, madeIn, whyAt,
     route(p, q) {

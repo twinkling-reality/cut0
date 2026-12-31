@@ -139,5 +139,18 @@ test('the folder after an = is the one used, by a daemon\'s own commands and by 
     assert.match(r.stderr, /^(--_ is not a cut0 command|--(__proto__|constructor)? is not an option of status)/);
   }
   const help = await cut0(['restore', '--help']);
-  assert.deepEqual([help.code, /^usage: cut0 <command>/.test(help.stdout)], [0, true]);
+  assert.deepEqual([help.code, /^usage: cut0 restore /.test(help.stdout)], [0, true]);
+});
+
+test('every command says how it works, and only that one, and run says it in a few lines', async () => {
+  const all = (await cut0(['help'])).stderr;
+  for (const name of Object.keys(COMMANDS).filter((k) => !['help', 'kit'].includes(k))) {
+    const r = await cut0([name, '--help']); assert.equal(r.code, 0, name);
+    assert.match(r.stdout, new RegExp(`^usage: cut0 ${name}\\b`), name); assert.ok(r.stdout.length < all.length / 4, name); assert.doesNotMatch(r.stdout.slice(6), /^usage:/m);
+    if (name === 'token') assert.deepEqual([(await cut0(['help', name])).stdout, (await cut0([name, '-h'])).stdout], [r.stdout, r.stdout]);
+  }
+  const { stdout } = await cut0(['run', '--help']); assert.ok(stdout.split('\n').length < 18);
+  for (const says of [/ffmpeg/, /takes? turns/, /Settings, This Mac/, /137/, /124/, /needs no running cut0/]) assert.match(stdout, says);
+  // What follows the command is the command's own.
+  const its = await cut0(['run', process.execPath, '--help']); assert.match(its.stdout, /^Usage: node/);
 });

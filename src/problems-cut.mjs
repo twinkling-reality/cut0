@@ -24,6 +24,7 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
+import { songProblems } from './problems-songs.mjs';
 
 const OF_FILM = new Set(['owner note', 'kept shot']);
 const MOST_NOTES = 25;
@@ -63,7 +64,7 @@ function checkedIn(parts) {
 
 // cut: { name, parent, root, parts: [{ name, from_s, to_s, made }] } (film-cut.mjs playing), made being the versions that
 // play what that part of the cut plays. shape: gives its shape as an agent reads it (film-shape-read.mjs), or null.
-export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null } = {}) {
+export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null, songs = null } = {}) {
   const { name, root } = cut;
   const seen = (cls) => reader.seen(project, cls ?? 'D');
   const tl = readSentFilmTimeline(store, project, { name, root, lists: true });
@@ -139,6 +140,8 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     const here = on?.cut === name && Number.isFinite(on.t_s) ? on.t_s : null;
     add({ source: 'owner note', check: 'unanswered_owner_note', at_s: here, part: here === null ? null : partAt(parts, here)?.name ?? null, says: `The owner said${on?.cut && here === null ? ` of ${on.cut}${on.at ? `, at ${on.at}` : ''}` : ''}, and nobody answered yet: "${n.text.length > 160 ? `${n.text.slice(0, 157).trimEnd()}...` : n.text}"`, id: n.id });
   }
+
+  if (songs) { const heard = await songProblems(tl, reader, { project, ears: songs }); for (const x of heard.found) add(x); checked.songs = heard.checked; }
 
   // What was measured and nobody asked to be otherwise.
   const measured = [];

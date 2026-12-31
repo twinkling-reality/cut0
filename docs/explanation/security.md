@@ -481,7 +481,7 @@ rebinding. It holds its port on both loopback addresses, `127.0.0.1` and `::1`, 
 `localhost` leads to either, so with another program on one of them it does not start. A write from a
 page on another origin is refused. cut0's own code asks only other programs on this Mac, with two
 exceptions: the public page it plays once you said yes to
-[listening to it](../how-to/listen-to-a-clip.md), which is given nothing of yours, and, once you turn it
+[listening to it](../how-to/listen-to-a-clip.md), or once to the songs of a film, which is given nothing of yours, and, once you turn it
 on yourself, [the stills of clips](#stills-of-clips). The board import reads only from loopback addresses
 and aborts the response stream immediately past its byte cap (see
 [Parser and import limits](../reference/limits.md)). No request that carries anything of a film follows

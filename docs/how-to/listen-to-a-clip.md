@@ -35,6 +35,8 @@ meeting app.
 2. The request waits for you. Its `consent` line names the page (its host first, then the full
    address), the length and what will play it. Nothing plays until you say yes (`listen_go`, or
    `POST /api/owner/listen/go`), and a request you do not answer in 10 minutes expires.
+   Where a chat looks for a song, one yes can do for the whole film: turn on **Listen to Songs** (Settings, Permissions). It covers
+   [sites that songs are on](../reference/listen.md#request), and any other page still asks you.
 3. cut0 opens its own player, a small window in a corner of the screen titled "cut0 is listening".
    The window takes no focus and no clicks. It keeps no cookies and nothing of any browser, and
    presses nothing in the page. It is its own process, so cut0 hears that page alone. cut0 taps

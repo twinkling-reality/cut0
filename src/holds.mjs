@@ -6,6 +6,7 @@
 // A summary of the whole file is given out only while no part of the file is held.
 
 import { mergeHolds } from './records.mjs';
+import { withoutParts } from './song-cutter.mjs';
 
 export const overlaps = (a, b, ranges) => ranges.some(([s, e]) => a < e && b > s);
 const within = (t, ranges) => ranges.some(([s, e]) => t >= s && t < e);
@@ -44,6 +45,7 @@ const clear = (list, r) => list.flatMap((x) => (x.out_s - x.in_s > 0.05 ? spansO
 
 const SERIES = {
   'loudness.momentary': (v, r) => ({ ...v, values: v.values.map((x, k) => (overlaps(v.t0 + k * v.step - LOUDNESS_WINDOW, v.t0 + k * v.step, r) ? null : x)) }),
+  'music.heard': (v, r) => withoutParts(v, r),
   // Each value is the change from the frame before: the first after a held range is from a held frame.
   'motion.ydif': (v, r) => {
     const keep = v.times.map((t, k) => !within(t, r) && !(k > 0 && within(v.times[k - 1], r)));

@@ -15,6 +15,9 @@ import { readMarks } from './clip-marks-read.mjs';
 import { readShots } from './clip-read.mjs';
 import { readRegularNoFollow } from './io-safe.mjs';
 import { whichOn, runProgram } from './doctor-probes.mjs';
+import { EAR_RATE, startEar } from './song-ear.mjs';
+import { heardIn, withoutParts } from './song-cutter.mjs';
+import { wavSamples } from './word-times.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -40,6 +43,7 @@ const K_WEIGHT = 'biquad=b0=1.53512485958697:b1=-2.69169618940638:b2=1.198392810
   + 'biquad=b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=0.99007225036621';
 const BLOCK = 0.05; // seconds per loudness block (2400 samples at 48 kHz)
 export const MUSIC_RATE = 22050; // a song is decoded to this rate (mono) for the music analysis
+const EAR_MAX_S = 900; // of a song so much is heard for where its voice is
 export const MUSIC_MAX_S = 1800; // and at most this much of it: a sound longer than this is a recording, not a song
 const MUSIC_TIMEOUT_MS = 10 * 60 * 1000; // the music analysis of one song is stopped after this long
 const MUTE_FRAME = 128; // samples per frame of a decode with ranges muted (see wav)
@@ -964,6 +968,15 @@ export function createExtractor({
       } finally {
         await dropWav(musicKey);
       }
+    },
+
+    // A song as a cutter needs it (song-cutter.mjs): how loud all of it and the voice alone are, twenty times a second, and what each
+    // second is taken for. mute and pad as in music(). Nothing of the voice is written down.
+    voiceTool,
+    async songHeard(file, { key, stream = 0, mute = [], pad = 0, sourceRate } = {}) {
+      const bin = await voiceTool(); const wavKey = `${key}-song-${++tempSeq}`; const rate = sourceRate > 0 ? sourceRate : mute.length ? await soundRateOf(file, stream) : undefined;
+      const span = muteSpan(mute, { pad, rate: EAR_RATE, sourceRate: rate }); const decoded = await wav(file, wavKey, { stream, rate: EAR_RATE, duration: EAR_MAX_S, mute: span.mute });
+      try { const ear = startEar(bin); try { ear.push(wavSamples(await fsp.readFile(decoded)).samples); return { ...withoutParts(heardIn(await ear.end()), span.muted), muted: span.muted }; } finally { ear.stop(); } } finally { await dropWav(wavKey); }
     },
 
     // What a still says about itself (ImageIO): make, model, software, lens, when and where it was taken.

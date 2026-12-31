@@ -47,6 +47,8 @@ export async function everyRead(d, film, { films = ['film', 'other'], more = {} 
     name: ['speech.text', 'fcp.name', 'fcp.placement'], predicate: ['mood', 'scene.role', 'scene.line', 'film.premise', 'owner.words'], status: ['open', 'answered', 'all', 'live'], author: ['owner', 'maker'], decision: like(/^d\d+$/), branch: like(/^b\d+$/),
     clips: [[{ asset: film.a, in: 0, out: 2, why: 'it opens calmly' }]], question: ['softly'], count: [1], every: [1],
     after: [1, 0], long: ['1', '3'], most: ['2'], instead_of: [1], need: ['softly'], model: ['any'], max_bytes: [1024 * 1024], cut: [...versions, 'harbour-v1'], what: ['said', 'shots', 'tried', 'decided', 'left'], about: ['softly', 'loudly'], pieces: [{ words: ['softly'] }, { words: ['loudly'], people: '1' }], album: [{ names: ['softly.mov', 'loudly.mov'] }, { names: ['softly'], folder: 'made-up' }, { count: 1, folder: 'softly' }],
+    sheet: [true],
+    at: ['0', '1,2'], for: [...versions, 'softly', 'harbour'], on: ['0', '1'], then: [film.song],
     heading: ['parts', 'music'], story: [`film 25 fps\n${film.a}, 0-1.5\n${film.b}, 0-1.5, hear`, `${film.a}, "softly"`], lists: [[]], cut_list: on,
   };
   for (const [name, values] of Object.entries(more)) VALUES[name] = [...(VALUES[name] ?? []), ...values];

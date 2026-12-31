@@ -25,6 +25,8 @@ import { RATE, createMeter, measureClip } from './listen-measure.mjs';
 import { startChrome, sweepProfiles, CHROME, PLAYER_ERROR } from './listen-browser.mjs';
 import { checkPublicUrl, NOT_PUBLIC } from './listen-address.mjs';
 import { startProxy } from './listen-proxy.mjs';
+import { startEar } from './song-ear.mjs';
+import { heardIn } from './song-cutter.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LISTEN_SOURCE = path.join(HERE, '..', 'tools', 'listen', 'cut0-listen.swift');
@@ -336,12 +338,12 @@ const plain = (e) => (e instanceof Refusal ? e.problems.map((p) => p.fix).join('
 // failed.
 // testHost ("127.0.0.1:<port>") lets the real-tap test serve its own page: only that test passes
 // it, and createListener never does.
-export function listen({ capture, separate = null, source, seconds, chrome = CHROME, opener = ['open'], soundWaitMs = 20000, loadMs = 45000, lookup, testHost = null, browsers = BROWSERS, log = () => {}, onEvent = () => {} }) {
+export function listen({ capture, separate = null, songEar = null, source, seconds, chrome = CHROME, opener = ['open'], soundWaitMs = 20000, loadMs = 45000, lookup, testHost = null, browsers = BROWSERS, log = () => {}, onEvent = () => {} }) {
   const addr = { ...(lookup ? { lookup } : {}), testHost };
   let proxy = null;
   let stopped = false;
   let current = null;
-  let separator = null;
+  let separator = null; let ear = null;
   const control = { stop() { stopped = true; current?.stop(); } };
   control.done = (async () => {
     const meters = { mix: createMeter(), speech: createMeter(), music: createMeter(), sfx: createMeter(), rest: createMeter() };
@@ -371,6 +373,7 @@ export function listen({ capture, separate = null, source, seconds, chrome = CHR
       samples += part.length;
       meters.mix.push(part);
       if (separator) windows.push(part);
+      ear?.push(part);
     };
     // The end of what was heard: measured, or why nothing was kept.
     const measure = async ({ name, title = null, fromS = null, extra = {}, tail = '' }) => {
@@ -380,7 +383,9 @@ export function listen({ capture, separate = null, source, seconds, chrome = CHR
       if (splitError) return { status: 'failed', line: splitError.message, heard_s: heard };
       const m = separator ? meters : { mix: meters.mix };
       const measures = measureClip(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.blocks])));
-      return { status: 'done', line: `Listened to ${name ?? 'the clip'} for ${Math.round(heard)} s.${tail}`, heard_s: heard, from_s: fromS, title, name, separated: !!separator, measures, ...extra };
+      // A song for a cut (song-cutter.mjs): numbers too. Without them the rest is kept all the same.
+      const song = ear ? await ear.end().then(heardIn).catch((e) => { log(`listen: where the voice of the song is: ${e.message}`); return null; }) : null;
+      return { status: 'done', ...(song ? { song } : {}), line: `Listened to ${name ?? 'the clip'} for ${Math.round(heard)} s.${tail}`, heard_s: heard, from_s: fromS, title, name, separated: !!separator, measures, ...extra };
     };
 
     // cut0's player or cut0's Chrome: tap first, then the page; close it before the tap ends.
@@ -534,6 +539,7 @@ export function listen({ capture, separate = null, source, seconds, chrome = CHR
     }
 
     try {
+      if (songEar) ear = await songEar().then((bin) => startEar(bin)).catch((e) => { log(`listen: where the voice of the song is: ${e.message}`); return null; });
       if (separate) { separator = startSeparator(separate, { log }); await separator.ready; }
       if (source.url && source.browser) return await owner();
       if (source.url) {
@@ -564,7 +570,7 @@ export function listen({ capture, separate = null, source, seconds, chrome = CHR
       if (!(e instanceof Refusal) && !(e instanceof Error)) throw e;
       return { status: 'failed', line: plain(e), heard_s: samples / RATE, ...(e instanceof Refusal ? { refusal: e } : {}) };
     } finally {
-      await proxy?.close().catch(() => {});
+      await proxy?.close().catch(() => {}); ear?.stop();
       if (separator) { await separator.stop().catch(() => {}); separator.kill(); }
       onEvent({ event: 'end' });
     }
@@ -579,7 +585,7 @@ export const LISTEN_TOOL = {
   description: 'Measure the sound of a public video page while it plays on this Mac, with nothing downloaded: when music enters, how fast it rises, how far under the voices it sits, and loudness over time for the mix, speech, music and effects. '
     + `Give url (a public http(s) page that plays without a sign-in), start_s, seconds (1 to ${MAX_SECONDS}) and label (the clip in your own words). `
     + 'cut0 plays the page in a small player window of its own, or where it does not play there in a headless Chrome of its own, muted, listens in real time, and closes it after. Only numbers are kept. Where the owner set up the local model for it the sound is split into speech, music and effects; without it you get the whole sound\'s loudness over time, with music null. '
-    + 'Nothing plays until the owner says yes: you get {id, status: "waiting"}. Call again with {id} for the status; once done it gives the numbers and the ids of the observations (listen.music, listen.loudness) to read. '
+    + 'Nothing plays until the owner says yes, to this page or once to the songs of the film (song: true): you get {id, status: "waiting"}. Call again with {id} for the status; once done it gives the numbers and the ids of the observations (listen.music, listen.loudness) to read. '
     + 'If the page plays in neither, cut0 itself asks the owner whether to play it in their own browser, and the status names that new listen.',
   inputSchema: {
     type: 'object',
@@ -587,16 +593,23 @@ export const LISTEN_TOOL = {
       project: { type: 'string' }, url: { type: 'string', description: 'a public http(s) page with the video' },
       start_s: { type: 'number', minimum: 0, description: 'where in the video to start, in seconds (0 by default)' },
       seconds: { type: 'integer', minimum: 1, maximum: MAX_SECONDS },
-      label: { type: 'string', description: 'what the clip is, in a few words' }, id: { type: 'string', description: 'a listen id, to read its status' },
+      label: { type: 'string', description: 'what the clip is, in a few words' }, song: { type: 'boolean', description: 'true for a song you may cut to: also measures where somebody sings and where it can stop (cut0://song)' }, id: { type: 'string', description: 'a listen id, to read its status' },
     },
     additionalProperties: false,
   },
 };
 
+// One yes for the songs of a film (setting agent.songs): a listen with song: true starts by itself on a page of one of these, where songs and
+// videos are, and under them. Any other page waits for the owner's yes, and so does a page in the owner's own browser. What the guard
+// of addresses refuses stays refused, and the owner can stop a listen that runs.
+export const SONGS_YES = 'agent.songs';
+export const SONG_PAGES = Object.freeze(['youtube.com', 'youtu.be', 'vimeo.com', 'soundcloud.com', 'bandcamp.com', 'freemusicarchive.org', 'artlist.io', 'epidemicsound.com', 'musicbed.com']);
+export const songPage = (url) => { const h = hostOf(url); return !!h && url.startsWith('https:') && SONG_PAGES.some((x) => h === x || h.endsWith(`.${x}`)); };
+
 const LISTEN_ID = /^listen-[1-9]\d{0,8}$/;
 const WAITING_MAX = 5;
 const ENDED_KEEP = 50;
-const ASK_KEYS = new Set(['project', 'url', 'start_s', 'seconds', 'label', 'id']);
+const ASK_KEYS = new Set(['project', 'url', 'start_s', 'seconds', 'label', 'song', 'id']);
 // Seconds since 2026: an id floor that keeps rising across restarts, so ids never repeat.
 const idFloor = () => Math.max(1, Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000));
 // Where a page is, for every lane: its host. The full address stays with the asking lane and the owner.
@@ -615,23 +628,31 @@ const TAP_DARWIN = [23, 2];
 // no, one listen at a time, the line in the live stream while it runs, and the numbers kept as
 // observations of an extractor run (cut0.listen) when it ends. capture: the capture command (the
 // built tool by default); separate: the separation command, or null when none is set up.
-export function createListener({ store, binDir, log = () => {}, capture = null, separate = null, chrome = CHROME, opener = ['open'], osRelease = os.release(), platform = os.platform(), lookup, browsers = BROWSERS, expiresMs = EXPIRES_MS } = {}) {
+export function createListener({ store, binDir, log = () => {}, capture = null, separate = null, songEar = null, chrome = CHROME, opener = ['open'], osRelease = os.release(), platform = os.platform(), lookup, browsers = BROWSERS, expiresMs = EXPIRES_MS } = {}) {
   const built = createListenTool({ binDir, log });
   const captureCmd = async () => capture ?? [await built()];
   // Built when the daemon starts with a separation set up, else once the owner said yes to a listen; never on an agent's ask.
   if (separate && !capture) built().catch((e) => log(`listen: building the capture tool: ${e.message}`));
   sweepProfiles().catch(() => {});
   const listens = new Map();
-  let counter = 0;
+  let counter = 0; let closing = false;
   const db = store.db;
   const q = {
     max: db.prepare("SELECT max(CAST(substr(json_extract(result, '$.id'), 8) AS INTEGER)) AS n FROM calls WHERE tool = 'listen'"),
     maxKey: db.prepare("SELECT max(CAST(substr(key, 8, instr(key, ':') - 8) AS INTEGER)) AS n FROM call_keys WHERE key LIKE 'listen-%:%'"),
     end: db.prepare("SELECT * FROM calls WHERE via = 'listen' AND tool = 'listen_end' AND json_extract(args, '$.listen') = ? ORDER BY id DESC LIMIT 1"),
     event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
+    yes: db.prepare("SELECT id FROM events WHERE kind = 'setting' AND json_extract(payload, '$.name') = ? AND project IN (?, '*') ORDER BY (project = '*'), id DESC LIMIT 1"),
   };
   const running = () => [...listens.values()].find((l) => l.status === 'running') ?? null;
   const waitingList = () => [...listens.values()].filter((l) => l.status === 'waiting');
+  // Whether the owner's one yes for the songs of this film covers it, asked anew each time, so that it ends when it is turned off.
+  const covered = (l) => l.song === true && !l.browser && songPage(l.url) && store.settingOf(l.project, SONGS_YES) === true;
+  // Starts the next one it covers, where nothing runs.
+  function goOn() {
+    if (running()) return; const l = waitingList().find(covered); if (!l) return;
+    l.allowed = SONGS_YES; begin(l, { id: q.yes.get(SONGS_YES, l.project)?.id ?? null });
+  }
   // Ended listens past the last ENDED_KEEP are let go (their end stays in the activity log).
   function prune() {
     const ended = [...listens.values()].filter((l) => !['waiting', 'running'].includes(l.status));
@@ -656,7 +677,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
   function sweep() {
     let gone = false;
     for (const l of waitingList()) {
-      if (Date.now() >= l.expires) { l.status = 'expired'; note(l, 'listen_end', { listen: l.id, project: l.project, status: 'expired' }); gone = true; }
+      if (Date.now() >= l.expires && !covered(l)) { l.status = 'expired'; note(l, 'listen_end', { listen: l.id, project: l.project, status: 'expired' }); gone = true; }
     }
     if (gone) store.activity.changed?.();
   }
@@ -676,7 +697,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     id: l.id, status: l.status, project: l.project, lane: l.lane,
     by: { lane: l.lane, ...(store.roleOfLane?.(l.lane) ?? { role: null, name: null, mark: null }) },
     url: l.url, host: hostOf(l.url), name: l.name,
-    ...(l.browser ? { browser: l.browserName, asked_by: 'cut0', ...(l.fallbackOf ? { after: l.fallbackOf } : {}) } : {}), start_s: l.start_s, seconds: l.seconds, label: l.label, time: l.time, ...(l.status === 'waiting' ? { expires: new Date(l.expires).toISOString() } : {}),
+    ...(l.browser ? { browser: l.browserName, asked_by: 'cut0', ...(l.fallbackOf ? { after: l.fallbackOf } : {}) } : {}), start_s: l.start_s, seconds: l.seconds, label: l.label, ...(l.song ? { song: true } : {}), ...(l.allowed ? { allowed_by: `the owner's yes to the songs of this film (${l.allowed})` } : {}), time: l.time, ...(l.status === 'waiting' ? { expires: new Date(l.expires).toISOString() } : {}),
     ...(l.result ? { result: l.result } : {}), ...(l.next ? { next: l.next } : {}), line: l.line, consent: consent(l),
   });
 
@@ -690,6 +711,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     if (a.start_s !== undefined && (typeof a.start_s !== 'number' || !Number.isFinite(a.start_s) || a.start_s < 0 || a.start_s > 86400)) throw new Refusal({ field: 'start_s', fix: 'start_s is where in the video to start, in seconds, 0 or more.' });
     if (!isStr(a.label) || a.label.length > LABEL_MAX) throw new Refusal({ field: 'label', fix: `label names the clip in a few words, up to ${LABEL_MAX} characters.` });
     checkShape(a.label, 'label');
+    if (a.song !== undefined && typeof a.song !== 'boolean') throw new Refusal({ field: 'song', fix: 'song is true for a song that may go into the cut, or left out.' });
     const [maj, min] = String(osRelease).split('.').map(Number);
     if (platform !== 'darwin' || maj < TAP_DARWIN[0] || (maj === TAP_DARWIN[0] && min < TAP_DARWIN[1])) {
       throw new Refusal({ field: 'tool', fix: 'listening needs macOS 14.2 or later, which has Core Audio process taps.' }, 409);
@@ -718,9 +740,12 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     const { url } = await checkPublicUrl(a.url, lookup ? { lookup } : {});
     const id = nextId();
     const l = {
-      id, lane: ctx.lane, project: a.project, url, name: `a page on ${hostOf(url)}`, browser: null, start_s: a.start_s ?? 0, seconds: a.seconds, label: a.label.trim(),
+      id, lane: ctx.lane, project: a.project, url, name: `a page on ${hostOf(url)}`, browser: null, start_s: a.start_s ?? 0, seconds: a.seconds, label: a.label.trim(), ...(a.song ? { song: true } : {}),
       time: new Date().toISOString(), expires: Date.now() + expiresMs, status: 'waiting',
     };
+    if (covered(l)) {
+      listens.set(id, l); l.line = `${id} waits until cut0 is done listening to ${running()?.name}: the owner lets it listen to the songs of this film.`; goOn(); prune(); return view(l);
+    }
     l.line = `Asked the owner to let cut0 listen to ${l.name} for ${a.seconds} s: ${id} waits for the owner's yes.`;
     listens.set(id, l);
     prune();
@@ -767,7 +792,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       let r;
       try {
         l.control = listen({
-          capture: await captureCmd(), separate, chrome, opener, log, lookup, browsers, seconds: l.seconds,
+          capture: await captureCmd(), separate, songEar: l.song ? songEar : null, chrome, opener, log, lookup, browsers, seconds: l.seconds,
           source: { url: l.url, start_s: l.start_s, ...(l.browser ? { browser: l.browser } : {}) },
           onEvent: (e) => {
             if (e.event !== 'start') return;
@@ -796,15 +821,16 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       try {
         const m = r.measures;
         const run = store.startRun(extractorActor('listen', 'cut0-listen', '1'), l.project, {
-          params: { listen: l.id, host: hostOf(l.url), start_s: l.start_s, seconds: l.seconds, label: l.label, event: l.event },
+          params: { listen: l.id, host: hostOf(l.url), start_s: l.start_s, seconds: l.seconds, label: l.label, event: l.event, ...(l.allowed ? { allowed: l.allowed } : {}) },
         });
         const about = { label: l.label, host: hostOf(l.url), title: r.title, from_s: r.from_s, heard_s: r.heard_s, ...(r.via ? { via: r.via } : {}) };
-        const [music, loudness] = store.observe(run, [
+        const [music, loudness, song] = store.observe(run, [
           { name: 'listen.music', value: { ...about, split: r.separated, first_sound_s: m.first_sound_s, ...(m.music ?? { music: null }), integrated: m.integrated }, text: l.label },
           { name: 'listen.loudness', value: { ...about, split: r.separated, ...m.loudness, seconds: m.seconds_loudness }, text: l.label },
+          ...(r.song ? [{ name: 'listen.song', value: { ...about, heard: r.song }, text: l.label }] : []),
         ]);
-        l.result = { run, observations: { music, loudness }, ...(r.via ? { via: r.via, browser: r.browser } : {}), title: r.title, from_s: r.from_s, heard_s: r.heard_s, split: r.separated, first_sound_s: m.first_sound_s, music: m.music, integrated: m.integrated };
-        l.line = `${r.line} Read cut0://observation/${music} and cut0://observation/${loudness}.${r.separated ? '' : ' The sound was not split: what in it is music and what a voice is not known.'}`;
+        l.result = { run, observations: { music, loudness, ...(song ? { song } : {}) }, ...(r.via ? { via: r.via, browser: r.browser } : {}), title: r.title, from_s: r.from_s, heard_s: r.heard_s, split: r.separated, first_sound_s: m.first_sound_s, music: m.music, integrated: m.integrated };
+        l.line = `${r.line} Read cut0://observation/${music} and cut0://observation/${loudness}.${song ? ` Before you cut it: cut0://song/${encodeURIComponent(l.project)}/${song}?at=<seconds>.` : ''}${r.separated ? '' : ' The sound was not split: what in it is music and what a voice is not known.'}`;
       } catch (e) {
         log(`listen: ${l.id}: ${e.message}`);
         l.status = 'failed';
@@ -814,6 +840,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     note(l, 'listen_end', { listen: l.id, project: l.project, status: l.status, heard_s: Math.round(r.heard_s ?? 0), ...(l.result ? { result: l.result } : {}) });
     prune();
     store.activity.changed?.();
+    if (!closing) goOn();
   }
 
   // A new listen that cut0 itself puts to the owner: the same page in the owner's default
@@ -828,7 +855,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     const id = nextId();
     const n = {
       id, lane: l.lane, project: l.project, url: l.url, name: l.name, browser: b.bundle, browserName: b.name ?? b.bundle, fallbackOf: l.id,
-      start_s: l.start_s, seconds: l.seconds, label: l.label, time: new Date().toISOString(), expires: Date.now() + expiresMs, status: 'waiting',
+      start_s: l.start_s, seconds: l.seconds, label: l.label, ...(l.song ? { song: true } : {}), time: new Date().toISOString(), expires: Date.now() + expiresMs, status: 'waiting',
     };
     n.line = `cut0 asked the owner whether to play ${n.name} in ${n.browserName}: ${id} waits for the owner's yes.`;
     listens.set(id, n);
@@ -891,10 +918,11 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
       return undefined;
     },
     // The listens waiting for the owner's yes, for the live stream.
-    waiting() { sweep(); return waitingList().map(view); },
+    waiting() { sweep(); return waitingList().filter((l) => !covered(l)).map(view); },
     // GET /api/board/listens: every listen since the daemon started, newest first.
     view(p) { if (p !== '/api/board/listens') return undefined; sweep(); return { listens: [...listens.values()].reverse().map(view) }; },
     async stopAll() {
+      closing = true;
       clearInterval(timer);
       const l = running();
       if (l) { l.control.stop(); await l.done; }

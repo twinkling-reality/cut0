@@ -83,6 +83,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
+import { passagesFor, songAsked, songsFor, songsTold, songTold, twoFor } from './door-tools/song.mjs';
 import { fitsAsked, fitsTold } from './door-tools/fits.mjs';
 import { happeningsForAgent } from './door-tools/happenings.mjs';
 import { askedOf, whereElse } from './where-else.mjs';
@@ -1133,6 +1134,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       try { [proj, cut] = [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null]; } catch { throw new Refusal({ field: 'uri', fix: 'film-shape address is cut0://film-shape/<project> or cut0://film-shape/<project>/<cut>.' }); }
       return filmShape.read(proj, cut, { owner: false, seen, shown, lane: calling.getStore() ?? null }).then((r) => ({ uri, ...r }));
     }
+    if (uri.startsWith('cut0://song/') && filmCut?.songs) {
+      const { project, song, at, scene, on, long, then, into } = songAsked(uri); const reader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      if (song !== null && then) return twoFor(uri, { store, project, filmCut, song, then, at, into, reader });
+      if (song !== null && (scene !== null || long !== null)) return passagesFor(uri, { store, project, filmCut, song, scene, long, on, reader });
+      if (scene !== null) return songsFor(uri, { store, project, filmCut, scene, on, reader });
+      return song === null ? songsTold(uri, filmCut.songs.songs(project, reader)) : filmCut.songs.of(project, song, reader).then((s) => songTold(uri, s, at));
+    }
     if (uri.startsWith('cut0://fits/') && filmCut?.fits) return filmCut.fits.at({ ...fitsAsked(uri), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }).then((a) => fitsTold(uri, a));
     if (uri.startsWith('cut0://repeats/')) {
       const rm = /^cut0:\/\/repeats\/([^/?]+)$/.exec(uri);
@@ -1476,7 +1484,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const out = (all) => (limit || rest ? all : problemsForAgent(all, BUDGET.problems));
       store.needProject(proj);
       const cut = filmCut?.playing(proj, version) ?? null;
-      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
+      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, songs: filmCut?.songs ?? null, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
       if (!/^(?:[bx]\d+|sc\d+|a[0-9a-f]{16}|film)$/.test(version)) {
         const cuts = readSentLedger(store, proj, { reader: who }).films.map((x) => x.name);
         throw new Refusal({ field: 'version', fix: `${JSON.stringify(version)} is no cut that was sent${cuts.length ? ` (the newest: ${cuts.slice(-5).join(', ')})` : ', and none was sent yet'}, and no version of a part ("b12", from cut0://story/${proj}).` }, 404);

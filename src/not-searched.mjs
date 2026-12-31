@@ -50,6 +50,8 @@ export function coveredBy(uri, { missing = false } = {}) {
   if (missing && BY_ID.has(kind)) return RECORDS;
   // The first page on where a film stands says it in its text, among what a chat is told as it begins.
   if (kind === 'so-far' && !/^cut0:\/\/so-far\/[^/?]+\/./.test(uri)) return [];
+  // Of a song by itself nothing is kept back. Which one fits a part goes by what is known of that part.
+  if (kind === 'song') return /[?&]for=/.test(uri) ? RECORDS : [];
   const covers = Object.hasOwn(READS, kind) ? READS[kind] : [];
   return kind === 'footage' && /[?&](person=|view=people\b)/.test(uri) ? [...covers, 'faces'] : covers;
 }

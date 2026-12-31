@@ -96,6 +96,7 @@ function itemsOf(store, project, profiles) {
 // The clips that are held back whole are in no profile: only when they were filmed is read here, so that a happening is
 // the same for the person before and after, and the person sees what is held.
 function heldWhole(store, project, profiles) {
+  if (!store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE project = ?').all(project).some((r) => !profiles.clips.has(r.asset) && store.heldOf(r.asset) === true)) return [];
   const newest = (name) => { const m = new Map(); for (const r of store.db.prepare('SELECT asset, value FROM observations WHERE project = ? AND name = ? ORDER BY event').all(project, name)) m.set(r.asset, parse(r.value)); return m; };
   let taken = null; let camera = null; const out = [];
   for (const asset of store.listAssets(project)) {

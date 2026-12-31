@@ -13,6 +13,7 @@ import {
   heardShares, speechSpans, topLabels, moments,
 } from '../common.mjs';
 import { ASKED } from '../asked.mjs';
+import { hearSong } from '../../song-ears.mjs';
 
 export function createAudioHandlers(ctx) {
   const {
@@ -273,6 +274,8 @@ export function createAudioHandlers(ctx) {
     for (const { t, t_end: tEnd, ...e } of out.entries ?? []) range(t, tEnd, { name: 'music.entry', value: e, text: `music entry ${e.kind ?? ''}`.trim() });
     store.observe(run, items);
     if (why) return { status: 'skipped', note: why };
+    // And where its voice is. A Mac that cannot tell that has the rest all the same, and it is tried again when somebody asks (song-ears.mjs).
+    if (asset.type === 'audio' && !out.silent) await hearSong({ store, extractor }, { asset, project: job.project, file, stream, sourceRate, key: `${asset.id}-${job.id}` }).catch((e) => { if (e?.name === 'AbortError') throw e; ctx.log?.(`where the voice of a song is was not heard: ${String(e?.message ?? e).split('\n')[0].slice(0, 160)}`); });
     const marks = out.marks.length ? `; ${out.marks.map((m) => m.kind).join(', ')}` : '';
     const phr = (out.phrases ?? []).length ? `, ${out.phrases.length} phrases` : '';
     return { note: out.tempo ? `${Math.round(out.tempo.bpm)} BPM, ${out.beats.length} beats, ${out.sections.length} sections${phr}${marks}` : `no beat: ${out.no_beat}` };
