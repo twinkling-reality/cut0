@@ -145,3 +145,15 @@ The script measures six dimensions (selectable with `--only`):
 
 Pass `--quick` for a scaled-down smoke run (covered by `test/bench-realsize.test.mjs`), or `--json`
 for machine-readable output on stdout.
+
+## The first answers after a start
+
+```sh
+node scripts/bench-start.mjs --dir <folder> --make
+node scripts/bench-start.mjs --dir <folder> [--only nothing,find,later,page,questions,links]
+```
+
+`--make` makes a film of 3,546 clips and 1.3 million events in that folder, with nothing filmed in it, which
+takes some minutes and about 1.5 GB. Without it cut0 is started anew for each line, through the real daemon,
+and the table says how long the answer took, how much of it the thread worked (which says more on a busy
+Mac than the clock), and the longest stretches in which nobody else was answered.

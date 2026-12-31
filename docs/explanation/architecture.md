@@ -40,6 +40,23 @@ nothing in it. See [Update cut0](../how-to/update.md).
 Views are tables built from the log for fast reads: assets, observations, claims, posts and story
 records. They can always be built again from the log.
 
+What an answer about a whole film is put together from (every fact of every clip, which file is which
+clip, the clocks of the cameras) is worked out of those tables and held in memory. For a film of 150
+clips or more it is also kept in the table `kept_over`, so that a start need not work it out again. That
+table holds nothing the records do not hold already, and it is no view: a start does not check it, and it
+may be deleted at any time. Beside it stand the event it was true at, that event's hash, and a digest of
+the code that made it. Where any of them does not match, all of it is thrown away and made anew in a
+thread of its own, while everybody else is answered. What came since that event is read on from there.
+
+A clip that is held back takes its rows out of the table with the very event that says so. A change of
+what is shared takes out the rows of every agent, and a clip that leaves the film takes out those of the
+whole film. This also holds for what is written while cut0 is off. Every clip's holds are looked at once
+more before the first answer.
+
+After a start each large film is read ahead a piece at a time, the one something happened in last first,
+and whoever asks goes before what is only read ahead. A stop waits 8 seconds at most for a step that is
+running. What is not through by then is queued again and done after the next start.
+
 Jobs, what the worker does next and has done, are kept beside the log and are not part of it. Once a
 day the rows of jobs that ended well over 30 days ago, and were run again since, are taken away. Every
 failed job and the newest run of each stay, and the counts go on counting the ones that went.
