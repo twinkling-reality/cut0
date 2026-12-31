@@ -4,7 +4,7 @@
 // anyone's: the ids, words and places come from a small seeded random. size.described: how many of the
 // clips have a description in words, all unless it says so. size.whole: the series are as long as the programs
 // write them, a loudness each 50 ms, a movement each frame and a look each second, and the camera moves, for a test of what
-// reading them costs.
+// reading them costs. size.camera, size.minute: which camera a clip is of, and at which minute it was filmed.
 import crypto from 'node:crypto';
 import { DAEMON, extractorActor, agentActor } from '../src/store.mjs';
 import { recordsOf, sequenceAssetId, EXTRACTOR as FCP, TOOL as FCP_TOOL } from '../src/fcp/connector.mjs';
@@ -37,7 +37,7 @@ export function makeRealSize(store, { project = 'film', size = SIZE } = {}) {
       const run = (env, params, items) => store.observe(store.startRun(env, project, { asset: id, params }), items);
       const range = (a, b) => ({ asset: id, in: `${Math.floor(a * 10)}/10`, out: `${Math.floor(b * 10)}/10` });
       store.recordAsset(E.probe, project, { id, path: `/made-up/day${Math.floor(i / 90)}/clip_${i}.mov`, type: 'video', probe: { type: 'video', bytes: 1000, width: 1920, height: 1080, duration: dur, duration_exact: `${frames}/30`, fps: 30, rate: '30', frames, codec: 'hevc', audio: 'aac' } });
-      run(E.meta, { reader: 2 }, [{ name: 'meta.camera', value: { make: 'MadeCam', model: pick(['MC-1', 'MC-2']) } }, { name: 'meta.taken', value: { time: new Date(Date.parse('2026-02-01T08:00:00Z') + i * 240e3).toISOString(), day: null } }]);
+      run(E.meta, { reader: 2 }, [{ name: 'meta.camera', value: { make: 'MadeCam', model: size.camera ? size.camera(i) : pick(['MC-1', 'MC-2']) } }, { name: 'meta.taken', value: { time: new Date(Date.parse('2026-02-01T08:00:00Z') + (size.minute ? size.minute(i) * 60e3 : i * 240e3)).toISOString(), day: null } }]);
       const level = -38 + rnd() * 18;
       run(E.loudness, { block_s: step.loud }, [{ name: 'loudness.momentary', value: { t0: 0.4, step: step.loud, values: Array.from({ length: Math.floor(dur / step.loud) }, () => r3(level + rnd() * 12)) } }, { name: 'loudness.summary', value: { integrated: r3(level), lra: 6, true_peak: -2, unit: 'LUFS' } }]);
       run(E.motion, { scale: 320 }, [{ name: 'motion.ydif', value: { times: Array.from({ length: Math.floor(dur / step.move) }, (_, k) => r3(k * step.move)), values: Array.from({ length: Math.floor(dur / step.move) }, () => r3(1 + rnd() * 9)) } }, { name: 'motion.held', value: { count: 0, frames: [] } }]);
