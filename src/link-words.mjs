@@ -4,6 +4,7 @@
 // clips (look.here), it is told no more than an agent may know, and no pair is asked twice as long as its words are the same.
 //
 //   judgeSome(store, project, reader, { ask, stop })   asks about what was not asked yet; ask({ prompt }) -> its words
+import { outdate } from './links-kept.mjs';
 import { linksOf } from './story-links.mjs';
 import { VERDICTS, judgedIn, wroteVerdict } from './link-verdicts.mjs';
 
@@ -23,12 +24,13 @@ export function verdictFrom(text) {
   let v = null; try { v = JSON.parse(/\{[^]*\}/.exec(String(text))?.[0] ?? ''); } catch { return null; }
   const kind = String(v?.kind ?? '').toLowerCase(); if (!VERDICTS.includes(kind)) return null; const why = typeof v.why === 'string' ? v.why.replace(/\s+/g, ' ').replace(/\s*\u2014\s*/g, ', ').trim().slice(0, 200) : null; return { kind, ...(why ? { why } : {}) };
 }
-export const leftToJudge = (store, project, reader) => { const had = judgedIn(store, project); return linksOf(store, project, reader).maybe.filter((x) => !had.has(x.key)); };
-export async function judgeSome(store, project, reader, { ask, stop = () => false, most = Infinity, onOne = () => {} } = {}) {
-  const left = leftToJudge(store, project, reader); const done = { asked: 0, yes: 0, silent: 0, left: left.length };
+// maybe: the pairs, where they were put together before (links-kept.mjs).
+export const leftToJudge = (store, project, reader, maybe = linksOf(store, project, reader).maybe) => { const had = judgedIn(store, project); return maybe.filter((x) => !had.has(x.key)); };
+export async function judgeSome(store, project, reader, { ask, stop = () => false, most = Infinity, onOne = () => {}, maybe = undefined } = {}) {
+  const left = leftToJudge(store, project, reader, maybe); const done = { asked: 0, yes: 0, silent: 0, left: left.length };
   for (const x of left) {
     if (done.asked >= most || stop()) break; const v = verdictFrom(await ask({ prompt: askOf(x) })); wroteVerdict(store, project, x.key, v ?? { kind: 'none', silent: true });
     done.asked += 1; done.left -= 1; if (!v) done.silent += 1; else if (v.kind !== 'none') done.yes += 1; onOne(done);
   }
-  return done;
+  if (done.asked) outdate(store, project); return done;
 }

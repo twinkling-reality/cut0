@@ -7,6 +7,7 @@
 //
 //   leftToMark(store, project)            how many clips have no marks, or old ones
 //   markSome(store, project, { stop })    makes them, a part at a time: each part is kept whole or not at all
+//   writeMarks(store, project, part)      keeps one part, for who has them made on a thread of its own (links-worker.mjs)
 //   alikeIn(store, project)               what was found: { marks: Map(clip -> marks), pairs: [{ kind, a, b, i, j, alike }], of }
 import { burstsOf, bodiesOf, eventsOf, ledOf } from './clip-events.mjs';
 import { measuredOf } from './clip-seconds.mjs';
@@ -130,7 +131,14 @@ const breathe = () => new Promise((go) => { setImmediate(go); });
 const PART = 20;
 // The clips one after the other: the marks of one, then those of all that came before beside them. `stop` is asked before each of them,
 // and what is done by then is kept. compared: how many pairs of clips were held against each other.
-export async function markSome(store, project, { stop = () => false, part = PART, onPart = () => {} } = {}) {
+// write: who keeps a part, where that is not to be done here.
+export function writeMarks(store, project, { removed, put, pairs }) {
+  const db = tables(store); const drop = db.prepare('DELETE FROM link_alike WHERE project = ? AND (a = ? OR b = ?)'); const out = db.prepare('DELETE FROM link_marks WHERE project = ? AND clip = ?'); const row = db.prepare('INSERT INTO link_marks (project, clip, made_of, marks) VALUES (?, ?, ?, ?) ON CONFLICT (project, clip) DO UPDATE SET made_of = excluded.made_of, marks = excluded.marks');
+  const pair = db.prepare('INSERT OR REPLACE INTO link_alike (project, kind, a, b, i, j, alike) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  store.atomic(() => { for (const c of removed) { drop.run(project, c, c); out.run(project, c); } for (const x of put) row.run(project, ...x); for (const p of pairs) pair.run(project, p.kind, p.a, p.b, p.i, p.j, r3(p.alike)); });
+  turns.set(store, (turns.get(store) ?? 0) + 1);
+}
+export async function markSome(store, project, { stop = () => false, part = PART, onPart = () => {}, write = (x) => writeMarks(store, project, x) } = {}) {
   const db = tables(store); const { all, left, gone, had } = leftOf(store, project); const done = { clips: 0, compared: 0, left: left.length, of: all.length }; if (!left.length && !gone.length) return done;
   const marks = new Map(db.prepare('SELECT clip, marks FROM link_marks WHERE project = ?').all(project).map((r) => [r.clip, JSON.parse(r.marks)])); const { dim, matrix, of: shown } = picturesByClip(store, project);
   // The first, the middle and the last picture of a clip, outside of what is held back.
@@ -146,16 +154,8 @@ export async function markSome(store, project, { stop = () => false, part = PART
   };
   // A clip that is out again takes with it what it was counted for beside the others.
   const letGo = (clip) => { const was = marks.get(clip); if (!was) return; marks.delete(clip); removed.add(clip); for (const [c, its] of marks) if (beside(clip, was, c, its, -1).length) changed.add(c); };
-  const keep = () => {
-    if (!changed.size && !removed.size && !pairs.length) return;
-    const drop = db.prepare('DELETE FROM link_alike WHERE project = ? AND (a = ? OR b = ?)'); const out = db.prepare('DELETE FROM link_marks WHERE project = ? AND clip = ?'); const put = db.prepare('INSERT INTO link_marks (project, clip, made_of, marks) VALUES (?, ?, ?, ?) ON CONFLICT (project, clip) DO UPDATE SET made_of = excluded.made_of, marks = excluded.marks');
-    const pair = db.prepare('INSERT OR REPLACE INTO link_alike (project, kind, a, b, i, j, alike) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    store.atomic(() => {
-      for (const c of removed) { drop.run(project, c, c); out.run(project, c); }
-      for (const c of changed) if (marks.has(c)) put.run(project, c, had.get(c), JSON.stringify(marks.get(c)));
-      for (const p of pairs) pair.run(project, p.kind, p.a, p.b, p.i, p.j, r3(p.alike));
-    });
-    changed.clear(); removed.clear(); pairs = []; turns.set(store, (turns.get(store) ?? 0) + 1);
+  const keep = async () => {
+    if (!changed.size && !removed.size && !pairs.length) return; const x = { removed: [...removed], put: [...changed].filter((c) => marks.has(c)).map((c) => [c, had.get(c), JSON.stringify(marks.get(c))]), pairs }; changed.clear(); removed.clear(); pairs = []; await write(x, done);
   };
   for (const c of gone) letGo(c);
   for (const [n, x] of left.entries()) {
@@ -164,9 +164,9 @@ export async function markSome(store, project, { stop = () => false, part = PART
     for (const [c, its] of marks) { for (const f of beside(x.clip, mine, c, its, 1)) { near8[f.kind].push({ ...f, a: x.clip, b: c }); changed.add(c); } done.compared += 1; }
     for (const k of KINDS) pairs.push(...near8[k].sort((a, b) => b.alike - a.alike).slice(0, KEEP));
     marks.set(x.clip, mine); changed.add(x.clip); had.set(x.clip, x.made_of); done.clips += 1; done.left -= 1;
-    if ((n + 1) % part === 0) { keep(); onPart(done); await breathe(); }
+    if ((n + 1) % part === 0) { await keep(); onPart(done); await breathe(); }
   }
-  keep(); return done;
+  await keep(); return done;
 }
 
 // What was found, as it is kept: nobody's holds are looked at here, whoever asks for them does.

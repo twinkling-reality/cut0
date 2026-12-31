@@ -77,7 +77,7 @@ export const COMMANDS = {
       columns: takes({ count: 0 }),
       clips: takes({ values: 'data keys project', flags: 'json', count: 1 }),
       footage: takes({ values: 'sheets day happening limit data keys project', flags: 'json', count: 1 }),
-      look: takes({ values: 'write shares from to pages happening clip stills data keys project', flags: 'json', count: 1 }),
+      look: takes({ values: 'write shares from to pages happening file stills data keys project', lists: 'clip', flags: 'lift json', count: 1 }),
       song: takes({ values: 'song length within big-at big ends start data keys project', lists: 'keep without use', flags: 'json', count: 1 }),
       stories: takes({ values: 'data keys project', flags: 'json', count: 2 }),
       loved: takes({ values: 'data keys', flags: 'json', count: 1 }),

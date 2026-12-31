@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { offered } from '../src/clip-questions/open.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
-import { KNOW, UNSURE, madeQuestions } from './clip-questions-made.mjs';
+import { KNOW, UNSURE, madeQuestions, seenMoving } from './clip-questions-made.mjs';
 import { boardGet, mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
 import { madeClip } from './moments-made.mjs';
 
-const RIGHT = 'put the cattle on the boat'; const WAGER = 'He bet that it would rain, and lost his dry clothes';
+const RIGHT = 'put the cattle on the raft'; const WAGER = 'He bet that it would rain, and lost his dry clothes';
 let d; let store; let c; let token;
 before(async () => {
   d = await startTestDaemon('clip-questions', { workFolders: false, claudeCode: false, fcpWatch: false }); store = d.store; await d.ingest.stop();
@@ -24,6 +24,7 @@ const act = async (body, status = 201, project = 'lake') => { const r = await ow
 const ask = async (name, args) => { const r = await tool(d, token, name, args); assert.ok(r.status < 300, r.text.slice(0, 600)); return r.json; };
 const read = (uri) => ask('read', { uri });
 const share = (name, value, project = 'lake') => ownerPost(d, 'setting', { project, name, value });
+const waits = async (project) => (await read(`cut0://turns/${project}`)).waits_for_person?.open ?? 0;
 const ofKind = async (kind, project) => (await page(project)).questions.find((q) => q.kind === kind) ?? null;
 const marked = async (asset, project = 'lake') => (await boardGet(d, `/api/board/asset/${asset}/record?project=${project}&known=1`)).json;
 
@@ -51,11 +52,11 @@ test('an answer stands with the clip as their words: on their page, for an agent
   let told = await read(`cut0://asset/${c.kettle}`); assert.equal(told.waits_for_person, undefined); assert.equal(told.person_says[0].words_kept, true); assert.doesNotMatch(JSON.stringify(told), /cattle/); assert.match(told.known, /confirmed by a person/); assert.doesNotMatch(told.known, /not confirmed/);
   await share('share.speech', true); told = await read(`cut0://asset/${c.kettle}`); assert.equal(told.person_says[0].said, RIGHT); assert.equal(told.person_says[0].quote, UNSURE);
   assert.deepEqual((await read(`cut0://seconds/lake/${c.kettle}`)).person_says, [`What is said: ${RIGHT}`], 'and with the seconds of it');
-  const found = await ask('find', { project: 'lake', phrasings: ['cattle on the boat'] }); assert.match(JSON.stringify(found), /cattle/, 'found by their words'); assert.ok(JSON.stringify(found).includes(c.kettle));
+  const found = await ask('find', { project: 'lake', phrasings: ['cattle on the raft'] }); assert.match(JSON.stringify(found), /cattle/, 'found by their words'); assert.ok(JSON.stringify(found).includes(c.kettle));
   // The other film never heard the line itself.
   const later = await marked(c.kettle, 'later'); assert.equal(later.known.person, true); assert.equal(later.answers[0].said, RIGHT); assert.deepEqual((await page('later')).questions, []);
   assert.equal(offered(store, 'later').waiting, 0); await share('share.speech', true, 'later');
-  const there = await ask('find', { project: 'later', phrasings: ['cattle on the boat'] }); assert.ok(JSON.stringify(there).includes(c.kettle), 'and in the search of the other film'); assert.doesNotMatch(JSON.stringify(there), /lake/i);
+  const there = await ask('find', { project: 'later', phrasings: ['cattle on the raft'] }); assert.ok(JSON.stringify(there).includes(c.kettle), 'and in the search of the other film'); assert.doesNotMatch(JSON.stringify(there), /lake/i);
 });
 
 test('one that is skipped stays away, and comes back when something new is known of it', async () => {
@@ -92,9 +93,10 @@ test('an agent can add one, once for the same question, and it comes before the 
 });
 
 test('no more than five are offered in half a day, and the others are there for who asks for more', async () => {
-  store.createProject(DAEMON, { id: 'long', title: 'Long' });
-  for (let n = 0; n < 9; n++) madeClip(store, 'long', { n: 100 + n, at: `2024-08-0${n + 1}T10:00:00+02:00`, said: [[2, 'speaker-1', `something odd number ${n}`, { alike: 0.3, over_db: 20 }]], heard: [[4.6, 6, 'laughter', 0.9]] });
-  let p = await page('long'); assert.deepEqual([p.questions.length, p.waiting], [5, 4]); for (const q of p.questions.slice(0, 3)) await act({ question: q.key, skip: true }, 201, 'long');
-  p = await page('long'); assert.deepEqual([p.questions.length, p.waiting], [2, 4]); p = await page('long', '&more=1'); assert.deepEqual([p.questions.length, p.waiting], [5, 1]);
-  assert.equal(offered(store, 'long', { now: Date.now() + 13 * 3600e3 }).questions.length, 5, 'and half a day later five again');
+  store.createProject(DAEMON, { id: 'long', title: 'Long' }); const clip = (n, more = {}) => madeClip(store, 'long', { n: 100 + n, at: `2024-08-0${n + 1}T10:00:00+02:00`, ...more });
+  for (let n = 0; n < 5; n++) clip(n, { said: [[2, 'speaker-1', `the pelican swallowed lantern ${n}`, { alike: 0.3, over_db: 20 }]], heard: [[4.6, 6.6, 'laughter', 0.9]], people: 4 });
+  for (let n = 5; n < 8; n++) seenMoving(store, 'long', clip(n), [[0, 12]], [{ before: { from_s: 1, to_s: 4, what: 'a man stands there' }, turn: { from_s: 4, to_s: 5, at_s: 4.5, at_by: 'measured', what: 'he bows' }, after: { from_s: 5, to_s: 8, what: 'they laugh' }, who: ['man'], reaction: 'they laugh', kind: 'joke', know_first: `he lost a bet about lantern ${n}`, said: [], heard: false }]);
+  let p = await page('long'); assert.deepEqual([p.questions.length, p.waiting], [5, 2], 'and of one kind no more than four'); assert.equal((await waits('long')), 5); for (const q of p.questions.slice(0, 3)) await act({ question: q.key, skip: true }, 201, 'long');
+  p = await page('long'); assert.equal(p.questions.length, 2); assert.equal(await waits('long'), 2, 'an agent hears of the same'); p = await page('long', '&more=1'); assert.deepEqual([p.questions.length, p.waiting], [4, 0]);
+  assert.equal(offered(store, 'long', { now: Date.now() + 13 * 3600e3 }).questions.length, 4, 'and half a day later all that are left');
 });

@@ -82,7 +82,8 @@ Nothing is held up by it.
 - **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or
   more of their shots are here again by the same seconds. Each has their own words and the day. What only sounds alike is not counted.
 
-`--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
+`--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`, and `links` where what
+joins two clips was not looked at in full), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
 `turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
 
 ## Small first

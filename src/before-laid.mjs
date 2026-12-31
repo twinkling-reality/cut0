@@ -55,7 +55,10 @@ export function givesCause(text) {
 // A link that was found between two clips (story-links.mjs) is a cause where it says that the second comes of the first, or answers it: the same person or
 // place, or two pictures of one shape, are none. Links are found by what is said and seen, so one that is less likely than not counts for nothing here.
 const CAUSES = new Set(['cause', 'answer', 'joke', 'back', 'missing']); const LIKELY = 0.5;
-const linkedIn = (store, project, reader) => { const of = joinsOf(store, project, reader); return (a, b) => { const x = of(a, b); return x && CAUSES.has(x.kind) && x.sure >= LIKELY ? x : null; }; };
+const linkedIn = (store, project, reader) => { const of = joinsOf(store, project, reader); return Object.assign((a, b) => { const x = of(a, b); return x && CAUSES.has(x.kind) && x.sure >= LIKELY ? x : null; }, { known: of.known, shared: of.shared }); };
+
+// What of the links is not in that answer.
+const linksLeft = ({ known, shared }) => (!known ? { links: 'What joins clips across the footage is still being put together, so it is not looked at here.' } : !shared ? { links: 'What joins two clips is not told where it rests on what the owner does not share.' } : {});
 
 // ---------- all of it ----------
 
@@ -80,7 +83,7 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
     const videos = shots.filter((s) => typeOf(s.asset) === 'video'); const still = videos.filter((s) => !inMotion(s));
     const said = [...songsIn(songs), ...momentsIn(shots), ...noes()(shots, self)]; const unlooked = looked()(shots.map((s) => s.asset));
     if (!none.length && !still.length && !said.length && !unlooked) return null;
-    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, at: still.map(at) }, said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
+    return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, at: still.map(at) }, said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
   };
 
   function songsIn(songs) {
@@ -135,7 +138,7 @@ const places = (list) => { const l = list.slice(0, MOST).map((x) => [x.name, x.a
 export function toldTo(out, { files = true, how = 'Say of each why it follows the one before', head = 'Before it is made, and nothing is held up by it', skip = [], nameOf = (id) => id } = {}) {
   if (!out) return null; const { cause, still, unlooked } = out; const said = out.said.filter((x) => !skip.includes(x.what)); if (!cause.none && !still.shots && !said.length && !unlooked) return null;
   const lines = [
-    cause.none ? `${cause.none} of ${shots_(cause.of)} ${cause.none === 1 ? 'has' : 'have'} no cause given${places(cause.at)}: nothing says why ${cause.none === 1 ? 'it follows' : 'they follow'} the one before. ${how}, or take another.` : null,
+    cause.none ? `${cause.none} of ${shots_(cause.of)} ${cause.none === 1 ? 'has' : 'have'} no cause given${places(cause.at)}: nothing says why ${cause.none === 1 ? 'it follows' : 'they follow'} the one before. ${how}, or take another.${cause.links ? ` ${cause.links}` : ''}` : null,
     still.shots ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
     unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet. Look first with cut0 kit look or look_at_happenings if you have not seen them.` : null,
     ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${x.text ? `: ${quoted(x.text, 160)}` : ''}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,

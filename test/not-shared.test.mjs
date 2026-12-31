@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test, before, after } from 'node:test';
 import { everyRead, given } from './every-read.mjs';
-import { ownerPost, startTestDaemon, tool } from './helpers.mjs';
+import { ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
 import { makePrivateFilm } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
@@ -36,7 +36,12 @@ after(() => d?.stop());
 test('every read that leaves something out for a switch of the owner\'s says so, and none says it once it is shared', { timeout: 600000 }, async () => {
   const token = key('inside', 'film');
   const uris = every.addresses().filter((u) => !/^cut0:\/\/projects?\b/.test(u)), asks = every.calls();
-  const read = async (words, records) => { await share(words, records); return (await given(d, token, uris, asks)).answers; };
+  const read = async (words, records) => {
+    await share(words, records);
+    // What joins clips is put together in the background, and what is laid is held against it once it is there: so it is there, each time.
+    await waitFor(async () => { const r = (await tool(d, token, 'read', { uri: 'cut0://links/film' })).json; return r.links && !r.made; }, { timeoutMs: 60000 });
+    return (await given(d, token, uris, asks)).answers;
+  };
   const off = await read(false, false);
   const silent = {};
   for (const [what, says, on] of [['speech', SPEECH, await read(true, false)], ['records', RECORDS, await read(false, true)]]) {

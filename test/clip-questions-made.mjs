@@ -22,7 +22,7 @@ export async function madeFiles(dir, seconds = 12) {
   return out;
 }
 
-export const UNSURE = 'put the kettle on the boat'; export const KNOW = 'that he lost a bet the day before';
+export const UNSURE = 'put the kettle on the raft'; export const KNOW = 'that he lost a bet the day before';
 const UNCLEAR = { alike: 0.4, over_db: 20 }; const CLEAR = { alike: 1, over_db: 20 };
 export const seenMoving = (store, project, asset, spans, moments = []) => store.observe(store.startRun(extractorActor('moments', 'made', '1'), project, { asset }), [
   { name: 'clip.motion', about: { asset }, value: { version: 2, per_s: 4, by: 'local', model: 'made', spans, left: 0, lines: [] }, class: 'D' },
@@ -32,9 +32,9 @@ export const seenMoving = (store, project, asset, spans, moments = []) => store.
 export function madeQuestions(store, project, files = {}) {
   store.createProject(DAEMON, { id: project, title: 'A Week at the Lake' }); const day = (n, hour) => `2024-06-0${n}T${String(hour).padStart(2, '0')}:00:00+02:00`; const own = (name) => (files[name] ? { path: files[name] } : {});
   const c = {
-    kettle: madeClip(store, project, { n: 1, at: day(1, 10), said: [[2, 'speaker-1', UNSURE, UNCLEAR]], heard: [[4.2, 6, 'laughter', 0.9]], ...own('kettle') }),
+    kettle: madeClip(store, project, { n: 1, at: day(1, 10), said: [[2, 'speaker-1', UNSURE, UNCLEAR]], heard: [[4.2, 6, 'laughter', 0.9]], people: 4, ...own('kettle') }),
     bet: madeClip(store, project, { n: 2, at: day(1, 14), bursts: [[6, 9]], ...own('bet') }),
-    laugh: madeClip(store, project, { n: 3, at: day(2, 10), said: [[0.5, 'speaker-1', 'nice weather today', CLEAR]], heard: [[7, 9, 'laughter', 0.9]], size: [720, 1280], ...own('laugh') }),
+    laugh: madeClip(store, project, { n: 3, at: day(2, 10), said: [[0.5, 'speaker-1', 'nice weather today', CLEAR]], heard: [[7, 9, 'laughter', 0.9]], people: 4, size: [720, 1280], ...own('laugh') }),
     clear: madeClip(store, project, { n: 4, at: day(2, 15), said: [[2, 'speaker-1', 'the oven is on fire', CLEAR]], heard: [[4, 6, 'laughter', 0.9]] }),
     idle: madeClip(store, project, { n: 5, at: day(3, 9), said: [[2, 'speaker-1', 'some words in the wind', UNCLEAR]] }),
     held: madeClip(store, project, { n: 6, at: day(3, 12), said: [[2, 'speaker-1', 'nobody may hear this', UNCLEAR]], heard: [[3.8, 6, 'laughter', 0.9]] }),

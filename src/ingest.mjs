@@ -28,6 +28,7 @@ import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createLookHere } from './ingest/handlers/look-here.mjs';
 import { createMoments } from './ingest/handlers/moments.mjs';
 import { createLinks } from './ingest/handlers/links.mjs';
+import { createLinkMaker } from './links-kept.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
 import { MOVED, createMoved } from './ingest/handlers/moved.mjs';
@@ -84,6 +85,7 @@ export function createIngest({
   const momentsH = createMoments(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   ctx.lookMoving = momentsH;
   const linksH = createLinks(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
+  const linkMaker = createLinkMaker({ store, log, onMade: (project) => { if (linksH.made(project).length) wakeAll(); } });
   const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
@@ -284,7 +286,7 @@ export function createIngest({
     running: scheduler.running,
     stopHidden: scheduler.stopHidden,
     idle: scheduler.idle,
-    async stop() { ended = true; clearInterval(lookingAgain); clearInterval(countsOver); lookingAgain = countsOver = null; await scheduler.stop(); await counting; },
+    async stop() { ended = true; clearInterval(lookingAgain); clearInterval(countsOver); lookingAgain = countsOver = null; await linkMaker.stop(); await scheduler.stop(); await counting; },
     folder,
     queuePostMedia(post) {
       for (const m of post.media) {

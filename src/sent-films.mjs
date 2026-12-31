@@ -354,7 +354,7 @@ export const partsKept = (store, project) => (store.seesPrivateNames(project) ? 
 
 // working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
 // lists: also the file of each part's list, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
-export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null } = {}) {
+export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null, over = false } = {}) {
   store.needProject(project);
   const root = folder ?? inferProjectRoot(store, project);
   const fmt = format ?? (root && fs.existsSync(root) ? readProjectFormat(root, store, project) : null);
@@ -410,7 +410,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
         const parsed = parseEditTableTsv(fs.readFileSync(part.file, 'utf8'), { part: part.name });
         for (const r of parsed.rows) {
           if (r.kind !== 'pic' && r.kind !== 'title' && r.kind !== 'gap') continue;
-          if (r.lane && r.lane !== 0) continue;
+          if (r.lane && r.lane !== 0 && !(over && r.kind === 'pic')) continue;
           if (!Number.isFinite(r.rec_in) || !Number.isFinite(r.rec_out) || r.rec_out <= r.rec_in) continue;
           if (r.rec_out > maxRecOut) maxRecOut = r.rec_out;
           const filmInFrames = partStartFrames + r.rec_in;
