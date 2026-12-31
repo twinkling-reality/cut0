@@ -60,11 +60,13 @@ const makers = new WeakMap(); const read = new WeakMap();
 function rowOf(store, project, kind) {
   const row = table(store).prepare('SELECT rests, old, made, took_ms FROM link_sets WHERE project = ? AND reader = ?').get(project, kind); if (!row) return null; const by = per(read, store.db, () => new Map()); const key = `${project} ${kind}`; const was = by.get(key); if (was?.made === row.made && was.rests === row.rests) { was.old = row.old; return was; }
   const { list, clips, ...said } = JSON.parse(store.db.prepare('SELECT links FROM link_sets WHERE project = ? AND reader = ?').get(project, kind).links); const of = new Map(); for (const x of list) for (const c of new Set([x.a.clip, x.b.clip, ...x.also.map((e) => e.clip)])) per(of, c, () => []).push(x);
-  const set = { ...row, ...said, list, of, files: new Map(clips.map((l) => [l[0], l])), clipOf: new Map(clips.flatMap((l) => l.map((f) => [f, l[0]]))) }; by.set(key, set); return set;
+  const set = { ...row, kind, ...said, list, of, files: new Map(clips.map((l) => [l[0], l])), clipOf: new Map(clips.flatMap((l) => l.map((f) => [f, l[0]]))) }; by.set(key, set); return set;
 }
 const inHold = (hold, from, to) => hold === true || (Array.isArray(hold) && hold.some(([a, b]) => a < to && b > from));
+// More was shared with them just now: what was made for one who may have less is theirs too, until their own is there. Never the other way round.
+const lesser = (store, project, kind) => (kind === 'O' ? null : table(store).prepare("SELECT reader FROM link_sets WHERE project = ? AND reader LIKE 'A%' ORDER BY made DESC").all(project).map((r) => r.reader).filter((r) => [...r].every((x, i) => x <= kind[i])).map((r) => rowOf(store, project, r))[0] ?? null);
 export function lastSet(store, project, reader) {
-  const kind = kindOf(reader, project); const set = rowOf(store, project, kind); const since = set && changedSince(store, project, set.rests); const stale = !set || !!set.old || since.last > set.rests; if (stale) makers.get(store.db)?.want(project, kind, set); if (!set) return null;
+  const kind = kindOf(reader, project); const own = rowOf(store, project, kind); const set = own ?? lesser(store, project, kind); const since = set && changedSince(store, project, set.rests); const stale = !own || !!set.old || since.last > set.rests; if (stale) makers.get(store.db)?.want(project, kind, own); if (!set) return null;
   const inFilm = (file) => store.db.prepare('SELECT 1 FROM main.asset_paths WHERE project = ? AND asset = ?').get(project, file);
   // Something is held back that this set does not know: which of its clips it is another file of is not known either, so none is told of.
   if (!reader.owner && since.holds.some((h) => h.id > set.rests && !set.clipOf.has(h.file) && inFilm(h.file))) return null;
@@ -72,8 +74,8 @@ export function lastSet(store, project, reader) {
   const filesOf = (clip) => set.files.get(clip) ?? [clip]; const holds = new Map(); const holdsOf = (clip) => per(holds, clip, () => filesOf(clip).map((f) => store.heldOf(f)).filter(Boolean)); const held = (clip, from, to) => holdsOf(clip).some((h) => inHold(h, from, to));
   const here = (clip) => !out.size || filesOf(clip).some((f) => !out.has(f)); const may = (x) => x.rests.every(([c]) => here(c)) && (reader.owner || (!(names && x.named) && x.rests.every(([c, from, to]) => !fixed.has(c) && !held(c, from, to))));
   const told = (list) => list.filter(may).map((x) => (x.more?.length ? { ...x, more: x.more.filter(may) } : x));
-  return { made: set.made, took_ms: set.took_ms, stale, words: set.words, marks: set.marks, clipOf: set.clipOf, held, has: (clip) => set.files.has(clip) && here(clip) && (reader.owner || !holdsOf(clip).includes(true)), list: () => told(set.list), of: (clip) => told(set.of.get(clip) ?? []),
-    maybe: () => told(JSON.parse(store.db.prepare('SELECT maybe FROM link_sets WHERE project = ? AND reader = ?').get(project, kind).maybe)) };
+  return { made: set.made, took_ms: own ? set.took_ms : 0, stale, words: own || kind.at(-1) === set.kind.at(-1) ? set.words : 'What people say was shared just now. Links made from it are being put together and are not in this answer.', marks: set.marks, clipOf: set.clipOf, held, has: (clip) => set.files.has(clip) && here(clip) && (reader.owner || !holdsOf(clip).includes(true)), list: () => told(set.list), of: (clip) => told(set.of.get(clip) ?? []),
+    maybe: () => told(JSON.parse(store.db.prepare('SELECT maybe FROM link_sets WHERE project = ? AND reader = ?').get(project, set.kind).maybe)) };
 }
 export async function setSoon(store, project, reader, { first_ms = FIRST_MS, newer_ms = NEWER_MS } = {}) {
   const maker = makers.get(store.db); const kind = kindOf(reader, project); const began = Date.now();

@@ -356,14 +356,15 @@ export function setOf(store, project, reader) {
 
 // Whether two shots laid one after the other are joined by anything known: (a, b) => { why, kind, sure } or null. a, b: { asset, in_s, out_s },
 // a the earlier one in the cut. A cause and a question only count with a as the first of the two. It is answered from the last finished set and
-// waits for nothing, so null says only that none is known: not where the words are not shared, nor before the first set is there.
+// waits for nothing, so null says only that none is known. Before the first set is there `known`
+// is false, and `shared` is false where the reader may not have all that links are made from.
 export function joinsOf(store, project, reader) {
-  const set = lastSet(store, project, reader); if (!set) return () => null; const meets = (e, s) => e.in_s < s.out_s + 0.5 && e.out_s > s.in_s - 0.5;
-  return (a, b) => {
+  const set = lastSet(store, project, reader); if (!set) return Object.assign(() => null, { known: false }); const meets = (e, s) => e.in_s < s.out_s + 0.5 && e.out_s > s.in_s - 0.5;
+  return Object.assign((a, b) => {
     const [p, q] = [set.clipOf.get(a.asset) ?? a.asset, set.clipOf.get(b.asset) ?? b.asset];
     const x = set.of(p).find((l) => { const first = [l.a, ...l.also]; const there = first.some((e) => e.clip === p && meets(e, a)) && l.b.clip === q && meets(l.b, b); return there || (!['cause', 'answer'].includes(l.kind) && l.b.clip === p && meets(l.b, a) && first.some((e) => e.clip === q && meets(e, b))); });
     return x ? { why: x.why, kind: x.kind, sure: x.sure } : null;
-  };
+  }, { known: true, shared: reader.owner || (canSeeSpeech(reader, project, 'P') && !!reader.seen(project, 'P')) });
 }
 
 // ---------- what is told ----------
@@ -393,7 +394,7 @@ export async function tellLinks(store, project, { limit = null, kind = null, ass
   const set = await setSoon(store, project, reader); if (!set) return { project, ...(asset ? { asset } : {}), line: 'The links of this film are being put together for the first time. In a large film that takes a minute: ask again then. Whether there are any is not known yet.' };
   const clip = asset ? set.clipOf.get(asset) ?? asset : null; if (asset && !set.has(clip)) throw new Refusal({ field: 'asset', fix: `there is no clip ${asset} in ${project} that you may read: cut0://footage/${project} has them.` }, 404);
   // What is in the cut is told by copies of a clip too, and which those are is compared in turns with whatever else is asked for.
-  await compareInTurns(store, project); const list = set.list(); const against = againstOf(store, project, reader, set); const fits = (x) => !kind || x.kind === kind || x.more.some((y) => y.kind === kind); const { marks } = set;
+  await compareInTurns(store, project); await new Promise((go) => { setImmediate(go); }); const list = set.list(); const against = againstOf(store, project, reader, set); const fits = (x) => !kind || x.kind === kind || x.more.some((y) => y.kind === kind); const { marks } = set;
   const unknown = {
     ...(set.stale ? { made: `These were put together at ${set.made}. Something of the footage changed since, and is not in them yet. What was held back since is left out.` } : {}), words: set.words,
     ...(marks.left ? { pictures: `In ${marks.left} of ${n(marks.of, 'clip')} it is not compared yet where people stand, how the camera moves and what the place looks like. cut0 does it when nothing else is to be done.` } : {}),

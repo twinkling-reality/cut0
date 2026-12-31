@@ -578,22 +578,37 @@ after a second, or what set it up.
 | `shape`, `movement` | People stand in the same places of the picture, or the camera is led the same way at about the same speed |
 
 Words count by how rare they are in this film. A word that many happenings have, and about 1,500 everyday ones such as "table" or
-"crowd", make no link alone. What lies far apart in time and is rare comes first.
+"crowd", make no link alone. What lies far apart in time and is rare comes first. How many happenings a rare word may be in hardly grows
+with the film: 3 in a small one and 4 in a large one, or 8 where somebody who looked said that the thing may come back. From 80 happenings
+on it is the days that count, a single word in both says less, and what the two sentences have in common besides says more. Of each kind
+only the best are kept, 60 at the most, so that a film of any size has some hundreds of links.
 
-**What it costs.** A clip is held beside each other clip once, and what was compared stays. A new clip among 1,000 is 1,000 comparisons.
-For 1,000 made-up clips all 499,500 took 7 seconds on one Mac, in turns of at most 0.4 seconds, after the copies of clips were found,
-which cut0 does anyway. It begins when somebody first asks for links and only runs when nothing else is to be done. The answer itself
-is made in about 0.3 seconds when something in the film changed, else in a few milliseconds.
+**The last finished set.** No question puts links together. That is done on a thread of its own, and what it made is kept, for each reader
+by what is shared with them. An answer comes from the last finished set. Where something of the footage changed since, `made` says so and
+of when the set is, and a new one is made in the background, at most one ninth of the time. What a chat that cuts writes changes no link.
+A set from before never tells what was held back since: each link names every stretch its words come from, and each is held against the
+holds of that moment. What was put right since is left out for agents until the next set. The first set of a film is waited for up to
+25 seconds, and then the answer says that it is being put together. What cut0 says of a cut before it is made never waits: before the first
+set is there it says that what joins clips was not looked at.
+
+**What it costs.** Measured on made-up footage and a Mac that was busy with other work. For 3,500 clips in 1,000 happenings one set took 13
+to 19 seconds on that thread, and the comparison of all 6.1 million pairs of clips 14 seconds, once. Meanwhile cut0 went on answering: what
+joins the shots of a page took under 10 ms right after a write, and a read of the links about 90 ms, most of it to see which clips are copies.
+A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and only runs when
+nothing else is to be done.
 
 **What it misses.** On a made-up half year of 77 clips all ten planted links came back, eight of them among the first eleven, with three
-of the first ten not planted. The rules were made on that set. On a set written without sight of the rules, and only measured on, one of
+of the first ten not planted. The rules were made on that set. With the same ten links in 3,500 clips, whose words come as often as words do
+in talk, nine came back among 229 links, seven of them among the first fifteen, with four of the first ten not planted. The one that did not
+is a thing that two people who looked each wrote down once, with no other word in common. That film is made up too, and how many links of a
+real one are any good was not counted. On a set written without sight of the rules, and only measured on, one of
 ten came back, and seven of the first ten were not planted. People say a thing in other words the second time, and ordinary code does not
 see that "not a single puncture" and a wheel in a ditch are one story.
 
 So where the owner has turned on Describe on This Mac, the model on this Mac is asked about the pairs that have a little in common, words
-alone, at most two for each clip and none twice. With a stand-in that is never wrong, six of those ten came back, which is the most that
+alone, at most two for each clip, 400 in a film, and none twice. With a stand-in that is never wrong, six of those ten came back, which is the most that
 way can give. With the real model five of ten came back, with five of the first ten not planted, in 27 seconds for 36 pairs
-(`scripts/links-eval/run.mjs`). What it says is marked as a guess by the model. Nor was it measured on
+(`scripts/links-eval/run.mjs`). On another set written the same way it was seven of ten, where words alone found four. What it says is marked as a guess by the model. Nor was it measured on
 real pictures how alike two of them must be to be one place.
 
 ## What happens when in a clip
