@@ -19,7 +19,7 @@ const light = (file) => [...execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '
 function film(shots) {
   const dir = tempDir('cut0-kit-joins-');
   const at = path.join(dir, 'film');
-  initFilmKit(at, { title: 'Made up', fps: String(FPS), parts: ['Opening'], width: 320, height: 180 });
+  initFilmKit(at, { title: 'Made up', fps: String(FPS), parts: ['Opening'], width: 640, height: 360 });
   let rec = 0;
   const rows = shots.map(([color, seconds, ends], i) => {
     const file = path.join(dir, `${color}.mp4`);
