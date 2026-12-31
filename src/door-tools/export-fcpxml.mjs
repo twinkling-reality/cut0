@@ -12,6 +12,7 @@ import { seconds, readTv, readRangeUri, rateOf, isProjectRate } from '../time.mj
 import { ASK_AFTER } from '../rulings.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { checkShape } from '../door-filter.mjs';
+import { MINUTE_S, smallFirstOf } from '../first-minute.mjs';
 import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { resolveCutList } from './cut-list.mjs';
 import { short, plural } from './views.mjs';
@@ -248,7 +249,9 @@ export function createExportTool({
         : ranges.filter((r) => getAsset(r.asset)?.type !== 'audio').map((r, i) => ({ ...r, ...(base ? { theirs: true } : { why: its[i]?.asset === r.asset ? its[i].why : null }) }));
       const songs = withCutList ? resolvedCutList.connected.filter((c) => c.role === 'music' && c.asset).map((c) => ({ asset: c.asset.id, name: null, at_s: c.at_s ?? null })) : [];
       const told = toldTo(beforeLaid(store, a.project, graph.reader())(from(pics), songs), { files: false, head: 'Against it, and nothing is held up by it', how: 'A cut_list says it in the note of each clip, a version in the note of its ranges' });
-      return told ? { reply: { ...(told.unlooked ? { unlooked: told.unlooked } : {}), before: told.before }, line: `\n${told.line}` } : { reply: {}, line: '' };
+      // A whole film whose first minute has no yes: said, with the call that shows that minute. Not of the owner's own timeline.
+      const all = from(pics); const small = base ? null : smallFirstOf(store, a.project, all, { id: isOf?.id ?? null, reader: graph.reader(), of: isOf ? { branch: isOf.id } : { ranges: all.filter((s) => s.at_s < MINUTE_S).map((s) => ({ asset: s.asset, in: round6(s.in_s), out: round6(s.out_s) })) } });
+      return { reply: { ...(told?.unlooked ? { unlooked: told.unlooked } : {}), ...(told ? { before: told.before } : {}), ...(small ? { first_minute: small } : {}) }, line: [told?.line, small].filter(Boolean).map((l) => `\n${l}`).join('') };
     };
     if (a.dry_run === true) {
       await turn();

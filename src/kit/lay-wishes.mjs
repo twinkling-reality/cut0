@@ -43,7 +43,7 @@ function cutsOf(lists, know) {
     const cut = parts.length ? of(f.name, parts, []) : null; if (cut) cut.pairs = pairsOf(cut.two, now.two, fps); made.set(f.name, cut); return cut;
   };
   const named = (t) => { const k = only(t); return /^(?:the)?(?:very)?first(?:cut|version|one)?$/.test(k) ? sent[0] : /^(?:the)?last(?:cut|version|one)?$/.test(k) ? last() : sent.find((f) => only(f.name) === k) ?? sent.find((f) => /^(?:cut)?\d+$/.test(k) && only(f.name) === `cut${k.replace(/\D/g, '')}`); };
-  const last = () => sent.find((f) => f.name === lists.film?.sent?.last_sent) ?? sent.at(-1);
+  const last = () => lists.film?.lastSent ?? sent.at(-1);
   const heard = new Map();
   const said = (cut) => { if (!heard.has(cut)) heard.set(cut, know.shared ? wordsHeard(cut.film, know, fps) : null); return heard.get(cut); };
   return { now, fps, said, all: () => sent.map(load).filter(Boolean), last: () => (last() ? load(last()) : null), cut: (t) => { const f = named(t); return f ? load(f) : null; }, names: sent.map((f) => f.name) };

@@ -7,14 +7,18 @@
 //   - Runs cut0's rule-gated measurements (repeats + audio stats) without hardcoded fails
 //   - --sent --told "..." snapshots part tables into sent/<name>/, updates LAST-SENT.txt, records in cut0
 //   - --replies keeps there what the agent replies to each comment of the owner's
+//   - --first-minute sends the first minute alone; a whole film whose first minute has no yes is sent with --whole (../first-minute.mjs)
 //   - --set-ups keeps there what the cut sets up and where that comes back (set-ups.mjs)
 import fs from 'node:fs';
 import path from 'node:path';
 import { ffmpeg } from '../media.mjs';
-import { SENT_NOTE, readProjectFormat, readFilmManifest, listSentFilms } from '../work-folders/project-format.mjs';
+import { SENT_NOTE, lastWhole, readProjectFormat, readFilmManifest, listSentFilms } from '../work-folders/project-format.mjs';
 import { loadFilmTableUses, findRepeats } from '../repeat-finder.mjs';
 import { beforeLaid, shotsOfCut, toldTo } from '../before-laid.mjs';
 import { compareSentFilms } from '../sent-compare.mjs';
+import { LONG_S, firstMinute as firstMinuteOf, rowsOfCut, smallFirst } from '../first-minute.mjs';
+import { firstMinuteLists, framesOf } from './first-minute-lists.mjs';
+import { parseNoteOrigin } from '../note-origin.mjs';
 import { refusal, saidTooMuch } from './declared-words.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { clipOfRow, inferProjectRoot, readSentFilmTimeline } from '../sent-films.mjs';
@@ -252,6 +256,15 @@ export async function buildKitPreview(rootDir, given = {}) {
   try { return await previewIn(rootDir, given, aside); } finally { for (const dir of aside) fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// The line of a whole film whose first minute has no yes (../first-minute.mjs), or null. With what they are told of it, the call is as it is run.
+function smallLine({ store, project, root, partsDir, manifest, fps, cutName, told, sent }) {
+  let at = 0; const parts = manifest.parts.map((p) => { const list = findPartTsv(partsDir, p.name); const start_s = at / fps; at += list ? framesOf(fs.readFileSync(list, 'utf8')) : 0; return { list, start_s, end_s: at / fps }; });
+  const long_s = at / fps; if (long_s <= LONG_S) return null;
+  const is = firstMinuteOf(store, project, { root }).of({ long_s, rows: rowsOfCut({ parts, fps, clip_of: clipOfRow(store, project, root) }), self: cutName });
+  const dir = path.relative(process.cwd(), root) || '.'; const at_ = dir.startsWith('..') ? root : dir;
+  return smallFirst(is, { long_s, name: cutName, call: `${sent ? 'Nothing was sent.' : ''}\nThe first minute alone: cut0 kit send ${/\s/.test(at_) ? JSON.stringify(at_) : at_} --first-minute --told ${told ? JSON.stringify(String(told).trim()) : '"<what they will see and hear in it>"'}`, again: sent ? '\nAll of it, where they asked for that or you mean it: the same again with --whole.' : null });
+}
+
 // The movie of each part: where the list of parts says, unless another part's is there.
 function moviesOfParts(parts, dir) {
   const out = [];
@@ -269,6 +282,8 @@ async function previewIn(rootDir, {
   replies = null,
   setUps = null,
   instead = false,
+  firstMinute = false,
+  whole: asWhole = false,
   force = false,
   updateManifest = true,
   clock = true,
@@ -278,12 +293,26 @@ async function previewIn(rootDir, {
 }, aside) {
   const absRoot = path.resolve(rootDir);
   told = unbracket(told);
-  const fmt = readProjectFormat(absRoot, store, project);
-  const manifest = readFilmManifest(absRoot, fmt);
+  let fmt = readProjectFormat(absRoot, store, project);
+  let manifest = readFilmManifest(absRoot, fmt);
   if (!manifest || !manifest.parts.length) {
     throw new Error(`${absRoot} has no lists of shots yet. cut0 kit lay makes them from a story in words.`);
   }
   const { rate, fps } = parseKitRate(fmt.fps ?? manifest.rate ?? '24000/1001');
+  // The first minute alone is made from lists of its own, which are the film's own up to there.
+  if (firstMinute && asWhole) throw new Error('--first-minute sends the first minute alone, and --whole all of it: say one of them. Nothing was made.');
+  if (firstMinute && declared) throw new Error('--declared says what is another than in the last cut, and --first-minute sends only the beginning: leave --declared out. Nothing was made.');
+  let minute = null;
+  if (firstMinute) {
+    const parts = manifest.parts.map((p) => ({ name: p.name, file: findPartTsv(path.join(absRoot, fmt.parts_dir ?? 'film/v1'), p.name) }));
+    const without = parts.find((p) => !p.file); if (without) throw new Error(`No part TSV found for "${without.name}" in ${path.join(absRoot, fmt.parts_dir ?? 'film/v1')}.`);
+    const made = firstMinuteLists({ parts, piecesPath: path.join(absRoot, fmt.pieces_file ?? path.join(fmt.parts_dir ?? 'film/v1', 'PIECES.tsv')), root: absRoot, fps, previews: fmt.previews_dir ?? 'renders' }); aside.push(made.dir);
+    // A film that is no longer goes out as it is.
+    if (made.whole_s > LONG_S) {
+      minute = made; const kept = (k, name) => fmt[k] ?? path.join(fmt.parts_dir ?? 'film/v1', name);
+      fmt = { ...fmt, sent_dir: kept('sent_dir', 'sent'), last_sent_file: kept('last_sent_file', 'LAST-SENT.txt'), ...made.format }; manifest = readFilmManifest(absRoot, fmt);
+    }
+  }
   const partsDir = path.join(absRoot, fmt.parts_dir ?? 'film/v1');
   const previewsDir = path.join(absRoot, fmt.previews_dir ?? 'renders');
   const sentDir = path.join(absRoot, fmt.sent_dir ?? path.join(fmt.parts_dir ?? 'film/v1', 'sent'));
@@ -296,7 +325,8 @@ async function previewIn(rootDir, {
 
   let next = sentList.films.length + 1;
   while (sentList.films.some((f) => f.name === `film-v${next}`)) next++;
-  const cutName = String(name || (instead && sentList.last_sent) || `film-v${next}`).trim();
+  const smallName = () => { for (let i = 1; ; i++) { const n = i === 1 ? 'first-minute' : `first-minute-${i}`; if (!sentList.films.some((f) => f.name === n)) return n; } };
+  const cutName = String(name || (instead && sentList.last_sent) || (minute ? smallName() : `film-v${next}`)).trim();
   // What was said of a cut, and liked in it, is held by its name and the time: under the same name with other shots
   // it would be of the wrong ones.
   const snapDir = path.join(sentDir, cutName);
@@ -313,9 +343,9 @@ async function previewIn(rootDir, {
   // 1. Check declared-change contract against LAST-SENT BEFORE rendering/sending
   let diff = null;
   let tooMuch = null;
-  if (sentList.films.length) {
+  if (sentList.films.length && !minute) {
     // One that takes the place of the last is held against the one before that: what they saw last.
-    const lastHit = other ? sentList.films.filter((f) => f.name !== cutName).at(-1) : sentList.films.find((f) => f.name === sentList.last_sent) ?? sentList.films.at(-1);
+    const lastHit = other ? sentList.films.filter((f) => f.name !== cutName && !f.note.first_minute).at(-1) : lastWhole(sentList);
     if (lastHit) {
       diff = compareSentFilms({
         prevDir: lastHit.full_dir,
@@ -342,23 +372,29 @@ async function previewIn(rootDir, {
   if (sent && (!told || !String(told).trim())) {
     throw new Error('Marking a cut as --sent requires --told "..." describing what the owner was told.');
   }
+  // Small first: a whole film whose first minute has no yes from them goes out once it is sent so on purpose. One that is out already is sent again as it was.
+  const small = store && project && !minute && !(had && !other) ? smallLine({ store, project, root: absRoot, partsDir, manifest, fps, cutName, told, sent: sent && asWhole !== 'said' }) : null;
+  if (sent && small && !asWhole) throw new Error(small);
   // Why each part is as it is in it, known before anything is made. A cut sent once more says it as it did.
   let reasons = null;
   const says = happensIn(happens, manifest.parts.map((p) => p.name));
   if (sent) {
-    const film = kitFilm(absRoot, { store, project });
-    const last = film.lastSent?.name !== cutName ? film.lastSent : film.sent.films.filter((f) => f.name !== cutName).at(-1) ?? null;
+    const film = kitFilm(absRoot, { store, project, format: fmt });
+    const last = film.lastSent?.name !== cutName ? film.lastSent : film.sent.films.filter((f) => f.name !== cutName && !f.note.first_minute).at(-1) ?? null;
     const again = had ? had.note.told === String(told).trim() : false;
     const no = last && !again ? noReason(told, { names: [cutName], before: { name: last.name, reason: last.told } }) : null;
     if (no) throw new Error(`--told ${no}. Nothing was sent. Say what this cut does that ${last.name} did not: --told "<what they will see and hear that is new>"`);
     reasons = reasonsOfCut(film, { told, given: whys, happens: says, last, self: cutName });
+    // Of the first minute alone nobody is asked why each part is another: it ends sooner.
+    if (minute) reasons.need = [];
     if (reasons.need.length && !had && last) throw new Error(needLine(reasons, last.name));
     if (had?.note.whys) reasons.whys = { ...had.note.whys, ...reasons.whys };
   }
 
   // What the owner said not to touch, held against these lists before anything is made: a cut that changes it goes out only with a
   // reply to what they said, which they read under their own words (below).
-  const stays = store && project ? stretchesOf(store).inFilm(project, { root: absRoot }) : [];
+  const inIt = (x) => { const on = minute && parseNoteOrigin(store.getPrecedent(x.id)?.origin); return !minute || Boolean(on && (on.until ?? on.t) <= minute.end_s); };
+  const stays = store && project ? stretchesOf(store).inFilm(project, { root: absRoot }).filter(inIt) : [];
   const unread = store && project ? stretchesOf(store).unread(project, { root: absRoot }) : [];
 
   // A cut sent again keeps what was replied with it.
@@ -372,14 +408,15 @@ async function previewIn(rootDir, {
   if (sent) stopAt(stays, replied, seen);
 
   // What they asked for and the cut before it has, held against these lists: one that takes it back says so in a reply, or is not sent.
-  const undone = store && project ? undoneIn(store, project, { root: absRoot }) : null;
+  let undone = store && project ? undoneIn(store, project, { root: absRoot }) : null;
+  if (undone && minute) { const at = (l) => l.filter((x) => x.at_s !== null && x.at_s < minute.end_s); const its = at(undone.undone); undone = { ...undone, undone: its, not_yet: at(undone.not_yet), ...(its.length ? {} : { line: null }) }; }
   if (sent && undone) stopAtUndone(undone, other ? [...(had?.note.replies ?? []), ...given] : replied);
 
   // What it sets up, held against its lists before anything is made; a cut sent again keeps what was given with it.
   const texts = manifest.parts.map((p) => findPartTsv(partsDir, p.name)).filter(Boolean).map((f) => fs.readFileSync(f, 'utf8'));
   let setsUp = setUps === null ? (other ? null : had?.note.set_ups ?? null) : setUpsGiven(setUps, { name: cutName, ...shotsInLists(texts.map((text) => ({ text })), fps) });
   // Laid from a story: what that sets up is what the cut does. Once, as what was given with a cut stands for those after it, also where it was put right since.
-  const pairs = sent && !setsUp && setUps === null && !other ? pairsSaid(texts) : '';
+  const pairs = sent && !minute && !setsUp && setUps === null && !other ? pairsSaid(texts) : '';
   if (pairs && !sentList.films.some((f) => pairsSaid((f.note.parts ?? []).map((p) => listIn(f.full_dir, p.name)).filter(Boolean).map((x) => fs.readFileSync(x, 'utf8'))) === pairs)) setsUp = setUpsOfStory(texts, fps);
 
   // 2. Make what is another than before of each part, and its movie
@@ -430,7 +467,7 @@ async function previewIn(rootDir, {
     // They may have watched it while this one was made.
     stay();
     if (before) {
-      const moved = sameMoments(before, { ...readSentFilmTimeline(store, project, { working: true, root: absRoot }), name: cutName }, had.note);
+      const moved = sameMoments(before, { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, format: fmt }), name: cutName }, had.note);
       replied = [...new Map([...moved.replies, ...replied].map((r) => [r.note, r])).values()];
       if (setUps === null) setsUp = moved.set_ups;
     }
@@ -442,8 +479,8 @@ async function previewIn(rootDir, {
   // movie that goes with other lists would have what they say of it put on the wrong shots.
   const movies = [wholePreviewPath, phonePath];
   sweepHalfMade(previewsDir);
-  if (other) aside.push(halfMade(previewsDir, 'instead'));
-  const [wholeAt, phoneAt] = other ? movies.map((f) => path.join(aside[0], path.basename(f))) : movies;
+  const besideIt = other ? halfMade(previewsDir, 'instead') : null; if (besideIt) aside.push(besideIt);
+  const [wholeAt, phoneAt] = other ? movies.map((f) => path.join(besideIt, path.basename(f))) : movies;
   const loudness = loudnessOf(absRoot);
   // The same cut once more, as where only its reasons or its replies are added: what was made of the same parts stands.
   const whole = await joinParts(renderedParts, wholeAt, { fps, loudness, again: force });
@@ -452,7 +489,7 @@ async function previewIn(rootDir, {
   const made = (() => { try { return JSON.parse(fs.readFileSync(madePath, 'utf8')); } catch { return null; } })();
   let phone = !force && made?.of === madeOf && made.phone.size_bytes === fs.statSync(phoneAt, { throwIfNoEntry: false })?.size ? { ...made.phone, path: phonePath } : null;
   // While the copy for a phone is made: how loud the film is, and what of it is as it was in the cut they saw last and what is not, on the two movies.
-  const beside = Promise.allSettled([measureAudioStats(wholeAt), heldAgainstLast({ sentList, had, other, cutName, movie: wholeAt, previewsDir, root: absRoot, fps, pieces, parts: renderedParts.map((p) => ({ name: p.name, table: p.tsvPath })), store, project })]);
+  const beside = Promise.allSettled([measureAudioStats(wholeAt), minute ? null : heldAgainstLast({ sentList: sentList.films.some((f) => !f.note.first_minute) ? { last_sent: lastWhole(sentList)?.name, films: sentList.films.filter((f) => !f.note.first_minute || f.name === cutName) } : sentList, had, other, cutName, movie: wholeAt, previewsDir, root: absRoot, fps, pieces, parts: renderedParts.map((p) => ({ name: p.name, table: p.tsvPath })), store, project })]);
   try {
     if (!phone) {
       phone = { ...await encodePhoneMp4(wholeAt, phoneAt, totalFrames, { fps, clock, encoder, keep, pictures: renderedParts.flatMap((p) => p.pictures), size }), path: phonePath };
@@ -460,13 +497,14 @@ async function previewIn(rootDir, {
     }
   } finally { await beside; }
   const [{ along, ...audioStats }, held] = (await beside).map((x) => { if (x.status === 'rejected') throw x.reason; return x.value; });
-  keep.sweep();
+  // What only the rest of the film plays is not made anew once that is sent.
+  if (!minute) keep.sweep();
 
   // 5. Rule-gated measurements (neutral measurements unless standing owner rule judges them)
   const uses = loadFilmTableUses({ dir: partsDir, fps });
   const repeats = findRepeats({ ...uses, store, project });
   // The shots the owner keeps, and those they liked in a version that no cut has had: said, never a reason to stop.
-  const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }), name: cutName } : null;
+  const timeline = store && project ? { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true, format: fmt }), name: cutName, ...(minute ? { first_minute: true } : {}) } : null;
   const kept = timeline ? keptInFilm(store, project, timeline, { agent: true, root: absRoot }) : null;
   // The single moments they said no to or are not sure about that it plays, and those they said yes to that no cut had.
   const moments = kept ? momentsIn(store, project, timeline, { kept }) : null;
@@ -478,7 +516,7 @@ async function previewIn(rootDir, {
   // A clip in which somebody asks that it stays out: the person is asked, and nothing is stopped.
   const askedOut = timeline ? askedOutInFilm(store, project, timeline) : null;
   // A laugh or an answer that a piece cuts off: to look at before they see it.
-  const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true }) : null;
+  const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true, format: fmt }) : null;
   const laughs = lists ? laughsInLists(store, project, await partsHeard(lists, absRoot), { fps: lists.fps, clipOf: clipOfRow(store, project, absRoot), reader: createGraphDoor({ store }).reader() }) : null;
   // Shots with no cause given or never seen in motion, and cuts they said no to: songs and moments are said above.
   const stands = timeline ? toldTo(beforeLaid(store, project, createGraphDoor({ store }).reader(), { root: absRoot })(shotsOfCut(timeline)), { skip: ['song', 'moment'], head: 'Against it, and nothing is held up by it', how: 'Say why in the note of its row' }) : null;
@@ -487,7 +525,7 @@ async function previewIn(rootDir, {
   // The parts of which nobody said in a sentence what happens in them, and the names that were asked for before, which are
   // not asked for again.
   const asked = sentList.films.flatMap((f) => f.note.asked ?? []);
-  const unsaid = sent && store && project ? unsaidParts(store, project, renderedParts.filter((p) => !says[p.name] && !toldIn(fs.readFileSync(p.tsvPath, 'utf8'))?.why).map((p) => p.name), asked) : [];
+  const unsaid = sent && !minute && store && project ? unsaidParts(store, project, renderedParts.filter((p) => !says[p.name] && !toldIn(fs.readFileSync(p.tsvPath, 'utf8'))?.why).map((p) => p.name), asked) : [];
   const askedHere = [...new Set([...(had?.note.asked ?? []), ...unsaid])];
 
   // 6. Optional --sent snapshot, with what it was told as, and LAST-SENT.txt
@@ -537,10 +575,11 @@ async function previewIn(rootDir, {
       ...(replied.length ? { replies: replied } : {}),
       ...(setsUp ? { set_ups: setsUp } : {}),
       ...(askedHere.length ? { asked: askedHere } : {}),
+      ...(minute ? { first_minute: true } : {}),
     }, null, 2)}\n`, 'utf8');
     if (other) {
       away = putAway(snapDir);
-      try { for (const f of movies.flatMap((x) => [x, `${x}.kit.json`])) fs.renameSync(path.join(aside[0], path.basename(f)), f); } catch (e) { fs.renameSync(away, snapDir); throw e; }
+      try { for (const f of movies.flatMap((x) => [x, `${x}.kit.json`])) fs.renameSync(path.join(besideIt, path.basename(f)), f); } catch (e) { fs.renameSync(away, snapDir); throw e; }
     }
     if (!again) fs.renameSync(into, snapDir);
     writeSound(path.join(snapDir, SOUND_FILE), wholePreviewPath, along);
@@ -576,6 +615,7 @@ async function previewIn(rootDir, {
     rate,
     total_frames: totalFrames,
     duration_s: totalDurationS,
+    ...(minute ? { first_minute: { end_s: minute.end_s, whole_s: Number(minute.whole_s.toFixed(4)) } } : {}),
     parts: renderedParts.map((p) => ({ name: p.name, frames: p.frames, duration_s: p.duration_s, skipped: p.skipped, path: p.outPath })),
     preview: { path: wholePreviewPath, size_bytes: fs.statSync(wholePreviewPath).size },
     phone,
@@ -613,6 +653,7 @@ async function previewIn(rootDir, {
       away ? `, in the place of the ${cutName} you sent before, whose lists are in ${sentSnapshot.instead_of}` : '',
       ".",
       audioStats.loudness_lufs === null ? '' : ` It is ${audioStats.loudness_lufs} LUFS loud${loudness !== null && loudness - audioStats.loudness_lufs > 0.5 ? `, and ${loudness} was asked for: its loudest moments are held down so that they do not crackle` : ''}.`,
+      minute ? ` It is the first minute alone, to the end of the shot nearest to a minute: the lists stay as they are, ${formatClock(minute.whole_s, { hours: true, floor: true })} long. ${sent ? 'They say yes or no to it under First Minute on their Film page. What they answer in the chat you pass on with relay.' : ''}`.trimEnd() : '',
       tooMuch ? ` ${tooMuch}` : '',
       held ? `\n${held.line}\n` : '',
       lacks.map((x) => ` ${x}`).join(''),
@@ -631,6 +672,7 @@ async function previewIn(rootDir, {
       without.length ? `\n${askFirst(without, cutName)}` : '',
       [!sent || undone?.back ? undone?.line : null, undone && notYetLine(undone)].filter(Boolean).map((x) => `\n${x}`).join(''),
       stands ? `\n${stands.line}` : '',
+      small && (!sent || asWhole === 'said') ? `\n${small}` : '',
     ].join(''),
   };
 }

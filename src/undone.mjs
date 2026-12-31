@@ -18,7 +18,7 @@ import { momentIn, shotsOver } from './film-notes.mjs';
 import { kitFilm, listIn, sameRows, versionNamed } from './kit/versions.mjs';
 import { leaningsOf } from './leaning.mjs';
 import { parseMoment, parseNoteOrigin } from './note-origin.mjs';
-import { inferProjectRoot, partsKept, partsTold, readSentLedger, repliesByNote, sentMark, shotAt } from './sent-films.mjs';
+import { inferProjectRoot, partsKept, partsTold, readSentLedger, readSentFilmTimeline, repliesByNote, sentMark, shotAt } from './sent-films.mjs';
 import { stretchesOf } from './stretches.mjs';
 import { listKey } from './work-folders/version-file.mjs';
 import { listed, plural, round2 } from './agent-loop/words.mjs';
@@ -375,10 +375,19 @@ function backTo(film, dir, but) {
 // that was sent, held against the one before it; none for the lists being worked on. undone, not_yet: [{ id, axis, part, shot, clip,
 // then, before, now, least, most, want, worse, text, line }]. want: least and most in words. worse: never done, and further from it now. not_yet: what they asked for of the newest cut itself, and nothing has changed of it.
 // back: the earlier cut these lists are again. line: null where nothing is undone. Words marked private are left out for an agent.
-export function undoneIn(store, project, { root = inferProjectRoot(store, project), name = null, reader = AGENT, wishes = null, plain = String, quoted = (s) => `"${s}"` } = {}) {
+export function undoneIn(store, project, given = {}) {
+  const { root = inferProjectRoot(store, project), name = null } = given; const { films, current } = readSentLedger(store, project, { root, words: false });
+  const at = films.findIndex((f) => f.name === (name ?? current)); const last = films[name === null ? at : at - 1] ?? null; const of = (cut) => undoneFrom(store, project, { ...given, root, name, films, last: cut });
+  const out = of(last); const mine = name !== null && films[at]?.first_minute;
+  // The first minute alone (first-minute.mjs) has no more than that: what comes after it is held against the last cut that has it, and is
+  // not taken back by such a cut.
+  if (mine) { const end = readSentFilmTimeline(store, project, { name, root }).duration_s; for (const k of ['undone', 'not_yet']) out[k] = out[k].filter((x) => x.at_s !== null && x.at_s < end); if (!out.undone.length) Object.assign(out, { line: null, back: null }); }
+  if (mine || !last?.first_minute) return out;
+  const whole = of(films.slice(0, films.indexOf(last)).findLast((f) => !f.first_minute) ?? null); const had = new Set(out.undone.map((x) => `${x.id} ${x.axis}`)); const more = whole.undone.filter((x) => !had.has(`${x.id} ${x.axis}`));
+  return more.length ? { ...whole, undone: [...out.undone, ...more], not_yet: out.not_yet, line: [out.line, whole.line].filter(Boolean).join('\n') } : out;
+}
+function undoneFrom(store, project, { root, name, films, last, reader = AGENT, wishes = null, plain = String, quoted = (s) => `"${s}"` }) {
   const none = { cut: null, back: null, undone: [], not_yet: [], line: null };
-  const { films, current } = readSentLedger(store, project, { root, words: false });
-  const last = name === null ? films.find((f) => f.name === current) ?? null : films[films.findIndex((f) => f.name === name) - 1] ?? null;
   if (!last) return none;
   const cut = cutsRead(store, project, root);
   const [was, now] = [cut(last.name), cut(name)];

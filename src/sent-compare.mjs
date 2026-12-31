@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEditTableTsv } from './edit-table-parse.mjs';
 import { loadFilmTableUses, findRepeats } from './repeat-finder.mjs';
-import { readProjectFormat, readFilmManifest, listSentFilms } from './work-folders/project-format.mjs';
+import { lastWhole, readProjectFormat, readFilmManifest, listSentFilms } from './work-folders/project-format.mjs';
 import { recordSentFilm, inferProjectRoot, formatClock, partsKept, partsTold } from './sent-films.mjs';
 import { Refusal } from './refusal.mjs';
 import { CHECKS } from './continuity/same.mjs';
@@ -388,7 +388,7 @@ export function compareProjectSent(store, project, prevRef, curRef, opts = {}) {
   const resolveDir = (ref) => {
     if (ref === 'working') return { name: 'working', dir: path.join(root, fmt.parts_dir ?? 'film/v5') };
     if (ref === 'last' || ref === 'last-sent') {
-      const hit = sent.films.find((f) => f.name === sent.last_sent) ?? sent.films.at(-1);
+      const hit = lastWhole(sent);
       if (!hit) throw new Refusal({ field: 'prev', fix: 'no sent films found for this project.' }, 404);
       return { name: hit.name, dir: hit.full_dir };
     }

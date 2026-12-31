@@ -195,6 +195,10 @@ you are at, and `Esc` goes back to the newest in the same way. A cut sent while 
 unless you had begun with the one before: then a line says that it is here, and a press goes to it, at the same part and
 moment. Where it has the version you have in hand and stopped at, you are in it already.
 
+<a id="first-minute"></a>**First Minute.** Beside the name of the newest cut, where it is over 1:15 long or is the first minute alone, stand Yes and No. A press on
+First Minute plays it. Your answer is blue, and a second press takes it back. After your yes it is not asked again, until something in the first minute is another;
+till then an agent that wants to send you the whole film [hears that the first minute goes first](change-a-cut.md#small-first).
+
 <a id="warnings"></a>**Warnings.** Beside the name of the cut stands how many things speak against it, where any do. A press opens them, three lines at most: what of it
 you said no to or were not sure about, how many shots have no cause given, and how many are from clips never seen in motion. A press on a line says
 where, and a press on a place goes there. The agent heard the same [before it made the cut](change-a-cut.md#before-it-is-made). The version in

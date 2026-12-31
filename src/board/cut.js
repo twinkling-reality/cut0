@@ -22,6 +22,7 @@ import { createControls } from './cut-controls.js';
 import { icon } from './icons.js';
 import { opensLonger } from './more.js';
 import { createStory } from './cut-story.js';
+import { minutePress, minuteSays } from './cut-minute.js';
 import { standsCard, warnings } from './cut-stands.js';
 import { stamp, unlike } from './cut-said.js';
 import { createVersions, cutName, differsWords, inWords, namesOf, whyOf } from './cut-versions.js';
@@ -507,8 +508,9 @@ export function draw() {
       : me.read.cuts.length < 2 && !me.held ? h('span', { class: 'cut-name', text: cutName(cut.name) })
       : h('button', { class: 'cut-name', type: 'button', 'data-act': 'cuts', 'aria-haspopup': 'true', 'aria-expanded': String(me.menu), onclick: () => { me.menu = !me.menu; me.standsOpen = null; draw(); } }, h('span', { text: cutName(cut.name) }), icon('down')),
     opensLonger(h('button', { class: 'cut-told', type: 'button', text: baseTold, onclick: (ev) => ev.currentTarget.classList.toggle('all') }), 'all'),
+    ...(o ? [] : minutePress(cut.first_minute, { named: !cut.name.startsWith('first-minute'), busy: me.saving, say: (says) => write(minuteSays(me.project, cut.first_minute, says)), play: () => playFrom(0, cut.first_minute.end_s) })),
     ...(warned ? [h('button', { class: 'cut-warned', type: 'button', 'data-act': 'stands', 'aria-expanded': String(!!me.standsOpen), text: warned, onclick: () => { me.standsOpen = me.standsOpen ? null : 'none'; me.menu = false; draw(); } })] : []),
-    h('span', { class: 'cut-clock', text: clockText() })], `${o ? o.id : cut.name} ${me.hand}`);
+    h('span', { class: 'cut-clock', text: clockText() })], `${o ? o.id : cut.name} ${me.hand} ${cut.first_minute?.says}`);
   me.controls.draw({ there: o ? !!me.other.url : !!cut.video_url });
   drawFlip();
   picture.onclick = () => play();

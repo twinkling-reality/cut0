@@ -18,7 +18,7 @@ const DOT = 30; // how far under the top of a row its dot stands: the middle of 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
 const low = (t) => t && t[0].toLowerCase() + t.slice(1);
-export const cutName = (name) => name.replace(/^cut[-_ ]?(?=\d+$)/i, 'Cut ');
+export const cutName = (name) => name.replace(/^cut[-_ ]?(?=\d+$)/i, 'Cut ').replace(/^first-minute(?:-(\d+))?$/i, (_, n) => `First Minute${n ? ` ${n}` : ''}`);
 
 const had = (n) => n.cuts.length > 0;
 // The versions as rows, from the top, and how many are not among them. A row: { id, node, lane, via, to, direct }. lane: how

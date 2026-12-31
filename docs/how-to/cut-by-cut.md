@@ -94,6 +94,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   moments stays a little under it, and the answer says so: turn those down in the list, and it comes nearer.
 - `cut0 kit send . --name lake-v1 --told "What this cut is, in one or two sentences." --set-ups set-ups.json` It plays on
   the person's Film page from then on. `--told` stands beside it there.
+- A film of over 1:15 goes out by its first minute until they say yes to that: `cut0 kit send . --first-minute --told "..."`. All of it goes out
+  with `--whole` ([Small first](../reference/change-a-cut.md#small-first)).
 - Sent too early, and they have not watched it: change the lists and send again with the same name and `--instead`. The new
   one takes the place of the first on their page, and replies and set-ups go with it to the same moments. `--declared`
   is then against the cut before both. Once they have watched the first or said something of it, cut0 says so, and the new one

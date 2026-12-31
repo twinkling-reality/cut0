@@ -34,6 +34,7 @@ import { listIn, reasonIn, sameRows } from './kit/versions.mjs';
 import { keptAmong, keptInFilm } from './kept-in-film.mjs';
 import { OWNER_READER } from './footage/common.mjs';
 import { beforeLaid, seenBy, shotsOfCut } from './before-laid.mjs';
+import { LONG_S, firstMinute, firstMinuteOrigin, rowsOfCut } from './first-minute.mjs';
 import { songsInCut } from './as-agreed.mjs';
 import { forAll } from './loved.mjs';
 import { songNames } from './story-plan.mjs';
@@ -147,6 +148,15 @@ export function createFilmCut({ store, followed = null }) {
     return shots.map((s) => ({ ...s, why: s.why ?? whys.get(s.n) ?? null }));
   }
 
+  // Whether they have said yes to the first minute of the newest cut (first-minute.mjs): of one that is long, or that is its first minute alone. After
+  // a yes to that minute as another cut had it nothing is asked; a no to it there is shown with the cut it was said of.
+  function minuteOf(from, project, tl) {
+    if (!(tl.duration_s > LONG_S) && !tl.first_minute) return {};
+    const is = firstMinute(store, project, { root: from.root, cutOf: from.cut, reader: OWNER_READER }).of({ long_s: tl.duration_s, rows: rowsOfCut(tl), self: tl.name });
+    if (is.says === 'yes' && is.cut !== tl.name) return {};
+    return { first_minute: { says: is.says, end_s: is.end_s, origin: firstMinuteOrigin(tl.name, is.end_s), ...(is.id && is.cut === tl.name ? { id: is.id } : {}), ...(is.says && is.cut !== tl.name ? { said_of: is.cut } : {}) } };
+  }
+
   const told = (project) => !!store.db.prepare("SELECT 1 FROM happening_acts WHERE project = ?1 AND act = 'look' UNION ALL SELECT 1 FROM story_ways WHERE project = ?1 AND status = 'standing' LIMIT 1").get(project);
   function read(project, name) {
     checkProjectId(project, 'project');
@@ -170,7 +180,7 @@ export function createFilmCut({ store, followed = null }) {
       newest: current,
       cut: {
         name: film.name, told: film.told ?? null, date: film.date ?? null, duration_s: tl.duration_s, video_url: from.url(tl.video_url, film.name, false), small_url: from.url(tl.video_url, film.name, true),
-        ...toldOfIt(before),
+        ...toldOfIt(before), ...(film.name === current ? minuteOf(from, project, tl) : {}),
         parts: tl.parts.map(({ name: n, start_s, end_s }) => ({ name: n, start_s, end_s })),
         shots: tl.shots.map((s) => ({
           index: s.index, part: s.part, kind: s.kind, media: s.media, asset: s.asset, in_s: s.film_in_s, out_s: s.film_out_s,

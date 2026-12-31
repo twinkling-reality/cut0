@@ -85,6 +85,26 @@ Nothing is held up by it.
 `--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
 `turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
 
+## Small first
+
+A film of over 1:15 is shown by its first minute until that minute has a yes from the person (`src/first-minute.mjs`). `cut0 kit send` of the whole then
+stops before anything is made, and gives the call:
+
+> Small first. They have not said yes to the first minute of cut-1 yet. The whole is 4:10 long: show them 0:00 to 0:58 of it, and the rest once
+> they say yes. Nothing was sent.
+> The first minute alone: cut0 kit send . --first-minute --told "The boat waits, and the race begins."
+> All of it, where they asked for that or you mean it: the same again with --whole.
+
+- `--first-minute` makes and sends the film up to the end of the shot nearest to a minute. The lists stay as they are. The cut is called `first-minute`, or
+  as `--name` says, and what comes after it is not told as lost or taken back.
+- `--whole` sends all of it. A cut that is out already is sent again without it, as with a reply.
+- `cut0 kit preview`, `cut0 kit next --told`, `propose`, `export_fcpxml` and `board_post` of a movie of the film say the same line and stop nothing. In the
+  tools it is `first_minute`, with a call of `preview` for the first 60 s at most.
+- **Their yes** is one to the first minute of a cut, to a cut as a whole, or a version they chose. It holds for every cut whose first minute shows and
+  sounds the same, and no more once anything in it is another. The newest word counts. A version that is no list is compared by its shots alone.
+
+On their Film page the newest cut has First Minute with Yes and No ([First Minute](board.md#first-minute)).
+
 ## The proof
 
 `cut0 kit lay --name`, `preview` and `send` hold the new movie against the cut that was sent last:

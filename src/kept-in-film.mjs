@@ -209,6 +209,8 @@ export function keptInFilm(store, project, tl, { agent = false, root = null } = 
       continue;
     }
     const where = place ? `shot ${place.shot} in ${place.part}, from ${place.clock} in ${place.film}` : 'a shot';
+    // What comes after the first minute is not lost where that is sent alone.
+    if (tl.first_minute) continue;
     out.lost.push({
       id: c.id, state: r.state, ...(c.said ? { said: c.said } : {}), ...(r.state === 'shortened' ? { shot: r.shot, lost_s: r.lost_s } : {}), was: place,
       text: agent && c.private ? null : c.text,

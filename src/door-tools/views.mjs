@@ -14,6 +14,7 @@ import { versionResultsOf } from '../version-results.mjs';
 import { versionShotsOf } from '../version-shots.mjs';
 import { createNamedClips } from '../named-clips.mjs';
 import { listed } from '../agent-loop/words.mjs';
+import { smallFirstOf } from '../first-minute.mjs';
 import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
@@ -32,13 +33,14 @@ export const tookBack = ({ withdraw: ids }) => (ids?.length ? `Took back ${liste
 
 // What stands against the versions an agent offers (before-laid.mjs): { reply, line }, the reply's `before` by the id of each.
 export function againstVersions(store, project, ids, reader) {
-  const of = beforeLaid(store, project, reader); const before = {}; const lines = []; const unlooked = { shots: 0, of: 0, clips: 0 }; let shots = 0;
+  const of = beforeLaid(store, project, reader); const before = {}; const lines = []; const unlooked = { shots: 0, of: 0, clips: 0 }; let shots = 0; let first_minute = null;
   for (const id of ids ?? []) {
     const b = store.getBranch(id); const its = shotsOfVersion(store, b); if (!its.length) continue; shots += its.length;
     const told = toldTo(of(its, b.song?.asset ? [{ asset: b.song.asset, name: null, at_s: null }] : []), { files: false, how: 'Say it in the note of its range', head: `Against ${id}, and nothing is held up by it` });
+    const small = smallFirstOf(store, project, its, { of: { branch: id }, id, reader }); if (small) { (first_minute ??= {})[id] = small; lines.push(small); }
     if (told) { before[id] = told.before; lines.push(told.line); for (const k of ['shots', 'clips']) unlooked[k] += told.unlooked?.[k] ?? 0; }
   }
-  return { reply: { ...(unlooked.shots ? { unlooked: { ...unlooked, of: shots } } : {}), ...(lines.length ? { before } : {}) }, line: lines.map((l) => `\n${l}`).join('') };
+  return { reply: { ...(unlooked.shots ? { unlooked: { ...unlooked, of: shots } } : {}), ...(Object.keys(before).length ? { before } : {}), ...(first_minute ? { first_minute } : {}) }, line: lines.map((l) => `\n${l}`).join('') };
 }
 
 // The asks an answer leaves open, or null: a shot the owner asked back is back only when a version plays

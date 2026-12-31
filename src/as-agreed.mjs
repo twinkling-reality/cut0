@@ -187,6 +187,8 @@ function partSays(store, project, tl, reader) {
 // nothing they could have agreed to. tl: the cut with its lists (sent-films.mjs readSentFilmTimeline, lists: true). files: whether its
 // songs may be named by their files, as in the folder they lie in; through the door they go by their ids.
 export function asAgreed(store, project, tl, { reader, root = null, files = false }) {
+  // Of the first minute alone nothing says yet which parts and places come after it.
+  if (tl.first_minute) return songSays(store, project, tl, { reader, root, files });
   const { story, found } = storySays(store, project, tl, reader);
   return [...songSays(store, project, tl, { reader, root, files }), ...(story ? found : partSays(store, project, tl, reader))];
 }

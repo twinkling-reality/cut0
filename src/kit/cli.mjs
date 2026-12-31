@@ -269,7 +269,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       if (told) out.line = `Laid from ${told.chosen ? 'their' : 'the'} story ${told.story}, ${JSON.stringify(told.name)}${told.chosen ? '' : ', which they have not chosen'}: ${told.places.length} places, one shot for each. For more shots in a place: cut0 kit stories . ${told.story} > story.txt.${told.without.length ? ` Left out: ${told.without.join('; ')}.` : ''}\n${out.line}`;
       if (a.make !== true && !text('told')) { emit(a, out); return 0; }
       let cut;
-      try { cut = await buildKitPreview(dir, { name: text('name'), sent: !!text('told'), told: text('told'), whys: a.why, happens: a.happens, replies: text('replies') ? listIn(a.replies, REPLIES_ARE) : null, setUps: text('set-ups') ? listIn(a['set-ups'], SET_UPS_ARE) : null, instead: a.instead === true, clock: a['no-clock'] !== true, encoder: text('encoder') ?? 'auto', store, project }); } catch (e) {
+      try { cut = await buildKitPreview(dir, { name: text('name'), sent: !!text('told'), told: text('told'), whys: a.why, happens: a.happens, replies: text('replies') ? listIn(a.replies, REPLIES_ARE) : null, setUps: text('set-ups') ? listIn(a['set-ups'], SET_UPS_ARE) : null, instead: a.instead === true, firstMinute: a['first-minute'] === true, whole: a.whole === true, clock: a['no-clock'] !== true, encoder: text('encoder') ?? 'auto', store, project }); } catch (e) {
         // The lists stand by then: whoever says the same lines again would drop or move one more shot.
         e.message = `${out.line.replace(NOT_MADE, '')}\nThe lists are laid, so say none of it again, but there is no cut of them yet: ${e.message}\nThen: cut0 kit ${text('told') ? 'send' : 'preview'}, with the same options but the story and --say.`; throw e;
       }
@@ -318,6 +318,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
         replies: typeof a.replies === 'string' ? listIn(a.replies, REPLIES_ARE) : null,
         setUps: typeof a['set-ups'] === 'string' ? listIn(a['set-ups'], SET_UPS_ARE) : null,
         instead: a.instead === true,
+        firstMinute: a['first-minute'] === true,
+        whole: a.whole === true,
         force: a.force === true,
         clock: a['no-clock'] !== true,
         encoder: typeof a.encoder === 'string' ? a.encoder : 'auto',
@@ -334,7 +336,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       const out = layNext(dir, { from: text('from'), uses: a.use ?? [], name: text('name'), store, project });
       // With what they are told of it, it is made and sent at once.
       if (text('told') && out.changed.length) {
-        const cut = await buildKitPreview(dir, { name: out.name, sent: true, told: text('told'), declared: out.declared.map((part) => ({ part, from_frame: 0, to_frame: Infinity })), clock: a['no-clock'] !== true, encoder: text('encoder') ?? 'auto', store, project });
+        const cut = await buildKitPreview(dir, { name: out.name, sent: true, told: text('told'), declared: out.declared.map((part) => ({ part, from_frame: 0, to_frame: Infinity })), clock: a['no-clock'] !== true, encoder: text('encoder') ?? 'auto', whole: 'said', store, project });
         emit(a, readyToWatch({ ...out, ...cut, line: `${out.line}\n${cut.line}` }, origin, project));
         return 0;
       }
