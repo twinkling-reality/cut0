@@ -662,7 +662,7 @@ test('who, what and where is in the film, and how much', { skip, timeout: 900000
           assert.equal(await p.ev("return !!document.querySelector('.bd-name') && !document.querySelector('.bd-parts-head, .bd-parts');"), true, `${size}: nothing is said of parts there are none of`);
           await p.shot(name);
         } else {
-          assert.equal(await p.ev("return document.querySelector('.pg-said').textContent;"), 'Who and what is seen could not be read. cut0 could not read it.');
+          assert.equal(await p.ev("return document.querySelector('.pg-said').textContent;"), 'Who and what is seen could not be read. cut0 could not read it. Try Again');
           assert.deepEqual(await p.ev(commands), ['groups:Groups']);
           await p.shot(name);
         }

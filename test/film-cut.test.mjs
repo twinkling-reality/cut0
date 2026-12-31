@@ -3,6 +3,7 @@
 // asked for. The film is made here, of clips of one colour each.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -102,6 +103,8 @@ test('the film page plays the newest cut, with what was said of it, what is like
   const words = (sel) => ev(`return [...document.querySelectorAll(${JSON.stringify(sel)})].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())`);
   // What was said of what plays, in the order it stands there; a plus where they like it, a star where it plays now.
   const comments = () => ev('return [...document.querySelectorAll(".cut-comment")].map((x) => x.innerText.replace(/\\s+/g, " ").trim() + (x.querySelector("[data-icon=liked]") ? " +" : "") + (x.classList.contains("now") ? " *" : ""))');
+  // The page shows what they chose before it is saved: what it comes to is waited for.
+  const becomes = async (now, is, why) => { await waitFor(async () => isDeepStrictEqual(await now(), is), { timeoutMs: 15000 }).catch(() => {}); assert.deepEqual(await now(), is, why); };
   const liked = (is) => wait(`document.querySelector("[data-act=like]")?.getAttribute("aria-pressed") === "${is}"`);
   const base = new URL(d.bootstrap).origin;
   const open = async () => { await tab.navigate(`${base}/?project=made`); await wait('document.querySelectorAll(".cut-part").length === 3'); };
@@ -120,10 +123,10 @@ test('the film page plays the newest cut, with what was said of it, what is like
   assert.deepEqual(await comments(), ['0:00 too long', '0:04 keep this + *']);
   await key('l');
   await liked(false);
-  assert.equal(keptShots(d.store, 'made').length, 0);
+  await becomes(() => keptShots(d.store, 'made').length, 0);
   await ev('document.querySelector("[data-act=like]").click()');
   await liked(true);
-  assert.deepEqual(keptShots(d.store, 'made').map((k) => [k.asset, k.in_s, k.out_s]), [[lake.asset, 0, 2]]);
+  await becomes(() => keptShots(d.store, 'made').map((k) => [k.asset, k.in_s, k.out_s]), [[lake.asset, 0, 2]]);
   assert.deepEqual(await comments(), ['0:00 too long', '0:03 + *']);
 
   // What he types stays while the page draws itself again, and is said of the shot in hand.
@@ -216,10 +219,10 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await liked(true);
   await key('l');
   await liked(false);
-  assert.deepEqual([keptShots(d.store, 'made').length, await comments()], [0, ['0:02 hold this longer']]);
+  await becomes(async () => [keptShots(d.store, 'made').length, await comments()], [0, ['0:02 hold this longer']]);
   await key('l');
   await liked(true);
-  assert.deepEqual(keptShots(d.store, 'made').map((k) => [k.asset, k.in_s, k.out_s, k.liked_in]), [[lake.asset, 0, 2, { cut: 'cut-2', part: 'The lake', shot: 3 }]]);
+  await becomes(() => keptShots(d.store, 'made').map((k) => [k.asset, k.in_s, k.out_s, k.liked_in]), [[lake.asset, 0, 2, { cut: 'cut-2', part: 'The lake', shot: 3 }]]);
 
   // What is said there is said of that version, and an agent reads it so.
   await key('/');
@@ -241,7 +244,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await ev('document.querySelector(".cut-choose").click()');
   await wait('document.querySelectorAll(".cut-choose")[1]?.getAttribute("aria-pressed") === "true"');
   await wait('!!document.querySelector(".cut-chose")');
-  assert.deepEqual([await rounds(), await words('.cut-chose'), await states()], [['false', 'true'], nobody, ['The second one In the Film', 'The first one In the Next Cut']]);
+  await becomes(async () => [await rounds(), await words('.cut-chose'), await states()], [['false', 'true'], nobody, ['The second one In the Film', 'The first one In the Next Cut']]);
   assert.deepEqual(wishes(), [['owner', 'Use The lake from cut-2.', 'watch:cut-2:1.00']]);
   assert.match(JSON.stringify((await tool(d, d.leadToken, 'brief', { project: 'made' })).json), /Use The lake from cut-2\./);
   await panel('comments');
@@ -255,12 +258,12 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await ev('document.querySelector(".cut-name").click()');
   await ev('document.querySelectorAll(".cut-choose")[0].click()');
   await wait('document.querySelectorAll(".cut-choose").length === 1');
-  assert.deepEqual([wishes(), await rounds(), await words('.cut-chose')], [[], ['false'], ['The next cut keeps the second one.']]);
+  await becomes(async () => [wishes(), await rounds(), await words('.cut-chose')], [[], ['false'], ['The next cut keeps the second one.']]);
   await ev('document.querySelector(".cut-choose").click()');
   await wait('document.querySelectorAll(".cut-choose").length === 2');
   await ev('document.querySelectorAll(".cut-choose")[1].click()');
   await wait('document.querySelectorAll(".cut-choose").length === 1');
-  assert.deepEqual(wishes(), [], 'the same press again takes it back');
+  await becomes(wishes, [], 'the same press again takes it back');
   await ev('document.querySelectorAll(".ver-open")[1].click()');
   await wait('document.querySelector(".cut-name").innerText === "The lake, the first one"');
   // To and fro at the same moment with one key, from the shot both have. A press on a shot under the strip goes to it.
@@ -320,7 +323,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await playSlow();
   await key('l');
   await liked(false);
-  assert.deepEqual([await comments(), keptShots(d.store, 'made').length], [[], 1]);
+  await becomes(async () => [await comments(), keptShots(d.store, 'made').length], [[], 1]);
   await key('Escape');
   await wait('document.querySelector(".cut-name").innerText === "Cut 3"');
 
@@ -377,7 +380,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await liked(true);
   await ev('document.querySelector("[data-act=like]").click()');
   await liked(false);
-  assert.equal(keptShots(d.store, 'made').length, 0);
+  await becomes(() => keptShots(d.store, 'made').length, 0);
   await open();
   assert.deepEqual(await comments(), []);
   // The field stands at the foot, over the pages, whatever is scrolled.
