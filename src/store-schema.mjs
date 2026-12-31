@@ -301,6 +301,8 @@ export const JOB_PLAN = {
   follow: ['decode', 3],
   // And what was put on it, words, a logo or bars: the last of all.
   marks: ['decode', 4],
+  // What clips have in common of what was measured of them, for the links between them: it reads no file.
+  links: ['cpu', 3], 'link-words': ['gpu', 3],
   'fcp-read': ['light', 2], meta: ['light', 2],
 };
 export const RESOURCES = ['encode', 'decode', 'cpu', 'gpu', 'cloud', 'light'];
