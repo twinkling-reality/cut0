@@ -51,6 +51,19 @@ test('an address, a search and a showing take numbers, and answers have them', a
   assert.ok(shown.status < 300, shown.text); assert.deepEqual([shown.json.items[0].clip, shown.json.items[0].number], [id(1), 1]);
 });
 
+test('each clip that is found, and the clip itself, says how long it is and when it was filmed, and no file name', async () => {
+  const run = d.store.startRun(extractorActor('meta', 'ffprobe', 'test'), 'film', { asset: id(1) }); d.store.observe(run, [{ name: 'meta.taken', value: { day: '2025-06-14', time: '2025-06-14T18:05:09+12:00' } }]);
+  const other = d.store.startRun(extractorActor('meta', 'ffprobe', 'test'), 'film', { asset: id(2) }); d.store.observe(other, [{ name: 'meta.taken', value: { day: '2025-06-15' } }]);
+  d.store.observe(d.store.startRun(extractorActor('speech', 'made up', 'test'), 'film', { asset: id(1) }), [{ name: 'speech.text', class: 'D', about: { asset: id(1), in: '1', out: '3' }, value: { text: 'the lighthouse is over there' }, text: 'the lighthouse is over there' }]);
+  const by = Object.fromEntries((await tool(d, token, 'find', { project: 'film', type: 'asset' })).json.items.map((x) => [x.number, [x.length_s, x.taken]]));
+  assert.deepEqual(by, { 1: [20, '2025-06-14 18:05'], 2: [20, '2025-06-15'], 4: [20, undefined] });
+  for (const ask of [{ text: 'lighthouse' }, { phrasings: ['a lighthouse'] }]) {
+    const r = await tool(d, token, 'find', { project: 'film', ...ask }); const hit = r.json.items.find((x) => x.asset === id(1)); assert.ok(hit, r.text); assert.deepEqual([hit.number, hit.length_s, hit.taken], [1, 20, '2025-06-14 18:05'], r.text); assert.doesNotMatch(r.text, /harbour\.mov/);
+    if (ask.phrasings) assert.match(r.json.how, /cut0 kit look \. --clip <number>/);
+  }
+  const one = await read(`cut0://asset/${id(1)}`); assert.deepEqual([one.json.length_s, one.json.taken], [20, '2025-06-14 18:05']); assert.doesNotMatch(one.text, /harbour\.mov/);
+});
+
 test('held back, or of no clip: one answer', async () => {
   const said = [];
   for (const n of [3, 77]) {

@@ -22,6 +22,7 @@ import { CEILING, asItGoes, firstOf, fitAnswer, restOf, splitMore } from '../rea
 import { pageOf } from '../footage/short.mjs';
 import { plainLabels } from '../footage/common.mjs';
 import { notLookedIn } from '../not-looked.mjs';
+import { clipsWhen } from '../clip-when.mjs';
 import { damageSaid, damagedIn } from '../damaged.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from '../footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from '../batches/schema.mjs';
@@ -100,7 +101,7 @@ export function createUriReader({
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(broken ? { damaged: damageSaid(broken) } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...answersTold(store, project, a.id, graph.reader()),
+        uri, project, asset: assetView(a, project), ...(project && hold !== true ? (({ length_s, taken }) => ({ ...(length_s ? { length_s } : {}), ...(taken ? { taken } : {}) }))(clipsWhen(store, project, graph.reader())(a.id)) : {}), ...(copy ? { copy } : {}), ...(broken ? { damaged: damageSaid(broken) } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...answersTold(store, project, a.id, graph.reader()),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),
