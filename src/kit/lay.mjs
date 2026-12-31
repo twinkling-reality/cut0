@@ -282,7 +282,8 @@ async function laidOut(know, lists, text, project, short = async () => false) {
 function againstIt(made, know) {
   const shots = made.laid.flatMap((l) => l.shots).filter((s) => s.clip?.media).map((s) => ({ asset: s.clip.media, in_s: s.src_in, out_s: s.src_out, at_s: s.from / s.fps, why: s.row ? s.row.note : s.line?.why, name: s.id, ...(made.parts.length > 1 ? { part: s.part } : {}) }));
   const songs = [...new Map(made.laid.flatMap((l) => l.music ?? []).filter((m) => m.song?.media).map((m) => [m.song.media, { asset: m.song.media, name: know.by_id ? null : m.song.name ?? null, at_s: m.from / made.rate.fps }])).values()];
-  return toldTo(know.before(shots, songs), { files: !know.by_id, nameOf: (id) => (know.by_id ? id : know.clip(id).clip?.name ?? id), how: 'Say why after "|" in the line of each ("V5: | she heard the bark")' });
+  const heard = made.laid.flatMap((l) => l.voices).filter((v) => v.clip?.media).map((v) => ({ asset: v.clip.media, in_s: v.src_in, at_s: v.from / made.rate.fps, end_s: v.to / made.rate.fps }));
+  return toldTo(know.before(shots, songs, { heard }), { files: !know.by_id, nameOf: (id) => (know.by_id ? id : know.clip(id).clip?.name ?? id), how: 'Say why after "|" in the line of each ("V5: | she heard the bark")' });
 }
 // The shots that are as the person asked not to have them, again and again over the cuts (learned.mjs). It is no fault, and nothing is laid by it.
 function leaning(out, made, know, again) {

@@ -364,7 +364,7 @@ export function partsTold(store, project) {
 export const partsKept = (store, project) => (store.seesPrivateNames(project) ? '' : store.sceneRows(project).filter((r) => r.class !== 'D').map((r) => `${r.id} ${r.status} ${r.name}`).join('\n'));
 
 // working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
-// lists: also the file of each part's list, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
+// lists: also the file of each part's list, voices, where the sound of a clip is laid beside the pictures, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
 export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null, over = false } = {}) {
   store.needProject(project);
   const root = folder ?? inferProjectRoot(store, project);
@@ -377,7 +377,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
 
   const assetOf = clipOfRow(store, project, root);
 
-  const shots = [];
+  const shots = []; const voices = [];
   const partsOut = [];
   // The film's own lists, as they were sent: its folder is written from the film's root.
   const ownDir = film?.dir ? (root ? path.resolve(root, film.dir) : film.dir) : null;
@@ -425,6 +425,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
         const text = fs.readFileSync(part.file, 'utf8'); const used = outside ? readUsed(text, { rate: manifest?.rate }) : null;
         const parsed = parseEditTableTsv(used ? usedTable(used).text : text, { part: part.name });
         for (const r of parsed.rows) {
+          if (lists && r.kind === 'snd' && r.role !== 'music' && r.rec_out > r.rec_in && Number.isFinite(r.src_in) && r.level_db !== 'mute' && !(r.level_db <= -90)) { const asset = assetOf(r.file || '', r.media || ''); if (asset) voices.push({ asset, in_s: r.src_in, at_s: round6((partStartFrames + r.rec_in) / fps), end_s: round6((partStartFrames + r.rec_out) / fps) }); }
           if (r.kind !== 'pic' && r.kind !== 'title' && r.kind !== 'gap') continue;
           if (r.lane && r.lane !== 0 && !(over && r.kind === 'pic')) continue;
           if (!Number.isFinite(r.rec_in) || !Number.isFinite(r.rec_out) || r.rec_out <= r.rec_in) continue;
@@ -506,7 +507,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
     video_url: media ? `/api/board/sent-films/video?project=${encodeURIComponent(project)}&name=${encodeURIComponent(targetName)}` : null,
     phone_size_bytes: media?.size_bytes ?? null,
     parts: partsOut,
-    ...(lists ? { clip_of: assetOf } : {}),
+    ...(lists ? { clip_of: assetOf, voices } : {}),
     shots,
     pins: targetName ? sentFilmWatchPins(store, project, targetName) : [],
     ...(at ? { at } : {}),
