@@ -35,7 +35,7 @@ const WORKER = new URL('./kept-over-worker.mjs', import.meta.url); const HEAP_MB
 // A film with fewer clips is read in one go before anybody notices.
 export const LARGE = 150;
 // Read on by cut0 itself after a start: up to so many clips something was found in since, and so many events.
-const FEW_CLIPS = 60; const FEW_EVENTS = 20000;
+const FEW_CLIPS = 150; const MANY_SINCE = 40; const AGAIN_MS = 1200000; const FEW_EVENTS = 20000;
 const CLIPS_A_STEP = 25; const STEP_MS = 30;
 
 const TABLE = `CREATE TABLE IF NOT EXISTS kept_over (project TEXT NOT NULL, what TEXT NOT NULL, part TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (project, what, part));
@@ -98,8 +98,9 @@ const fewEvents = (store, head) => store.head().id - head.id <= FEW_EVENTS;
 function little(store, project, head) {
   const { facesKey, assetKey, holdKey } = profileMarks(store, project);
   if (facesKey !== head.marks.facesKey || assetKey !== head.marks.assetKey || holdKey !== head.marks.holdKey) return false;
-  return store.db.prepare("SELECT count(DISTINCT about_asset) AS n FROM events WHERE id > ? AND project = ? AND kind = 'observation'").get(head.id, project).n <= FEW_CLIPS;
+  return clipsSince(store, project, head) <= FEW_CLIPS;
 }
+const clipsSince = (store, project, head) => store.db.prepare("SELECT count(DISTINCT about_asset) AS n FROM events WHERE id > ? AND project = ? AND kind = 'observation'").get(head.id, project).n;
 
 // ---------- taken up ----------
 
@@ -226,6 +227,20 @@ export async function filmReady(store, project, kind = 'O', { signal = null, log
     } catch (e) { log(`what is known of ${project} is read by cut0 itself, for what is kept of it could not be: ${e.message}`); }
     for (const k of kinds) film.kinds.add(k);
   }));
+}
+// While cut0 runs and clips are being read, what is put down falls behind, and the next start would have to work all of it out again. So where
+// something was found in many clips since, the thread puts it down once more. Says of which films.
+export async function putAgain(store, { signal = null, log = () => {} } = {}) {
+  const done = []; const mark = await programMark();
+  for (const project of [...(readiness.get(store.db)?.keys() ?? [])]) {
+    if (signal?.aborted) break; const head = headOf(store, project, mark); if (!head || clipsSince(store, project, head) < MANY_SINCE) continue;
+    try { if (await onThread(store, project, [...new Set(['O', ...kindsOf(store, project)])], mark, signal)) done.push(project); } catch (e) { log(`what is known of ${project} could not be put down again: ${e.message}`); }
+  }
+  return done;
+}
+export function keepPutDown(store, { signal, log }) {
+  let at = false; const timer = setInterval(async () => { if (at) return; at = true; try { await putAgain(store, { signal, log }); } catch { /* the next start works it out */ } finally { at = false; } }, AGAIN_MS);
+  timer.unref(); signal.addEventListener('abort', () => clearInterval(timer), { once: true });
 }
 // What an answer about the whole film is put together from, once by itself before the first of them: each piece is kept, and others are answered
 // in between. run: how the reader reads, for a chat (door-graph.mjs as).

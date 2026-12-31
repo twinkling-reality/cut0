@@ -76,3 +76,21 @@ test('a clip of another shape with its bars can be made larger too', async () =>
   assert.deepEqual(await seen({ scale: 110, pos_x: 20 }), [0.825, 48, true]);
   assert.deepEqual(await seen({ scale: 150 }), [1, 0, true]);
 });
+
+test('a ready-made piece of another shape is seen whole, and one of the shape of the film fills it', async () => {
+  const dir = tempDir('kit-piece-shape'); const list = path.join(dir, 'P.tsv'); const ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a]);
+  const white = (name, size, ...more) => { const f = path.join(dir, name); ff('-f', 'lavfi', '-i', `color=c=white:s=${size}:r=24:d=1`, ...more, f); return f; };
+  const under = white('under.mp4', '320x180', '-pix_fmt', 'yuv420p'); const row = { kind: 'pic', row: 'S1', file: under, src_in: 0, src_out: 0.5, rec_in: 0, rec_out: 12, lane: 0, framing: 'fill', trans_out: 'cut' };
+  fs.writeFileSync(list, `${EDIT_TABLE_COLUMNS.join('\t')}\n${EDIT_TABLE_COLUMNS.map((c) => row[c] ?? '').join('\t')}\n`);
+  // How wide the white is along the middle of the frame, in dots of 320.
+  const wide = async (file) => {
+    const to = path.join(dir, 'p.mp4'); await renderPartFromTsv(list, to, { rootDir: dir, fps: 24, width: 320, height: 180, force: true, pieces: [{ table: 'P', file, from: 0, to: 12, what: 'made up' }] });
+    const p = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', to, '-frames:v', '1', '-vf', 'format=gray', '-f', 'rawvideo', '-']); return [...p.subarray(90 * 320, 91 * 320)].filter((v) => v > 128).length;
+  };
+  const near = (n, is) => assert.ok(Math.abs(n - is) <= 3, `${n}, not ${is}`);
+  near(await wide(white('upright.mp4', '180x320', '-pix_fmt', 'yuv420p')), 101);
+  near(await wide(white('upright.png', '180x320', '-frames:v', '1')), 101);
+  // Lying in its file, and said to be turned.
+  const turned = path.join(dir, 'turned.mp4'); ff('-display_rotation', '90', '-i', under, '-c', 'copy', turned); near(await wide(turned), 101);
+  assert.equal(await wide(under), 320); assert.equal(await wide(white('nearly.mp4', '318x180', '-pix_fmt', 'yuv420p')), 320);
+});
