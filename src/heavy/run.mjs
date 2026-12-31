@@ -11,10 +11,13 @@
 // stopped for memory or for how many programs it started, 124 when it was stopped for time, 126 and 127
 // when it cannot be started or is not there.
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { createGate } from './gate.mjs';
 import { createPlaces } from './places.mjs';
-import { gateFolder, limitsFor, readLimits, thisMac } from './limits.mjs';
+import { gateFolder, limitsFor, readFirst, readLimits, thisMac } from './limits.mjs';
 import { SET_IN, adopt } from './job.mjs';
 
 // The place a command runs in, for the commands inside it.
@@ -26,6 +29,15 @@ const LOOK_MS = 100;
 const WAIT_SAID_MS = 2000;
 // How long a command that was told to end has for it.
 const TOLD_MS = 5000;
+
+// Whose command it is, so that the chats take turns: the chat its program says it runs in, else the window of the terminal, else the
+// folder. Only a short sum of it is written down.
+export const chatIn = (env, cwd) => `chat-${crypto.createHash('sha256').update(env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID || env.TERM_SESSION_ID || cwd).digest('hex').slice(0, 12)}`;
+// The film it is for, where that has the first place: it runs in one of the folders of it.
+export function filmIn(first, cwd) {
+  let here = cwd; try { here = fs.realpathSync.native(cwd); } catch { /* as given */ }
+  return first?.folders.some((f) => here === f || here.startsWith(f + path.sep)) ? first.film : null;
+}
 
 const minutes = (ms) => { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : `${Math.round(s / 60)} minutes`; };
 
@@ -66,7 +78,8 @@ export async function runCommand(command, {
   }
 
   const hold = limits ?? (() => limitsFor(mac, readLimits(dir, mac)));
-  const gate = createGate({ dir, limits: hold, lookMs: LOOK_MS, log: () => {}, ...gateOptions });
+  const at = path.resolve(cwd ?? process.cwd());
+  const gate = createGate({ dir, limits: hold, who: chatIn(env, at), first: () => readFirst(dir)?.film ?? null, lookMs: LOOK_MS, log: () => {}, ...gateOptions });
   const asked = new AbortController();
   onTold = () => asked.abort();
   const t0 = Date.now();
@@ -74,12 +87,12 @@ export async function runCommand(command, {
   let late = null;
   const waitLine = () => {
     late = null;
-    say(why === 'memory' ? 'this Mac is short of memory: the command waits until there is more free' : `${hold().jobs_at_once === 1 ? 'another heavy job runs' : `${hold().jobs_at_once} heavy jobs run`} on this Mac: the command waits for its turn`);
+    say(why === 'own' ? 'this chat has all places but one, which stays free for the others: the command waits until one of its own ends' : why === 'memory' ? 'this Mac is short of memory: the command waits until there is more free' : `${hold().jobs_at_once === 1 ? 'another heavy job runs' : `${hold().jobs_at_once} heavy jobs run`} on this Mac: the command waits for its turn`);
   };
   let turn;
   try {
     turn = await gate.ask({
-      kind: 'cut0 run', signal: asked.signal,
+      kind: 'cut0 run', film: filmIn(readFirst(dir), at), signal: asked.signal,
       onWait: (reason) => { why = reason; late ??= setTimeout(waitLine, WAIT_SAID_MS); },
     });
   } catch (e) {

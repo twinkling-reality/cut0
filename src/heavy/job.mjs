@@ -59,6 +59,7 @@ const gb = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
 export function said({ why, limit, took }) {
   if (why === 'memory') return `it took ${gb(took)} GB of memory and a job may take ${gb(limit)} GB`;
   if (why === 'time') return `it ran for ${limit} ${limit === 1 ? 'minute' : 'minutes'} and a job may run no longer`;
+  if (why === 'turn') return 'it made room for work somebody waits for, and is done again later';
   if (why === 'processes') return `it ran ${took} programs at once and a job may run ${limit}`;
   return 'this Mac was running out of memory';
 }

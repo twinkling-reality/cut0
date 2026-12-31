@@ -289,8 +289,8 @@ export async function serveSettings(m, { looks = false } = {}) {
       return () => { m.space = { ...s, bytes: { ...s.bytes, copies: s.bytes.copies - s.can_free.bytes }, total: s.total - s.can_free.bytes, free: s.free + s.can_free.bytes, can_free: { copies: 0, bytes: 0 } }; };
     }
     if (op.op === 'this_mac') {
-      const { limit, value } = checkMacLimit(op, MAC);
-      return () => { if (value === null) delete m.mac[limit]; else m.mac[limit] = value; };
+      const { limit, value, first_place: film } = checkMacLimit(op, MAC, [PROJECT, 'other']);
+      return () => { if (film !== undefined) { m.first = film; return; } if (value === null) delete m.mac[limit]; else m.mac[limit] = value; };
     }
     if (op.op === 'project_title') {
       if (typeof op.title !== 'string' || !singleLine(op.title, 200)) throw new Refusal({ field: 'title', fix: 'title is a short single-line name for the film, up to 200 characters.' });
@@ -434,7 +434,7 @@ export async function serveSettings(m, { looks = false } = {}) {
     // As claude-code/every-folder.mjs: no Claude Code on this Mac, unless a test says so.
     if (p === '/api/board/claude') return json({ program: 'Claude Code', there: false, can: false, on: false, ...m.claude });
     // As heavy/setting.mjs: the limits of heavy work on this Mac, which are of no film.
-    if (p === '/api/board/this-mac') return m.mac ? json(limitsView(MAC, m.mac)) : json({ error: 'not here' }, 404);
+    if (p === '/api/board/this-mac') return m.mac ? json({ ...limitsView(MAC, m.mac), first_place: m.first ?? null }) : json({ error: 'not here' }, 404);
     // As space.mjs: what cut0 takes on this Mac, and what of it can go now.
     if (p === '/api/board/space') return json(m.space ?? SPACE);
     // As the follower's read: what is wrong is said only of a folder that is on; its line counts.

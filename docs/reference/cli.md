@@ -412,6 +412,7 @@ for it, or that they said no.
 cut0 kit look <folder> [--pages 3] [--from <happening>] [--to <happening>] [--shares 4] [--project <id>] [--json]
 cut0 kit look <folder> --happening <happening>[,<another>]
 cut0 kit look <folder> --write <file>
+cut0 kit look <folder> --clip <file name> [--from 12] [--to 24.5] [--stills 12]
 ```
 
 The footage looked at once, so that every clip is found by what happens in it from then on
@@ -423,6 +424,9 @@ begins by saying how much there is and about how many tokens that is: 400 clips 
 - `--shares 4` parts what is left into four shares for four agents, each with its own command. `--from` and `--to` are the first and the
   last happening of a share.
 - `--happening` shows one that was looked at once more, as many of them as it is given; the newer line stands over the older one.
+- `--clip` gives one clip closely instead, on one picture: stills from one second to another, 12 where nothing is said and up to 24, each with
+  its second on it. The clip is named by its file name, with or without its ending, its number or its id. It is made from the small copy
+  cut0 keeps of the clip: 12 stills of a 4K phone clip take about one second of the processor's time and 0.6 s in all.
 - One of more than 48 clips comes in parts of 48, each with a form of its own. Only the first part needs the line for the whole.
 - Stop whenever you like: what is left is what has no words yet. Footage that comes later is all there is to look at then.
 - The same form puts things right: `P2 = P1` (one person), `join hp.. hp..`, `part A4` (a new happening from row 4 on),

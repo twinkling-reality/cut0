@@ -19,6 +19,7 @@ import { createProjectContext } from '../timeline-expand.mjs';
 import { shotsAgainst } from '../learned.mjs';
 import { plain, quoted } from '../agent-loop/words.mjs';
 import { numbersOf } from '../clip-numbers.mjs';
+import { displaySizeOf } from '../preview-plan.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
@@ -85,7 +86,7 @@ export function knowledge(store, project, { root, files, reading = false }, { re
   }
   function read({ asset, clip: c }) {
     const hold = store.heldOf(asset.id);
-    const turned = Math.abs(Math.round(Number(asset.rotation) || 0)) % 180 === 90; const [w, h] = turned ? [asset.height, asset.width] : [asset.width, asset.height];
+    const [w, h] = displaySizeOf(asset) ?? [asset.width, asset.height];
     const base = { ...c, width: Number(w) || null, height: Number(h) || null, name: by_id ? c.media : path.basename(c.file), hold };
     if (hold === true) return base;
     const obs = store.listObservations({ asset: asset.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));

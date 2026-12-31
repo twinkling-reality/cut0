@@ -43,6 +43,7 @@ import { sheetIn, sheetsOf } from './sheets.mjs';
 import { inWords, paceOf } from './pace.mjs';
 import { SEEN, WHO, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
+import { smallCopyOf } from '../small-copies.mjs';
 import { songLines, songsIn } from './song-page.mjs';
 
 export const LIMIT = 60; // clips on one page
@@ -215,7 +216,7 @@ export function sheetFolder(store, named) {
 async function withSheets(clips, all, { store, project, root, folder }) {
   for (const x of all) if (store.heldOf(x.asset.id)) fs.rmSync(sheetIn(folder, x.clip.file), { force: true });
   const of = clips.filter((c) => c.type === 'video' && !c.same_footage_as);
-  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: path.join(root, c.file), seconds: c.seconds, hold: c.held_back ?? null })), folder);
+  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: (c.held_back ? null : smallCopyOf(store, c.media)) ?? path.join(root, c.file), seconds: c.seconds, hold: c.held_back ?? null })), folder);
   for (const c of of) { const m = made.get(c.file); if (m?.sheet) c.sheet = m.sheet; else c.no_sheet = m?.none ?? 'it was not made'; }
   return { folder, sheets: of.filter((c) => c.sheet).length, ...(store.settingOf(project, FRAMES) === true ? {} : { ask_to_look: FRAMES_ASK }) };
 }

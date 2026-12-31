@@ -23,6 +23,7 @@ import { INSIDE, LAID, baseOfPiece, nobodyIn, parseInsideTsv, saidOfPiece } from
 import { inputOf, inside, jobSignalNow, run, withJobSignal, withQos } from './media.mjs';
 import { filmVersions } from './moments.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { displaySizeOf } from './preview-plan.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 
 const ACTOR = extractorActor('made-pieces', 'cut0-made-pieces', '1');
@@ -123,7 +124,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
       return { clips: clips.length, parts: found.map((f) => ({ asset: f.clip, in: r3(f.in_s), out: r3(f.out_s), from_s: r3(f.from_s), to_s: r3(f.to_s), speed: r3(f.speed), sure: f.sure, by: f.by })) };
     } finally { await thread.close(); }
   }
-  const shapeOf = (a) => { const [w, h] = [a.width || 16, a.height || 9]; return Math.abs(Math.round(Number(a.rotation) || 0)) % 180 === 90 ? h / w : w / h; };
+  const shapeOf = (a) => { const [w, h] = displaySizeOf(a) ?? [16, 9]; return w / h; };
 
   // ---------- which pieces, and what is known of them ----------
 
@@ -174,7 +175,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
       const known = was?.by === 'found' && !was.song && was.finder === FINDER && sameFile(was.file, mark);
       if (known && (was.long || was.parts.some((p) => p.sure) || Date.now() - was.looked < AGAIN_MS || clipsOf(project, kind).length <= was.of)) continue;
       try {
-        const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film' }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
+        const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film', back: true, yields: true, film: project }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
         if (closed) return left; if (!got.clips && !got.long) { left++; continue; } // nothing is printed yet
         const now = plays.made.of(project, folder, media); if (now?.by === 'said' && now !== was) continue;
         // A clip that was held meanwhile is not named.

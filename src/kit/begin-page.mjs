@@ -99,12 +99,12 @@ export function pageOf(o) {
   const part = (head, lines) => (lines?.length ? ['', head, ...lines] : []);
   const kinds = [[o.count, 'clip'], [o.songs.length, 'song']].filter(([n]) => n).map(([n, w]) => plural(n, w)); const filmed = o.days.filter(([d]) => d).length;
   const whole = (lines, note) => [
-    `${o.title}: ${listed(kinds)}${filmed ? `, filmed on ${plural(filmed, 'day')}` : ''}. The film is ${o.project} in cut0. This page is what a first cut needs; what is not on it is not known.`, ...(o.cut0 ? [`cut0 below is short for: ${o.cut0}`] : []),
+    `${o.title}: ${listed(kinds)}${filmed ? `, filmed on ${plural(filmed, 'day')}` : ''}. The film is ${o.project} in cut0. What is not on this page is not known.`, ...(o.cut0 ? [`cut0 below is short for: ${o.cut0}`] : []),
     ...part('ASK THEM', o.asks), ...part('WHAT THEY ASKED FOR', o.wishes), ...part('PICTURES', o.pictures), ...part('WHAT HAPPENS IN IT', o.look), ...part('WHAT IS SAID', o.words),
     ...part(`CLIPS, as filmed. ${note}`, lines),
     ...part('SONGS (seconds of the song; which beat begins a bar is a guess; ? is unsure)', o.songs.map(songLine)), ...part('STILL BEING READ', o.reading), ...part('IN THE FILM', o.film), ...part('NEXT', o.next), ...part('WITH CUT0', o.working),
   ].join('\n');
-  const note = 'Name, #number, clock, length | what is seen | what happens, at its second | what is said | best seconds. In seconds of a clip.';
+  const note = 'Name, #number, clock, length | what is seen | what happens, at its second | what is said | best seconds of it';
   for (const how of LESS) { const text = whole(byLine(o.clips, how), note); if (text.length <= MOST) return { text, by: 'clip', shown: o.clips.length }; }
   if (o.day) {
     // One day that is too much for a page: from its first clip on, and where the rest begins.

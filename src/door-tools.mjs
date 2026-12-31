@@ -118,7 +118,7 @@ export function createDoorTools({
       if (!frames) throw new Refusal({ field: 'tool', fix: 'frames are not set up on this daemon.' }, 404);
       // What the owner shares of a film goes to its own agents, pictures as well as words.
       if (typeof a.project === 'string' && !graph.ofFilm(ctx.lane, a.project)) throw new Refusal({ field: 'project', fix: 'still pictures of a film go to the agents of that film alone, and your work is in another.' }, 403);
-      return frames.look(ctx, a, graph.reader()).then((r) => ({ ...r, ...views.couldBe(r.project, r.asset, a.in === undefined && a.out === undefined ? null : [r.in_s, r.out_s]) }));
+      return frames.look(ctx, { ...a, asset: views.clipSaid(a.project, a.asset) }, graph.reader()).then((r) => ({ ...r, ...views.couldBe(r.project, r.asset, a.in === undefined && a.out === undefined ? null : [r.in_s, r.out_s]) }));
     },
 
     async listen(ctx, a = {}) {

@@ -31,7 +31,9 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   const f = harbourFilm(); const page = begin(f);
   assert.match(page, /^Harbour: 9 clips and 1 song, filmed on 2 days\. The film is harbour in cut0\./);
   // The paths of the folder and of cut0 are as long as this Mac makes them.
-  const letters = page.replaceAll(f.dir, '.').replaceAll(ROOT, '.').length; assert.ok(letters < 4900, `${letters} letters`);
+  const letters = page.replaceAll(f.dir, '.').replaceAll(ROOT, '.').length; if (process.env.TELL) fs.writeFileSync(process.env.TELL, page); assert.ok(letters < 4900, `${letters} letters`);
+  assert.match(page, /^Put cut0 run before ffmpeg and other heavy commands: the chats here take turns\.$/m);
+  assert.match(page, /^What could come next, and why: cut0:\/\/links\/harbour\?asset=#<number>&t=<second>\. /m); assert.doesNotMatch(page, /waits_for_person/);
   // What only the person can allow is asked for at once, and nothing waits for it.
   assert.match(page, /^- "May I read what people say in your footage\? The words leave this Mac\." It is off, also where they wrote that you may: only they can turn it on, in cut0: Settings, Permissions/m);
   assert.match(page, /all at once, and go on: nothing below waits for it\./);
@@ -242,7 +244,7 @@ test('from no question over the yes to the page: it waits by itself, and keeps t
   // The same message again keeps nothing twice, one more wish is one more, and without a message what is kept is read back.
   assert.match((await kit('--asked', file)).out, /^All of it was kept before, 3 wishes\.$/m);
   fs.appendFileSync(file, '- and the gulls\n'); assert.match((await kit('--asked', file)).out, /^Kept in their own words, 1 wish, and 3 were kept before/m);
-  const back = (await kit()).out; assert.match(back, /WHAT THEY ASKED FOR\n(?:- .*\n)+/); for (const text of ['the boat at the end', 'and the gulls']) assert.ok(back.includes(text), back); assert.doesNotMatch(back, /Nobody answered it/); assert.match(back, /Their page plays a cut after cut0 kit send \. --name cut-2 /);
+  const back = (await kit()).out; assert.match(back, /WHAT THEY ASKED FOR\n(?:- .*\n)+/); for (const text of ['the boat at the end', 'and the gulls']) assert.ok(back.includes(text), back); assert.doesNotMatch(back, /Nobody answered it/); assert.match(back, /To show them a cut: cut0 kit send \. --name cut-2 /);
   assert.equal(d.store.db.prepare('SELECT count(*) AS n FROM precedents').get().n, 13);
   // Of a very long one it is said how many are not here.
   fs.writeFileSync(more, wishes(40, 9).join('\n')); await kit('--asked', more); const some = asked((await kit()).out); assert.ok(some.length < 3000, `${some.length} letters`); const shown = some.match(/^- t\d+/gm).length; assert.match(some, new RegExp(`\\n${53 - shown} more: cut0://so-far/harbour-film/decided$`));
@@ -255,4 +257,9 @@ test('from no question over the yes to the page: it waits by itself, and keeps t
   const other = path.join(root, 'Another'); fs.mkdirSync(other); fs.copyFileSync(path.join(film, 'Clips', 'clip30.mp4'), path.join(other, 'a.mp4'));
   const second = /#\/see\/(s\d+)/.exec((await cut0(['use', '--data', dataDir, '--keys', keyDir], { cwd: other, env: { CLAUDECODE: '1' } })).out)[1]; ok(await ownerPost(d, 'turn_on', { offer: second, seen: ok(await boardGet(d, `/api/board/setup?id=${second}`)).seen, take: [] }), 201);
   assert.match((await cut0(['--keys', keyDir, '--data', dataDir, 'kit', 'begin', '.'], { cwd: other })).out, /^The person said no to cut0 in this folder\. Go on without it/);
+});
+
+test('a question that waits for the person is counted on the page, with where it stands', async () => {
+  const f = harbourFilm({ more: ({ store }) => { store.addRangeFact({ actor: 'chat-1', type: 'agent' }, P, { asset: 'a0000000000000001', from_s: 1, to_s: 3, kind: 'question', label: 'Which of the two boats is yours?', value: { answers: ['The green one', 'The white one'] } }); } });
+  assert.match(await pageOn(f), /^1 question waits for the person, in cut0:\/\/turns\/harbour \(waits_for_person\): do not guess at it\.$/m);
 });

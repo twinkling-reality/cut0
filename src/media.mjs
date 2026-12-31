@@ -15,6 +15,7 @@ import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { adopt } from './heavy/job.mjs';
 import { HEAD_BYTES, imageTypeOf } from './image-type.mjs';
+import { ON_CHIP, endsIt, faulty, halves, picturesTo, scaled, shapeOf } from './on-chip.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -490,11 +491,13 @@ export async function ffmpeg(args, opts = {}) {
     await io.close();
   }
 }
-function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
+// input: what it reads from pipe:0, a picture that is on no disk.
+function ffmpegRun(io, { onProgress, duration, onLine, onData, signal, input = null }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
-    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds] });
+    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe', ...io.fds] });
     adopt(child);
+    if (input) { child.stdin.on('error', () => { /* its end says why */ }); child.stdin.end(input); }
     let aborted = false;
     const doneAbort = killOnAbort(child, signal, () => { aborted = true; });
     let err = '';
@@ -1015,25 +1018,36 @@ export function proxyRate(m, outW, outH, fps, proxySize = '1080p') {
   return source ? Math.min(rate, Math.max(5e5, Math.round(source))) : rate;
 }
 
-function videoArgs(src, out, m, { hardware, proxySize = '1080p' }) {
+export const SMALL = 640; const SMALL_RATE = 1_200_000; const SMALL_GOP = 14; // the encoder of the Mac puts one more between two
+// by: 'chip' decodes, makes small and turns on the chip; 'half' decodes on the processor and does the rest there, for HDR the chip
+// cannot decode; 'processor' does all of it but the encoding, and keeps HDR as flat as it lies in the file.
+// proxySize 'small': a copy to take stills from (small-copies.mjs), every picture at its own time and a key frame each 15.
+function videoArgs(src, out, m, { by, proxySize = '1080p' }) {
   const p = m.plan ?? {};
+  const small = proxySize === 'small';
   const long = Math.max(m.width, m.height);
-  const maxDim = proxySize === '720p' ? 1280 : 1920;
+  const maxDim = small ? SMALL : proxySize === '720p' ? 1280 : 1920;
   const scale = long > maxDim ? maxDim / long : 1;
   const outW = even(m.width * scale);
   const outH = even(m.height * scale);
   // Interlaced sources are deinterlaced one frame per field, so 60i stays 59.94p.
-  const fps = (m.fps || 30) * (p.interlaced && !hardware ? 2 : 1);
-  const rate = proxyRate(m, outW, outH, fps, proxySize);
+  const fps = (m.fps || 30) * (p.interlaced && by === 'processor' ? 2 : 1);
+  const rate = small ? SMALL_RATE : proxyRate(m, outW, outH, fps, proxySize);
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   let vf;
-  if (hardware) {
-    // HDR or 10-bit: decode and tone map to SDR Rec. 709 on the GPU, then turn it upright.
-    args.push('-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld');
+  // HDR or 10-bit is tone mapped to SDR Rec. 709 on the GPU. What is SDR already keeps its colours.
+  const sdr = p.hdr || p.deep ? ':color_matrix=bt709:color_primaries=bt709:color_transfer=bt709' : '';
+  if (by === 'half') {
+    args.push('-init_hw_device', 'videotoolbox=mac', '-filter_hw_device', 'mac');
+    vf = ['format=p010le', 'hwupload', `scale_vt=w=${outW}:h=${outH}${sdr}`];
+  } else if (by === 'chip') {
+    // Decoded and made small there, then turned upright: ffmpeg does not turn what lies on the chip.
+    args.push(...ON_CHIP);
     const turned = Math.abs(m.rotation) === 90 || Math.abs(m.rotation) === 270;
     const codedW = turned ? outH : outW;
     const codedH = turned ? outW : outH;
-    vf = [`scale_vt=w=${codedW}:h=${codedH}:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709`];
+    // By halves first: the chip leaves out lines where it makes a picture much smaller at once.
+    vf = [...(small ? scaled(halves(turned ? { width: m.height, height: m.width } : m, SMALL / 2)) : []), `scale_vt=w=${codedW}:h=${codedH}${sdr}`];
     if (m.rotation === -90 || m.rotation === 270) vf.push('transpose_vt=dir=clock');
     else if (m.rotation === 90 || m.rotation === -270) vf.push('transpose_vt=dir=cclock');
     else if (Math.abs(m.rotation) === 180) vf.push('transpose_vt=dir=reversal');
@@ -1047,7 +1061,8 @@ function videoArgs(src, out, m, { hardware, proxySize = '1080p' }) {
   const audioRate = proxySize === '720p' ? '128k' : '160k';
   const audioArgs = Number.isInteger(m.soundStream) ? ['-c:a', 'aac', '-b:a', audioRate, '-ac', '2'] : ['-an'];
   args.push(...inputOf(src), '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
-    '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
+    ...(small ? ['-fps_mode', 'passthrough', '-enc_time_base', 'demux'] : []),
+    '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(small ? SMALL_GOP : Math.max(1, Math.round(fps / 2))),
     ...audioArgs, '-movflags', '+faststart', '-f', 'mp4', out);
   return args;
 }
@@ -1090,8 +1105,10 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   const frameBefore = HELD_MUTE_FRAME / muteRate;
   const padded = m.hold.map(([a, b]) => [a - pad <= 0 ? -10 : Math.max(0, a - pad), b + pad]);
   const heard = whileIn(padded, { before: frameBefore });
+  // Decoded on the chip and brought over whole, so that every dot of what is held is painted over as before.
+  let chip = m.type === 'video' && !!await shapeOf(base, Number(/^0:v:(\d+)$/.exec(picture)?.[1] ?? 0));
   const build = (withSound) => {
-    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(base), '-map', picture, ...(withSound ? sound : [])];
+    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(chip ? ['-hwaccel', 'videotoolbox'] : []), ...inputOf(base), '-map', picture, ...(withSound ? sound : [])];
     if (m.type === 'video') {
       const fps = m.fps || 30;
       args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
@@ -1106,14 +1123,21 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   };
   const withSound = sound.length > 0 && (m.type === 'audio' || m.audio !== null || base === m.path);
   let noDecoder = false;
+  const make = async (heard) => {
+    if (chip) {
+      try { if (!faulty((await encoded(build(heard), { log, hash: m.hash })).stderr)) return; } catch (e) { if (endsIt(e) || isNoDecoderError(e)) throw e; }
+      chip = false;
+    }
+    await encoded(build(heard), { log, hash: m.hash });
+  };
   try {
     try {
-      await encoded(build(withSound), { log, hash: m.hash });
+      await make(withSound);
     } catch (e) {
       if (m.type !== 'video' || !withSound || !isNoDecoderError(e)) throw e;
       log(`sound cannot be decoded for ${m.hash}, making a picture-only held copy: ${String(e.stderr || e.message).split('\n')[0]}`);
       noDecoder = true;
-      await encoded(build(false), { log, hash: m.hash });
+      await make(false);
     }
     await fsp.rename(tmp, out);
   } catch (e) {
@@ -1204,23 +1228,31 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxy
       await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(m.path), '-map', `0:a:${k}`, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
         { onProgress, duration: m.duration });
     } else {
-      const hardware = !!(m.plan?.hdr || m.plan?.deep);
-      const probed = await soundInfoOf(m);
+      // HDR and 10 bits always went to the chip. The rest does where it can take it: not interlaced, not mirrored, square dots.
+      const flat = !(m.plan?.hdr || m.plan?.deep);
+      const shape = flat && !m.plan?.interlaced ? await shapeOf(m.path, m.plan?.video ?? 0) : null;
+      const ways = !flat ? ['chip', 'half', 'processor'] : shape?.square && shape.brought === 'nv12' ? ['chip', 'processor'] : ['processor'];
+      const probed = proxySize === 'small' ? { index: null } : await soundInfoOf(m);
       let soundStream = probed.index;
       if (probed.undecodable) noDecoder = true;
       const encodeVideo = async (stream) => {
-        try {
-          // What was decoded by the Mac's chip lies where libx264 does not reach: that is decoded anew, below.
-          await (hardware ? ffmpeg(videoArgs(m.path, tmp, { ...m, soundStream: stream }, { hardware, proxySize }), { onProgress, duration: m.duration })
-            : encoded(videoArgs(m.path, tmp, { ...m, soundStream: stream }, { hardware, proxySize }), { log, hash: m.hash }, { onProgress, duration: m.duration }));
-          return null;
-        } catch (e) {
-          if (stream !== null && isNoDecoderError(e)) throw e;
-          if (!hardware) throw e;
-          log(`hardware proxy failed for ${m.hash}, trying software: ${String(e.stderr || e.message).split('\n')[0]}`);
-          await encoded(videoArgs(m.path, tmp, { ...m, plan: { ...(m.plan ?? {}), hdr: false, deep: false }, soundStream: stream }, { hardware: false, proxySize }), { log, hash: m.hash }, { onProgress, duration: m.duration });
-          return 'not tone mapped (software fallback)';
+        for (const by of ways) {
+          const args = videoArgs(m.path, tmp, { ...m, soundStream: stream }, { by, proxySize });
+          if (by === 'processor') {
+            await encoded(args, { log, hash: m.hash }, { onProgress, duration: m.duration });
+            return flat ? null : 'not tone mapped (software fallback)';
+          }
+          try {
+            // What lies on the chip is out of the reach of libx264: that is decoded anew, by the next way.
+            const { stderr } = await ffmpeg(args, { onProgress, duration: m.duration });
+            if (by !== 'chip' || !faulty(stderr)) return null;
+            log(`the chip said something of ${m.hash}, so the processor decodes it: ${stderr.trim().split('\n')[0]}`);
+          } catch (e) {
+            if (endsIt(e) || (stream !== null && isNoDecoderError(e))) throw e;
+            log(`hardware proxy failed for ${m.hash} (${by}), trying the next way: ${String(e.stderr || e.message).split('\n')[0]}`);
+          }
         }
+        return null;
       };
       try {
         note = await encodeVideo(soundStream);
@@ -1260,11 +1292,12 @@ export async function makePoster(m, served, { posterDir }) {
   const out = path.join(posterDir, `${m.hash}${tag}.jpg`);
   if (fs.existsSync(out)) return { out, at };
   const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}.jpg`;
-  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
-  if (m.type === 'video') args.push('-ss', String(at));
-  args.push(...inputOf(served), '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);
+  const args = (way) => ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...way.first, ...(m.type === 'video' ? ['-ss', String(at)] : []),
+    ...inputOf(served), '-frames:v', '1', '-vf', `${way.vf}scale='min(640,iw)':-2`, '-q:v', '3', '-f', 'image2', tmp];
   try {
-    await ffmpeg(args);
+    // An upright clip is made 640 wide, so it is longer than that.
+    if (m.type === 'video') await picturesTo(served, [tmp], { long: 640 * Math.max(1, (m.height || 1) / (m.width || 1)) }, args);
+    else await ffmpeg(args({ first: [], vf: '' }));
     await fsp.rename(tmp, out);
   } catch (e) {
     await fsp.rm(tmp, { force: true }).catch(() => {});

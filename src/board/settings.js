@@ -455,7 +455,19 @@ function macRows() {
       facts: [...MAC_SAYS[key], ['Default', value(l.usual)], ['This Mac', `${plural(m.mac.cores, 'core')}, ${m.mac.memory_gb} GB`]],
       change: { kind: 'number', text: String(l.value), hint: String(l.usual), max: 6, op, again: ['mac', 'folders'], refused: (why) => `Not changed. ${why.replace(/, or null .*$/, ', or empty for the default.')}` },
     };
-  }), spaceRow(), lookHereRow(), ...claudeRow(), browserRow()];
+  }), ...firstRow(), spaceRow(), lookHereRow(), ...claudeRow(), browserRow()];
+}
+// The film whose work goes ahead of that of the others while they wait for one another (heavy/places.mjs).
+function firstRow() {
+  const m = S.d.mac;
+  if (m?.first_place === undefined) return [];
+  const films = S.d.state?.projects ?? [];
+  const word = (id) => films.find((p) => p.id === id)?.title ?? 'None';
+  return [{
+    key: 'first_place', name: 'First Place', value: word(m.first_place), absent: m.first_place === null,
+    sentence: 'Work on it starts before work on other films. While others wait, one job at once is kept for them.',
+    change: { kind: 'choice', options: [[null, 'None'], ...films.map((p) => [p.id, p.title ?? p.id])], now: m.first_place, op: (v) => ({ op: 'this_mac', first_place: v }), again: ['mac'] },
+  }];
 }
 // What cut0 takes on this Mac, by kind, and the playback copies he can have put away now (space.mjs).
 const sizeWords = (n) => (n >= 1e10 ? `${Math.round(n / 1e9)} GB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);

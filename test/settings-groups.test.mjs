@@ -291,7 +291,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'this-mac');
-        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['space', 'Storage Used', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This Browser', 'Signed In']], size);
+        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['first_place', 'First Place', 'None'], ['space', 'Storage Used', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This Browser', 'Signed In']], size);
         const of = ['This Mac', '12 cores, 32 GB'];
         assert.deepEqual((await right(p)).facts, [['Covers', 'Analysis, previews, exports and cut0 run'], ['Default', '10'], of]);
         await look(p, 'mac-1-jobs');
@@ -301,6 +301,13 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         assert.deepEqual((await right(p)).facts, [['Under it', 'No new job starts'], ['Default', '6 GB'], of]);
         await toRow(p, 'job_memory_gb');
         assert.deepEqual((await right(p)).facts, [['Over it', 'The job is stopped'], ['Default', '8 GB'], of]);
+        // The film whose work goes ahead, by its title.
+        await toRow(p, 'first_place'); await p.key('enter'); await p.wait("return document.querySelectorAll('.st-choice').length === 3");
+        assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-choice')].map((e) => e.lastChild.textContent)"), ['None', m.title, 'Another film'], size);
+        await look(p, 'mac-7-first-place');
+        await p.ev("document.querySelector('.st-choice[data-pick=\"3\"]').click();");
+        await p.wait("return document.querySelector('.st-row[data-row=\"first_place\"] .st-value')?.textContent === 'Another film'");
+        assert.deepEqual(d.acts.at(-1), { op: 'this_mac', first_place: 'other' });
         // What takes the room, largest kinds by name, and one press that gives back what cut0 can make again.
         await toRow(p, 'space');
         assert.deepEqual((await right(p)).facts, [['Playback copies', '22 GB'], ['Models', '8.3 GB'], ['Backups', '6.3 GB'], ['Record of your films', '1.6 GB'], ['Everything else', '2.1 GB'], ['Free on this Mac', '120 GB']], size);
