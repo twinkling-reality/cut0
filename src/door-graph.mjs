@@ -1473,7 +1473,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const out = (all) => (limit || rest ? all : problemsForAgent(all, BUDGET.problems));
       store.needProject(proj);
       const cut = filmCut?.playing(proj, version) ?? null;
-      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
+      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, songs: filmCut?.songs ?? null, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
       if (!/^(?:[bx]\d+|sc\d+|a[0-9a-f]{16}|film)$/.test(version)) {
         const cuts = readSentLedger(store, proj, { reader: who }).films.map((x) => x.name);
         throw new Refusal({ field: 'version', fix: `${JSON.stringify(version)} is no cut that was sent${cuts.length ? ` (the newest: ${cuts.slice(-5).join(', ')})` : ', and none was sent yet'}, and no version of a part ("b12", from cut0://story/${proj}).` }, 404);

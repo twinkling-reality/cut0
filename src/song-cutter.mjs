@@ -147,8 +147,8 @@ export function laterBy(map, d) {
   if (!d) return map; const by = (x) => (Array.isArray(x) ? x.map(by) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, isNum(v) && /^(at|from|to|last_struck)_s$/.test(k) ? r2(v + d) : k === 'breaths' ? v.map((b) => r2(b + d)) : by(v)])) : x); return by(map);
 }
 
-// How loud it is around a second against the loudest four seconds of it, in dB; null where that is not known.
-export function underLoudest(heard, a, b) { const { L, top } = bandOf(heard); const l = L(a, b); return l === null || !isNum(top) ? null : r1(l - top); }
+// How loud all of it is from a to b, in dB; null where that is not known.
+export function levelIn(heard, a, b) { const l = levelsOf(heard.mix, heard.step)(Math.max(0, a), b); return l === null ? null : r1(l); }
 
 export function atSecond(map, t) {
   const { singing: { lines, known }, full_hits: full, holes, can_stop: stops } = map; const next = (list, of) => { const x = list.find((y) => of(y) > t + 1e-6); return x ? { at_s: of(x), in_s: r2(of(x) - t), sure: x.sure } : null; };
