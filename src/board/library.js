@@ -27,6 +27,7 @@ import { onClip } from './on-clip.js';
 import { picturesIn, waiting } from './waiting.js';
 import { CLOSE, FEW, foundAt, foundBy, headOf, pictureAt, withoutOf } from './found.js';
 import { momentAsk } from './ask-moment.js';
+import { createLinkRows, linkRows } from './link-rows.js';
 
 const STILLS_ASKED = 24;
 // The boxes that show stills, in the order their stills are asked for: the large picture, the clips
@@ -74,6 +75,7 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
     play: null, cells: new Map(), rows: new Map(),
   };
   me.ask = momentAsk({ page, api, project, film, runs, nameOf, moment: momentInHand, see: (thing) => { page.close(); queueMicrotask(() => see(thing)); } });
+  me.links = createLinkRows({ api, project, changed: () => { if (L === me) drawSoon(); } });
   build();
   me.wait = waiting(me.el, waitPlaces);
   return {
@@ -85,13 +87,13 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
     // The clips of one person, thing or place: { key, text, ids }.
     narrowTo(who) { L.narrow = { who: { ...who, ids: new Set(who.ids) } }; refilter(); L.parts.grid.scrollTop = 0; },
     // The log moved on: an agent may have answered or written scene descriptions.
-    changed() { L.ask.changed(); readHappeningsSoon(me); },
+    changed() { L.ask.changed(); me.links.forget(); readHappeningsSoon(me); },
     // The main screen read the film again.
     reread() { if (L.ask.any()) page.drawSoon(); },
     // What the panel of the one button (one-place.js) asks about here: the moment found that is in hand.
     about: () => (L.results ? L.ask.about() : null),
     leave() { stopPlay(); dropResults(); L.renaming = null; clearTimeout(again); again = 0; clearTimeout(me.hpTimer); me.hpTimer = 0; clearTimeout(me.hpExpire); me.hpExpire = 0; for (const box of L.shows.values()) box.clear(); },
-    end() { clearTimeout(again); again = 0; clearTimeout(me.settling); clearTimeout(me.hpTimer); me.hpTimer = 0; clearTimeout(me.hpExpire); me.hpExpire = 0; stopPlay(); me.ask.end(); me.wait.done(); L = null; },
+    end() { clearTimeout(again); again = 0; clearTimeout(me.settling); clearTimeout(me.hpTimer); me.hpTimer = 0; clearTimeout(me.hpExpire); me.hpExpire = 0; stopPlay(); me.ask.end(); me.links.end(); me.wait.done(); L = null; },
   };
 }
 async function read(me) {
@@ -429,6 +431,22 @@ function refilter() {
   const at = L.list.findIndex((c) => c.id === was);
   L.chosen = at >= 0 ? at : 0;
   L.moment = 0;
+  L.linked = null;
+}
+// To the other end of a link: the clip in the grid at its second, out of what was found or narrowed to where it is not among those.
+function goLink(x) {
+  const c = L.byId.get(x.asset);
+  if (!c) return;
+  stopPlay();
+  dropResults();
+  if (!L.list.includes(c)) { L.narrow = {}; refilter(); }
+  L.chosen = L.list.indexOf(c);
+  L.linked = { clip: c, at: { in_s: x.in_s, out_s: x.out_s }, why: null };
+  L.moment = null;
+  L.page.chose();
+  L.page.draw();
+  reveal();
+  L.page.draw();
 }
 
 // A row taken: narrowed to it, or to it no longer.
@@ -712,7 +730,7 @@ function across() {
 // asked for only while it is in view.
 const HEAD_UNDER = 12;
 const LISTS = {
-  clips: { get clips() { return L.list; }, get at() { return L.chosen; }, take: (i) => { L.chosen = i; L.moment = 0; }, top: 8, get box() { return L.parts.grid; }, get cells() { return L.cells; }, kind: 'lib-cell',
+  clips: { get clips() { return L.list; }, get at() { return L.chosen; }, take: (i) => { L.chosen = i; L.moment = 0; L.linked = null; }, top: 8, get box() { return L.parts.grid; }, get cells() { return L.cells; }, kind: 'lib-cell',
     pictureOf: (i, c) => clipPicture('grid', c, atOf(c), atBest(c)) },
   found: { get clips() { return L.results.rows.map((r) => r.clip); }, get at() { return L.rchosen; }, take: (i) => { L.rchosen = i; L.moment = null; }, get top() { return L.results.top ?? 8; },
     get split() { const { fit, rows } = L.results; return fit < rows.length ? fit : 0; }, get words() { return L.results.rows.some((r) => r.lacks); }, get box() { return L.parts.results; }, get cells() { return L.rows; }, kind: 'lib-cell lib-result',
@@ -870,7 +888,8 @@ async function runSearch(text) {
   Object.assign(mine, r, { done: true });
   me.page.draw();
 }
-const rowInHand = () => L.results?.rows[L.rchosen] ?? null;
+// Where a link was followed to stands like a moment that was found, until another clip or moment is taken.
+const rowInHand = () => L.results?.rows[L.rchosen] ?? (L.linked && L.linked.clip.id === L.list[L.chosen]?.id ? L.linked : null);
 // Why the one in hand was found, in one line; one held back since says no more than its name does.
 const whyInHand = (c) => { const r = rowInHand(); return r && (r.kind === 'name' || !away(c)) ? r.why : null; };
 // What an agent is asked about: the clip in hand where it was found, or the moment of it he took.
@@ -1073,6 +1092,8 @@ function drawChosen(lay, H) {
   for (const pieces of rec || rec === false ? factsOf(c, rec || null).filter(([[id]]) => !talk.length || L.factsOpen || BESIDE.has(id)) : []) facts.append(h('p', { class: `lib-fact${PALE.has(pieces[0][0]) ? ' lib-pale' : ''}` }, ...pieces.flatMap(([id, words], i) => [i ? (id === 'motion' ? '. ' : ', ') : null, factOf(id, words, open)])));
   if (rec === false) facts.append(h('p', { class: 'lib-fact lib-pale', text: 'What is in it could not be read.' }));
   kids.push(facts);
+  const at_s = m ? m.in : found;
+  if (!away(c)) kids.push(linkRows(L.links.of(c.id, at_s), { nameOf: (x) => { const o = L.byId.get(x.asset); return o && !away(o) ? `${numbered(o, nameOf(o))} \u00b7 ${time(x.in_s)}` : null; }, go: goLink }));
   if (L.finder?.clip === c.id && L.finder.said) kids.push(h('p', { class: 'lib-finder', text: L.finder.said }));
   fill(P.words, kids, c.id);
   P.words.dataset.clip = c.id;
