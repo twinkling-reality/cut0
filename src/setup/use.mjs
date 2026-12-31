@@ -37,8 +37,9 @@ const openLines = (r) => [
 // line that puts its tools in the list of Claude Code, or null in another program. program: which other one
 // its lines were put in the settings of, or null. folder: which one it is, said since an agent may stand in another
 // than it believes. permissions: the address of the switches that only the person turns.
-export const howLines = ({ project, folder = null, chat, hooks, follows, words = true, permissions = null, call, begin, end, kit, add = null, program = null }) => [
-  `cut0 is on in this folder: the film is ${project}${chat ? `, and this chat is ${chat} there` : ''}.${folder ? ` The folder is ${folder}.` : ''}`,
+export const howLines = ({ project, folder = null, chat, hooks, follows, words = true, permissions = null, call, begin, end, kit, add = null, program = null, unsure = null }) => [
+  `cut0 is on in this folder: the film is ${project}${chat && !unsure ? `, and this chat is ${chat} there` : ''}.${folder ? ` The folder is ${folder}.` : ''}`,
+  ...(unsure ? [`${unsure.length} chats are connected here: ${unsure.join(', ')}. cut0 cannot tell which of them you are, and the lines below are for ${chat}. If you are another one, run this again with --lane and its name.`] : []),
   ...(chat ? [
     `Below, cut0 is short for: ${CUT0_LINE()}`,
     `To make a film here, run this first. Its page has all a first cut needs: what they asked for, every clip, the songs, pictures to look at, and the exact next command: ${kit.replace('<command>', 'begin .')}`,
@@ -104,15 +105,18 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     offLines(start()).forEach((l) => out(l));
     return 1;
   }
+  // Which chat asks, where several work in the folder.
+  const session = env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID;
+  const which = typeof a.lane === 'string' ? { lane: a.lane } : session ? { session } : {};
   const seen = await lookIn(folder, { also, skip, only: adds });
   const r = await asked('POST', '/api/setup', {
-    folder, ...(adds ? { adds } : { hear: { hooks: program ? PROGRAMS[program].hooks : asks === 'claude-code', ...(program ? { program } : {}) }, follow: { versions: seen.versions } }), footage: seen.footage,
+    folder, ...(adds ? { adds } : which), ...(adds ? {} : { hear: { hooks: program ? PROGRAMS[program].hooks : asks === 'claude-code', ...(program ? { program } : {}) }, follow: { versions: seen.versions } }), footage: seen.footage,
     // Run again only to wait, it is for the question as it stands.
     ...(a.wait === true && !also.length ? { stands: true } : {}),
     ...(typeof a.project === 'string' ? { project: a.project } : {}), ...(typeof a.title === 'string' ? { title: a.title } : {}), ...(a.again === true ? { again: true } : {}),
   });
   if (r.off) { if (adds) return 'off'; offLines(start()).forEach((l) => out(l)); return 1; }
-  const on = (s) => howLines({ project: s.project, folder: s.folder ?? folder, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, words: s.on.words, permissions: s.on.permissions ?? null, program: s.on.program ?? null, ...Object.fromEntries(Object.entries({ call: callLine, begin: newsLine, end: closeLine }).map(([k, l]) => [k, shortLine(l(keyDir, s.on.several ? s.on.chat : null))])), kit: shortLine(kitLine(keyDir)), add: s.on.chat && s.on.hooks && !s.on.program ? mcpAdd(s.on.chat, keyDir) : null });
+  const on = (s) => howLines({ project: s.project, folder: s.folder ?? folder, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, words: s.on.words, permissions: s.on.permissions ?? null, program: s.on.program ?? null, unsure: s.on.unsure ?? null, ...Object.fromEntries(Object.entries({ call: callLine, begin: newsLine, end: closeLine }).map(([k, l]) => [k, shortLine(l(keyDir, s.on.several ? s.on.chat : null))])), kit: shortLine(kitLine(keyDir)), add: s.on.chat && s.on.hooks && !s.on.program ? mcpAdd(s.on.chat, keyDir) : null });
   if (adds && r.state === 'on' && !r.refused) return null;
   if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true) return 0; }
   if (r.state === 'on' || (adds && r.state === 'no')) {
@@ -161,7 +165,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   for (;;) {
     await new Promise((res) => setTimeout(res, EVERY_MS));
     const s = await asked('GET', `/api/setup?id=${r.id}`).catch((e) => { if (e instanceof Said) return { off: true }; throw e; });
-    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
+    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(s.chat ? { lane: s.chat } : which), ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
     if (s.state === 'no') { out('The person said no. Go on without cut0, and do not ask again by yourself.'); return 0; }
     if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }
   }

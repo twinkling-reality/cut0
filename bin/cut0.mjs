@@ -67,13 +67,14 @@ const USAGE = `usage: cut0 <command> [options]
                                              nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
              [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
-  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again]
+  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--lane <chat>] [--show] [--wait] [--again]
                                             (run by an agent in the folder it works in, when the person says "use cut0":
                                              it looks at the folder, and prints the line with the one page on which they
                                              say yes to all of it. Nothing is on before that. --wait stays until they have
                                              answered; --again asks once more after a no. --for: which program the
                                              agent runs in, where cut0 cannot tell (codex, gemini, cursor, zed,
-                                             antigravity, claude-desktop); --show prints what would be written in that
+                                             antigravity, claude-desktop); --lane: which chat of the folder it is, where
+                                             several are; --show prints what would be written in that
                                              program's settings, and asks nothing)
   films      [propose '<changes.json>' | propose --file <changes.json>] [--again] [--wait]
                                             (run by an agent when the person is confused about their films, or something

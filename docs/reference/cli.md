@@ -294,7 +294,7 @@ See [Connect an agent](../how-to/connect-an-agent.md).
 ## use
 
 ```sh
-cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again] [--json]
+cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--lane <chat>] [--show] [--wait] [--again] [--json]
 ```
 
 What an agent runs when the person says "use cut0", in the folder they work in (or `<folder>`). It looks
@@ -312,6 +312,9 @@ or that the person said no. With the question it names the one command that come
 on the page of cut0 that is open, or opens one where none is, for one chat not again within ten minutes. `--wait` stays until they have answered. `--again` asks once more after a no,
 for when the person asks for it. Footage they took out of the film again counts as a no. Takes the lead's token. When cut0 is not running it says the line that
 starts it and ends with 1.
+
+Where several chats work in one folder, it answers for the one that asks: by the session the program names to the commands
+it runs, or as `--lane` says. Where neither tells it and the chats are of one program, it names them and says that it cannot tell.
 
 Which program the agent runs in is taken from what that program sets for the commands it runs, else from the
 programs over this one. Where that says nothing, `CUT0_PROGRAM` or `--for` does: `claude-code`, `codex`, `gemini`,
