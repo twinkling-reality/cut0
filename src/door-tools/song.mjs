@@ -24,12 +24,22 @@ export function songAsked(uri) {
 
 const span = (x) => `${x.from_s}-${x.to_s}`; const mark = { sure: '', likely: ' likely', estimated: ' estimated', unsure: ' perhaps' }; const how = (x) => mark[x.sure] ?? ` ${x.sure}`;
 const next = (x, none) => (x ? `in ${x.in_s} s, at ${x.at_s}${how(x)}` : none);
-export function secondTold(map, t) {
+// The first beat of the next bar after a second, where the beats of the song are known. Which beat is the first is a guess.
+const barAfter = (bars, t) => (bars ?? []).find((b) => b > t + 0.02) ?? null;
+export function secondTold(map, t, bars = null) {
   const a = atSecond(map, t); const { known } = map.singing; const none = known ? 'none after it' : 'not known'; const clear = a.line ? clearNear(map, t) : null;
   return {
     at_s: a.at_s, singing: a.line ? `inside a line${how(a.line)}, ${span(a.line)}: a cut here is heard${clear?.by_s ? `, the nearest second between words is ${clear.at_s}` : ''}` : a.singing,
     next_voice: next(a.next_voice, none), next_line_end: next(a.next_line_end, none), next_full_hit: next(a.next_full_hit, 'none after it'), can_stop: next(a.next_stop, 'nowhere after it'), ...(a.in_hole ? { in_a_hole: true } : {}),
+    ...(bars?.length ? { next_bar: barAfter(bars, t) === null ? 'none after it' : `in ${Math.round((barAfter(bars, t) - t) * 100) / 100} s, at ${Math.round(barAfter(bars, t) * 100) / 100} perhaps` } : {}),
   };
+}
+// The same in one sentence: who asks at a second reads this first, and some programs show nothing else.
+function secondLine(map, t, bars) {
+  const a = atSecond(map, t); const at = (x) => `${x.at_s} s${how(x)}`; const bar = barAfter(bars, t);
+  const sung = a.line ? `At ${a.at_s} s a line is being sung${how(a.line)}, from ${a.line.from_s} to ${a.line.to_s} s` : `At ${a.at_s} s ${map.singing.known ? 'nobody sings' : 'it is not known whether somebody sings'}`;
+  const then = [a.next_voice ? `the next voice is at ${at(a.next_voice)}` : null, bar === null ? null : `the next bar begins at ${Math.round(bar * 100) / 100} s perhaps`, a.next_full_hit ? `the full band comes in at ${at(a.next_full_hit)}` : null, a.next_stop ? `it can stop at ${at(a.next_stop)}` : null].filter(Boolean);
+  return `${sung}${then.length ? `; ${then.join(', ')}` : ''}.`;
 }
 // What an answer rests on, said in every one: no agent hears a song, so it has to know what was measured and what was only guessed.
 const KNOWN = {
@@ -68,8 +78,8 @@ export function songTold(uri, s, at = []) {
   const m = s.cutter; const { lines, pauses } = m.singing; const first = lines[0];
   const line = [m.singing.known || lines.length ? first ? `The first voice is at ${first.from_s} s${how(first)}` : 'Nobody was heard singing' : 'Whether somebody sings is not known', m.full_hits.length ? `the full band comes in at ${m.full_hits.slice(0, 6).map((h) => h.at_s).join(', ')} s` : 'no second stands out as the full band coming in', `${m.can_stop.length} place${m.can_stop.length === 1 ? '' : 's'} to stop at`].join('; ');
   return {
-    ...head, seconds: m.seconds, line: `${line}.`, ...(s.held_back ? { held_back: s.held_back.map(([a, b]) => `${a}-${b}`), } : {}),
-    ...(at.length ? { at: at.map((t) => secondTold(m, t)) } : {}),
+    ...head, seconds: m.seconds, line: at.length ? at.slice(0, 3).map((t) => secondLine(m, t, s.bars)).join(' ') : `${line}.`, ...(s.held_back ? { held_back: s.held_back.map(([a, b]) => `${a}-${b}`), } : {}),
+    ...(at.length ? { at: at.map((t) => secondTold(m, t, s.bars)) } : {}),
     singing: { known_by: m.singing.how, lines: lines.map((l) => `${span(l)}${how(l)}${l.end ? ` (end ${l.end})` : ''}`), ...(lines.some((l) => l.end) ? { ends: 'Where an end is likely or perhaps one, the singer hardly pauses: a short breath or dip was measured there, and it may be between two words of one line, seldom inside a word. Let a person hear a cut that is made there.' } : {}), pauses: pauses.map(span) },
     full_hits: m.full_hits.map((h) => `${h.at_s}${how(h)}${h.after_hole ? ', after a hole' : h.rise_db ? `, ${h.rise_db} dB up` : ''}`),
     holes: m.holes.map((h) => `${span(h)}${how(h)}${h.full_after ? ', then the full band' : ', then what was before'}`),
