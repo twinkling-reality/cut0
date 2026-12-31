@@ -48,6 +48,8 @@ if (typeof addEventListener === 'function') for (const type of ['click', 'change
   const typed = type === 'keydown' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !!el?.matches(FIELD);
   // Only what is sent is kept from going twice: what is read never holds up the next press.
   if (w?.sign && !w.asks && (type === 'click' || typed || (type === 'keydown' && !el.matches(FIELD)))) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+  // Whoever leaves a control, or presses another, has taken the keys from it: they are not put back.
+  if (type === 'click' || type === 'pointerup' || ['Escape', 'Tab'].includes(ev.key)) for (const x of all) x.keys = false;
   const mine = press = { el, keys: !!el && el === document.activeElement, changed: () => false, w: null, typed };
   if (el) watch(mine);
   setTimeout(() => { if (press === mine) press = null; }, 0);
