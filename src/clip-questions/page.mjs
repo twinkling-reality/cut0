@@ -1,7 +1,7 @@
 // The questions about clips for the person's page, and what they do with one.
 //
 //   GET /api/board/clip-questions?project=<id>[&more=1]
-//       { questions: [{ key, kind, question, quote, about, answers, asked_by, clips: [{ asset, in_s, out_s, play, photo }] }], waiting }
+//       { questions: [{ key, kind, question, quote, about, answers, asked_by, clips: [{ asset, in_s, out_s, play, size, photo }] }], waiting }
 //       Those that are offered now, the most important first, and how many stand behind them (open.mjs).
 //
 //   {"op": "clip_answer", "project", "question": key, "text": their words}     also to change what they said
@@ -50,7 +50,7 @@ export function createClipQuestions({ store }) {
     route(p, q) {
       if (p !== '/api/board/clip-questions') return undefined;
       const project = checkProjectId(q.get('project'), 'project'); store.needProject(project); const { questions, waiting } = offered(store, project, { more: q.get('more') === '1' });
-      return { project, questions: questions.map(({ key, kind, question, quote = null, about = null, answers, asked_by = null, clips }) => ({ key, kind, question, quote, about, answers, asked_by, clips: clips.map(({ asset, in_s, out_s, play, photo }) => ({ asset, in_s, out_s, play, ...(photo ? { photo } : {}) })) })), waiting };
+      return { project, questions: questions.map(({ key, kind, question, quote = null, about = null, answers, asked_by = null, clips }) => ({ key, kind, question, quote, about, answers, asked_by, clips: clips.map(({ asset, in_s, out_s, play, photo }) => { const { width, height } = store.getAsset(asset) ?? {}; return { asset, in_s, out_s, play, ...(width > 0 && height > 0 ? { size: [width, height] } : {}), ...(photo ? { photo } : {}) }; }) })), waiting };
     },
   };
 }

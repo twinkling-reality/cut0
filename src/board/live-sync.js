@@ -323,7 +323,7 @@ export function createLiveSync({
       if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref, d.data?.supersedes);
       if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
       if (msg.event === 'call' && d?.project === st.project && /(^|__)look_at_happenings$/.test(d.tool ?? '')) { if (unseen()) return; footageChanged(); storyChanged(); placeChanged(); }
-      if (msg.event === 'event' && d?.project === st.project && (d.kind === 'happening' || d.kind === 'range_fact')) placeChanged();
+      if (msg.event === 'event' && d?.project === st.project && ['happening', 'range_fact', 'clip_answer'].includes(d.kind)) { placeChanged(); if (d.kind === 'clip_answer') footageChanged(); }
       const heard = msg.event === 'call' && firstFlow.firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
       if ((st.live.apply(msg).reread || heard) && !unseen()) allChanged();
     }, { after: readAt });
@@ -411,7 +411,7 @@ export function createLiveSync({
     live();
     api.status().then(keepStarted, () => {});
     setTimeout(() => films.load(), FILMS_MS);
-    for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'story-page']) sheet(name);
+    for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'clip-questions', 'story-page']) sheet(name);
     drawPhoneDock();
     const next = later;
     later = null;

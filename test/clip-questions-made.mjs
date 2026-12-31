@@ -34,7 +34,7 @@ export function madeQuestions(store, project, files = {}) {
   const c = {
     kettle: madeClip(store, project, { n: 1, at: day(1, 10), said: [[2, 'speaker-1', UNSURE, UNCLEAR]], heard: [[4.2, 6, 'laughter', 0.9]], ...own('kettle') }),
     bet: madeClip(store, project, { n: 2, at: day(1, 14), bursts: [[6, 9]], ...own('bet') }),
-    laugh: madeClip(store, project, { n: 3, at: day(2, 10), said: [[0.5, 'speaker-1', 'nice weather today', CLEAR]], heard: [[7, 9, 'laughter', 0.9]], ...own('laugh') }),
+    laugh: madeClip(store, project, { n: 3, at: day(2, 10), said: [[0.5, 'speaker-1', 'nice weather today', CLEAR]], heard: [[7, 9, 'laughter', 0.9]], size: [720, 1280], ...own('laugh') }),
     clear: madeClip(store, project, { n: 4, at: day(2, 15), said: [[2, 'speaker-1', 'the oven is on fire', CLEAR]], heard: [[4, 6, 'laughter', 0.9]] }),
     idle: madeClip(store, project, { n: 5, at: day(3, 9), said: [[2, 'speaker-1', 'some words in the wind', UNCLEAR]] }),
     held: madeClip(store, project, { n: 6, at: day(3, 12), said: [[2, 'speaker-1', 'nobody may hear this', UNCLEAR]], heard: [[3.8, 6, 'laughter', 0.9]] }),

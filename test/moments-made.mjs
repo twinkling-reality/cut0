@@ -2,7 +2,7 @@
 // moves, how many people are there, what is heard, and what somebody who looked wrote. Nothing in it is of anybody.
 //
 //   madeClip(store, project, { n, at, long, said, bursts, people, heard, seen, wrong_zone })
-//     path    where its file is, for a clip that has one
+//     path    where its file is, for a clip that has one, and size its width and height
 //     said    [[from_s, 'speaker-1', 'bend on two, jump on three', { alike, over_db }]] (how clearly it was heard, where that was measured), a word every 0.32 s, or 'two@4.1' for a word at its own second
 //     bursts  [[peak_s, height, half its length]] of what moves, over a hand that is never quite still
 //     heard   [[from_s, to_s, 'laughter', 0.8]]
@@ -18,9 +18,9 @@ export function wordsOf(from, text) {
   return out;
 }
 const run = (store, project, id, what, items, tool = 'made') => store.observe(store.startRun(extractorActor(what, tool, '1'), project, { asset: id }), items);
-export function madeClip(store, project, { n, at = null, long = 12, said = [], bursts = [], people = 2, heard = [], seen = null, read = true, name = `C${String(n).padStart(4, '0')}`, noise = 0.35, path = `/made/${project}/${name}.MP4` }) {
+export function madeClip(store, project, { n, at = null, long = 12, said = [], bursts = [], people = 2, heard = [], seen = null, read = true, name = `C${String(n).padStart(4, '0')}`, noise = 0.35, size = [1920, 1080], path = `/made/${project}/${name}.MP4` }) {
   const id = clipId(n); const about = { asset: id };
-  store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), project, { id, path, type: 'video', probe: { type: 'video', duration: long, duration_exact: String(long), rate: '30', width: 1920, height: 1080, sound: { rate: 48000, channels: 2 } } });
+  store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), project, { id, path, type: 'video', probe: { type: 'video', duration: long, duration_exact: String(long), rate: '30', width: size[0], height: size[1], sound: { rate: 48000, channels: 2 } } });
   run(store, project, id, 'meta', [...(at ? [{ name: 'meta.taken', about, value: { time: at } }] : []), { name: 'meta.camera', about, value: { make: 'Made', model: 'A' } }]);
   const many = Math.round(long * 30); const times = Array.from({ length: many }, (_, i) => r3(i / 30));
   const moves = (t) => noise + 0.1 * Math.sin(t * 5 + n) + bursts.reduce((s, [peak, high, half = 0.4]) => s + (Math.abs(t - peak) < half ? high * Math.cos(((t - peak) / half) * (Math.PI / 2)) ** 2 : 0), 0);
