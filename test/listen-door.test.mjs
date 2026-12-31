@@ -142,7 +142,7 @@ test('a request waits for the owner\'s yes; then cut0 listens and keeps the numb
   assert.equal(series.observation.value.seconds.music.length, 40);
   // find matches the label; the event is the owner's, class P, written through begin and finish.
   const found = (await tool(d, token, 'find', { text: 'fountain', project: 'demo' })).json;
-  assert.ok(found.items.some((i) => i.id === music), JSON.stringify(found));
+  assert.ok(found.records.some((i) => i.id === music), JSON.stringify(found));
   const ev = d.store.db.prepare("SELECT actor, kind, ref, class FROM events WHERE kind = 'listen_decision'").all();
   assert.deepEqual({ ...ev.at(-1) }, { actor: 'owner', kind: 'listen_decision', ref: id, class: 'P' });
   // The activity log has the start and the end, with plain lines, on the asking lane.

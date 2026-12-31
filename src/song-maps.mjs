@@ -18,6 +18,7 @@ import { mutedBy, recordUnderHold, underHold } from './holds.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEditTableTsv } from './edit-table-parse.mjs';
+import { filmSongs, songMeasured, songsMeasured } from './film-songs.mjs';
 import { inferProjectRoot, readLiveManifest } from './sent-films.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -543,7 +544,8 @@ export const stillHears = (map) => map.why === SOON;
 export function stillToHear(store, project, ids) {
   const heard = store.db.prepare("SELECT 1 FROM observations WHERE project = ? AND asset = ? AND name IN ('music.tempo', 'music.beats', 'music.section') LIMIT 1");
   const job = store.db.prepare("SELECT status FROM main.jobs WHERE project = ? AND ref = ? AND kind = 'music' ORDER BY id DESC LIMIT 1");
-  return new Map(ids.filter((id) => !heard.get(project, id)).map((id) => { const s = job.get(project, id)?.status; return [id, ['queued', 'running'].includes(s) ? SOON : NEVER[s] ?? NEVER.other]; }));
+  const own = new Set(filmSongs(store, project).map((x) => x.media)); const done = own.size ? songsMeasured(store, project) : new Map();
+  return new Map(ids.filter((id) => (own.has(id) ? !done.has(id) || done.get(id).failed : !heard.get(project, id))).map((id) => { if (own.has(id)) return [id, done.has(id) ? NEVER.failed : SOON]; const s = job.get(project, id)?.status; return [id, ['queued', 'running'].includes(s) ? SOON : NEVER[s] ?? NEVER.other]; }));
 }
 function mapsLine(project, all, soon, never, joins, reading) {
   const songs = (n) => `${n} song${n === 1 ? '' : 's'}`; const joined = `${joins} part-boundary song join${joins === 1 ? '' : 's'}`;
@@ -554,14 +556,131 @@ function mapsLine(project, all, soon, never, joins, reading) {
     all > soon + never ? 'A song at another length, big at a second of yours, joined where nothing should be heard of it: cut0 kit song . --song <file> --length 90 --big-at 52.' : null].filter(Boolean).join(' ');
 }
 
-export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER) {
-  checkProjectId(project, 'project');
+// The clips of a film that may be songs, as whoever asks may have them.
+function clipsWithSong(store, project, reader) {
   const isOwner = !!reader.owner;
-  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
-  if (scope && scope.project !== project) {
-    throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read song-maps inside that project.` }, 403);
+  const db = store.db;
+  const musicAssets = db.prepare("SELECT a.id FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type = 'audio' GROUP BY a.id ORDER BY min(p.event)").all(project).map((r) => store.getAsset(r.id)).filter((a) => a && (isOwner || store.heldOf(a.id) !== true));
+  // Include any asset that has music.tempo / music.beats observations (even if container was video/m4a)
+  const obsAssets = new Set(db.prepare("SELECT asset FROM observations WHERE project = ? AND name IN ('music.tempo','music.beats') AND asset IS NOT NULL").all(project).map((r) => r.asset));
+  // Identify real disk audio assets vs ghost fcp:// stubs with no disk file and no music analysis.
+  const diskAudioAssets = new Set(
+    db.prepare("SELECT DISTINCT asset FROM asset_paths WHERE project = ? AND path LIKE '/%'").all(project).map((r) => r.asset)
+  );
+  const rfSongAssets = new Set(
+    db.prepare("SELECT DISTINCT asset FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND kind IN ('song_real_start', 'vocal_entry', 'phrase_end', 'song_mark')").all(project).map((r) => r.asset)
+  );
+  const claimSongAssets = new Set(
+    db.prepare("SELECT DISTINCT asset FROM claims WHERE project = ? AND superseded_by IS NULL AND status != 'rejected' AND predicate IN ('song.real_start', 'song.vocal_entry', 'song.phrase_end', 'song.mark') AND asset IS NOT NULL").all(project).map((r) => r.asset)
+  );
+  const allSongs = new Map();
+  for (const a of musicAssets) {
+    const hasObs = obsAssets.has(a.id);
+    const hasDisk = diskAudioAssets.has(a.id);
+    const hasMarks = rfSongAssets.has(a.id) || claimSongAssets.has(a.id);
+    // Drop empty ghost fcp:// audio stubs that have neither a local disk file nor music analysis.
+    if (!hasObs && !hasDisk) continue;
+    if (hasObs || hasMarks || (Number(a.duration) || 0) >= 20) allSongs.set(a.id, a);
   }
+  for (const aid of obsAssets) {
+    if (!allSongs.has(aid)) {
+      const a = store.getAsset(aid);
+      if (a && (isOwner || store.heldOf(a.id) !== true)) allSongs.set(aid, a);
+    }
+  }
+  return allSongs;
+}
+// What is known of each song of a film, or of those named, before a map is made of it. The files of songs in its work folder are among them (film-songs.mjs).
+function gatherSongs(store, project, reader, only = null) {
+  const isOwner = !!reader.owner; const db = store.db; const allSongs = clipsWithSong(store, project, reader);
+  if (only) for (const id of allSongs.keys()) if (!only.includes(id)) allSongs.delete(id);
+  const ids = [...allSongs.keys()];
+  const obsByAsset = new Map(); const muted = mutedBy(store);
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT asset, run, name, in_s, out_s, value FROM observations
+      WHERE project = ? AND asset IN (${ph}) AND name IN ('music.tempo','music.beats','music.section','music.mark','music.phrase','music.ending','music.entry','sound.windows','loudness.momentary')
+      ORDER BY event DESC
+    `).all(project, ...ids);
+    const topRun = new Map();
+    for (const r of rows) {
+      const k = `${r.asset}\0${r.name}`;
+      const rn = Number(String(r.run).slice(1));
+      const cur = topRun.get(k);
+      if (cur === undefined) topRun.set(k, rn);
+      else if (rn !== cur) continue;
+      let am = obsByAsset.get(r.asset);
+      if (!am) { am = new Map(); obsByAsset.set(r.asset, am); }
+      let arr = am.get(r.name);
+      if (!arr) { arr = []; am.set(r.name, arr); }
+      let val = null;
+      try { val = JSON.parse(r.value); } catch { val = null; }
+      // Of a song the owner holds a part of, an agent is told what is measured of the rest of it, as everywhere else.
+      const told = isOwner ? { value: val } : underHold({ name: r.name, run: r.run, about: { in_s: r.in_s, out_s: r.out_s }, value: val }, store.heldOf(r.asset), muted);
+      if (told) arr.push({ in_s: r.in_s, out_s: r.out_s, value: told.value });
+    }
+  }
+
+  for (const { media, seconds } of filmSongs(store, project)) {
+    if (only && !only.includes(media)) continue; allSongs.set(media, { id: media, type: 'audio', duration: seconds }); const am = new Map(); obsByAsset.set(media, am);
+    for (const o of songMeasured(store, project, media)?.observations ?? []) am.set(o.name, [...am.get(o.name) ?? [], o]);
+  }
+
+  const rfByAsset = new Map();
+  for (const r of db.prepare("SELECT asset, from_s, to_s, kind, label, value FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND kind IN ('song_real_start', 'vocal_entry', 'phrase_end', 'song_mark')").all(project)) {
+    if (!isOwner && !recordUnderHold({ in_s: Number(r.from_s), out_s: Number(r.to_s) }, store.heldOf(r.asset))) continue;
+    let arr = rfByAsset.get(r.asset);
+    if (!arr) { arr = []; rfByAsset.set(r.asset, arr); }
+    let val = null;
+    try { val = r.value ? JSON.parse(r.value) : null; } catch { val = null; }
+    arr.push({ from_s: Number(r.from_s), to_s: Number(r.to_s), kind: r.kind, label: r.label, value: val });
+  }
+
+  // Also include agent-measured song claims so no one has to measure the same song twice.
+  const claimsByAsset = new Map();
+  for (const r of db.prepare("SELECT id, asset, in_s, out_s, predicate, value, confidence, class FROM claims WHERE project = ? AND superseded_by IS NULL AND status != 'rejected' AND predicate IN ('song.real_start', 'song.vocal_entry', 'song.phrase_end', 'song.mark') AND asset IS NOT NULL").all(project)) {
+    if (!isOwner && r.class === 'P' && !reader.seen?.(project, 'P')) continue;
+    let val = null;
+    try { val = JSON.parse(r.value); } catch { val = r.value; }
+    const atS = Number.isFinite(Number(val?.at_s)) ? Number(val.at_s) : Number.isFinite(r.in_s) ? Number(r.in_s) : null;
+    if (atS === null) continue;
+    if (!isOwner && !recordUnderHold({ in_s: Number.isFinite(r.in_s) ? r.in_s : atS, out_s: Number.isFinite(r.out_s) ? r.out_s : atS + 0.001 }, store.heldOf(r.asset))) continue;
+    let arr = claimsByAsset.get(r.asset);
+    if (!arr) { arr = []; claimsByAsset.set(r.asset, arr); }
+    arr.push({
+      id: r.id,
+      predicate: r.predicate,
+      at_s: atS,
+      from_s: Number.isFinite(r.in_s) ? Number(r.in_s) : atS,
+      to_s: Number.isFinite(r.out_s) ? Number(r.out_s) : atS,
+      bar: Number.isFinite(Number(val?.bar)) ? Number(val.bar) : null,
+      label: typeof val === 'string' ? val : (val?.label ?? val?.reason ?? null),
+      confidence: r.confidence,
+    });
+  }
+  return { allSongs, obsByAsset, rfByAsset, claimsByAsset };
+}
+// An agent whose work is in one film reads no other.
+function filmFor(store, project, reader) {
+  checkProjectId(project, 'project');
+  const scope = !reader.owner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
+  if (scope && scope.project !== project) throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read song-maps inside that project.` }, 403);
   store.needProject(project);
+}
+// The clips that may be songs, quickly: no map is made and no list of the film read. no_song: it was listened to, and is none.
+export function songClips(store, project, reader = OWNER_READER) {
+  filmFor(store, project, reader); const tempo = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'music.tempo' ORDER BY event DESC LIMIT 1");
+  return [...clipsWithSong(store, project, reader).values()].map((a) => ({ id: a.id, duration: a.duration, no_song: /not analysed as a song/.test(tempo.get(project, a.id)?.value ?? '') }));
+}
+// The map of one song alone, or null. Its frames are not known, since those are the film's.
+export function mapOfSong(store, project, id, reader = OWNER_READER) {
+  const { allSongs, obsByAsset, rfByAsset, claimsByAsset } = gatherSongs(store, project, reader, [id]); const a = allSongs.get(id);
+  return a ? buildSongMapForAsset(a, obsByAsset.get(id) ?? new Map(), rfByAsset.get(id) ?? [], claimsByAsset.get(id) ?? []) : null;
+}
+
+export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER) {
+  filmFor(store, project, reader);
 
   const head = store.head?.()?.hash ?? null;
   const visKey = `${project}\0${readerKey(reader, project)}`;
@@ -576,97 +695,7 @@ export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER
   }
 
   if (!snap) {
-    const db = store.db;
-    const musicAssets = store.listAssets(project).filter((a) => a.type === 'audio' && (isOwner || store.heldOf(a.id) !== true));
-    // Include any asset that has music.tempo / music.beats observations (even if container was video/m4a)
-    const obsAssets = new Set(db.prepare("SELECT asset FROM observations WHERE project = ? AND name IN ('music.tempo','music.beats') AND asset IS NOT NULL").all(project).map((r) => r.asset));
-    // Identify real disk audio assets vs ghost fcp:// stubs with no disk file and no music analysis.
-    const diskAudioAssets = new Set(
-      db.prepare("SELECT DISTINCT asset FROM asset_paths WHERE project = ? AND path LIKE '/%'").all(project).map((r) => r.asset)
-    );
-    const rfSongAssets = new Set(
-      db.prepare("SELECT DISTINCT asset FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND kind IN ('song_real_start', 'vocal_entry', 'phrase_end', 'song_mark')").all(project).map((r) => r.asset)
-    );
-    const claimSongAssets = new Set(
-      db.prepare("SELECT DISTINCT asset FROM claims WHERE project = ? AND superseded_by IS NULL AND status != 'rejected' AND predicate IN ('song.real_start', 'song.vocal_entry', 'song.phrase_end', 'song.mark') AND asset IS NOT NULL").all(project).map((r) => r.asset)
-    );
-    const allSongs = new Map();
-    for (const a of musicAssets) {
-      const hasObs = obsAssets.has(a.id);
-      const hasDisk = diskAudioAssets.has(a.id);
-      const hasMarks = rfSongAssets.has(a.id) || claimSongAssets.has(a.id);
-      // Drop empty ghost fcp:// audio stubs that have neither a local disk file nor music analysis.
-      if (!hasObs && !hasDisk) continue;
-      if (hasObs || hasMarks || (Number(a.duration) || 0) >= 20) allSongs.set(a.id, a);
-    }
-    for (const aid of obsAssets) {
-      if (!allSongs.has(aid)) {
-        const a = store.getAsset(aid);
-        if (a && (isOwner || store.heldOf(a.id) !== true)) allSongs.set(aid, a);
-      }
-    }
-
-    const ids = [...allSongs.keys()];
-    const obsByAsset = new Map(); const muted = mutedBy(store);
-    if (ids.length) {
-      const ph = ids.map(() => '?').join(',');
-      const rows = db.prepare(`
-        SELECT asset, run, name, in_s, out_s, value FROM observations
-        WHERE project = ? AND asset IN (${ph}) AND name IN ('music.tempo','music.beats','music.section','music.mark','music.phrase','music.ending','music.entry','sound.windows','loudness.momentary')
-        ORDER BY event DESC
-      `).all(project, ...ids);
-      const topRun = new Map();
-      for (const r of rows) {
-        const k = `${r.asset}\0${r.name}`;
-        const rn = Number(String(r.run).slice(1));
-        const cur = topRun.get(k);
-        if (cur === undefined) topRun.set(k, rn);
-        else if (rn !== cur) continue;
-        let am = obsByAsset.get(r.asset);
-        if (!am) { am = new Map(); obsByAsset.set(r.asset, am); }
-        let arr = am.get(r.name);
-        if (!arr) { arr = []; am.set(r.name, arr); }
-        let val = null;
-        try { val = JSON.parse(r.value); } catch { val = null; }
-        // Of a song the owner holds a part of, an agent is told what is measured of the rest of it, as everywhere else.
-        const told = isOwner ? { value: val } : underHold({ name: r.name, run: r.run, about: { in_s: r.in_s, out_s: r.out_s }, value: val }, store.heldOf(r.asset), muted);
-        if (told) arr.push({ in_s: r.in_s, out_s: r.out_s, value: told.value });
-      }
-    }
-
-    const rfByAsset = new Map();
-    for (const r of db.prepare("SELECT asset, from_s, to_s, kind, label, value FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND kind IN ('song_real_start', 'vocal_entry', 'phrase_end', 'song_mark')").all(project)) {
-      if (!isOwner && !recordUnderHold({ in_s: Number(r.from_s), out_s: Number(r.to_s) }, store.heldOf(r.asset))) continue;
-      let arr = rfByAsset.get(r.asset);
-      if (!arr) { arr = []; rfByAsset.set(r.asset, arr); }
-      let val = null;
-      try { val = r.value ? JSON.parse(r.value) : null; } catch { val = null; }
-      arr.push({ from_s: Number(r.from_s), to_s: Number(r.to_s), kind: r.kind, label: r.label, value: val });
-    }
-
-    // Also include agent-measured song claims so no one has to measure the same song twice.
-    const claimsByAsset = new Map();
-    for (const r of db.prepare("SELECT id, asset, in_s, out_s, predicate, value, confidence, class FROM claims WHERE project = ? AND superseded_by IS NULL AND status != 'rejected' AND predicate IN ('song.real_start', 'song.vocal_entry', 'song.phrase_end', 'song.mark') AND asset IS NOT NULL").all(project)) {
-      if (!isOwner && r.class === 'P' && !reader.seen?.(project, 'P')) continue;
-      let val = null;
-      try { val = JSON.parse(r.value); } catch { val = r.value; }
-      const atS = Number.isFinite(Number(val?.at_s)) ? Number(val.at_s) : Number.isFinite(r.in_s) ? Number(r.in_s) : null;
-      if (atS === null) continue;
-      if (!isOwner && !recordUnderHold({ in_s: Number.isFinite(r.in_s) ? r.in_s : atS, out_s: Number.isFinite(r.out_s) ? r.out_s : atS + 0.001 }, store.heldOf(r.asset))) continue;
-      let arr = claimsByAsset.get(r.asset);
-      if (!arr) { arr = []; claimsByAsset.set(r.asset, arr); }
-      arr.push({
-        id: r.id,
-        predicate: r.predicate,
-        at_s: atS,
-        from_s: Number.isFinite(r.in_s) ? Number(r.in_s) : atS,
-        to_s: Number.isFinite(r.out_s) ? Number(r.out_s) : atS,
-        bar: Number.isFinite(Number(val?.bar)) ? Number(val.bar) : null,
-        label: typeof val === 'string' ? val : (val?.label ?? val?.reason ?? null),
-        confidence: r.confidence,
-      });
-    }
-
+    const { allSongs, obsByAsset, rfByAsset, claimsByAsset } = gatherSongs(store, project, reader);
     const liveJoins = buildLivePartSongJoins(store, project, new Set(allSongs.keys()));
     const { joins, rated } = liveJoins ?? buildPartSongJoins(store, project, new Set(allSongs.keys()), reader);
     const songs = [];

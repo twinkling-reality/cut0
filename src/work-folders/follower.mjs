@@ -57,7 +57,7 @@ import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { LIST_EXT, MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { begunIn } from './begun.mjs';
 import { SENT_NOTE, filmFolder, isIgnoredPath, listSentFilms, partNamed, readProjectFormat, readFilmManifest } from './project-format.mjs';
-import { sceneKey } from '../scenes.mjs';
+import { FILM, sceneKey } from '../scenes.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { createOwnParts } from './own-parts.mjs';
@@ -110,7 +110,7 @@ const WRITTEN_MS = 10000; // a movie nothing was added to for so long is finishe
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
-  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null, heavy = openGate,
+  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null, heavy = openGate, songs = null,
 }) {
   const dir = path.join(dataDir, 'work-folders');
   const stateFile = path.join(dir, 'state.json');
@@ -349,7 +349,7 @@ export function createWorkFolders({
           scene: scene.id ?? scene.name, label: safeText(title).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
           state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || now.duration_s === null ? {} : { duration_s: now.duration_s }),
           ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id: source },
-        }, { newPart: !scene.id });
+        }, { newPart: !scene.id, whole: v.list?.whole === true });
         break;
       } catch (e) {
         if (!(e instanceof Refusal) || i === tries.length - 1) throw e;
@@ -376,7 +376,7 @@ export function createWorkFolders({
     const taken = prev?.branch ? madeOf(project, id, prev.branch) : null;
     const goes = !!taken || parts.leaves(project, prev, v.part);
     const stays = !!prev?.branch && !goes;
-    let scene = stays ? { id: prev.scene, name: prev.scene_name } : (goes ? taken ?? parts.wentTo(project, prev) : madeOf(project, id)) ?? parts.partOf(project, v.part);
+    let scene = stays ? { id: prev.scene, name: prev.scene_name } : v.list?.whole ? { id: FILM, name: 'The whole film' } : (goes ? taken ?? parts.wentTo(project, prev) : madeOf(project, id)) ?? parts.partOf(project, v.part);
     if (!scene.id) scene = parts.besideOf(project, v.part) ?? scene;
     const tie = tieOf(project, v);
     let branch = prev?.branch ?? null;
@@ -532,6 +532,7 @@ export function createWorkFolders({
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
     const hash = sha(raw);
     const known = state.files[f.file];
+    if (known?.hash !== hash) songs?.named(sw.project, root, filmIn(root, sw.project), raw);
     if (known?.hash === hash && known.r === LIST_READER && !known.unsure && !known.no) { state.files[f.file] = { ...known, ...f.st }; dirty = true; return; }
     // A list of what the person liked or turned down is no edit, and is kept for their own page (marks.mjs).
     const marks = known?.id || ctx.named.has(f.file) ? null : readMoments(raw, stemOf(f.rel), { named: ctx.nameOf(f.rel).named, clip: editLists.clipIn(sw.project) });
@@ -562,6 +563,7 @@ export function createWorkFolders({
     const dirs = found.json.filter((f) => path.basename(f.rel) === 'cut0.project.json' && path.dirname(f.rel) !== '.').sort((a, b) => (b.st?.mtime ?? 0) - (a.st?.mtime ?? 0)).map((f) => path.dirname(f.rel));
     filmDirs.set(root, found.partial ? [...new Set([...dirs, ...(filmDirs.get(root) ?? [])])] : dirs);
     const { at: made, fmt } = formatIn(root, sw.project);
+    songs?.look(root, sw.project, { at: made, fmt });
     const making = begunIn(path.join(made, fmt.parts_dir ?? 'film/v1'), now()).map((x) => [x.part, x.name]).join('\n');
     if ((begun.get(root) ?? '') !== making) { begun.set(root, making); ver++; }
     const problem = found.truncated ? 'truncated' : null;

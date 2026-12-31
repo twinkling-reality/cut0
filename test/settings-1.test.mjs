@@ -1027,7 +1027,7 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
         Object.assign(added(), { count: 95, made: scanned(96, { done: 947 }, { left: [{ name: 'clip 12.mov', why: 'damaged' }] }) });
         await says(p, '1 file damaged');
         assert.deepEqual(await under(p), [[NEW, '1 file damaged'], ...FOUR, ['folder-add', '']]);
-        assert.match((await right(p)).sentence, BROUGHT); assert.deepEqual([!!(await right(p)).fault, (await right(p)).facts], [true, [['Fix', 'Put a good copy in its place'], ['Files', 'clip 12.mov'], ['Path', FOOTAGE.day]]]);
+        assert.match((await right(p)).sentence, BROUGHT); assert.deepEqual([!!(await right(p)).fault, (await right(p)).facts], [true, [['Fix', 'Fetch it again and put it in its place'], ['Files', 'clip 12.mov'], ['Path', FOOTAGE.day]]]);
         await seen(p, '11-in-with-something-left-out');
         const done = asked();
         await pause(2600);
@@ -1196,7 +1196,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
         f.made.jobs = { done: 960 };
         await says('2 files damaged');
         r = await seen('05-the-next-thing-wrong');
-        assert.deepEqual([!!r.fault, r.said, r.facts], [true, null, [['Fix', 'Put good copies in their place'], ['Files', 'clip 12.mov, card 2/clip 40.mov'], ['Also', '1 file not read: clip 90.braw'], ['Path', FOOTAGE.day]]]);
+        assert.deepEqual([!!r.fault, r.said, r.facts], [true, null, [['Fix', 'Fetch them again and put them in their place'], ['Files', 'clip 12.mov, card 2/clip 40.mov'], ['Also', '1 file not read: clip 90.braw'], ['Path', FOOTAGE.day]]]);
         // Good copies are put there: the folder is looked through again.
         await p.key('enter');
         await says('Waiting to start');

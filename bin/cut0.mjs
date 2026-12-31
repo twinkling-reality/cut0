@@ -67,13 +67,14 @@ const USAGE = `usage: cut0 <command> [options]
                                              nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
              [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
-  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again]
+  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--lane <chat>] [--show] [--wait] [--again]
                                             (run by an agent in the folder it works in, when the person says "use cut0":
                                              it looks at the folder, and prints the line with the one page on which they
                                              say yes to all of it. Nothing is on before that. --wait stays until they have
                                              answered; --again asks once more after a no. --for: which program the
                                              agent runs in, where cut0 cannot tell (codex, gemini, cursor, zed,
-                                             antigravity, claude-desktop); --show prints what would be written in that
+                                             antigravity, claude-desktop); --lane: which chat of the folder it is, where
+                                             several are; --show prints what would be written in that
                                              program's settings, and asks nothing)
   films      [propose '<changes.json>' | propose --file <changes.json>] [--again] [--wait]
                                             (run by an agent when the person is confused about their films, or something
@@ -141,10 +142,11 @@ const USAGE = `usage: cut0 <command> [options]
              | footage <dir> [--sheets <folder>] [--day <yyyy-mm-dd> | --happening <name>] [--limit <n>] [--project <id>]
              | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
                [--clip <name>[:<from>-<to>]]... [--file <video>] [--from <s>] [--to <s>] [--stills <n>] [--lift]   (clips, or any video file, closely)
-             | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
+             | song <dir> --names | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
              | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
+             | used <dir> --name <ver> --list <file> [--file <movie>] [--project <id>]   (the pieces a film built elsewhere is made of)
              | voices <dir> [--since <cut>] [--project <id>]
              | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
              | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
@@ -845,7 +847,9 @@ async function main(argv) {
     case 'relay': return tool('relay', { post: a.post, text: a.text, ...(a.option ? { option: a.option } : {}), chat_time: a['chat-time'] ?? new Date().toISOString() });
     case 'kit': {
       const [usualData, keyDir] = [await dataHere(a) ?? defaultData(), await keysOf(a)];
-      return endNow(await (await import('../src/kit/cli.mjs')).runKitCli(a, rest, { usualData, port: lastPort(keyDir), keyDir }));
+      return endNow(await (await import('../src/kit/cli.mjs')).runKitCli(a, rest, { usualData, port: lastPort(keyDir), keyDir,
+        // While begin waits for the yes, it counts what is in the folder again, as cut0 use does.
+        recounts: async (folder) => (await import('../src/setup/recount.mjs')).recounter(folder, (body) => ask({ ...a, lead: true, data: usualData }, 'POST', '/api/setup', body), { skip: [usualData, keyDir] }) }));
     }
     default: break;
   }

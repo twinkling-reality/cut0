@@ -493,6 +493,7 @@ export function prepApply(db) {
     assetPath: db.prepare(`INSERT INTO main.asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (project, path) DO UPDATE SET asset = excluded.asset, reference = excluded.reference, event = excluded.event`),
     assetMedia: db.prepare('UPDATE assets SET media = ? WHERE id = ?'),
+    assetData: db.prepare('UPDATE assets SET data = ? WHERE id = ?'),
     assetHash: db.prepare('UPDATE assets SET full_hash = ? WHERE id = ?'),
     assetTagPut: db.prepare('INSERT OR REPLACE INTO main.asset_tags (project, asset, tag, event, time) VALUES (?, ?, ?, ?, ?)'),
     assetTagDel: db.prepare('DELETE FROM main.asset_tags WHERE project = ? AND asset = ? AND tag = ?'),
@@ -622,7 +623,10 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'asset-media': {
       const row = vq.assetGet.get(ev.ref);
-      if (row) vq.assetMedia.run(JSON.stringify({ ...JSON.parse(row.media), ...p }), ev.ref);
+      // probe: what was read of the file wrongly before, as it is.
+      const { probe, ...media } = p;
+      if (row) vq.assetMedia.run(JSON.stringify({ ...JSON.parse(row.media), ...media }), ev.ref);
+      if (row && probe) vq.assetData.run(JSON.stringify({ ...JSON.parse(row.data), ...probe }), ev.ref);
       break;
     }
     case 'asset-hash':

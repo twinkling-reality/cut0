@@ -243,19 +243,20 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
   const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : privateAllowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...(w.class === 'P' ? PRIVATE : withheld(w.class)) });
 
   // searched: found by a word in it, so one that is withheld is not given at all.
+  const clipOf = (about) => (about?.asset ? { asset: about.asset } : {});
   function line(hit, searched = false) {
     const story = graph.line(hit);
     if (story !== undefined) return story;
     if (hit.type === 'claim') {
       const c = store.getClaim(hit.ref);
-      return c && claimView(c) && { id: c.id, type: 'claim', uri: `cut0://claim/${c.id}`, line: `${c.predicate} = ${short(c.value)} on ${span(c.about)} (${c.status}, ${c.author})`, status: c.status };
+      return c && claimView(c) && { id: c.id, type: 'claim', uri: `cut0://claim/${c.id}`, line: `${c.predicate} = ${short(c.value)} on ${span(c.about)} (${c.status}, ${c.author})`, status: c.status, ...clipOf(c.about) };
     }
     if (hit.type === 'observation') {
       const o = store.getObservation(hit.ref);
       const v = observationView(o, { full: true });
       if (!v || (searched && v.withheld)) return null;
       const text = v.withheld ? '[withheld]' : o.name === 'speech.text' ? `"${short(o.value.text)}"` : o.name === 'segment.moment' ? o.value.why.join(', ') : short(summarize(o));
-      return { id: o.id, type: 'observation', uri: v.uri, line: `${o.name} ${text} on ${span(o.about)}`, name: o.name };
+      return { id: o.id, type: 'observation', uri: v.uri, line: `${o.name} ${text} on ${span(o.about)}`, name: o.name, ...clipOf(o.about) };
     }
     if (hit.type === 'post') {
       const p = store.getPost(hit.ref);
@@ -266,7 +267,7 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
       const v = w && wordsView(w);
       if (!v || (searched && v.withheld)) return null;
       const who = w.author === 'owner' ? 'owner' : 'relayed';
-      return { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
+      return { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}`, ...(v.withheld ? {} : clipOf(w.about)) };
     }
     if (hit.type === 'range_fact') {
       const rf = store.getRangeFact(hit.ref);

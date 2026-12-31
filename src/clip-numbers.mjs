@@ -127,7 +127,9 @@ export function clipNumbered(store, project, n) {
 // Where one clip stands in what a tool takes, and in an address.
 const ONE = new Set(['asset', 'clip', 'song']);
 const SOME = new Set(['assets', 'clips', 'songs']);
-const placeIn = (kind) => (ADDRESSES[kind]?.forms ?? []).flatMap((f) => { const i = f.split('/').slice(3).findIndex((x) => /^<(?:asset|clip|song)>/.test(x)); return i < 0 ? [] : [i]; })[0] ?? null;
+const CLIP = /^<(?:asset|clip|song)>/;
+// Of the forms of an address the one with as many parts, or the first that has a clip.
+const formOf = (kind, size) => { const all = ADDRESSES[kind].forms.map((f) => f.split('/').slice(3)); return all.find((f) => f.length === size && f.some((x) => CLIP.test(x))) ?? all.find((f) => f.some((x) => CLIP.test(x))) ?? all[0]; };
 const HASH = /^(?:#|%23)(\d{1,7})$/i;
 
 // The arguments of a call with ids where numbers stood. film(): the film where neither the arguments nor the
@@ -143,10 +145,10 @@ export function numbersToIds(store, args, { film = () => null, hears = () => tru
   const inAddress = (uri, field) => {
     const m = /^cut0:\/\/([a-z-]+)\/([^?]*)(?:\?(.*))?$/.exec(uri);
     if (!m || !/#|%23/i.test(uri) || !Object.hasOwn(ADDRESSES, m[1])) return uri;
-    const { takes, forms } = ADDRESSES[m[1]]; const parts = m[2].split('/'); const at = placeIn(m[1]);
-    const project = forms[0].split('/')[3] === '<project>' ? parts[0] : mine();
+    const { takes } = ADDRESSES[m[1]]; const parts = m[2].split('/'); const form = formOf(m[1], parts.length); const at = form.findIndex((x) => CLIP.test(x));
+    const project = form[0] === '<project>' ? parts[0] : mine();
     const one = (s) => { const n = Number(HASH.exec(s)?.[1] ?? 0); return n ? id(project, n, field) : s; };
-    if (at !== null && parts[at] !== undefined) parts[at] = one(parts[at]);
+    if (at >= 0 && parts[at] !== undefined) parts[at] = one(parts[at]);
     const asked = m[3]?.split('&').map((p) => {
       const [k, ...v] = p.split('='); const said = v.join('=');
       if (ONE.has(k)) return `${k}=${one(said)}`;

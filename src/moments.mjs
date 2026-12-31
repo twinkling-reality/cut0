@@ -20,6 +20,7 @@ import { copyIndexOf } from './copies.mjs';
 import { forgettable, kept as keptOf } from './newest.mjs';
 import { cleanLabel } from './footage/common.mjs';
 import { day } from './local-time.mjs';
+import { sentWithoutList } from './sent-films.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -122,7 +123,12 @@ const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
 export function filmStands(store, project, reader = OWNER_READER) {
   const uses = filmUsesByAsset(store, project, reader);
   const was = standsWith.get(uses);
-  if (was.said) return was.said;
+  const is = (was.said ??= standsNow(store, was));
+  // A cut that was sent with no list of its shots writes nothing into the log: it is looked for each time.
+  const bare = sentWithoutList(store, project, is.newest?.at ?? null, reader);
+  return bare ? { ...is, without_list: { cut: bare.name, at: bare.at }, line: `${is.line} That is not the newest cut: ${bare.name}, sent ${day(bare.at)}, came without a list of its shots, so what it uses is not known. cut0 kit used --name ${/\s/.test(bare.name) ? JSON.stringify(bare.name) : bare.name} --list <file> says it.` } : is;
+}
+function standsNow(store, was) {
   const { parts, branches, order } = was;
   const shots = versionShotsOf(store);
   const cut = parts.some((p) => p.made) ? 'have' : 'play';
@@ -132,16 +138,18 @@ export function filmStands(store, project, reader = OWNER_READER) {
   const other = stand.filter((b) => !playing.has(b.id) && (!newest || b.time > newest.at));
   const each = other.length ? order.map((scene) => stand.find((b) => b.scene === scene)?.id).filter(Boolean) : [];
   const ask = each.length ? `version=${each.join(',')}` : null;
+  // A film made outside cut0 is one version, of the whole of it.
+  const outside = parts.find((p) => p.whole) ?? null; const since = parts.length - 1;
   const line = [
-    parts.length
+    outside ? `In the film means among the pieces that ${outside.version}, the cut of ${day(outside.at)} made outside cut0, says it plays${since ? `, or in what ${count(since, 'part')} ${since === 1 ? 'has' : 'have'} had since then` : ''}.` : parts.length
       ? `In the film means in what its ${count(parts.length, 'part')} ${parts.length === 1 ? (cut === 'have' ? 'has' : 'plays') : cut} now${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}.`
       : 'The film plays nothing yet, so no clip is in it.',
     other.length ? `${count(other.length, 'version')} ${other.length === 1 ? 'is' : 'are'} ${newest ? 'newer and ' : ''}not picked (${other.length === 1 ? '' : 'the newest '}${other[0].id} from ${day(other[0].time)}): a clip only ${other.length === 1 ? 'that one uses' : 'those use'} is not counted as in the film.${ask ? ` With ${each.length > MOST_NAMED ? 'not_picked.ask' : ask} the newest version of every part counts instead.` : ''}` : null,
   ].filter(Boolean).join(' ');
-  return (was.said = {
+  return {
     parts: parts.length, versions: [...playing], ...(newest ? { newest: { ...(newest.version ? { version: newest.version } : {}), at: newest.at } } : {}),
     ...(other.length ? { not_picked: { versions: other.length, newest: { version: other[0].id, at: other[0].time }, ...(ask ? { ask } : {}) } } : {}), line,
-  });
+  };
 }
 
 // What each clip is used for in some parts ([{ scene, version, uses, tracks }], uses as timeline-expand.mjs
@@ -260,7 +268,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     const out = usesByAsset(ctx, parts);
     const order = []; const walk = (n) => { if (!n.beside) order.push(n.id); n.children.forEach(walk); };
     walk(film.root);
-    standsWith.set(out, { plays: parts, order, parts: parts.map((p) => ({ version: p.version, made: p.made, at: cameAt(store, film, p) })), branches: [...film.branchesById.values()] });
+    standsWith.set(out, { plays: parts, order, parts: parts.map((p) => ({ version: p.version, made: p.made, ...(p.made && p.node.id === FILM ? { whole: true } : {}), at: cameAt(store, film, p) })), branches: [...film.branchesById.values()] });
     return out;
   });
 }
@@ -298,9 +306,10 @@ export function playedIn(store, project, named, reader = OWNER_READER, { scope =
     const uses = filmUsesByAsset(store, project, reader);
     const was = standsWith.get(uses);
     const means = filmStands(store, project, reader);
-    const { newest, not_picked: not } = means;
-    const said = `the film as it ${was.parts.some((p) => p.made) ? 'is now' : 'plays'}${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}${not ? ` (${count(not.versions, newest ? 'newer version' : 'version')} nobody picked)` : ''}`;
-    return { uses, versions: null, ...left(was.plays), means, said, get shots() { return (was.shots ??= shotsOf(was.plays)); } };
+    const { newest, not_picked: not, without_list: bare } = means;
+    const outside = was.parts.find((p) => p.whole);
+    const said = `${outside ? `${outside.version}, the cut of ${day(outside.at)} made outside cut0, by the list of its pieces${was.parts.length > 1 ? ', and what its parts have had since' : ''}` : `the film as it ${was.parts.some((p) => p.made) ? 'is now' : 'plays'}${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}`}${not ? ` (${count(not.versions, newest ? 'newer version' : 'version')} nobody picked)` : ''}${bare ? `, and not ${bare.cut}, which was sent later without a list of its shots (cut0 kit used gives it)` : ''}`;
+    return { uses, versions: null, ...left(was.plays), means, said, apart: Boolean(outside || bare), get shots() { return (was.shots ??= shotsOf(was.plays)); } };
   }
   return keptFor(store, project, reader, `${scope?.scene ?? ''}\0${named.join('\0')}`, () => {
     const ctx = createProjectContext(store, project, reader);
@@ -921,7 +930,7 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
         score_5: scoreToBand5(r.score),
         why: r.why,
         taken: takenDay ?? null,
-        in_film: used,
+        in_film: used, ...(usedRanges.length ? { film_has: usedRanges.map((r) => r.map((t) => Math.round(t * 100) / 100)) } : {}),
         ...(copyGroup ? { canonical_asset: canonicalAsset, copy_group: copyGroup } : {}),
         _takenTime: takenTime ?? takenDay ?? null,
         _takenSort: takenTime ?? takenDay ?? '9999',
@@ -1036,6 +1045,7 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     from: from?.raw ?? null,
     to: to?.raw ?? null,
     max_s: maxS,
+    in_film_means: { line: filmStands(store, project, reader).line },
     ...(minScore !== null ? { min_score: minScore } : {}),
     total,
     held: heldCount,

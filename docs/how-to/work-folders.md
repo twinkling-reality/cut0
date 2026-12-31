@@ -76,6 +76,25 @@ written in the last day is looked at on every look, the others in turns. cut0 lo
 
 Every other file is ignored.
 
+## Songs
+
+cut0 finds the songs of the film by itself. It looks in the folder that `music_dir` of `cut0.project.json` names, and in folders
+called `songs`, `song`, `music` or `soundtrack` right in the folder you turned on, or in the one the film is made in. A file
+of music that a cut's list names, or that is asked for by its path, is read in too, wherever in the work folder it lies. What
+is shorter than 30 s is no song.
+
+They are songs and not footage. None is listed or counted among the clips, no speech, face or moment is looked for in them,
+and no words of them are kept. cut0 reads them where they lie and never copies, changes or moves one. A file that is also in
+a footage folder stays the clip it is there. A file that iCloud keeps is not fetched: download it first.
+
+Each is measured once, one after another in the background. `cut0://song/<film>` lists them for a chat by their
+ids, with the state of each, and says where to put songs when there are none ([the read](../reference/mcp.md)). It names no
+file. Which file is which says this, in the folder of the film:
+
+```sh
+cut0 kit song . --names
+```
+
 ## The version file
 
 ```json

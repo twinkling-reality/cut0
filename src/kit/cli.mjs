@@ -10,6 +10,7 @@ import { REPLIES_ARE, buildKitPreview, inspectFilmKit } from './preview.mjs';
 import { tryPart } from './try.mjs';
 import { layNext } from './next.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
+import { USED_IS } from '../work-folders/used-list.mjs';
 import { askedOutInFiles } from '../asks-out.mjs';
 import { buildKitExport } from './export.mjs';
 import { APP, cutLine, filmAt, linkTo, withPlaces } from '../links.mjs';
@@ -159,7 +160,7 @@ function fromRecords(a, usual, ask) {
   let store = null; try { store = openStore(file, { readOnly: true }); return ask(store); } catch { return null; } finally { store?.close(); }
 }
 // The commands that go by the lists of the film.
-const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export'];
+const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used'];
 
 // What went wrong, in one line and with no trace of the program. Somebody waits for every one of these commands, so what
 // they make is made on all cores that are free, behind the apps in front (withQos, media.mjs).
@@ -171,7 +172,7 @@ export async function runKitCli(a, rest, opts = {}) {
 }
 
 // port: where cut0 answers on this Mac, for the address of a cut that was sent.
-async function runKit(a, rest, { usualData = null, port = null, keyDir = null } = {}) {
+async function runKit(a, rest, { usualData = null, port = null, keyDir = null, recounts = null } = {}) {
   const sub = rest[0];
   const args = rest.slice(1);
   // Where what the person is given to open opens: the Mac app, where it is there.
@@ -216,7 +217,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
     const { beginIn, MOST_WAIT_MS } = await import('./begin.mjs'); const dir = args[0] ?? '.'; let message = null;
     if (a.asked !== undefined) { if (typeof a.asked !== 'string') throw new Said('Say where their message is: --asked asked.txt, or --asked - for what is typed into it.'); try { message = fs.readFileSync(a.asked === '-' ? 0 : path.resolve(a.asked), 'utf8'); } catch { throw new Said(`${a.asked} is not there, or cannot be read. Nothing was kept.`); } }
     if (a.day === true) throw new Said('Say which day: --day 2026-07-04.');
-    const out = await beginIn(dir, { short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, origin, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
+    const out = await beginIn(dir, { recounts, short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, origin, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
     if (out.which) throw new Said(whichFilm(out.which));
     emit(a, out); return 0;
   }
@@ -225,7 +226,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -274,7 +275,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       }
       if (!file && !told && !a.say.length) throw new Said('Say where the story is: cut0 kit lay . story.txt. Or a line of it: --say "V5: 4-7". cut0 kit lay --help says what a line is.');
       let story; try { story = file ? fs.readFileSync(file === '-' ? 0 : path.resolve(file), 'utf8') : ''; } catch { throw new Said(`${file} is not there, or cannot be read. Nothing was laid.`); }
-      const { NOT_MADE, layStory } = await import('./lay.mjs'); const out = await layStory(store, project, dir, (told ? [...a.say, told.text] : [story, ...a.say]).filter(Boolean).join('\n'), { short: () => memoryShort(keyDir) });
+      const { NOT_MADE, layStory } = await import('./lay.mjs'); const whole = (told ? [...a.say, told.text] : [story, ...a.say]).filter(Boolean).join('\n'); const { readInNamed, soundsNamed } = await import('./song-named.mjs'); await readInNamed({ store, project, dir, keyDir }, soundsNamed(whole));
+      const out = await layStory(store, project, dir, whole, { short: () => memoryShort(keyDir) });
       if (told) out.line = `Laid from ${told.chosen ? 'their' : 'the'} story ${told.story}, ${JSON.stringify(told.name)}${told.chosen ? '' : ', which they have not chosen'}: ${told.places.length} places, one shot for each. For more shots in a place: cut0 kit stories . ${told.story} > story.txt.${told.without.length ? ` Left out: ${told.without.join('; ')}.` : ''}\n${out.line}`;
       if (a.make !== true && !text('told')) { emit(a, out); return 0; }
       let cut;
@@ -296,7 +298,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
 
     if (sub === 'song') {
       if (!store) throw new Said('Say which film it is: cut0 kit song . --project <id>.');
-      const { songCutIn } = await import('./song-cut.mjs');
+      if (a.names === true) { const { songListIn } = await import('./song-list.mjs'); emit(a, songListIn(store, project)); return 0; }
+      const { songCutIn } = await import('./song-cut.mjs'); const { readInNamed } = await import('./song-named.mjs'); await readInNamed({ store, project, dir: args[0] ?? '.', keyDir }, [a.song]);
       emit(a, await songCutIn(args[0] ?? '.', { store, project, song: a.song, length: a.length, within: a.within, big_at: a['big-at'], big: a.big, ends: a.ends, start: a.start, keep: a.keep, without: a.without, use: a.use }));
       return 0;
     }
@@ -339,6 +342,16 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       return 0;
     }
 
+    if (sub === 'used') {
+      const { handOver } = await import('./used.mjs'); const dir = args[0] ?? '.';
+      if (typeof a.list !== 'string') throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
+      let text; try { text = fs.readFileSync(a.list === '-' ? 0 : path.resolve(a.list), 'utf8'); } catch { throw new Said(`There is no list at ${a.list}.`); }
+      const out = await handOver(dir, { name: typeof a.name === 'string' ? a.name : null, text, movie: typeof a.file === 'string' ? a.file : null, store, project });
+      const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null;
+      emit(a, id ? { ...out, version: id, line: `${out.line}\nIn cut0 it is ${id}.` } : out);
+      return 0;
+    }
+
     if (sub === 'next') {
       const dir = args[0] ?? '.';
       const text = (k) => (typeof a[k] === 'string' ? a[k] : null);
@@ -356,7 +369,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
 
     if (sub === 'audition') {
       if (!store) throw new Said('Say which film it is: cut0 kit audition . --project <id>.');
-      const text = (k) => (typeof a[k] === 'string' ? a[k] : null); const { auditionIn } = await import('./audition.mjs'); const dir = args[0] ?? '.';
+      const text = (k) => (typeof a[k] === 'string' ? a[k] : null); const { auditionIn } = await import('./audition.mjs'); const dir = args[0] ?? '.'; const { readInNamed } = await import('./song-named.mjs'); await readInNamed({ store, project, dir, keyDir }, [a.with ?? []].flat().map((v) => String(v).trim().replace(/@\d+(?:\.\d+)?$/, '')));
       const out = await auditionIn(dir, { store, project, part: text('part'), songs: a.with, on: text('on'), asked: text('asked'), from: text('from'), encoder: text('encoder') ?? 'auto' });
       const ids = []; for (const v of out.versions) { v.version = await versionInCut0(store, project, path.resolve(dir, v.file)); if (v.version) ids.push(v.version); }
       if (origin) { out.for_person = `${out.part} with ${out.versions.length === 1 ? 'the song' : `${out.versions.length} songs`} is ready to listen to: ${ids.length === out.versions.length ? linkTo(origin, ids) : filmAt(origin, project)}`; out.line += `\nEnd your answer to the person with this line, in the language you speak with them. The address opens on this Mac.\n${out.for_person}`; }

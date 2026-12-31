@@ -4,6 +4,7 @@
 // (backfill.mjs takeUpStopped).
 import { UNDECODED, explain } from './why.mjs';
 import { ffmpeg, inputOf, jobSignalNow } from '../media.mjs';
+import { RATE } from '../damaged.mjs';
 
 const PICTURES = ['vision', 'faces', 'faces-reid', 'prints', 'shots', 'marks', 'follow', 'visual-embed'];
 const SOUNDS = ['sound', 'loudness', 'speech', 'music'];
@@ -56,6 +57,7 @@ async function decodes(file, heard) {
   } catch (e) {
     if (e?.name === 'AbortError' && !late.aborted) throw e;
     const said = `${e?.stderr ?? ''}${e?.message ?? ''}`;
-    return !bytes && (said.includes(DAMAGED) || said.includes('moov atom not found')) ? 'broken' : null;
+    // Where hardly anything of the file could be decoded ffmpeg ends with a code of its own, whatever its last words are.
+    return !bytes && (e?.code === RATE || said.includes(DAMAGED) || said.includes('moov atom not found')) ? 'broken' : null;
   }
 }

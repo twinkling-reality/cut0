@@ -459,12 +459,12 @@ function offOf(o) {
 const takeOf = (o) => { const off = offOf(o); return o.items.map((x) => x.key).filter((k) => !off.has(k)); };
 // What he can turn on and off: all the footage together, where a large place that is left out from the start has a
 // line of its own, and last the words said in it, which are off at first.
+const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
 const kindsOf = (x) => x.both ?? { [x.stills ? 'stills' : 'clips']: x.n ?? 0 };
 function choicesOf(o) {
   const all = o.items.filter((x) => x.key.startsWith('footage:'));
-  const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
   const footage = [false, true].flatMap((stills) => [false, true].map((off) => all.filter((x) => !!x.stills === stills && !!x.off === off))).filter((xs) => xs.length)
-    .map((xs) => ({ keys: xs.map((x) => x.key), name: CONNECTION.footage({ clips: sum(xs.map(kindsOf), 'clips'), stills: sum(xs.map(kindsOf), 'stills') }), how: CONNECTION.footageHow(sum(xs, 'busy')) }));
+    .map((xs) => ({ keys: xs.map((x) => x.key), name: CONNECTION.footage({ clips: sum(xs.map(kindsOf), 'clips'), stills: sum(xs.map(kindsOf), 'stills') }), how: CONNECTION.footageHow(sum(xs, 'busy'), sum(xs, 'out')) }));
   return [...footage, ...(o.items.some((x) => x.key === 'speech') ? [{ keys: ['speech'], name: CONNECTION.speech, how: CONNECTION.speechHow }] : [])];
 }
 function connection(o) {
@@ -552,7 +552,8 @@ function filmsDone() {
 }
 // How a yes stands: what did not go, or that it is done. How far the footage is, the film says.
 const wrongIn = (o) => o.items.find((x) => x.done?.wrong)?.done.wrong ?? null;
-const standsOf = (o) => (wrongIn(o) ? CONNECTION.failed(wrongIn(o)) : CONNECTION.done);
+const leftIn = (o) => o.items.filter((x) => x.key.startsWith('footage:') && x.done?.off).map(kindsOf);
+const standsOf = (o) => (wrongIn(o) ? CONNECTION.failed(wrongIn(o)) : leftIn(o).length ? CONNECTION.without({ clips: sum(leftIn(o), 'clips'), stills: sum(leftIn(o), 'stills') }) : CONNECTION.done);
 async function connect(o, take) {
   const me = P;
   me.open = o.id;
@@ -561,7 +562,7 @@ async function connect(o, take) {
   draw();
   try {
     const r = await D.api.act([{ op: 'turn_on', offer: o.id, seen: o.seen, take }]);
-    me.left.set(o.id, r?.setup ?? { ...o, state: take.length ? 'yes' : 'no' });
+    me.left.set(o.id, r?.setup ?? { ...o, state: take.length ? 'yes' : 'no', items: o.items.map((x) => (take.includes(x.key) ? x : { ...x, done: { off: true } })) });
     if (take.length && D.project() !== o.project) D.film(o.project); else D.changed();
   } catch (e) { me.said.set(o.id, e?.status === 409 ? CONNECTION.changed : e?.line ?? FIELD.notSent); }
   me.busy = null;
@@ -577,7 +578,7 @@ function stand(me, id) {
   draw();
   clearTimeout(me.timer);
   if (now.films) return;
-  if (now.state === 'yes' && !wrongIn(now)) me.goes ??= setTimeout(() => goOn(me, id), GOES_MS);
+  if (now.state === 'yes' && !wrongIn(now) && !leftIn(now).length) me.goes ??= setTimeout(() => goOn(me, id), GOES_MS);
   if (now.state === 'yes' && now.items.some((x) => x.key.startsWith('footage:'))) {
     me.timer = setTimeout(async () => { const r = await D.api.read(`/api/board/setup?${new URLSearchParams({ id })}`).catch(() => null); if (r?.state === 'yes') me.left.set(id, r); stand(me, id); }, READ_IN_MS);
   }

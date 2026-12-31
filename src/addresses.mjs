@@ -29,10 +29,11 @@ const table = {
   copies: of('copies', [P], 'asset'),
   analyzers: of('analyzers', [P], 'asset layer extractor run_a run_b limit'),
   flags: of('flags', [P], 'kind asset limit'),
-  song: of('song', [P, `${P}/<song>`], 'at for on long then in'),
-  'song-maps': of('song-maps', [P, `${P}/<song>`], 'song'),
+  // A song may be named by its path in the work folder.
+  song: { ...of('song', [P, `${P}/<song>`], 'at for on long then in'), open: true },
+  'song-maps': { ...of('song-maps', [P, `${P}/<song>`], 'song'), open: true },
   references: of('references', [P], 'asset version'),
-  assemble: of('assemble', [`${P}/<song>`], 'from to reference max_s in_film target_shot_s start_s end_s limit speech_aware split_edits split_s duck_music duck_db'),
+  assemble: { ...of('assemble', [`${P}/<song>`], 'from to reference max_s in_film target_shot_s start_s end_s limit speech_aware split_edits split_s duck_music duck_db'), open: true },
   film: of('film', [P]),
   story: of('story', [P, `${P}/<scene>`]),
   'story-plan': of('story-plan', [P]),
@@ -67,7 +68,7 @@ const table = {
   checks: of('checks', [P]),
   levels: of('levels', [P]),
   md: of('md', [`${P}/<view>`, 'glossary']),
-  asset: of('asset', ['<asset>']),
+  asset: of('asset', ['<asset>', `${P}/<asset>`]),
   // The times of a range may hold a slash of their own.
   range: { ...of('range', ['<asset>/<in>-<out>'], 'view step'), open: true },
   ...Object.fromEntries(['observation', 'claim', 'post', 'run', 'export', 'decision', 'precedent', 'branch', 'step', 'guide', 'concept', 'fact', 'override', 'arc', 'series', 'setup', 'payoff', 'reference', 'lift', 'conflict'].map((kind) => [kind, of(kind, ['<id>'])])),

@@ -9,6 +9,7 @@ import { SHOTS, shotLimits } from './clip-cuts.mjs';
 import { readClip } from './clip-seconds.mjs';
 import { seenByClip } from './happenings.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { damagedIn, wholly } from './damaged.mjs';
 import { overlaps } from './holds.mjs';
 import { labelKey, safeJson } from './footage/common.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
@@ -194,7 +195,9 @@ export function footageOf(store, project, reader) {
   const dim = pictures.dim;
   const middle = new Float32Array(dim);
   let pics = 0;
+  const damaged = damagedIn(store, project);
   for (const [id, c] of profiles.clips) {
+    if (wholly(damaged.get(id))) continue;
     if (best(id) !== id || !['video', 'image'].includes(c.asset.type)) continue;
     const held = ctx.mergedHoldOf(id);
     if (held === true) continue;
@@ -214,7 +217,7 @@ export function footageOf(store, project, reader) {
     clips.set(id, {
       id, files, still: c.asset.type === 'image', long, at: when?.start ?? takenAt(c), takes: null, named: namedOf(files.map((f) => paths.get(f)).find(Boolean)), day: when?.day ?? c.day ?? null, cam: c.device ?? c.inferred_device ?? null,
       s: own?.s ?? null, moves: own?.moves ?? null, loud: own?.loud ?? null, limits: own?.limits ?? [],
-      held: Array.isArray(held) ? held : [], shut,
+      held: [...(Array.isArray(held) ? held : []), ...(damaged.get(id)?.spans ?? [])], shut,
       strong: strong.get(id) ?? [], people: c.people.clusters.filter((p) => !p.passing).map((p) => ({ id: p.id, name: p.name ?? null, ranges: p.ranges })),
       talk: spans(c.facts, 'speech').sort((a, b) => a[0] - b[0]), heard: !!c.analyzers.sound,
       laughs: spans(c.facts, 'sound_event', (f) => /laugh|giggl|chuckl|cheer|applau|sing/i.test(f.label)), told: wordsOf(said), pics: list, place: c.place_cell ?? null,

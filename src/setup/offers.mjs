@@ -36,6 +36,7 @@ import { foldersOf, keepFolders, keptKeys } from '../agent-loop/connection.mjs';
 import { writeScopeOf } from '../scene-work.mjs';
 import { readSwitches } from '../work-folders/settings.mjs';
 import { putLines } from '../claude-code/put-lines.mjs';
+import { NOT_READ, outSaid } from './made.mjs';
 import { PROGRAMS, connectProgram, filesOf, isProgram, planProgram, programName, withdraw } from './programs.mjs';
 import { endLine } from '../agent-loop/lines.mjs';
 import { SETTINGS, linesThere, planRemove, remove } from '../claude-code/hook-settings.mjs';
@@ -48,7 +49,7 @@ import { skipIn } from '../ingest/folder.mjs';
 import { MOST_SKIPPED } from '../scan-rules.mjs';
 import { SPEECH } from '../speech-switch.mjs';
 import { createBusy } from './busy.mjs';
-import { ensureOffers, refusedIn } from './offers-kept.mjs';
+import { ensureOffers, leftOff, refusedIn } from './offers-kept.mjs';
 
 export const SOURCE = 'setup';
 const MOST_FOLDERS = 60;
@@ -129,6 +130,16 @@ export function createOffers({
   // and Claude Code goes on as one that was connected before cut0 kept that.
   const askedBy = (hear) => (hear ? hear.program ?? (hear.hooks ? CLAUDE : null) : null);
   const chatIn = (folder, by = null) => { const all = chatsIn(folder); return (by ? all.find((c) => c.program === by) ?? (by === CLAUDE ? all.find((c) => c.program === null) : null) : all[0]) ?? null; };
+  // Which of several chats of a folder asks: the one it names, or the one its session was last heard as (agent-loop/told.mjs). Null where
+  // that is not known, or where the session is known as more than one of them.
+  function chatAsking(folder, { lane, session }) {
+    const all = chatsIn(folder);
+    if (lane !== undefined) return all.find((c) => c.lane === lane) ?? bad('lane', `${typeof lane === 'string' ? lane.slice(0, 60) : 'that'} is no chat of this folder.${all.length ? ` Here ${all.length === 1 ? 'is' : 'are'} ${all.map((c) => c.lane).join(', ')}.` : ''}`, 404);
+    if (typeof session !== 'string' || !session || session.length > 200) return null;
+    const of = new Set(db.prepare('SELECT DISTINCT lane FROM loop_places WHERE agent = ?').all(session).map((r) => r.lane));
+    const mine = all.filter((c) => of.has(c.lane));
+    return mine.length === 1 ? mine[0] : null;
+  }
   // The chat whose folder holds another folder, and that one: a chat that works in there counts as it, once the
   // person said so.
   function chatAround(project, folder, by = null) {
@@ -213,7 +224,7 @@ export function createOffers({
       return {
         folders, ...(leave.length ? { leave } : {}), ...(uses.length ? { uses } : {}), ...(f.by === 'chat' ? { by: 'chat' } : {}),
         ...Object.fromEntries(['clips', 'stills', 'sounds', 'seconds', 'bytes'].map((k) => [k, whole(f[k], k)])),
-        ...(f.about === true ? { about: true } : {}),
+        ...(f.about === true ? { about: true } : {}), ...(f.out && typeof f.out === 'object' ? { out: Object.fromEntries(Object.keys(NOT_READ).map((k) => [k, whole(f.out[k], `out.${k}`)])) } : {}),
       };
     });
   }
@@ -221,7 +232,7 @@ export function createOffers({
   // A question that waits, as the command that asked it reads it.
   const asked = (o, on, no = false) => ({
     state: 'waiting', id: o.id, folder: o.folder, url: linkTo(origin, [o.id]), project: o.project, title: o.title ?? store.getProject(o.project)?.title ?? o.project, made: o.title !== null,
-    ...(no ? { no } : {}), on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), footage: o.offer.footage.length > 0 || hasFootage(o.project), clips: o.offer.footage.reduce((n, f) => n + f.clips, 0),
+    ...(no ? { no } : {}), on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), footage: o.offer.footage.length > 0 || hasFootage(o.project), ...Object.fromEntries(['clips', 'stills', 'sounds'].map((k) => [k, o.offer.footage.reduce((n, f) => n + (f[k] ?? 0), 0)])),
   });
   // What of the footage an agent found or named is asked for. A film that has footage is not asked about what
   // was only found by looking: a folder an agent works in fills with what it makes.
@@ -231,13 +242,24 @@ export function createOffers({
     // A folder the chat named inside one that was found is in that one.
     return list.filter((f) => !list.some((o) => o !== f && f.folders.every((x) => o.folders.some((d) => x !== d && inside(x, d)))));
   }
+  // The question that waits, with what is in its places now: files may still be arriving while nobody has answered. Nothing else of
+  // it is another, and it was asked when it was.
+  const COUNTS = ['clips', 'stills', 'sounds', 'seconds', 'about', 'bytes', 'out', 'leave'];
+  function counted(had, footage) {
+    const now = new Map(footage.map((f) => [f.folders.join('\n'), f])); const was = JSON.stringify(had.offer);
+    const offer = { ...had.offer, footage: had.offer.footage.map((f) => { const n = now.get(f.folders.join('\n')); if (!n) return f; const kept = Object.fromEntries(Object.entries(f).filter(([k]) => !COUNTS.includes(k))); return { ...kept, ...Object.fromEntries(COUNTS.filter((k) => n[k] !== undefined).map((k) => [k, n[k]])) }; }) };
+    const same = (x) => JSON.stringify(x.footage.map((f) => ['folders', ...COUNTS].map((k) => f[k] ?? null)));
+    if (same(offer) === same(JSON.parse(was))) return had;
+    q.put.run(had.project, had.title, JSON.stringify(offer), had.time, had.n); return get(had.id);
+  }
   // What cut0 would do in a folder, asked of the person. Only the lead's key asks (cut0 use): what is on
   // already is left out, and so is what they said no to, unless they want to be asked again.
   // adds: footage alone, for a film that may be new (cut0 ingest with nobody at a terminal): it joins what
-  // waits for an answer in this folder. stands: the question that waits here as it is, when there is one.
+  // waits for an answer in this folder. stands: the question that waits here as it is, when there is one,
+  // with its places counted anew. counts: that and nothing else, also where it was answered meanwhile.
   function propose(ctx, a = {}) {
     if (ctx?.lane !== 'lead') throw new Refusal({ field: 'token', fix: 'a folder is proposed with cut0 use, which the agent runs in it.' }, 403);
-    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again', 'adds', 'stands'], { what: 'a setup question' });
+    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again', 'adds', 'stands', 'counts', 'lane', 'session'], { what: 'a setup question' });
     if (extra.length) throw new Refusal(extra);
     const adds = a.adds === true;
     const footage = footageIn(a.footage);
@@ -260,7 +282,8 @@ export function createOffers({
     if (a.hear?.program !== undefined && !isProgram(a.hear.program)) bad('hear', `hear.program is one of ${Object.keys(PROGRAMS).join(', ')}.`);
     const hear = a.hear ? { hooks: a.hear.hooks === true, ...(a.hear.program ? { program: a.hear.program } : {}) } : null;
     const by = askedBy(hear);
-    const chat = chatIn(folder, by);
+    const asking = chatAsking(folder, a);
+    const chat = asking ?? chatIn(folder, by);
     const has = !!known && hasFootage(known);
     // Footage for another film than the question that waits here is a question of its own.
     const had = adds && waits?.project !== project ? null : waits;
@@ -286,18 +309,23 @@ export function createOffers({
       planProgram(offer.hear.program, { folder, home, lane: 'chat', keyDir, project, end: endLine });
     } catch (e) { if (!(e instanceof Said)) throw e; bad('hear', e.message, 409); }
     const several = chat && chatsIn(folder).length > 1;
-    const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, ...(chat && isProgram(chat.program) ? { program: chat.program } : {}), ...(several ? { several } : {}), follows: followsIn(project, folder), words: saidTo(project), permissions: permissionsAt(origin, project), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
-    if (a.stands === true && had) return asked(had, on);
+    // The only one of its program is known by that.
+    const like = several && !asking ? chatsIn(folder).filter((c) => !by || c.program === chat.program).map((c) => c.lane) : [];
+    const unsure = like.length > 1 ? like.sort((x, y) => x.localeCompare(y, 'en', { numeric: true })) : null;
+    const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, ...(chat && isProgram(chat.program) ? { program: chat.program } : {}), ...(several ? { several } : {}), ...(unsure ? { unsure } : {}), follows: followsIn(project, folder), words: saidTo(project), permissions: permissionsAt(origin, project), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
+    if (a.counts === true && !had) return { state: 'none' };
+    if ((a.stands === true || a.counts === true) && had) return asked(counted(had, footage), on);
     const title = made ? made.title : null;
-    // Asked for with the chat that would read them and never alone, and not on until the person adds it.
-    if (offer.hear && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
+    // Asked for with the chat that would read them, or with footage for one that is connected, never alone, and not on until the person
+    // turns it on.
+    if ((offer.hear || (chat && !adds && offer.footage.length)) && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
     if (!offer.hear && !offer.follow && !offer.footage.length) {
-      const last = open(q.last.get(folder));
-      return { state: refused.length && !chat ? 'no' : 'on', ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
+      const last = open(q.last.get(folder)); const off = chat ? leftOff(store, folder) : null;
+      return { state: refused.length && !chat ? 'no' : 'on', ...(off ? { left_off: off } : {}), ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
     }
     if (adds && had) {
       offer.hear = chat ? null : had.offer.hear;
-      if (offer.hear && had.offer.speech && canAskWords(project)) offer.speech = true;
+      if ((offer.hear || chat) && had.offer.speech && canAskWords(project)) offer.speech = true;
       offer.follow = followsIn(project, folder) ? null : had.offer.follow;
       const now = new Set(offer.footage.flatMap((f) => f.folders));
       offer.footage.unshift(...had.offer.footage.filter((f) => !f.folders.some((x) => now.has(x) || readIn(project, x))));
@@ -331,7 +359,7 @@ export function createOffers({
   async function asksNow(ctx, a = {}, port = null) {
     const who = caller(port).catch(() => null);
     const r = await atOnce(ctx, a, who);
-    return (r.on?.chat || r.by_itself) && a.adds !== true && a.stands !== true ? showsFilm(r, await who) : r;
+    return (r.on?.chat || r.by_itself) && a.adds !== true && a.stands !== true && a.counts !== true ? showsFilm(r, await who) : r;
   }
   // A chat that is connected, however that came, and runs cut0 use: the film of its folder is shown on the page
   // that is open, and only where none is, one opens. cut0 cannot tell whether the person said it or the agent did
@@ -387,7 +415,7 @@ export function createOffers({
     settle(mine, take, out, { alone: true, made });
     const more = rest.length ? open(q.waits.get(o.folder)) : null;
     const on = { chat: lane ?? r.on.chat, hooks: lane ? now.hear.hooks : r.on.hooks, follows: followsIn(o.project, o.folder), words: saidTo(o.project), permissions: permissionsAt(origin, o.project), footage: r.on.footage || now.footage.length > 0 };
-    return { state: 'on', id: o.id, project: o.project, title: r.title, on, by_itself: true, made, signed: signedIn(), url: linkTo(origin, [o.id]), ...(more ? { asks: { id: more.id, url: linkTo(origin, [more.id]), clips: rest.reduce((n, f) => n + f.clips, 0) } } : {}) };
+    return { state: 'on', id: o.id, project: o.project, title: r.title, on, by_itself: true, made, signed: signedIn(), url: linkTo(origin, [o.id]), ...(more ? { asks: { id: more.id, url: linkTo(origin, [more.id]), ...Object.fromEntries(['clips', 'stills', 'sounds'].map((k) => [k, rest.reduce((n, f) => n + (f[k] ?? 0), 0)])) } } : {}) };
   }
   const folderAs = (p) => { try { return folderPlace(p, { keep }).real; } catch { return null; } };
   // How a question stands, for the command that asked it.
@@ -418,12 +446,12 @@ export function createOffers({
     const off = asks && stills && f.by !== 'chat' && (f.stills >= MANY_STILLS || took >= LONG_S);
     return {
       key: `footage:${i}`, name: `Read in the ${stills ? 'pictures' : 'footage'} in ${many ? `${f.folders.length} folders` : nameOf(f.folders[0])}`,
-      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, both: { clips: f.clips ?? 0, stills: f.stills ?? 0 }, ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
+      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, both: { clips: f.clips ?? 0, stills: f.stills ?? 0 }, ...(f.out ? { out: Object.values(f.out).reduce((n, k) => n + k, 0) } : {}), ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
       sentence: `${stills ? `This is mostly pictures: ${many ? 'these folders hold' : 'the folder holds'} ${listed(counts)}. ` : ''}cut0 looks at every ${stills ? 'one of them' : 'clip'} on this Mac, so that your agent can search them by what is in them. The files stay as they are.${off ? ' It is not ticked, since there are so many: tick it if the film is made of them.' : ''}`,
       facts: [
         // Every one of them: the yes is for what stands here.
         ...(many ? [...Map.groupBy(f.folders, (x) => path.dirname(x))].flatMap(([dir, of]) => [['In', dir], ['Folders', of.map((x) => path.basename(x)).join(', ')]]) : [['Folder', f.folders[0]]]),
-        ...(f.leave ? [['Left out', leftOut(f)]] : []),
+        ...(f.leave ? [['Left out', leftOut(f)]] : []), ...(outSaid(f.out) ? [['Not Read In', outSaid(f.out)]] : []),
         ...(counts.length > 1 ? [['Files', listed(counts)]] : counts.length ? [['Files', counts[0]]] : []), ...(long ? [['Length', long]] : []), ...(f.bytes ? [['Size', size(f.bytes)]] : []),
         ...(took !== null ? [['Takes', `about ${roughly(took)}, as this Mac took for other footage`]] : []),
       ],

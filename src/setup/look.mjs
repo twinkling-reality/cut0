@@ -17,7 +17,7 @@ import { MOST_SKIPPED } from '../scan-rules.mjs';
 import { MAX_FILE_BYTES, namedPreview, readVersion, stemOf, walk } from '../work-folders/version-file.mjs';
 import { nameOfList, placesOf } from '../work-folders/edit-names.mjs';
 import { readEditTable } from '../work-folders/edit-rows.mjs';
-import { madeFile, madeFolder, runOf, runsIn, spread } from './made.mjs';
+import { editedAlone, madeFile, madeFolder, runOf, runsIn, spread } from './made.mjs';
 import { pictureSays } from './picture.mjs';
 
 // A picture smaller than this is an icon or a page's own.
@@ -80,16 +80,17 @@ const NO_VERSIONS = Object.freeze({ count: 0, made: new Set(), uses: new Map(), 
 // The media under a folder as reading it in lists it: [{ file, type, bytes, use, state }]. use: what a
 // version calls it, when one uses it. state: 'made' for an edit's own output, 'small' for a picture that is
 // hardly one, else 'kept'. named: a folder the chat named, where only names say what was made.
-async function mediaIn(folder, v, { named = false } = {}) {
+async function mediaIn(folder, v, { named = false, passed = [] } = {}) {
   let list = [];
-  try { list = await listMedia(folder); } catch { return []; }
+  try { list = await listMedia(folder, { passed }); } catch { return []; }
   const useOf = (f) => { const k = nameKey(f); return v.uses.get(k) ?? v.uses.get(bare(k)) ?? null; };
+  const stems = new Set(list.map((file) => bare(nameKey(file))));
   const files = list.map((file) => {
     const use = useOf(file);
     const folders = path.relative(folder, path.dirname(file)).split(path.sep).filter(Boolean);
     // A movie called as the version file it lies beside is that version's.
     const beside = (v.at.get(path.dirname(file)) ?? []).some((stem) => isOf(bare(nameKey(file)), stem));
-    const made = v.made.has(file) || beside || folders.some(madeFolder) || (!use && madeFile(file));
+    const made = v.made.has(file) || beside || folders.some(madeFolder) || (!use && madeFile(file) && !editedAlone(file, stems));
     return { file, type: mediaType(file), bytes: bytesOf(file), use, state: made ? 'made' : 'kept' };
   });
   // Of several files of one name the largest is the clip, and the others are cut from it.
@@ -215,18 +216,20 @@ function lengthOf(files) {
   return !got.length ? { seconds: 0 } : got.length >= list.length ? { seconds: sum } : { seconds: (sum / got.length) * list.length, about: true };
 }
 
-// { versions, footage: [{ folders, clips, stills, sounds, seconds, about, bytes, leave, uses, by }], left }. also: folders
+// { versions, passed, footage: [{ folders, clips, stills, sounds, seconds, about, bytes, out, leave, uses, by }], left }. passed, out: how
+// many files in all and in a place are not read in, by why: made (by an edit), link, hidden (in a folder with a dot in front), cloud. also: folders
 // the chat named itself, which may be anywhere (by: 'chat'). skip: folders to be left out (cut0's own). only:
 // nothing but `also`. uses: the clips in a place that a version uses, as it names them. left: what in the folder
 // is not offered, since an edit made it or nothing says where it came from, by the highest name.
 export async function lookIn(folder, { also = [], skip = [], only = false } = {}) {
   const own = (p) => skip.some((s) => under(p, s) || under(s, p));
   const v = only ? NO_VERSIONS : versionsIn(folder);
-  const here = only ? [] : (await mediaIn(folder, v)).filter((f) => !own(f.file));
+  const passed = [];
+  const here = only ? [] : (await mediaIn(folder, v, { passed })).filter((f) => !own(f.file));
   const there = [];
-  for (const dir of only ? [] : elsewhere(folder, v)) if (!own(dir)) there.push({ dir, files: await mediaIn(dir, v) });
+  for (const dir of only ? [] : elsewhere(folder, v)) if (!own(dir)) there.push({ dir, files: await mediaIn(dir, v, { passed }) });
   const named = [];
-  for (const dir of also) named.push({ dir, files: await mediaIn(dir, v, { named: true }) });
+  for (const dir of also) named.push({ dir, files: await mediaIn(dir, v, { named: true, passed }) });
   await measure([...here, ...there.flatMap((x) => x.files), ...named.flatMap((x) => x.files)]);
   if (v.count) for (const files of [here, ...there.map((x) => x.files)]) leaveUnsure(files, v);
 
@@ -239,13 +242,20 @@ export async function lookIn(folder, { also = [], skip = [], only = false } = {}
   // A few are asked for one by one; of many, those a version uses clips of are one and the rest another.
   const some = asked.length <= MOST_PLACES ? asked : [asked.filter(isUsed), asked.filter((p) => !isUsed(p))].filter((l) => l.length).map(joined);
   const chat = named.map(({ dir, files }) => ({ folders: [dir], files: files.filter((f) => f.state === 'kept'), leave: files.some((f) => f.state === 'made') ? tellable(dir, leaves(dir, files)) : [], by: 'chat' }));
+  const seen = new Map([...here, ...there.flatMap((x) => x.files), ...named.flatMap((x) => x.files)].map((f) => [f.file, f]));
+  const past = [...new Map(passed.filter((f) => !own(f.file) && !path.dirname(f.file).slice(folder.length).split(path.sep).some(madeFolder)).map((f) => [f.file, f])).values()];
+  const linked = (list) => ({ made: 0, link: 0, hidden: 0, cloud: 0, ...Object.fromEntries([...Map.groupBy(list, (f) => f.why)].map(([k, of]) => [k, of.length])) });
   return {
-    versions: v.count, left: here.some((f) => f.state === 'made') ? leaves(folder, here.filter((f) => f.state !== 'small')).map((x) => path.relative(folder, x)) : [],
+    versions: v.count, passed: linked(past), left: here.some((f) => f.state === 'made') ? leaves(folder, here.filter((f) => f.state !== 'small')).map((x) => path.relative(folder, x)) : [],
     footage: [...some, ...chat].map(({ folders, files, leave, by }) => {
       const uses = usesOf(files);
+      const inIt = (f) => folders.some((d) => under(f.file, d));
+      // A small picture is no reason to ask for a folder, and is read in with it all the same.
+      const small = [...seen.values()].filter((f) => f.state === 'small' && inIt(f) && !leave.some((x) => under(f.file, x))).length;
+      const out = { ...linked(past.filter(inIt)), made: leave.length ? [...seen.values()].filter((f) => f.state === 'made' && inIt(f)).length : 0 };
       return {
-        folders, clips: count(files, 'video'), stills: count(files, 'image'), sounds: count(files, 'audio'), ...lengthOf(files), bytes: files.reduce((n, f) => n + f.bytes, 0),
-        ...(leave.length ? { leave } : {}), ...(uses.length ? { uses } : {}), ...(by ? { by } : {}),
+        folders, clips: count(files, 'video'), stills: count(files, 'image') + small, sounds: count(files, 'audio'), ...lengthOf(files), bytes: files.reduce((n, f) => n + f.bytes, 0),
+        ...(Object.values(out).some(Boolean) ? { out } : {}), ...(leave.length ? { leave } : {}), ...(uses.length ? { uses } : {}), ...(by ? { by } : {}),
       };
     }),
   };

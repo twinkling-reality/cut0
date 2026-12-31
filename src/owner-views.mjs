@@ -50,6 +50,7 @@ import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs
 import { folderProgress } from './ingest/owner.mjs';
 import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
+import { damagedIn } from './damaged.mjs';
 import { fileLinks, found, keptTurn } from './newest.mjs';
 import { toldApart } from './board/clip-name.js';
 import { likeOf } from './held-copies.mjs';
@@ -126,7 +127,7 @@ const inFolder = (filePath, dir) => {
 const INDEX_MOST = 10000;
 const INDEX_BITS = { 'speech.text': (row) => row.has.includes('speech.text'), 'sound.labels': (row) => row.has.includes('sound.labels'), 'meta.taken': (row) => row.has.includes('meta.taken'),
   used: (row) => !!row.film?.uses?.length, labeled: (row) => !!row.label_source && row.label_source !== 'filename' && !!String(row.label ?? '').trim(),
-  held: (row) => !!row.held && row.held !== 'open', like: (row) => !!row.like };
+  held: (row) => !!row.held && row.held !== 'open', like: (row) => !!row.like, damaged: (row) => !!row.damaged };
 const IDS_MOST = 120;
 
 // Two shorter forms of the media read, for a view that must not wait on everything found in every clip:
@@ -356,6 +357,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const numbers = clipNumbers(store, project).of;
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
     const profiles = projectClipProfiles(store, project, OWNER_READER);
+    const damaged = damagedIn(store, project);
     // What each is called where there is little room. An entry of Final Cut's and its file are one clip,
     // and so are all its files.
     const called = (id) => likeSaid(store, labelCtx, id);
@@ -402,6 +404,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
           day: local ? dayOf(local) : dayOfClip(d.taken, a), at: Number.isFinite(when) ? when : null, device,
           place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open', like: hold ? likeOf(store, a.id) : null,
+          damaged: away ? null : damaged.get(fileId ?? a.id) ?? null,
           used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: (names.get(a.id) ?? []).filter((n) => !away || n === 'meta.taken'), away,
           film: filmUse, filmState: filmUse ? 'in' : 'out',
           folder: directFolder, folders: matchingFolders, tags,
@@ -480,7 +483,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       ...(note ? { note } : {}),
       file: row.file, name: row.name, ...(row.number ? { number: row.number } : {}), label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
       ...(row.label_short ? { label_short: row.label_short } : {}),
-      day: row.day, device: row.device, place: row.place, held: row.held, ...(row.like ? { like: row.like } : {}),
+      day: row.day, device: row.device, place: row.place, held: row.held, ...(row.like ? { like: row.like } : {}), ...(row.damaged ? { damaged: row.damaged } : {}),
       uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
       film: row.film, folder: row.folder, tags: row.tags,
       seen: row.seen,
@@ -653,6 +656,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
     return {
       project, ...(numberOf(store, project, id) ? { number: numberOf(store, project, id) } : {}), asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
+      ...(away ? {} : { damaged: damagedIn(store, project).get(targetAsset) ?? null }),
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
       camera: detail('camera'), taken: filmedAt(project, detail('taken')), clock: clockOfClip(store, project, file ?? id), place: detail('place'), words: away ? null : wordsOfClip(store, project, file ?? id, { owner: true }), ...(q.get('known') === '1' ? { known: away ? null : clipTold(knownOfClip(store, project, targetAsset)), answers: away ? [] : answersOf(store, project, targetAsset) } : {}), who: away ? [] : peopleOf(store, project).inClip(targetAsset),

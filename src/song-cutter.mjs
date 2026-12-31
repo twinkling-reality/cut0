@@ -3,6 +3,7 @@
 //
 //   heardIn(raw)                 what `cut0-voice song` gives, as it is kept: { step, seconds, mix, voice, windows }
 //   cutterMap(heard, known)      the map. known: what else was measured of a file (song-maps.mjs), nothing of a page
+//                                a line of singing has end: 'likely' or 'perhaps' where its end is less sure than that somebody sings
 //   laterBy(map, d)              the same with every second later by d
 //   atSecond(map, t)             what comes after a second of it, and how soon
 //
@@ -51,6 +52,41 @@ function linesByVoice({ step, mix, voice, windows }) {
     const [from_s, to_s] = [r2(a * step), r2((b + 1) * step)]; if (to_s - from_s < VOICE.least_s - 1e-6 || near * step < VOICE.least_s / 2) return [];
     const heard = windows.some(([t, sing, talk]) => t < to_s && t + 1 > from_s && Math.max(sing, talk) >= LINE_SURE);
     return [{ from_s, to_s, sure: heard ? 'sure' : 'likely', ...(breaths.length ? { breaths } : {}) }];
+  });
+}
+// Who sings with a band hardly pauses: a line that goes on for longer than this is looked through for where the singer breathes.
+const LONG_S = 8;
+const BREATH = Object.freeze({ down_db: 14, least_s: 0.08, near_s: 1, short_s: 2, long_db: 0.35, most_long: 1.5 });
+// How much each thing that was measured of a dip says that a line ends there, fitted on made songs whose words are known
+// (test/song-breaths-made.mjs): how long it is, how much the whole sound goes down with the voice (it does not where the voice is only
+// lost for a moment), how near the next word is to the beat on which most lines begin, and how much the voice has gone down before it.
+const SAYS = Object.freeze({ none: -7.3, tenth_s: 2.1, mix_db: -0.36, on_beat: 1.1, before: -0.67 });
+const LOST = Object.freeze({ most_s: 1.2, down_db: -1 });
+const LEAST_P = 0.35; const LIKELY_P = 0.7;
+function dipsIn({ step, mix, voice }, l) {
+  const V = levelsOf(voice, step); const M = levelsOf(mix, step); const out = []; const n = Math.round(l.to_s / step); const down = (i) => voice[i] !== null && voice[i] < (V(i * step - BREATH.near_s, i * step + BREATH.near_s) ?? -Infinity) - BREATH.down_db; const held = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  for (let i = Math.round((l.from_s + 0.6) / step); i < n - 0.6 / step; i++) {
+    if (!down(i)) continue; let j = i; while (j < n && down(j)) j++; const [a, b] = [i * step, j * step]; i = j; if (b - a < BREATH.least_s) continue;
+    const ref = V(a - BREATH.near_s, a + BREATH.near_s); const [m, x, y] = [M(a, b), M(a - 0.3, a - step), M(b + step, b + 0.3)];
+    out.push({ a, b, mix: m === null || x === null || y === null ? 0 : held(m - (x + y) / 2, -8, 4), before: held((V(a - 0.5, a) ?? ref) - ref, -6, 3) });
+  }
+  return out;
+}
+function splitLong(heard, lines, beats) {
+  // A short rest in which the whole sound does not go down may be a held note that was taken for an instrument, so that end is not sure.
+  const M = levelsOf(heard.mix, heard.step); lines.forEach((l, k) => { const next = lines[k + 1]; if (!next || next.from_s - l.to_s > LOST.most_s) return; const [m, x, y] = [M(l.to_s, next.from_s), M(l.to_s - 0.3, l.to_s - 0.05), M(next.from_s + 0.05, next.from_s + 0.3)]; if (m !== null && x !== null && y !== null && m - (x + y) / 2 > LOST.down_db) l.end = 'perhaps'; });
+  const long = lines.filter((l) => l.to_s - l.from_s > LONG_S); if (!long.length) return lines; const dips = new Map(long.map((l) => [l, dipsIn(heard, l)]));
+  // On which of four beats most lines begin, by those after a rest and by the longer dips. The first of a bar is a guess of its own, so it is not asked for.
+  const beatAt = (t) => { let [i, j] = [0, beats.length - 1]; while (i < j) { const k = (i + j) >> 1; if (beats[k] < t) i = k + 1; else j = k; } if (i > 0 && t - beats[i - 1] < beats[i] - t) i--; const one = i + 1 < beats.length ? beats[i + 1] - beats[i] : beats[i] - beats[i - 1]; return { of: i % 4, near: Math.max(0, 1 - Math.abs(t - beats[i]) / one / 0.5) }; };
+  let most = -1; if (beats.length > 8) { const by = [0, 0, 0, 0]; const add = (t, w) => { const x = beatAt(t); by[x.of] += w * x.near; }; lines.forEach((l, k) => { if (k && l.from_s - lines[k - 1].to_s >= REST_S) add(l.from_s, 0.3); }); for (const l of dips.values()) for (const d of l) if (d.b - d.a > 0.12) add(d.b, Math.min(0.3, d.b - d.a)); most = by.indexOf(Math.max(...by)); }
+  const least = Math.log(LEAST_P / (1 - LEAST_P));
+  return lines.flatMap((l) => {
+    const all = (dips.get(l) ?? []).map((d) => { const x = most < 0 ? null : beatAt(d.b); const sum = SAYS.none + SAYS.tenth_s * Math.min(3.5, (d.b - d.a) * 10) + SAYS.mix_db * d.mix + (x && x.of === most ? SAYS.on_beat * x.near : 0) + SAYS.before * d.before; return { ...d, sum, p: 1 / (1 + Math.exp(-sum)) }; }).filter((d) => d.p >= LEAST_P); if (!all.length) return [l];
+    // Of these the set that says most, with no line shorter than 2 s. A line that stays longer than 8 s counts against it, though never so much that a poor end is taken for it.
+    const costs = (s) => (s < BREATH.short_s ? 9 : s > LONG_S ? Math.min(BREATH.most_long, (s - LONG_S) * BREATH.long_db) : 0); const best = []; const ends = [...all, { a: l.to_s, b: l.to_s, sum: least }];
+    ends.forEach((e, i) => { best[i] = { v: -costs(e.a - l.from_s), was: -1 }; for (let k = 0; k < i; k++) { const v = best[k].v - costs(e.a - all[k].b); if (v > best[i].v) best[i] = { v, was: k }; } best[i].v += e.sum - least; });
+    const cuts = []; for (let i = best.at(-1).was; i >= 0; i = best[i].was) cuts.unshift(all[i]); let from_s = l.from_s; const { breaths = [], end: _, ...of } = l;
+    return [...cuts, null].map((c) => { const to_s = c ? r2(c.a) : l.to_s; const own = breaths.filter((b) => b > from_s + 0.1 && b < to_s - 0.1); const x = { ...of, from_s, to_s, ...(c ? { end: c.p >= LIKELY_P ? 'likely' : 'perhaps' } : l.end ? { end: l.end } : {}), ...(own.length ? { breaths: own } : {}) }; if (c) from_s = r2(c.b); return x; });
   });
 }
 // Where no voice was taken out: the seconds SoundAnalysis takes for singing, or for talking.
@@ -122,14 +158,14 @@ function stopsOf({ step, mix, seconds }, { L, top }, { lines, holes, endings, ed
 
 const MUCH = 0.15; // so much of a song with something like a voice in it is no violin that was left in by accident
 const PAUSE_S = 2; // a rest so long is a pause of the singing, and not a breath between two lines
-export function cutterMap(heard, { marks = [], endings = [], edges = [], biggest = null, given = [], whole = true } = {}) {
+export function cutterMap(heard, { marks = [], endings = [], edges = [], biggest = null, given = [], beats = [], whole = true } = {}) {
   const band = bandOf(heard); const byVoice = heard.voice ? linesByVoice(heard) : null; const sound = linesByWindows(heard.windows);
   // A voice this Mac could not take out, though it takes the sound for singing: said as what it is.
   const missed = byVoice && !byVoice.length && sound.reduce((s, l) => s + l.to_s - l.from_s, 0) >= 3;
   // Something like a voice that the sound is nowhere taken for: a violin and a synthesizer are left in it too, now and then.
   const few = byVoice?.length > 0 && byVoice.filter((l) => l.sure === 'sure').length < byVoice.length / 4; const long = (byVoice ?? []).reduce((n, l) => n + l.to_s - l.from_s, 0) >= heard.seconds * MUCH;
   const unsure = few && !long; if (unsure) for (const l of byVoice) l.sure = 'unsure';
-  const lines = byVoice && !missed ? byVoice : sound;
+  const lines = byVoice && !missed ? splitLong(heard, byVoice, beats) : sound;
   const how = unsure ? 'something like a voice was measured in these seconds, and nothing else says that somebody sings: it may be an instrument' : few && !missed ? 'the voice was taken out of the song and measured, and little of it is taken for singing by itself: an instrument like a voice may be among it' : byVoice?.length && !missed ? 'the voice was taken out of the song and measured' : sound.length ? 'only what each second of the sound is taken for, so half a second off and more' : heard.voice ? 'no voice was heard in it' : 'this Mac took no voice out of it, and no second of it is taken for singing: whether somebody sings is not known';
   for (const [from_s, to_s] of given) if (!lines.some((l) => l.from_s < to_s && l.to_s > from_s)) lines.push({ from_s: r2(from_s), to_s: r2(to_s), sure: 'said by an agent or a person' });
   lines.sort((a, b) => a.from_s - b.from_s);

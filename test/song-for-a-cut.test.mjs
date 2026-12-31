@@ -36,6 +36,9 @@ test('a song says where each line is sung, where the full band comes in, where i
   const stop = one.truth.bars.find((b) => b.stop); assert.ok(s.holes.some((h) => Math.abs(spans([h])[0][0] - stop.stop) < 0.5 && Math.abs(spans([h])[0][1] - chorus[1]) < 0.15), s.holes.join()); assert.ok(s.holes[0].includes('then the full band'));
   for (const x of s.can_stop) assert.ok(!one.lines.some(([a, b]) => parseFloat(x) > a + 0.2 && parseFloat(x) < b - 0.2), x);
   assert.ok(s.can_stop.some((x) => x.includes('its own end') && Math.abs(Number(/last struck at ([\d.]+)/.exec(x)?.[1]) - one.truth.last_chord) < 0.2), s.can_stop.join());
+  // What is asked at a second is answered in the line too, as some programs show only that.
+  assert.match(s.line, /^At 20 s nobody sings; the next voice is at \d/); assert.match(s.line, /At 52\.9 s a line is being sung, from 52\.\d+ to 53\.\d+ s/); assert.doesNotMatch((await read(`cut0://song/${P}/${id}`)).line, /^At /);
+  if (s.at[0].next_bar) assert.match(s.at[0].next_bar, /^in \d.* s, at \d.* perhaps$/);
   const [a, b, c] = s.at; assert.equal(a.singing, 'nobody sings'); assert.match(a.next_voice, /^in (3\.9|4\.)/); assert.match(a.next_full_hit, /^in (3\.9|4)/); assert.equal(b.at_s, 34); assert.match(c.singing, /^inside a line, 52\.\d+-53\.\d+: a cut here is heard, the nearest second between words is 5\d/);
   assert.ok(JSON.stringify(s).length < 6000); assert.match(s.not_known, /What is sung/);
 });
@@ -43,7 +46,7 @@ test('a song says where each line is sung, where the full band comes in, where i
 test('a song in which nobody is heard is told so, and one that is held back is told to nobody', async () => {
   const s = await read(`cut0://song/${P}/band`); assert.equal(s.song, bare); assert.deepEqual(spans(s.singing.lines).filter(([a, b]) => b - a > 3), []); if (s.singing.lines.length) assert.match(s.singing.known_by, /may be/);
   const list = await read(`cut0://song/${P}`); assert.deepEqual(list.songs.map((x) => x.song).sort(), [id, bare].sort());
-  const no = await tool(d, token, 'read', { uri: `cut0://song/${P}/nothing` }); assert.equal(no.status, 404); assert.ok(no.text.includes(id) && !/sung/.test(no.text), no.text);
+  const no = await tool(d, token, 'read', { uri: `cut0://song/${P}/nothing` }); assert.equal(no.status, 404); assert.match(no.text, /cut0 kit song \. --names/); assert.ok(!/sung|band/.test(no.text), no.text);
   const hold = await ownerPost(d, 'hold', { asset: id, hold: [[24, 30]] }); assert.ok(hold.status < 300, hold.text); await idle();
   const part = await waitFor(async () => { const x = await read(`cut0://song/${P}/${id}`); return x.singing && x; }, { timeoutMs: 60000 }); assert.deepEqual(part.held_back, ['24-30']); assert.ok(!spans(part.singing.lines).some(([a, b]) => a < 30 && b > 24), part.singing.lines.join()); assert.ok(spans(part.singing.lines).length >= one.lines.length - 3);
 });

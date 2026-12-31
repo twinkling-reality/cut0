@@ -7,7 +7,8 @@
 //            the second hearing leaves open (footage/doubt.mjs, worth.mjs)
 //   laugh    a laugh of several with no line, no turn and no note before it, in seconds that were seen in motion
 //   person   somebody without a name who is there often, or is in the cut and in another happening too, and who does not only pass by
-//   thing    a thing somebody who looked said comes back, and that does so often
+//   thing    a thing somebody who looked said comes back, that does so often, and to which something happens in several happenings: it is
+//            given, lost, passed on or laughed about (worth.mjs)
 //   clock    when a clip was filmed, where the clock of its camera is likely off and one clip alone says by how much (clock-hand.mjs)
 //
 // All but an agent's only in a clip that is worth something: the cut plays it, the person kept it, it is the best of its happening, or
@@ -37,11 +38,13 @@ import { momentsIn } from '../moments-read.mjs';
 import { forgettable, newestRuns } from '../newest.mjs';
 import { movingByClip } from '../seen-moving.mjs';
 import { ABOUT_OTHERS, standing } from './answers.mjs';
-import { particular, passesBy, telling, unsettled } from './worth.mjs';
+import { happensTo, particular, passesBy, telling, unsettled } from './worth.mjs';
 
 export const QUESTION = 'question';
 export const FEW = 5; const HALF_DAY = 12 * 3600e3;
-const AROUND = 1; const LONGEST = 20; const COMES_BACK = 3; const MOST_CLIPS = 40;
+const AROUND = 1; const LONGEST = 20; const COMES_BACK = 3; const MOST_CLIPS = 40; const MOST_CLIPS_OF = { thing: 3 }; const HAPPENS = 2;
+// So many clips of a person are shown, and the answer holds for all of them. An agent's own question shows all it was asked of.
+const SHOWN = 3; export const shownOf = (q) => (q.kind === 'person' ? q.clips.slice(0, SHOWN) : q.clips);
 export const MOST_OPEN = 10; const MOST_OF = { agent: MOST_OPEN, know: 4, words: 4, laugh: 2, person: 3, thing: 1, clock: 2 };
 // Often there: in as many happenings as this share of them all, and in COMES_BACK at least.
 const OFTEN = 0.01;
@@ -104,12 +107,12 @@ function worked(store, project, happenings) {
     if (/others/.test(g.who) || (g.laugh.sure >= LAUGH_SURE && long >= LAUGH_LONG_S && manyAt(g.asset, g.laugh.from_s, g.laugh.to_s) >= SEVERAL)) line(g.asset, g.line.from_s, g.line.to_s, 0.4 + Math.min(0.2, long / 20));
   }
   for (const m of moments) if (m.cause?.by === 'words' && (m.kind || m.reaction) && (m.reaction || good(m.asset, m.cause.from_s, m.turn.to_s))) line(m.asset, m.cause.from_s, m.cause.to_s, 0.3);
-  people(happenings, put, { matters, clearOf: clearReader(manyAt) });
+  people(happenings, put, { matters, clearOf: clearReader(manyAt), toldIn: (asset) => [seen.get(asset), ...(seen.get(asset)?.parts ?? []), ...(byClip.get(idOf(asset)) ?? []).map((m) => ({ what: m.turn.what, from_s: m.turn.from_s, to_s: m.turn.to_s }))], good: (asset) => profiles.clips.get(asset)?.quality?.aesthetics_mean ?? 0 });
   return oncePerClip(store, project, found);
 }
 
 // Whoever is often there and has no name, and what comes back again and again.
-function people(happenings, put, { matters, clearOf }) {
+function people(happenings, put, { matters, clearOf, toldIn, good }) {
   const persons = new Map(); const things = new Map(); const often = Math.max(COMES_BACK, Math.ceil(happenings.length * OFTEN));
   for (const h of happenings) {
     for (const p of h.who) if (!p.name && p.looks && !passesBy(p.looks)) { const x = persons.get(p.key); if (x) x.in.push(h); else persons.set(p.key, { p, in: [h] }); }
@@ -117,11 +120,16 @@ function people(happenings, put, { matters, clearOf }) {
   }
   const looks = Map.groupBy([...persons.values()], ({ p }) => plain(p.looks));
   for (const { p, in: list } of persons.values()) {
-    const theirs = list.flatMap((h) => h.clips.filter((c) => c.who?.includes(p.key))); if (!(list.length >= often || (list.length > 1 && theirs.some((c) => matters(c.asset, ...Object.values(around(c))))))) continue;
+    const dayOf = new Map(); const theirs = list.flatMap((h) => h.clips.filter((c) => c.who?.includes(p.key)).map((c) => { dayOf.set(c.asset, h.day); return c; })); if (!(list.length >= often || (list.length > 1 && theirs.some((c) => matters(c.asset, ...Object.values(around(c))))))) continue;
     const same = looks.get(plain(p.looks)).length > 1; const key = same ? keyOf('person', p.looks, p.key) : keyOf('person', p.looks);
-    for (const c of theirs) put({ kind: 'person', key, known: mark([p.looks]), question: `Who is ${the(p.looks)}?`, asset: c.asset, ...around(c), clear: clearOf(c), about: `Seen in ${list.length} moments. Nobody has given a name yet.`, person: p.key, more: Math.min(0.9, list.length / 50) });
+    for (const c of theirs) put({ kind: 'person', key, known: mark([p.looks]), question: `Who is ${the(p.looks)}?`, asset: c.asset, ...around(c), clear: clearOf(c), day: dayOf.get(c.asset), about: `Seen in ${list.length} moments. Nobody has given a name yet.`, person: p.key, more: Math.min(0.9, list.length / 50) });
   }
-  for (const t of things.values()) if (t.in.length >= often && new Set(t.in.map((h) => h.day)).size > 1) for (const h of t.in) { const c = h.clips.find((x) => x.asset === h.best?.asset) ?? h.clips[0]; if (c) put({ kind: 'thing', key: keyOf('thing', t.name), known: mark([t.name]), question: `Is there a story to ${the(t.name)}?`, asset: c.asset, ...around(c), about: `It comes back in ${t.in.length} moments.`, more: Math.min(0.9, t.in.length / 50) }); }
+  for (const t of things.values()) {
+    if (t.in.length < often || new Set(t.in.map((h) => h.day)).size < 2) continue;
+    // Of each happening the clip in which something happens to it, at those seconds.
+    const told = t.in.flatMap((h) => h.clips.flatMap((c) => { const x = toldIn(c.asset).find((y) => y && happensTo(t.name, y.what)); return x ? [{ c, x, clear: good(c.asset) }] : []; }).sort((p, q) => q.clear - p.clear).slice(0, 1)); if (told.length < HAPPENS) continue;
+    for (const { c, x, clear } of told) put({ kind: 'thing', key: keyOf('thing', t.name), known: mark([t.name]), question: `Is there a story to ${the(t.name)}?`, asset: c.asset, ...(Number.isFinite(x.from_s) ? { in_s: x.from_s, out_s: x.to_s } : around(c)), clear, about: `Something happens to it in ${told.length} moments.`, more: Math.min(0.9, told.length / 50) });
+  }
 }
 // An agent who asks what is said "here" means one clip.
 const HERE = /\b(?:here|this|that|these|those|now)\b/i;
@@ -159,18 +167,21 @@ export const YES = 'Yes'; const waitedFor = (q) => q.kind === 'agent' || q.kind 
 function gather(store, project, itemOf, found) {
   const uses = filmUsesByAsset(store, project); const shots = keepsOf(store).standing(project).filter((c) => c.measure === KEPT && c.asset); const byKey = new Map();
   const files = (asset) => itemOf.get(asset)?.files ?? [asset]; const inFilm = (asset, a, b) => files(asset).some((f) => within(a, b, uses.get(f)?.ranges ?? [])); const isKept = (asset, a, b) => files(asset).some((f) => shots.some((k) => k.asset === f && a < k.out_s && b > k.in_s));
-  const put = ({ asset, in_s, out_s, more = 0, clear = 0, ...q }) => {
+  const put = ({ asset, in_s, out_s, more = 0, clear = 0, day = null, ...q }) => {
     const x = itemOf.get(asset); if (!x) return; const hold = files(asset).map((f) => store.heldOf(f)).filter(Boolean); if (hold.includes(true)) return; const dur = x.type === 'image' ? 0 : x.dur;
     const [a, b] = [Math.max(0, in_s ?? 0), dur ? Math.min(dur, out_s ?? dur) : 0]; const shut = hold.flat(); if (dur && !(b > a)) return; if (dur && shut.length && overlaps(a, b, shut)) return;
     // What plays: a second more on both sides, and never into what is held back.
     const [from, to] = [Math.max(0, a - AROUND), Math.min(dur, Math.min(b, a + LONGEST) + AROUND)]; const [lo, hi] = !dur ? [0, 0] : subtractSpanList([[from, to]], shut).find(([p, r]) => p <= a + 1e-6 && r >= Math.min(b, a + LONGEST) - 1e-6) ?? [a, b];
     const used = inFilm(asset, a, b || 1e9); const liked = isKept(asset, a, b || 1e9); const worth = (used ? 20 : 0) + (liked ? 10 : 0) + RANK[q.kind] + more;
-    const clip = { asset, shown: x.id, in_s: round2(a), out_s: round2(b), play: [round2(lo), round2(hi)], worth, clear, ...(used ? { in_film: true } : {}), ...(liked ? { kept: true } : {}), ...(dur ? {} : { photo: true }) };
+    const clip = { asset, shown: x.id, in_s: round2(a), out_s: round2(b), play: [round2(lo), round2(hi)], worth, clear, day, ...(used ? { in_film: true } : {}), ...(liked ? { kept: true } : {}), ...(dur ? {} : { photo: true }) };
     const was = byKey.get(q.key); if (was) { if (!was.clips.some((c) => c.shown === x.id)) was.clips.push(clip); was.worth = Math.max(was.worth, worth); return; }
     const one = { ...q, worth, clips: [clip] }; byKey.set(q.key, one); found.push(one);
   };
   return { put, matters: (asset, a, b) => inFilm(asset, a, b) || isKept(asset, a, b) };
 }
+
+// The clearest of each day before a second one of any day.
+const byDay = (clips) => { const days = new Set(); const first = clips.filter((c) => c.day && !days.has(c.day) && days.add(c.day)); return [...first, ...clips.filter((c) => !first.includes(c))]; };
 
 // What is left of them once those that are answered or skipped are gone, each clip in one question alone.
 function oncePerClip(store, project, found) {
@@ -180,8 +191,9 @@ function oncePerClip(store, project, found) {
   const over = (q, c) => (of.get(c.asset) ?? []).concat(c.shown === c.asset ? [] : of.get(c.shown) ?? []).some((a) => (a.key === q.key ? a.act === 'answer' || a.known === q.known : own(q.kind) && own(a.kind) && (a.act === 'answer' || a.kind !== q.kind || a.known === q.known)));
   for (const q of found.sort((a, b) => b.worth - a.worth || a.clips[0].asset.localeCompare(b.clips[0].asset) || a.clips[0].in_s - b.clips[0].in_s)) {
     if ((many.get(q.kind) ?? 0) >= MOST_OF[q.kind]) continue;
-    const was = mine.get(q.key); if (was?.act === 'skip' && was.known === q.known) continue;
-    const clips = q.clips.filter((c) => !taken.has(c.shown) && !over(q, c)).sort((a, b) => b.clear - a.clear || b.worth - a.worth).slice(0, MOST_CLIPS); if (!clips.length) continue;
+    // A thing is asked about with a few of its clips, and what they said of it holds for all.
+    const was = mine.get(q.key); if ((was?.act === 'skip' && was.known === q.known) || (was?.act === 'answer' && q.kind === 'thing')) continue;
+    const clips = byDay(q.clips.filter((c) => !taken.has(c.shown) && !over(q, c)).sort((a, b) => b.clear - a.clear || b.worth - a.worth)).slice(0, MOST_CLIPS_OF[q.kind] ?? MOST_CLIPS); if (!clips.length) continue;
     for (const c of clips) taken.add(c.shown); many.set(q.kind, (many.get(q.kind) ?? 0) + 1);
     // Answered before for other clips: that is the likeliest now, and theirs to say again.
     const before = acts.findLast((a) => a.key === q.key && a.act === 'answer'); const answers = [...(before ? [{ text: before.text, before: true }] : []), ...(q.answers ?? []).filter((a) => plain(a.text) !== plain(before?.text))].slice(0, 3);
@@ -207,7 +219,7 @@ export function openFor(store, project, reader, asset = null) {
     const clips = q.clips.filter((c) => (!asset || c.asset === asset || c.shown === asset) && (reader.owner || !reader.shown || reader.shown({ asset: c.asset, in_s: c.in_s, out_s: c.out_s }))); if (!clips.length) continue;
     const may = !q.heard || speech; const guess = may && q.answers.find((a) => a.guess)?.text;
     // The words of a question an agent wrote may quote what is said.
-    out.push({ question: q.kind === 'agent' && !may ? 'An agent asked about words that are not shared.' : q.question, ...(may && q.quote ? { quote: q.quote } : {}), ...(guess ? { guess } : {}), clips: clips.map((c) => ({ asset: c.asset, in_s: c.in_s, out_s: c.out_s })), kind: q.kind, ...(q.asked_by ? { asked_by: q.asked_by } : {}) });
+    out.push({ question: q.kind === 'agent' && !may ? 'An agent asked about words that are not shared.' : q.question, ...(may && q.quote ? { quote: q.quote } : {}), ...(guess ? { guess } : {}), clips: (asset ? clips : shownOf({ kind: q.kind, clips })).map((c) => ({ asset: c.asset, in_s: c.in_s, out_s: c.out_s })), kind: q.kind, ...(q.asked_by ? { asked_by: q.asked_by } : {}) });
   }
   return out;
 }

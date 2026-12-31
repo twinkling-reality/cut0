@@ -112,7 +112,7 @@ test('2025-11-25 fallback: initialize, then tools and resources in that revision
 
 test('find, read and propose: an agent finds a measurement, reads a range, and proposes a claim on it', async () => {
   const found = (await call(tok, 'find', { text: 'loudness', project: 'demo' })).structuredContent;
-  assert.ok(found.count >= 1, JSON.stringify(found));
+  assert.ok(found.records.length >= 1 && found.records.every((x) => x.type !== 'shot'), JSON.stringify(found));
   const assets = (await call(tok, 'find', { project: 'demo', type: 'asset' })).structuredContent.items;
   assert.equal(assets.length, 2);
   const video = assets.find((a) => a.line.startsWith('video'));
@@ -128,7 +128,7 @@ test('find, read and propose: an agent finds a measurement, reads a range, and p
   const claim = d.store.getClaim(c);
   assert.equal(claim.author, 'lane-a');
   assert.equal(claim.tool, 'test-model-1');
-  const back = (await call(tok, 'find', { text: 'opening', project: 'demo' })).structuredContent.items;
+  const back = (await call(tok, 'find', { text: 'opening', project: 'demo' })).structuredContent.records;
   assert.ok(back.some((i) => i.id === c));
   // The owner's verdict comes back in the inbox, and an agent cannot write one.
   const v = await ownerPost(d, 'verdict', { target: c, verdict: 'edit', value: 'cold open' });

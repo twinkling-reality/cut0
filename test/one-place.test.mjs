@@ -252,7 +252,7 @@ test('a connection that waits comes first, is a yes by one press or a no by anot
     await p.press('[data-card=needs] .place-act.first', 900);
     assert.deepEqual(d.acts, [{ op: 'turn_on', offer: 's4', seen: 'seen-1', take: ['hear', 'follow'] }]);
     const after = await see();
-    assert.deepEqual([after.answered, after.button], ['Connected. Keep talking to your chat.', '2 questions']);
+    assert.deepEqual([after.answered, after.button], ['Connected without 263 clips. To add them later, ask your chat.', '2 questions']);
     await close();
     // A folder of photos with clips in it names both, since the yes is for both.
     const both = await film(chrome, [], 2, { offers: [offerOf({ items: [{ key: 'hear' }, { key: 'footage:0', n: 1478, stills: true, both: { clips: 1341, stills: 1478 } }] })] });

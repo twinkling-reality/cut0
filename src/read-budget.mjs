@@ -83,8 +83,9 @@ const full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => !empt
 // A version's checks as counts. What each one says is at checks_read.
 const checksOut = (c) => (c ? { count: c.count, ...(c.findings?.length ? { kinds: tally(c.findings, (f) => f.check ?? f.kind ?? 'other') } : {}) } : c);
 // What stands against a version, as counts: things turned down or doubted that are in it, shots with no cause given, shots never seen in motion.
+// How many have no cause given is no count yet while it is not known what joins the clips.
 const AGAINST = { said: 'turned_down_or_doubted', cause: 'no_cause_given', still: 'never_seen_in_motion' };
-const againstOut = (b) => (b.lines ? Object.fromEntries(b.lines.map((l) => [AGAINST[l.kind] ?? l.kind, l.count])) : b);
+export const againstOut = (b) => (b.lines ? Object.fromEntries(b.lines.map((l) => [AGAINST[l.kind] ?? l.kind, l.open ? 'not known yet' : l.count])) : b);
 const eachOption = (story, choiceOf) => {
   const scene = (s) => ({ ...s, choices: (s.choices ?? []).map((c) => choiceOf(c, s.id)), ...(s.children ? { children: s.children.map(scene) } : {}) });
   return { ...story, film: scene(story.film), earlier: (story.earlier ?? []).map(scene), unplaced: (story.unplaced ?? []).map((c) => choiceOf(c, null)) };

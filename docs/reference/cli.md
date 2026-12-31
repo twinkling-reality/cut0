@@ -294,13 +294,13 @@ See [Connect an agent](../how-to/connect-an-agent.md).
 ## use
 
 ```sh
-cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again] [--json]
+cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--lane <chat>] [--show] [--wait] [--again] [--json]
 ```
 
 What an agent runs when the person says "use cut0", in the folder they work in (or `<folder>`). It looks
 at the folder: which folders hold footage, how many clips and how long, and whether versions are saved
 there. Then it puts one question to the person and prints the line with the page that asks it. `--footage`
-names a folder elsewhere that the chat uses clips from. Where a chat is to be connected, the page also offers that it reads
+names a folder elsewhere that the chat uses clips from. Where a chat is to be connected, or one that is asks for footage, the page also offers that it reads
 what people say in the footage (`share.speech`); that is off there until the person turns it on. Nothing is on, and the daemon reads nothing in the
 folder, before the person's press on that page; no option of this command takes its place. Once they have
 pressed Connect Claude, a chat of Claude Code that runs this in its own folder is connected at once instead,
@@ -312,6 +312,9 @@ or that the person said no. With the question it names the one command that come
 on the page of cut0 that is open, or opens one where none is, for one chat not again within ten minutes. `--wait` stays until they have answered. `--again` asks once more after a no,
 for when the person asks for it. Footage they took out of the film again counts as a no. Takes the lead's token. When cut0 is not running it says the line that
 starts it and ends with 1.
+
+Where several chats work in one folder, it answers for the one that asks: by the session the program names to the commands
+it runs, or as `--lane` says. Where neither tells it and the chats are of one program, it names them and says that it cannot tell.
 
 Which program the agent runs in is taken from what that program sets for the commands it runs, else from the
 programs over this one. Where that says nothing, `CUT0_PROGRAM` or `--for` does: `claude-code`, `codex`, `gemini`,
@@ -335,6 +338,12 @@ about the camera it came from, and asks for none of these, at any depth:
 - where versions are saved, anything else that no version uses and that does not say where it came from: movies
   that ffmpeg wrote, pictures and sounds without a camera or recorder in them. Clips beside one that a version
   uses count as footage, also converted ones.
+
+An edited photo called `FullSizeRender` is output only where the photo it was made from lies there too.
+
+The question gives every kind of file by its number, and how many files of the folder are left out: made by an edit, a link to a
+file elsewhere, in a folder with a dot in front of its name, or in iCloud and not downloaded. The same is said when all of the
+footage was looked at, for the files that cut0 never took in.
 
 Where footage and output lie in one folder, the page names what is left out, and reading the folder in
 leaves it out. A film that has footage already is not asked about more that was only found by looking: the
@@ -616,7 +625,7 @@ cut0 find <words> [--project <id>] [--type <type>] [--phrasing <text>]... [--sce
 
 The `find` tool. `--type` is one of `asset`, `claim`, `observation`, `post`, `owner_words`,
 `decision`, `precedent`, `branch`, `concept`, `step` and `guide`. Each `--phrasing` is one more way
-to ask the same question; their union is searched, and with `--project` the shots that fit come first. `--scene` is a scene's id or key from
+to ask the same question; their union is searched, and with `--project` the shots that fit come first. So it is with words alone: of a film they give shots, and the posts, plans and labels with those words after them. With `--type` they give records of that type. `--scene` is a scene's id or key from
 `cut0://story/<project>`; a `--part` from before scenes is refused with the fix to send `--scene`.
 
 ## brief

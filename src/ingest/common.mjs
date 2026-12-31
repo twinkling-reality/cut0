@@ -8,7 +8,7 @@ import {
 import { underHold } from '../holds.mjs';
 import { at30 } from '../motion-rate.mjs';
 import { extractorActor, VERSION } from '../store.mjs';
-import { dirRule, fileNamed, namesOf } from '../scan-rules.mjs';
+import { dirRule, fileNamed, namesOf, cloudName, hiddenFolder } from '../scan-rules.mjs';
 import { round6 } from '../records.mjs';
 import { codeWhy, shutWhy } from './why.mjs';
 
@@ -55,22 +55,32 @@ export const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .
 // true, and so are the folders and files named in names: a name, or a path relative to the folder. A
 // folder that cannot be read throws, so it is never taken for an empty one; one inside it goes into
 // closed with why ({ name, why }) and is left out. Media of a kind cut0 does not read goes into unread.
+// passed: where files that are passed over are
+// put, each { file, why: 'hidden', 'link' or 'cloud' }; folders with a dot in front are gone into for that alone.
 // stop: asked before each folder; once it is true the list is what was found by then.
-export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [], unread = [], stop = null } = {}) {
+export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [], unread = [], passed = null, stop = null } = {}) {
   const out = [];
   const named = namesOf(names);
-  const walk = async (dir) => {
+  const walk = async (dir, hidden = false) => {
     if (stop?.()) return;
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) {
       if (dir === folder) throw e;
-      closed.push({ name: path.relative(folder, dir), why: codeWhy(e?.code) ?? 'closed' });
+      if (!hidden) closed.push({ name: path.relative(folder, dir), why: codeWhy(e?.code) ?? 'closed' });
       return;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
-      if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name);
+      if (passed && e.isDirectory() && hiddenFolder(e.name)) await walk(p, true);
+      if (passed && !hidden && !e.isDirectory() && cloudName(e.name) && mediaType(cloudName(e.name))) passed.push({ file: path.join(dir, cloudName(e.name)), why: 'cloud' });
+      if (e.name.startsWith('.')) continue;
+      if (hidden) {
+        if (e.isDirectory() && !dirRule(folder, p, { skip, named, derived })) await walk(p, true);
+        else if (e.isFile() && mediaType(p)) passed.push({ file: p, why: 'hidden' });
+        continue;
+      }
+      if (passed && e.isSymbolicLink() && mediaType(p)) passed.push({ file: p, why: 'link' });
       if (e.isDirectory()) {
         const why = dirRule(folder, p, { skip, named, derived });
         if (why === 'named') skipped.push(path.relative(folder, p).toLowerCase());
@@ -110,6 +120,32 @@ export function heardShares(windows) {
     speech: windows.filter((w) => (w.speech ?? 0) >= SPEECH_GATE).length / n,
   };
 }
+
+// What extract.mjs music() heard of a song, as it is kept: its tempo, its beats, and each part, mark, phrase, ending and entry with
+// its seconds (t, t_end).
+export function tempoHeard(out) {
+  const t = out.tempo;
+  return {
+    name: 'music.tempo', text: t ? `music tempo ${Math.round(t.bpm)} bpm` : '',
+    value: {
+      bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [],
+      ...(t?.half_bpm !== undefined ? { half_bpm: t.half_bpm } : {}),
+      ...(t?.double_bpm !== undefined ? { double_bpm: t.double_bpm } : {}),
+      ...(Array.isArray(t?.candidates) ? { candidates: t.candidates } : {}),
+      ...(t?.drifting !== undefined ? { drifting: !!t.drifting } : {}),
+      meter: out.meter, no_beat: out.no_beat, silent: out.silent,
+    },
+  };
+}
+export const beatsHeard = (out) => ({ beats: out.beats, downbeats: out.downbeats, meter: out.meter, unit: 's' });
+const MARK_TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift', accent: 'music accent' };
+export const partsHeard = (out) => [
+  ...out.sections.map((x, i) => ({ t: x.t, t_end: x.t_end, name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' })),
+  ...out.marks.map(({ t, t_end: tEnd, ...m }) => ({ t, t_end: tEnd, name: 'music.mark', value: m, text: MARK_TEXT[m.kind] ?? `music ${m.kind}` })),
+  ...(out.phrases ?? []).map((x) => ({ t: x.t, t_end: x.t_end, name: 'music.phrase', value: { n: x.n, bars: x.bars, confidence: x.confidence, level_db: x.level_db }, text: 'music phrase' })),
+  ...(out.endings ?? []).map(({ t, t_end: tEnd, ...e }) => ({ t, t_end: tEnd, name: 'music.ending', value: e, text: `music ending ${e.kind ?? ''}`.trim() })),
+  ...(out.entries ?? []).map(({ t, t_end: tEnd, ...e }) => ({ t, t_end: tEnd, name: 'music.entry', value: e, text: `music entry ${e.kind ?? ''}`.trim() })),
+];
 
 // Spans of speech from SoundAnalysis windows: windows at or over the gate, joined when under a second apart.
 export function speechSpans(windows) {

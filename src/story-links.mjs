@@ -5,6 +5,9 @@
 //   read("cut0://links/<project>?asset=<clip>&t=<second>")       what could come after this, what set it up, and what is against each
 //   joinsOf(store, project, reader) -> (a, b) => { why, kind, sure } | null
 //
+// Two clips in which one long line is heard by two cameras are one moment and no link, and where a camera's clock is off nothing rests on when
+// its clips were filmed (link-clocks.mjs). Few that hold are told, and not many that may.
+//
 // One answer made of what is known already: what is said (speech-search.mjs, pairs-said.mjs, said-again.mjs), what somebody or a model
 // wrote (happenings.mjs, moments-read.mjs), set-ups that came otherwise (pairs.mjs), set-ups and pay-offs that were sent (level_records),
 // who is there (people.mjs), and what was measured of the pictures (link-marks.mjs). No text is held against every other: a word that is
@@ -15,7 +18,7 @@ import { ASSET_ID } from './records.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { STAYS } from './clips-out.mjs';
 import { compareInTurns } from './copies.mjs';
-import { EVERYDAY, saysMuch } from './everyday-words.mjs';
+import { EVERYDAY, TALK, saysMuch } from './everyday-words.mjs';
 import { canSeeSpeech, n, round2 } from './footage/common.mjs';
 import { unsureOf, NOT_MEASURED } from './footage/doubt.mjs';
 import { heardLine, heardOf } from './footage/looked.mjs';
@@ -28,7 +31,8 @@ import { overlaps } from './holds.mjs';
 import { momentsTurnedDown, momentsUnsure } from './kept-in-film.mjs';
 import { judgedIn, pairKey } from './link-verdicts.mjs';
 import { SAME, alikeIn, leftToMark } from './link-marks.mjs';
-import { lastSet, setSoon } from './links-kept.mjs';
+import { RULES, lastSet, setSoon } from './links-kept.mjs';
+import { doubtfulClocks, sameMomentsIn } from './link-clocks.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { momentsIn } from './moments-read.mjs';
 import { allPairs, asSaid } from './pairs.mjs';
@@ -41,7 +45,8 @@ import { cachedCorpus } from './speech-search.mjs';
 import { SPEECH_WITHHELD } from './speech-switch.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 
-const plain = new Set([...EVERYDAY].map((r) => (r.length > 7 ? r.slice(0, 7) : r)));
+// What everybody says of anything: such words alone join nothing, however seldom one sentence of them stands in the film.
+const plain = new Set([...EVERYDAY, ...TALK].map((r) => (r.length > 7 ? r.slice(0, 7) : r)));
 
 export const KINDS = Object.freeze(['cause', 'joke', 'answer', 'missing', 'back', 'person', 'place', 'shape', 'movement']);
 // The kinds of which one end comes first, whatever is laid out first in the film.
@@ -84,7 +89,7 @@ const cut = (t, most = 110) => { const s = String(t).replace(/\s+/g, ' ').trim()
 function worldOf(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const groups = groupsOf(store, project); const itemOf = new Map(groups.items.map((x) => [x.id, x])); const clipOf = new Map(groups.items.flatMap((x) => x.files.map((f) => [f, x.id])));
   const { mergedHoldOf } = createProjectContext(store, project, reader); const holds = new Map(); const holdOf = (c) => { if (!holds.has(c)) holds.set(c, mergedHoldOf(c)); return holds.get(c); };
-  const at = new Map(); const hs = happenings.map((h, i) => { const t = h.clips.map((c) => itemOf.get(c.asset)?.start).filter(num); for (const c of h.clips) { const x = itemOf.get(c.asset); at.set(c.asset, { h: i, start: num(x?.start) ? x.start : null, dur: Number(x?.dur) || Number(c.s) || 0, photo: !!c.photo }); } return { id: h.id, t: t.length ? Math.min(...t) : null, h }; });
+  const clocks = doubtfulClocks(groups.items); const at = new Map(); const hs = happenings.map((h, i) => { const t = h.clips.filter((c) => !clocks.off.has(c.asset)).map((c) => itemOf.get(c.asset)?.start).filter(num); for (const c of h.clips) { const x = itemOf.get(c.asset); at.set(c.asset, { h: i, start: num(x?.start) ? x.start : null, clock: clocks.off.get(c.asset) ?? 0, dur: Number(x?.dur) || Number(c.s) || 0, photo: !!c.photo }); } return { id: h.id, t: t.length ? Math.min(...t) : null, h }; });
   // Where a laugh is heard: what is held back of a clip is in no laugh.
   const laughs = new Map(); for (const [id, windows] of projectClipProfiles(store, project, reader).laughs ?? []) { const c = clipOf.get(id); const hold = c && holdOf(c); if (!c || !windows || hold === true) continue; const l = windows.filter((w) => w.sure >= LAUGH_SURE && !(Array.isArray(hold) && overlaps(w.t, w.t + w.d, hold))).map((w) => [w.t, w.t + w.d]); if (l.length) laughs.set(c, l); }
   const laughAt = (c, from, to) => (laughs.get(c) ?? []).find(([a, b]) => b > from && a < to + LAUGH_AFTER_S) ?? null;
@@ -105,9 +110,10 @@ function worldOf(store, project, reader) {
   // What turns in the clips, as the model on this Mac saw it.
   const moments = momentsIn(store, project, reader).filter((m) => clipOf.has(m.asset) && !m.words_kept);
   for (const m of moments) put({ clip: clipOf.get(m.asset), by: 'seen', text: [m.turn.what, m.after?.what, m.reaction, m.know_first].filter(Boolean).join('. '), tells: m.turn.what, from: m.turn.from_s, to: m.turn.to_s, writer: 'a model on this Mac', model: true, funny: m.kind === 'joke', wrong: m.kind === 'trouble' ? m.turn.what : null });
+  const moment = sameMomentsIn(segments, { clipOf, camOf: (c) => itemOf.get(c)?.cam ?? null });
   // What is said and what is seen in the same seconds are of one moment: the words of both say what it is about.
   for (const of of Map.groupBy(units, (u) => u.clip).values()) for (const u of of) { u.near = of.length === 1 ? of : of.filter((o) => o.from < u.to + AROUND_S && o.to > u.from - AROUND_S); u.around = new Set(u.near.flatMap((o) => [...o.roots.keys()])); }
-  return { hs, clipOf, at, units, sentences, laughAt, holdOf, moments, segments, happenings, words };
+  return { hs, clipOf, at, units, sentences, laughAt, laughs, holdOf, moments, segments, happenings, words, moment, off: clocks.off };
 }
 const AROUND_S = 12;
 const LAUGHS = /\b(?:laugh|giggl|crack(?:s|ed)? up|burst(?:s|ing)? out)/i;
@@ -123,20 +129,24 @@ const FULL_DAYS = 45;
 const farOf = (x) => (x.same === 'clip' ? 0.1 : x.same === 'happening' ? 0.15 : x.apart_s === null ? 0.35 : 0.35 + 0.65 * Math.min(1, Math.log1p(daysOf(x.apart_s)) / Math.log1p(FULL_DAYS)));
 
 function makeLinks(store, project, reader, w) {
-  const { hs, at } = w; const H = Math.max(1, hs.length); const out = []; const timed = (x) => num(x?.start);
+  const { hs, at } = w; const H = Math.max(1, hs.length); const out = []; const timed = (p, q) => num(p?.start) && num(q?.start) && p.clock === q.clock;
   // One link: the ends in the order they were filmed, or null where they cannot be.
   // rests: every stretch its words come from, for who looks later whether one of them is held back by then.
-  const link = (kind, a, b, { why, known, sure, rare = 0.7, thing = null, also = [], rests = [] }) => {
+  const link = (kind, a, b, { why, known, sure, rare = 0.7, thing = null, also = [], rests = [], told = false }) => {
     if (a.clip === b.clip && a.from < b.to && b.from < a.to && kind !== 'cause') return null; const [p, q] = [at.get(a.clip), at.get(b.clip)]; if (!p || !q) return null;
-    const apart_s = a.clip === b.clip ? Math.max(0, b.from - a.to) : timed(p) && timed(q) ? Math.abs(q.start + b.from - p.start - a.from) : null; const same = a.clip === b.clip ? 'clip' : p.h === q.h ? 'happening' : null;
+    // Two clips of one moment are no link, and what came first or how much later it was says nothing where a clock is off. Only where a person or an agent sent the two together it stands.
+    if (a.clip !== b.clip && (w.moment.same(a.clip, b.clip) || (!told && !timed(p, q)))) return null; if (round2(sure) < LEAST_SURE) return null;
+    const apart_s = a.clip === b.clip ? Math.max(0, b.from - a.to) : timed(p, q) ? Math.abs(q.start + b.from - p.start - a.from) : null; const same = a.clip === b.clip ? 'clip' : p.h === q.h ? 'happening' : null;
     const x = { kind, a: endOf(a), b: endOf(b), also: also.map(endOf), why, known: [...new Set(known)], sure: round2(Math.max(0.05, Math.min(0.95, sure))), apart_s, same, thing, ...(NAMED.has(kind) ? { named: true } : {}), rests: restsOf([a, b, ...also, ...rests]) };
     x.score = WORTH[kind] * (0.25 + 0.75 * farOf(x)) * (0.4 + 0.6 * Math.max(0, Math.min(1, rare))) * (0.35 + 0.65 * x.sure); out.push(x); return x;
   };
-  const before = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return a.clip === b.clip ? a.from <= b.from : timed(p) && timed(q) ? p.start + a.from <= q.start + b.from : null; };
-  const gap = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return timed(p) && timed(q) ? gapSaid(Math.abs(q.start - p.start)) : null; };
+  const before = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return a.clip === b.clip ? a.from <= b.from : timed(p, q) ? p.start + a.from <= q.start + b.from : null; };
+  const gap = (a, b) => { const [p, q] = [at.get(a.clip), at.get(b.clip)]; return timed(p, q) ? gapSaid(Math.abs(q.start - p.start)) : null; };
   const maybe = wordLinks(w, H, link, before, gap, judgedIn(store, project)); againLinks(w, link, before, gap); causeLinks(store, project, reader, w, link); peopleLinks(store, project, reader, w, H, link, gap); placeLinks(w, H, link, gap); alikeLinks(store, project, reader, w, link, before, gap);
-  return { list: bestOf(tidy(out)), maybe };
+  return { list: bestOf(tidy(out, w.moment.root)), maybe };
 }
+// What its own rule holds for less likely than this is not told.
+const LEAST_SURE = 0.45;
 const NAMED = new Set(['person', 'missing', 'place']);
 const restsOf = (us) => [...new Map(us.map((u) => [u.clip, round2(u.from), round2(u.to)]).map((x) => [x.join(' '), x])).values()];
 const endOf = (u) => ({ clip: u.clip, in_s: round2(u.from), out_s: round2(u.to), ...(u.whole ? { whole: true } : {}), ...(u.by === 'said' ? { said: cut(u.text) } : u.text ? { seen: cut(u.tells ?? u.text) } : {}), ...(u.doubt ? { doubt: u.doubt } : {}) });
@@ -154,7 +164,7 @@ function thingIn(text, shared, rare) {
 // says little, and what they have in common of all they say counts besides.
 const LEAST_CAP = 3; const MOST_CAP = 4; const SHARE = 0.04; const SAID_CAP = 5; const SAID_MOST = 8; const SAID_SHARE = 0.1; const LARGE = 80; const DAY_HAPPENINGS = 12; const COVER = 0.6; const PAYS = 0.1;
 export const chanceIn = (H) => 1 - Math.min(1, (LARGE / H) ** 0.25);
-const ONE_WORD = 0.42; const PLAIN = 0.3; const LEAST = 0.3; const LEAST_FEW = 0.25; const FEW_THERE = 30; const FAR_DAYS = 3; const EACH = 2; const MOST_ASKED = 400;
+const ONE_WORD = 0.42; const PLAIN = 0.3; const LEAST = 0.3; const LEAST_FEW = 0.25; const FEW_THERE = 30; const FAR_DAYS = 3; const BACK_DAYS = 1; const EACH = 2; const MOST_ASKED = 400;
 const SET_SAID = { warning: 'Somebody said not to, or to take care', never: 'Somebody said they would not', boast: 'Somebody said it would be easy', bet: 'A bet was made', claim: 'Somebody said how it is', plan: 'A plan was said', question: 'Somebody asked whether it holds', count: 'A rule was said' };
 // The words two moments share that few others have, and what that makes of the two.
 function wordLinks(w, H, link, before, gap, judged) {
@@ -178,22 +188,28 @@ function wordLinks(w, H, link, before, gap, judged) {
   const best = new Map(); const keep = (key, x) => { const was = best.get(key); if (!was || x.sure * x.rare > was.sure * was.rare) best.set(key, x); };
   for (const k of shared.keys()) {
     let [a, b] = k.split(' ').map((x) => w.units[Number(x)]); const order = before(a, b); if (order === false) [a, b] = [b, a];
-    const all = new Set([...a.around].filter((r) => b.around.has(r))); const rare = new Set([...all].filter((r) => rarity.has(r))); const list = [...rare]; if (!list.length) continue; const rareness = 1 - list.reduce((p, r) => p * (1 - one * rarity.get(r)), 1); const more = Math.min(0.1, (all.size - rare.size) * 0.05); const same = a.h === b.h; const seenOnce = a.by !== 'said' || b.by !== 'said';
+    const all = new Set([...a.around].filter((r) => b.around.has(r))); const rare = new Set([...all].filter((r) => rarity.has(r))); const list = [...rare]; if (!list.length || w.moment.same(a.clip, b.clip)) continue; const rareness = 1 - list.reduce((p, r) => p * (1 - one * rarity.get(r)), 1); const more = Math.min(0.1, (all.size - rare.size) * 0.05); const same = a.h === b.h; const seenOnce = a.by !== 'said' || b.by !== 'said';
     const cover = chance ? coverOf(a, b, weigh) : 0; const strong = Math.min(1, rareness + more + COVER * chance * cover);
     // What little they have in common may be enough for who understands it: the model on this Mac is asked about the best of these.
+    const telling = list.filter((r) => !plain.has(r)); const inBoth = telling.filter((r) => a.roots.has(r) && b.roots.has(r));
     if (order !== null && !same) { const far = at(a, b); const p = `${a.clip} ${b.clip}`; if (far >= FAR_DAYS && !(loose.get(p)?.weight >= strong)) loose.set(p, { a, b, weight: strong, days: Math.round(far) }); }
+    // Words of every day alone are no link. What somebody who looked said may come back is one where one of the two is seen.
+    if (!telling.length && !(list.some((r) => named.has(r)) && (a.by !== 'said' || b.by !== 'said'))) continue;
+    // One word says that a thing came back where it stands as a thing in both: "a garden gnome", and not "she peels the tape" or "a long pale plank".
+    const thingly = telling.length !== 1 ? 0 : [a, b].every((u) => asThing(u.text, telling[0], all)) ? 0.05 : -0.1;
     const paid = order !== null && !same ? paysIn(a, b) : null;
     // Two lines of who looked that alone have a word between them, in a large film: such a word is more than one that is only said twice.
     const alone = chance > 0 && strong + (paid ? PAYS : 0) < LEAST; if (alone && !(list.length === 1 && often(list[0]) === 2 && a.by !== 'said' && b.by !== 'said')) continue;
     if (!chance && rareness < (H < FEW_THERE && list.some((r) => named.has(r) || !plain.has(r)) ? LEAST_FEW : LEAST)) continue; const guess = [a, b].filter((u) => u.model).length * 0.06 + [a, b].filter((u) => u.doubt).length * 0.08; const thing = thingIn([b, ...b.near].find((u) => [...rare].some((r) => u.roots.has(r)))?.text ?? b.text, all, rare); const far = same ? null : gap(a, b); const later = far ? `${far} later` : 'in another clip'; const pair = `${a.h} ${b.h}`;
     const from = (l) => l.filter((u) => list.some((r) => u.roots.has(r))); const x = { a, b, rests: [...from(a.near), ...from(b.near), ...b.near.filter((u) => u.funny).flatMap((u) => [u, { clip: u.clip, from: u.to, to: u.to + LAUGH_AFTER_S }])], alone, thing: list.sort().join(' '), rare: strong, known: knownBy(...new Set([a, b, ...a.near.filter((u) => list.some((r) => u.roots.has(r) && !a.roots.has(r))), ...b.near.filter((u) => list.some((r) => u.roots.has(r) && !b.roots.has(r)))])) };
-    if (order !== null && a.by === 'said' && a.asked && !b.asked) { keep(`answer ${pair} ${list.length > 1 ? '' : x.thing}`, { ...x, kind: 'answer', sure: 0.2 + strong * 0.65 - guess, why: `A question about "${thing}", and ${later} something that may answer it.` }); continue; }
+    if (order !== null && a.by === 'said' && a.asked && !b.asked) { if (inBoth.length && !same) keep(`answer ${pair} ${list.length > 1 ? '' : x.thing}`, { ...x, kind: 'answer', sure: 0.2 + strong * 0.65 - guess + thingly, why: `A question about "${thing}", and ${later} something that may answer it.` }); continue; }
     if (paid) { const set = paid; { keep(`cause ${pair}`, { ...x, a: set.p, b: set.q, kind: 'cause', known: knownBy(set.p, set.q), sure: 0.3 + strong * 0.5 - guess, why: `${SET_SAID[set.kind]}, and ${later} ${set.what}. "${thing}" is in both.` }); } }
     if (a.asked || b.asked) continue;
-    if (order !== null && b.near.some((u) => u.funny && u.from <= b.to + LAUGH_AFTER_S && u.to >= b.from - 1) && (a.funny || a.by === 'said' || list.length > 1)) { keep(`joke ${pair}`, { ...x, kind: 'joke', sure: 0.15 + strong * 0.65 + (a.funny ? 0.08 : 0) - guess, why: `"${thing}" is in both, and ${later} it is something to laugh about.` }); continue; }
-    if (same) continue;
+    // What is talked about all of one day does not come back in it.
+    const both = a.near.some((u) => laughedAt(w, u, telling)); if (same || order === null || at(a, b) < BACK_DAYS) continue;
+    if (b.near.some((u) => laughedAt(w, u, telling) && u.from <= b.to + LAUGH_AFTER_S && u.to >= b.from - 1) && (list.length > 1 || both)) { keep(`joke ${pair}`, { ...x, kind: 'joke', sure: 0.15 + strong * 0.65 + (both ? 0.12 : a.funny ? 0.08 : 0) - guess + (both ? Math.max(0, thingly) : thingly), why: `"${thing}" is in both, and ${later} it is something to laugh about.` }); continue; }
     // One word that comes up in two talks is a coincidence more often than not.
-    keep(`back ${pair}`, { ...x, kind: 'back', rare: seenOnce || list.length > 1 ? strong : strong * 0.4, sure: (seenOnce ? 0.2 : 0.1) + strong * 0.65 - guess, why: far ? `"${thing}" comes back ${later}.` : `"${thing}" is in both. Which came first is not known.` });
+    keep(`back ${pair}`, { ...x, kind: 'back', rare: seenOnce || list.length > 1 ? strong : strong * 0.4, sure: (seenOnce ? 0.2 : 0.1) + strong * 0.65 - guess + thingly, why: `"${thing}" comes back ${later}.` });
   }
   const maybe = []; const many = new Map();
   for (const x of [...loose.values()].sort((p, q) => q.weight - p.weight)) {
@@ -212,6 +228,15 @@ function wordLinks(w, H, link, before, gap, judged) {
   }
   return maybe;
 }
+// Whether a word stands in a text as a thing: after "a", "the" or "my" with at most two words between, and before no "a" or "the" and no word it only describes, unless both have that word too: "a frying pan".
+const BEFORE_IT = /^(?:a|an|the|this|that|these|those|my|your|his|her|our|their|its|some|any|another|every|no|one|two|three|four|five)$/i; const AFTER_IT = /(?:s|ed|ing|n['’]t)$|^(?:and|or|but|on|in|at|of|by|with|from|to|for|over|under|is|was|has|had|can|will|out|off|up|down|into|then|again|so|when|while|as|if|there|here)$/i;
+function asThing(text, root, all) {
+  const w = String(text).match(/[\p{L}]+(?:['’][\p{L}]+)?|[^\s\p{L}]+/gu) ?? [];
+  return w.some((x, i) => rootIn(x) === root && [1, 2, 3].some((k) => BEFORE_IT.test(w[i - k] ?? '') && w.slice(i - k + 1, i).every((y) => /^\p{L}/u.test(y))) && (i + 1 >= w.length || !/^\p{L}/u.test(w[i + 1]) || AFTER_IT.test(w[i + 1]) || all.has(rootIn(w[i + 1]))));
+}
+// Whether it is this that people laugh about: it is in the very line the laugh comes on, or in what is seen when they do.
+const LAUGH_ON_S = 2.5;
+const laughedAt = (w, u, of) => u.funny && of.some((r) => u.roots.has(r)) && (u.by !== 'said' || (w.laughAt(u.clip, u.to - 0.5, u.to)?.[0] ?? Infinity) <= u.to + LAUGH_ON_S);
 // How much of the shorter of two says what the other does, rare words more than common ones: 0 to 1. Of a single word half at the most.
 function coverOf(a, b, weigh) {
   const all = (u) => [...u.roots.keys()].reduce((n, r) => n + weigh(r), 0); const both = [...a.roots.keys()].filter((r) => b.roots.has(r)).reduce((n, r) => n + weigh(r), 0); const least = Math.min(all(a), all(b));
@@ -231,8 +256,8 @@ function pays(a, b) {
 function againLinks(w, link, before, gap) {
   if (!w.segments.length) return;
   for (const g of saidAgain(w.segments, { sameClip: (x) => w.clipOf.get(x) ?? x })) {
-    const all = [...rootsOf(g.said).keys()]; const long = g.said.split(/\s+/).length; if (!all.some((r) => !plain.has(r)) && long < 9) continue;
-    const takes = g.takes.map((t) => ({ clip: w.clipOf.get(t.asset), by: 'said', text: t.text, from: t.in_s, to: t.out_s })).filter((t) => w.at.has(t.clip)).sort((p, q) => (before(p, q) === false ? 1 : -1)); const each = takes.filter((t, i) => !takes.slice(0, i).some((o) => w.at.get(o.clip).h === w.at.get(t.clip).h)); if (each.length < 2) continue;
+    const all = [...rootsOf(g.said).keys()]; const long = g.said.split(/\s+/).length; if (!all.some((r) => !plain.has(r))) continue;
+    const takes = g.takes.map((t) => ({ clip: w.clipOf.get(t.asset), by: 'said', text: t.text, from: t.in_s, to: t.out_s })).filter((t) => w.at.get(t.clip)?.clock === 0).sort((p, q) => (before(p, q) === false ? 1 : -1)); const each = takes.filter((t, i) => !takes.slice(0, i).some((o) => w.at.get(o.clip).h === w.at.get(t.clip).h || w.moment.same(o.clip, t.clip))); if (each.length < 2) continue;
     const [a, b] = [each[0], each.at(-1)]; if (before(a, b) === null) continue; const funny = each.slice(1).some((t) => w.laughAt(t.clip, t.to - 0.5, t.to)); const far = gap(a, b);
     link(funny ? 'joke' : 'back', a, b, { why: `The same words are said ${each.length > 2 ? `${each.length} times, the last` : 'again'} ${far} later${funny ? ', and people laugh' : ''}.`, known: ['words', ...(funny ? ['measured'] : [])], sure: funny ? 0.8 : 0.7, rare: Math.min(1, 0.6 + long * 0.04) - (each.length > 6 ? 0.4 : 0), thing: all.sort().join(' '), also: each.slice(1, -1), rests: funny ? each.map((t) => ({ clip: t.clip, from: t.to, to: t.to + LAUGH_AFTER_S })) : [] });
   }
@@ -266,35 +291,39 @@ function causeLinks(store, project, reader, w, link) {
   for (const p of rows) {
     if (p.kind !== 'payoff') continue; const s = rows.find((x) => x.id === p.target); if (!s?.asset || !p.asset) continue; const end = (r) => { const c = clip(r.asset); const hold = w.holdOf(c); const from = r.in_s ?? 0; const to = r.out_s ?? w.at.get(c)?.dur ?? 0; return hold === true || (Array.isArray(hold) && overlaps(from, to, hold)) ? null : { clip: c, from, to, whole: r.in_s === null }; }; const [a, b] = [end(s), end(p)]; if (!a || !b) continue;
     let promise = null; try { promise = JSON.parse(s.data).promise; } catch { /* it stands without its words */ } const person = s.author === 'owner' || p.author === 'owner';
-    link('cause', a, b, { why: promise ? `Set up as "${cut(promise, 80)}", and paid off here.` : 'One sets the other up.', known: [person ? 'a person' : 'an agent who looked'], sure: person ? 0.95 : 0.75, rare: 0.9, thing: `record ${s.id}` });
+    link('cause', a, b, { why: promise ? `Set up as "${cut(promise, 80)}", and paid off here.` : 'One sets the other up.', known: [person ? 'a person' : 'an agent who looked'], sure: person ? 0.95 : 0.75, rare: 0.9, told: true, thing: `record ${s.id}` });
   }
 }
 
 // ---------- who is there ----------
 
-const APART_DAYS = 7; const MISSED = 3;
+const APART_DAYS = 7; const MISSED = 3; const OFTEN = 4; const TOGETHER = 2; const MOST_SEEN = 10;
 function peopleLinks(store, project, reader, w, H, link, gap) {
   const all = new Map(); const add = (key, who, clip, from, to, whole) => { const x = w.at.get(clip); if (!x || !num(x.start)) return; const hold = w.holdOf(clip); if (hold === true || (Array.isArray(hold) && overlaps(from, to, hold))) return; let p = all.get(key); if (!p) all.set(key, p = { key, ...who, in: new Map() }); const l = p.in.get(x.h) ?? []; l.push({ clip, from, to, ...(whole ? { whole } : {}), start: x.start }); p.in.set(x.h, l); };
   const faces = peopleOf(store, project); const names = faces.named(reader);
   for (const p of faces.seenBy(reader)) for (const c of p.clips) { if (c.likely) continue; const r = [...(c.ranges ?? [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]; if (r) add(p.id, { name: names.get(p.id)?.name ?? null, how: 'picture', sure: 0.7, passing: !!p.passing }, w.clipOf.get(c.asset) ?? c.asset, r[0], r[1]); }
   for (const { h } of w.hs) { const known = new Map((h.who ?? []).map((p) => [p.key, p])); for (const c of h.clips) for (const k of c.who ?? []) { const p = known.get(k); add(k, { name: p?.name ?? null, looks: p?.looks ?? null, how: c.by === 'person' ? 'a person' : c.by === 'agent' ? 'an agent who looked' : 'a guess by the model', sure: 0.55 }, c.asset, num(c.at_s) ? Math.max(0, c.at_s - 1) : 0, num(c.at_s) ? c.at_s + 2 : w.at.get(c.asset)?.dur ?? 0, !num(c.at_s)); } }
-  const said = (p) => p.name ?? (p.looks ? cut(p.looks, 60) : 'The same person'); const order = (p) => [...p.in].sort(([, a], [, b]) => a[0].start - b[0].start);
+  const said = (p) => p.name ?? cut(p.looks, 60); const order = (p) => [...p.in].sort(([, a], [, b]) => a[0].start - b[0].start);
   for (const p of all.values()) {
-    const l = order(p); if (l.length < 2 || p.passing) continue; const often = l.length > Math.max(5, H * 0.2); const steps = often ? [[l[0], l.at(-1)]] : [...l.slice(1).map((x, i) => [l[i], x]), ...(l.length > 2 ? [[l[0], l.at(-1)]] : [])];
-    for (const [[, a], [, b]] of steps) { if (b[0].start - a[0].start < APART_DAYS * DAY) continue; link('person', a[0], b[0], { why: `${said(p)}${p.name || p.looks ? ' is in both' : ' in both'}, ${gap(a[0], b[0])} apart.`, known: [p.how], sure: p.sure, rare: Math.max(0.05, 1 - l.length / Math.max(6, H * 0.25)), thing: `person ${p.key}` }); }
+    const l = order(p); if (l.length < 2 || p.passing || !(p.name || p.looks)) continue; const often = l.length > Math.max(5, H * 0.2); const steps = often ? [[l[0], l.at(-1)]] : [...l.slice(1).map((x, i) => [l[i], x]), ...(l.length > 2 ? [[l[0], l.at(-1)]] : [])];
+    for (const [[, a], [, b]] of steps) { if (b[0].start - a[0].start < APART_DAYS * DAY) continue; link('person', a[0], b[0], { why: `${said(p)} is in both, ${gap(a[0], b[0])} apart.`, known: [p.how], sure: p.sure, rare: Math.max(0.05, 1 - l.length / Math.max(6, H * 0.25)), thing: `person ${p.key}` }); }
   }
-  // Who was never there with the others, until now.
-  const people = [...all.values()].filter((p) => p.in.size); const at = (h) => people.filter((p) => p.in.has(h));
-  for (const x of people) {
-    for (const [h, here] of order(x)) {
-      const there = at(h).filter((p) => p !== x && p.how === x.how); const others = there.filter((p) => !p.passing); if (others.length < 2 || (x.passing && (there.length > others.length || here[0].to - here[0].from < 2))) continue; const now = here[0].start; const count = new Map(); for (const p of others) for (const k of p.in.keys()) count.set(k, (count.get(k) ?? 0) + 1);
-      const together = [...count].filter(([k, many]) => k !== h && many >= Math.min(others.length, 2) && w.hs[k].t !== null).map(([k]) => k); const earlier = together.filter((k) => w.hs[k].t < now).sort((a, b) => w.hs[a].t - w.hs[b].t);
-      if (earlier.some((k) => x.in.has(k))) break; const after = together.filter((k) => w.hs[k].t > now && !x.in.has(k)).length; if (earlier.length < MISSED) continue;
-      const ends = earlier.map((k) => others.find((p) => p.in.has(k)).in.get(k)[0]); const once = x.in.size === 1;
-      link('missing', ends[0], here[0], { why: `${x.name || x.looks ? said(x) : 'Somebody'} is not in the picture in ${earlier.length} happenings with the others before, and is with them here${once ? ', the only time' : ''}.`, known: [x.how], sure: x.sure - (once ? 0.1 : 0) - Math.min(0.3, after * 0.1) + Math.min(0.15, (earlier.length - MISSED) * 0.03), rare: 0.95, thing: `missing ${x.key}`, also: ends.slice(1) }); break;
+  // Who is often there, was missing from a run of happenings of the people they are with, and is back in a moment that is worth it.
+  const people = [...all.values()].filter((p) => !p.passing && p.in.size >= OFTEN); const known = [...people].sort((p, q) => q.in.size - p.in.size).slice(0, MOST_SEEN); const found = [];
+  for (const x of known) {
+    const own = people.filter((p) => p !== x && p.how === x.how && [...p.in.keys()].filter((h) => x.in.has(h)).length >= TOGETHER); if (own.length < 2) continue;
+    const theirs = w.hs.map((h, k) => ({ k, t: h.t, x: x.in.has(k), many: own.filter((p) => p.in.has(k)).length })).filter((h) => h.t !== null && (h.x || h.many >= 2)).sort((p, q) => p.t - q.t); let last = null; let run = []; let best = null;
+    for (const h of theirs) {
+      if (!h.x) { run.push(h.k); continue; }
+      if (last !== null && run.length >= MISSED && !(best?.run.length >= run.length)) { const back = x.in.get(h.k).find((e) => worthIt(w, e)); if (back) best = { from: x.in.get(last)[0], back, run }; }
+      last = h.k; run = [];
     }
+    if (best) found.push({ x, ...best });
   }
+  for (const { x, from, back, run } of found.sort((p, q) => q.run.length - p.run.length)) link('missing', from, back, { why: `${x.name || x.looks ? said(x) : `Somebody who is in ${x.in.size} happenings`} is not in the picture in the next ${run.length} happenings of the same people, and is back with this, ${gap(from, back)} later.`, known: [x.how], sure: x.sure + Math.min(0.15, (run.length - MISSED) * 0.03), rare: 0.95, thing: `missing ${x.key}`, also: run.map((k) => people.find((p) => p !== x && p.how === x.how && p.in.has(k)).in.get(k)[0]) });
 }
+// A moment that is worth coming back in: people laugh, something turns or goes wrong in it, or it is the best of its happening.
+const worthIt = (w, e) => !!w.laughAt(e.clip, e.from, e.to) || w.moments.some((m) => (w.clipOf.get(m.asset) ?? m.asset) === e.clip) || w.hs[w.at.get(e.clip).h].h.best?.asset === e.clip || w.units.some((u) => u.clip === e.clip && u.by === 'seen' && (u.funny || u.wrong));
 
 // ---------- where it is, and what the pictures have in common ----------
 
@@ -323,18 +352,18 @@ function alikeLinks(store, project, reader, w, link, before, gap) {
 
 // ---------- in order ----------
 
-// Two clips once, by what joins them best, with what else does. Within one clip each two moments of it are two of their own.
-function tidy(links) {
+// Two clips once, by what joins them best, with what else does. Within one clip each two moments of it are two of their own. Clips of one moment count as one.
+function tidy(links, root) {
   const by = new Map(); links.sort((a, b) => b.score - a.score || (a.a.clip < b.a.clip ? -1 : 1) || a.a.in_s - b.a.in_s);
   for (const x of links) {
-    const k = x.same === 'clip' ? `${x.a.clip} ${Math.round(x.b.in_s / 3)}` : [x.a.clip, x.b.clip].sort().join(' '); const was = by.get(k); if (!was) { by.set(k, x); x.more = []; continue; }
+    const k = x.same === 'clip' ? `${x.a.clip} ${Math.round(x.b.in_s / 3)}` : [root(x.a.clip), root(x.b.clip)].sort().join(' '); const was = by.get(k); if (!was) { by.set(k, x); x.more = []; continue; }
     if (x.kind === was.kind || was.more.some((y) => y.kind === x.kind)) continue; was.more.push(x); was.score *= 1.1;
   }
   return [...by.values()].sort((a, b) => b.score - a.score);
 }
-// Of a large film the best of each kind: a person looks at ten and an agent at sixty, and what is below these is chance more often than not.
-const KEEPS = { cause: 60, joke: 60, answer: 60, missing: 20, back: 60, person: 40, place: 30, shape: 25, movement: 25 };
-const bestOf = (links) => { const many = {}; return links.filter((x) => { many[x.kind] = (many[x.kind] ?? 0) + 1; return many[x.kind] <= KEEPS[x.kind]; }); };
+// The best of each kind, and few: what holds is worth more to who cuts than how many there are.
+const KEEPS = { cause: 12, joke: 10, answer: 8, missing: 5, back: 8, person: 6, place: 4, shape: 4, movement: 4 }; const IN_ALL = 40;
+const bestOf = (links) => { const many = {}; return links.filter((x) => { many[x.kind] = (many[x.kind] ?? 0) + 1; return many[x.kind] <= KEEPS[x.kind]; }).slice(0, IN_ALL); };
 // The best first, and the same thing or the same clip no second time as long as there is another.
 function varied(list, limit) {
   const left = list.slice(0, 2000).map((x) => ({ x, s: x.score })); const out = [];
@@ -351,7 +380,7 @@ export function linksOf(store, project, reader) {
 export function setOf(store, project, reader) {
   const { list, maybe, world } = linksOf(store, project, reader); const files = Map.groupBy(world.clipOf, ([, c]) => c);
   const words = world.words ? heardLine(heardOf(store, project, projectClipProfiles(store, project, reader).clips.values(), (c) => world.clipOf.has(c.asset.id)), true) : `${SPEECH_WITHHELD} So links made from what people say are not told, nor whether there are any.`;
-  return { list, maybe, clips: world.at.keys().map((c) => [c, ...(files.get(c) ?? []).map(([f]) => f).filter((f) => f !== c)]).toArray(), words, marks: leftToMark(store, project) };
+  return { rules: RULES, list, maybe, moments: world.moment.pairs, off: world.off.size, clips: world.at.keys().map((c) => [c, ...(files.get(c) ?? []).map(([f]) => f).filter((f) => f !== c)]).toArray(), words, marks: leftToMark(store, project) };
 }
 
 // Whether two shots laid one after the other are joined by anything known: (a, b) => { why, kind, sure } or null. a, b: { asset, in_s, out_s },
@@ -397,6 +426,7 @@ export async function tellLinks(store, project, { limit = null, kind = null, ass
   await compareInTurns(store, project); await new Promise((go) => { setImmediate(go); }); const list = set.list(); const against = againstOf(store, project, reader, set); const fits = (x) => !kind || x.kind === kind || x.more.some((y) => y.kind === kind); const { marks } = set;
   const unknown = {
     ...(set.stale ? { made: `These were put together at ${set.made}. Something of the footage changed since, and is not in them yet. What was held back since is left out.` } : {}), words: set.words,
+    ...(set.off ? { clocks: `${n(set.off, 'clip')} ${set.off === 1 ? 'is' : 'are'} from a camera whose clock lies far from all others, so when they were filmed is in doubt. No link here rests on it.` } : {}),
     ...(marks.left ? { pictures: `In ${marks.left} of ${n(marks.of, 'clip')} it is not compared yet where people stand, how the camera moves and what the place looks like. cut0 does it when nothing else is to be done.` } : {}),
   };
   if (!clip) {
@@ -414,5 +444,6 @@ export async function tellLinks(store, project, { limit = null, kind = null, ass
     return pool.sort((p, q) => p.turn - q.turn || worth(q) - worth(p)).slice(0, most).map(({ x, here, there, bad }) => ({ kind: x.kind, ...endTold(there), here: [here.in_s, here.out_s], ...common(x), ...(bad.length ? { against: bad } : {}) }));
   };
   const [next, before] = [few('next'), few('before')]; const none = !next.length && !before.length;
-  return { project, asset: clip, ...(t === null ? {} : { t }), line: none ? `Nothing that is known joins ${t === null ? 'this clip' : 'this second'} to another. That is not that nothing does.` : LOOK, next, before, ...(later.next || later.before ? { elsewhere_in_clip: later } : {}), ...unknown };
+  const moment = set.moments().flatMap((x) => (x.a.clip === clip ? [[x.a, x.b]] : x.b.clip === clip ? [[x.b, x.a]] : [])).slice(0, most).map(([here, there]) => ({ asset: there.clip, in_s: there.in_s, out_s: there.out_s, here: [here.in_s, here.out_s], why: 'The same line is heard in both, by two cameras.' }));
+  return { project, asset: clip, ...(t === null ? {} : { t }), line: none ? `Nothing that is known joins ${t === null ? 'this clip' : 'this second'} to another. That is not that nothing does.` : LOOK, next, before, ...(moment.length ? { same_moment: moment } : {}), ...(later.next || later.before ? { elsewhere_in_clip: later } : {}), ...unknown };
 }

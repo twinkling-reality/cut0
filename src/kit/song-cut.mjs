@@ -6,13 +6,14 @@ import path from 'node:path';
 import { Said } from '../cli-said.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { EDIT_TABLE_COLUMNS } from '../edit-table-parse.mjs';
+import { heardOf } from '../film-songs.mjs';
 import { mutedBy, underHold } from '../holds.mjs';
 import { contentId, ffmpeg } from '../media.mjs';
 import { LIMITS, bigPlaces, ownEnd, soundOf, waysTo } from '../song-cut.mjs';
 import { RATE, hearFile } from '../song-cut-file.mjs';
 import { readProjectFormat } from '../work-folders/project-format.mjs';
 import { arg } from './command-words.mjs';
-import { filesIn } from './files-in.mjs';
+import { filesIn, songsBeside } from './files-in.mjs';
 import { parseKitRate, rateOfClips } from './init.mjs';
 import { nameKey } from './lay-read.mjs';
 import { songsIn } from './song-page.mjs';
@@ -32,7 +33,7 @@ function songMeant(songs, name) {
 
 // What cut0 has measured of it, as the maps of src/extract.mjs have it, with nothing that is held back.
 export function knownOf(store, project, reader, media) {
-  const hold = store.heldOf(media); const muted = mutedBy(store); const obs = store.listObservations({ asset: media, project, full: true }).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class)); const spans = (name) => obs.filter((o) => o.name === name).map((o) => ({ t: o.about.in_s, t_end: o.about.out_s ?? o.about.in_s, ...(o.value && typeof o.value === 'object' ? o.value : {}) })).sort((a, b) => a.t - b.t);
+  const hold = store.heldOf(media); const muted = mutedBy(store); const obs = heardOf(store, project, media).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class)); const spans = (name) => obs.filter((o) => o.name === name).map((o) => ({ t: o.about.in_s, t_end: o.about.out_s ?? o.about.in_s, ...(o.value && typeof o.value === 'object' ? o.value : {}) })).sort((a, b) => a.t - b.t);
   const beats = obs.find((o) => o.name === 'music.beats')?.value ?? {}; return { beats: beats.beats ?? [], downbeats: beats.downbeats ?? [], sections: spans('music.section'), marks: spans('music.mark') };
 }
 
@@ -42,7 +43,7 @@ const ranges = (list, k) => [list ?? []].flat().map((v) => { const [a, b] = Stri
 // opts: song, length, within, big_at, big, ends, start, keep, without, use, all as they are written after the command.
 export async function songCutIn(dir, { store, project, ...o }) {
   const length = seconds(o.length, 'length'); if (length === undefined) throw new Said('Say how long it is to be: --length 90.'); const all = filesIn(store, project, dir); const reader = createGraphDoor({ store }).reader();
-  const songs = songsIn(store, project, reader, all.files.filter((x) => store.heldOf(x.asset.id) !== true).map((x) => x.clip)); const song = songMeant(songs, o.song); if (song.still_to_hear) throw new Said(`cut0 is still listening to ${song.file}: ask again in half a minute.`); const file = path.join(all.root, song.file); const hold = song.held_back ?? [];
+  const songs = songsIn(store, project, reader, [...all.files.filter((x) => store.heldOf(x.asset.id) !== true), ...songsBeside(store, project, all.root)].map((x) => x.clip)); const song = songMeant(songs, o.song); if (song.still_to_hear) throw new Said(`cut0 is still listening to ${song.file}: ask again in half a minute.`); const file = path.join(all.root, song.file); const hold = song.held_back ?? [];
   const ends = o.ends ?? 'own'; if (!['own', 'fade', 'any'].includes(ends)) throw new Said('--ends takes own (its own last chord), fade, or any.'); const start = o.start === undefined ? undefined : o.start === 'any' || o.start === 'own' ? o.start : seconds(o.start, 'start'); const about = seconds(o.within, 'within');
   const ask = { length, ...(start === undefined ? {} : { start }), ends, ways: 4, ...(about === undefined ? {} : { about: Math.max(0.02, about) }), ...(o.big_at === undefined ? {} : { big_at: seconds(o.big_at, 'big-at') }), ...(o.big === undefined ? {} : { big: seconds(o.big, 'big') }), keep: ranges(o.keep, 'keep'), without: ranges(o.without, 'without') };
   if (length < LIMITS.least_s) throw new Said(`A song is not cut to less than ${LIMITS.least_s} s: take a part of it as it is.`); if (ask.big_at !== undefined && !(ask.big_at > 3 && ask.big_at < length - 2)) throw new Said(`--big-at is a second of the ${s1(length)} s that you want, not of the song, and there must be something before it and after it.`); if (length > 2 * song.seconds) throw new Said(`${song.file} is ${clock(song.seconds)} long: it is not made more than twice as long.`);

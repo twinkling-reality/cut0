@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { clipNumbers } from '../clip-numbers.mjs';
+import { filmSongs } from '../film-songs.mjs';
 
 // Whether cut0 still goes through a folder of the film, so that more clips may come. Not one that was taken out of the
 // film again (clips-out.mjs).
@@ -20,4 +21,11 @@ export function filesAt(store, project, root) {
     return at ? [{ asset: x, also, clip: { file: at, media: x.id, ...(of.has(x.id) ? { number: of.get(x.id) } : {}), type: x.type, seconds: Number(x.duration) || null, fps: Number(x.fps) || null, size: x.width ? `${x.width}x${x.height}` : null } }] : [];
   }).sort((a, b) => a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   return { files, reading: findingClips(store, project) };
+}
+// The songs of the film that lie in this folder and are no clips of it (film-songs.mjs), in the same form: for whoever names a song.
+export function songsBeside(store, project, root) {
+  return filmSongs(store, project).flatMap((s) => {
+    const [at, ...also] = s.files.map((f) => path.relative(root, f)).filter((p) => p && !p.startsWith('..') && !path.isAbsolute(p));
+    return at ? [{ asset: { id: s.media, type: 'audio', duration: s.seconds }, also, clip: { file: at, media: s.media, type: 'audio', seconds: s.seconds, fps: null, size: null } }] : [];
+  });
 }

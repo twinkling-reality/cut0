@@ -355,11 +355,12 @@ export async function serveSettings(m, { looks = false } = {}) {
   // The folders read (owner-views.mjs): each by its path, one that was added with how far it is, as
   // the engine counts it from its scan and its jobs.
   const storeOf = ({ path: folder, made }) => ({
-    needProject: () => {}, folders: () => [{ path: folder }], jobFor: () => made.scan,
+    needProject: () => {}, heldOf: () => null, inProject: () => true, getAsset: () => ({ type: 'video' }), folders: () => [{ path: folder }], jobFor: () => made.scan,
     assetPaths: (ref) => made.steps.filter((s) => s.ref === ref).slice(0, 1).map((s) => ({ path: path.join(folder, s.name) })),
     db: { prepare: (sql) => ({ // which clips it brought is read from the log (clip-numbers.mjs): each file here was the first of its clip
       get: () => ({ id: 1, last: 1, hash: 'made up' }),
       all: () => (/GROUP BY status/.test(sql) ? Object.entries(made.jobs).map(([status, n]) => ({ status, n }))
+        : /FROM observations/.test(sql) ? [] : /= 'damaged'/.test(sql) ? made.steps.filter((x) => (x.why ?? x.data?.why) === 'damaged')
         : /FROM events/.test(sql) ? [...new Map(made.steps.map((x) => [x.ref, x])).values()].map((x, i) => ({ id: i + 1, asset: x.ref, path: path.join(folder, x.name), number: i + 1, own: null }))
           : /^SELECT asset FROM asset_paths/.test(sql) ? [...new Set(made.steps.map((x) => x.ref))].map((asset) => ({ asset })) : made.steps),
     }) },

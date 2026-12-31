@@ -19,6 +19,8 @@ import { storyOf, walk } from '../src/story.mjs';
 import { HIDDEN, shownIn } from '../src/reasons.mjs';
 import { auditPasskeys } from '../src/passkey-audit.mjs';
 import { TOOL_KINDS, ROUTE_KINDS } from '../src/door.mjs';
+// What a text finds in a film: the shots, and the records beside them that have all of its words.
+const both = (r) => [...r.items, ...(r.records ?? [])];
 
 const STUB = path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs');
 const SEQ = sequenceAssetId('PROJECT-S');
@@ -480,7 +482,7 @@ test('agents read the story through the door: class P only when shared, nothing 
   const versionsSigma = choiceOf(await read(), vs('sigma'));
   assert.deepEqual([versionsSigma.status, versionsSigma.options.map((o) => o.reasons)], ['open', [{ withheld: HIDDEN }, { withheld: HIDDEN }, { withheld: HIDDEN }]]);
   assert.deepEqual(await Promise.all(sigma.map(async (b) => (await uri(`cut0://branch/${b}`)).branch.rationale)), [HIDDEN, HIDDEN, HIDDEN]);
-  assert.deepEqual(ok(await tool(d, sound, 'find', { project: 'film', text: 'lynxword' })).items, []);
+  assert.deepEqual(both(ok(await tool(d, sound, 'find', { project: 'film', text: 'lynxword' }))), []);
   assert.equal((await uri(`cut0://decision/${q}`)).decision.options[0].note, HIDDEN, 'nor a class P pick of a decision');
   ok(await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: true }));
   assert.equal((await uri(`cut0://branch/${sigma[0]}`)).branch.rationale, 'RAT-SIGMA-1 lynxword', 'once the owner shares class P');
@@ -527,7 +529,7 @@ test('an agent reads its own reasons, and another lane\'s once the owner picks o
   assert.deepEqual([yours, tighter], [{ recommended: false, note: null, rationale: 'as you cut it', why: 'as you cut it', steps: [{ id: onYours, why: HIDDEN }] }, none]);
   assert.deepEqual((await reasonsIn(soundReads, vs('middle')))[0], { recommended: false, note: null, rationale: HIDDEN, why: HIDDEN, steps: [{ id: onYours, why: 'WHY-ON-YOURS quokka' }] });
   // Search finds another lane's record by what it shows, not by its reasons.
-  const hits = async (token, args) => ok(await tool(d, token, 'find', { project: 'film', ...args })).items.map((i) => i.id);
+  const hits = async (token, args) => both(ok(await tool(d, token, 'find', { project: 'film', ...args }))).map((i) => i.id);
   assert.deepEqual(await hits(cut, { text: 'zebraquill' }), []);
   assert.deepEqual(await hits(cut, { text: 'quokka', type: 'step' }), []);
   assert.deepEqual(await hits(cut, { phrasings: ['zebraquill', 'quokka'], type: ['branch', 'step'] }), []);
@@ -1222,7 +1224,7 @@ test('Class P scene.line and scene.role claims stay hidden from cut0://claim and
   }
   for (const term of ['SECRET_SCENE_LINE_ALPHA', 'SECRET_SCENE_ROLE_BETA', 'SECRET_SCENE_MOOD_GAMMA']) {
     const foundText = ok(await tool(d, reader, 'find', { project: 'priv-claims', text: term }));
-    assert.equal(foundText.items.length, 0, `find(text=${term}) leaked`);
+    assert.equal(both(foundText).length, 0, `find(text=${term}) leaked`);
   }
   const foundType = ok(await tool(d, reader, 'find', { project: 'priv-claims', type: 'claim' }));
   const foundIds = foundType.items.map((x) => x.id);
@@ -1234,7 +1236,7 @@ test('Class P scene.line and scene.role claims stay hidden from cut0://claim and
   assert.equal(openLine.claim.owner_value, 'OWNER_EDITED_LINE_OMEGA');
   const openD = ok(await tool(d, reader, 'read', { uri: `cut0://claim/${cSceneD}` }));
   assert.equal(openD.current['scene.line'].value, 'OWNER_EDITED_LINE_OMEGA');
-  assert.ok(ok(await tool(d, reader, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' })).items.some((x) => x.id === cLineP));
+  assert.ok(both(ok(await tool(d, reader, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' }))).some((x) => x.id === cLineP));
   assert.ok(ok(await tool(d, reader, 'find', { project: 'priv-claims', type: 'claim' })).items.some((x) => x.id === cRoleP));
   // Class-D-capped token sees none of the Class P claims even when both share flags are ON.
   assert.equal((await tool(d, capped, 'read', { uri: `cut0://claim/${cLineP}` })).status, 404);
@@ -1243,7 +1245,7 @@ test('Class P scene.line and scene.role claims stay hidden from cut0://claim and
   const capD = ok(await tool(d, capped, 'read', { uri: `cut0://claim/${cSceneD}` }));
   assert.deepEqual(capD.current['scene.line'], { claim: cLineP, ...PRIVATE_LINE });
   assert.deepEqual(capD.current['scene.role'], { claim: cRoleP, ...PRIVATE_LINE });
-  assert.equal(ok(await tool(d, capped, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' })).items.length, 0);
+  assert.equal(both(ok(await tool(d, capped, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' }))).length, 0);
   assert.deepEqual(ok(await tool(d, capped, 'find', { project: 'priv-claims', type: 'claim' })).items.map((x) => x.id), [cSceneD]);
 });
 

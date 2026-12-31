@@ -372,8 +372,8 @@ export function createFilmCut({ store, followed = null }) {
         return {
           name: now.name, made: own.made, cuts: own.cuts,
           // The film's own: why it is so, and what it came from.
-          own: { duration_s: round6(own.long_s), shots: own.shots.length, date: own.date, first: own.first, picture: pictures.get(own), ...standsOn(own), ...wordsOf(own, own), ...wanted(now.name, own, saidTo(own, now, said, names).find((n) => n.wants && !n.done)?.id) },
-          others: all.filter((v) => v !== own).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? ''))).map((v) => ({ ...against(from, now, v, said, names), picture: pictures.get(v), first: v.first, ...standsOn(v, v === playing), ...wordsOf(v, own), ...wanted(now.name, v, saidTo(v, now, said, names).find((n) => n.wants && !n.done)?.id), ...(v === playing || (playing && v === playing.parent) ? shotsIn(project, v, own) : {}) })),
+          own: { duration_s: round6(own.long_s), shots: own.shots.length, date: own.date, first: own.first, picture: pictures.get(own), ...standsOn(own), ...wordsOf(own, own, labels), ...wanted(now.name, own, saidTo(own, now, said, names).find((n) => n.wants && !n.done)?.id) },
+          others: all.filter((v) => v !== own).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? ''))).map((v) => ({ ...against(from, now, v, said, names), picture: pictures.get(v), first: v.first, ...standsOn(v, v === playing), ...wordsOf(v, own, labels), ...wanted(now.name, v, saidTo(v, now, said, names).find((n) => n.wants && !n.done)?.id), ...(v === playing || (playing && v === playing.parent) ? shotsIn(project, v, own) : {}) })),
           // What an agent has begun to make of it, and is not there yet.
           making: making.filter((x) => listKey(x.part) === now.key).map(({ part, from: f, ...x }) => { const v = f && all.find((y) => (f.branch && y.made.includes(f.branch)) || (f.kind === 'cut' && y.cuts.includes(f.name))); return { ...x, from: !v ? null : v === own ? 'film' : idOf(v) }; }),
         };
@@ -412,8 +412,9 @@ export function createFilmCut({ store, followed = null }) {
   }
   const cameFrom = (v) => { v.came ??= beside(v, v.parent); return v.came; };
   // Its maker's words, what was asked for, and the version it came from, by its id on the page, with what differs from it.
-  const wordsOf = (v, own) => ({
-    called: v.name, why: v.why, asked: v.asked, tried: !!v.tried,
+  // A song that its maker calls by its id (kit/audition.mjs) has its name for the owner.
+  const wordsOf = (v, own, labels) => ({
+    called: v.name, why: v.why?.replace(/\bSong (a[0-9a-f]{16})\b/g, (is, id) => labels(id) ?? is) ?? v.why, asked: v.asked, tried: !!v.tried,
     from: v.parent ? { id: v.parent === own ? 'film' : idOf(v.parent), against: cameFrom(v).against } : null,
   });
   // Said of a version: at a time of any cut that has it, or of what an agent made by its id. wants: they chose it for the

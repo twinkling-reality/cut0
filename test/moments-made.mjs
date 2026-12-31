@@ -18,10 +18,10 @@ export function wordsOf(from, text) {
   return out;
 }
 const run = (store, project, id, what, items, tool = 'made') => store.observe(store.startRun(extractorActor(what, tool, '1'), project, { asset: id }), items);
-export function madeClip(store, project, { n, at = null, long = 12, said = [], bursts = [], people = 2, heard = [], seen = null, read = true, name = `C${String(n).padStart(4, '0')}`, noise = 0.35, size = [1920, 1080], path = `/made/${project}/${name}.MP4` }) {
+export function madeClip(store, project, { n, at = null, long = 12, said = [], bursts = [], people = 2, heard = [], seen = null, read = true, name = `C${String(n).padStart(4, '0')}`, noise = 0.35, camera = 'A', size = [1920, 1080], path = `/made/${project}/${name}.MP4` }) {
   const id = clipId(n); const about = { asset: id };
   store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), project, { id, path, type: 'video', probe: { type: 'video', duration: long, duration_exact: String(long), rate: '30', width: size[0], height: size[1], sound: { rate: 48000, channels: 2 } } });
-  run(store, project, id, 'meta', [...(at ? [{ name: 'meta.taken', about, value: { time: at } }] : []), { name: 'meta.camera', about, value: { make: 'Made', model: 'A' } }]);
+  run(store, project, id, 'meta', [...(at ? [{ name: 'meta.taken', about, value: { time: at } }] : []), { name: 'meta.camera', about, value: { make: 'Made', model: camera } }]);
   const many = Math.round(long * 30); const times = Array.from({ length: many }, (_, i) => r3(i / 30));
   const moves = (t) => noise + 0.1 * Math.sin(t * 5 + n) + bursts.reduce((s, [peak, high, half = 0.4]) => s + (Math.abs(t - peak) < half ? high * Math.cos(((t - peak) / half) * (Math.PI / 2)) ** 2 : 0), 0);
   run(store, project, id, 'motion', [{ name: 'motion.ydif', about, value: { times, values: times.map((t, i) => (i ? r3(moves(t)) : null)) } }]);

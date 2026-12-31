@@ -156,7 +156,7 @@ export function standingOf(top, newestOf, scenes = null) {
     const below = () => n.children.flatMap(of);
     if (open && n.chosen) return it(false, n.chosen.branch, n.chosen.pinned);
     if (open && n.plays === 'pick') return it(true, n.pick.version.branch, n.pick.pinned);
-    if (open && n.made && !(n.beside && !scenes)) return [{ ...it(n.plays === 'cut', n.made.branch)[0], made: true }, ...below().filter((x) => x.plays).map((x) => ({ ...x, under: n.id }))];
+    if (open && n.made && !(n.beside && !scenes)) return [{ ...it(n.plays === 'cut', n.made.branch)[0], made: true }, ...below().filter((x) => x.plays || x.node.later).map((x) => (x.node.later ? x : { ...x, under: n.id }))];
     const kids = below();
     if (kids.length || !open) return kids;
     if (!n.children.length && n.segs.length) return it(true);
@@ -175,6 +175,7 @@ export function standingOf(top, newestOf, scenes = null) {
 // no version cut0 keeps (`branch` null), or one whose file changed since, which then has `pinned` (the
 // state he picked) and `since`.
 export function madeOf(film, newestOf) {
+  const later = (n) => n.children.flatMap((c) => (c.later ? [c] : later(c)));
   const of = (n) => {
     if (n.pick) {
       const branch = n.pick.version.branch ?? null;
@@ -182,7 +183,7 @@ export function madeOf(film, newestOf) {
       return [pinned ? { scene: n.id, branch, ref: n.id, pinned, since } : { scene: n.id, branch, ref: branch ?? n.id }];
     }
     if (n.chosen) return [{ scene: n.id, branch: n.chosen.branch, ref: n.chosen.branch, ...(n.chosen.pinned ? { pinned: n.chosen.pinned } : {}) }];
-    if (n.made && !n.beside) return [{ scene: n.id, branch: n.made.branch, ref: n.made.branch }];
+    if (n.made && !n.beside) return [{ scene: n.id, branch: n.made.branch, ref: n.made.branch }, ...later(n).flatMap(of)];
     const kids = n.children.flatMap(of);
     const own = kids.length || n.beside ? null : newestOf(n.id);
     return own ? [{ scene: n.id, branch: own, ref: own }] : kids;
@@ -390,14 +391,17 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     const ruled = (n) => !!(n.pick || n.chosen);
     // A version cut0 keeps of the Final Cut project a part plays, and when it came to play what it plays.
     const cutAt = (n) => { const b = branches.find((x) => x.scene === n.id && x.current === true && x.state !== 'superseded'); return b ? shots.movedAt(b.id, b.time) : -Infinity; };
-    for (const n of nodes.values()) n.last = n === root ? null : last.get(n.id) ?? null;
+    for (const n of nodes.values()) n.last = n === root && !last.get(FILM)?.whole ? null : last.get(n.id) ?? null;
     for (const n of nodes.values()) {
       if (n.last && byId.has(n.last.branch) && !byId.get(n.last.branch).held && !ruled(n) && !n.covered_by && !(cutAt(n) >= n.last.at)) n.made = n.last;
     }
     // Of a part and what lies in it, what was made later; what the owner picked inside it stands.
     const over = (n, at) => n.children.some((c) => ruled(c) || (c.made && c.made.at > at) || over(c, at));
-    for (const n of nodes.values()) if (n.made && over(n, n.made.at)) n.made = null;
-    const inside = (n) => { for (const c of n.children) { c.under = n.made ? n.id : n.under; inside(c); } };
+    for (const n of nodes.values()) if (n !== root && n.made && over(n, n.made.at)) n.made = null;
+    // A version of the whole film (one made outside cut0, of which only its pieces are known) stands for every part of it.
+    // What was picked or made of a part since then stands beside it: what of the whole it takes the place of is not known.
+    if (root.made) for (const n of nodes.values()) if (n !== root && (n.ruled > root.made.at || n.made?.at > root.made.at)) n.later = true;
+    const inside = (n) => { for (const c of n.children) { c.under = c.later ? null : n.made ? n.id : n.under; inside(c); } };
     inside(root);
   }
   return { root, nodes, ended: endedRows, fc };

@@ -25,7 +25,7 @@ import { askedOf, emptiedLine } from './asked.mjs';
 import { findLines, saidInLines, secondsIn } from '../happenings/search.mjs';
 import { seenByClip, seenTold, wroteOfSeconds } from '../happenings.mjs';
 import { lookedBy, saidBy } from '../happenings/store.mjs';
-import { picturesLike, wanting, withPictureWords } from './picture-words.mjs';
+import { picturesLike, tellApart, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
@@ -33,6 +33,7 @@ import { doubtsOf, unsureOf } from './doubt.mjs';
 import { clipLine, knownLine, knownOf, knownOfClip, sureLine } from '../known.mjs';
 import { findingClips } from '../kit/files-in.mjs';
 import { countedMark, footageHere } from '../footage-here.mjs';
+import { damagedIn, damagedLine, unbroken, wholly } from '../damaged.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
 import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, heardOf, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
@@ -42,6 +43,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { recordUnderHold } from '../holds.mjs';
 import { inferProjectRoot } from '../sent-films.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
+import { oncePerMoment } from './same-moment.mjs';
 import { wordsLeft } from '../words-read.mjs';
 import { collectReferencedMedia } from '../work-folders/referenced-media.mjs';
 
@@ -243,7 +245,16 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const against = opts.version || MOMENT_VIEWS.has(view) ? playedIn(store, project, opts.version ?? null, reader, { scope }) : null;
   const inFilm = against?.versions ? (c) => against.uses.has(c.asset.id) : (c) => c.in_film === true;
   // What shows a moment from another side is asked of the clips on that side; a clip asked for may be on either.
-  const chosen = { ...among(store, project, prof.clips, view === 'angles' ? { ...opts, asset: null } : opts, inFilm), has: inFilm, against };
+  // Of stretches it is asked by their seconds and not by their clip: what the film has of it, and what is left (LEAST_FREE_S and longer).
+  const bySeconds = view === 'ranges' || view === 'laughs'; const film = against ?? playedIn(store, project, null, reader);
+  const usedIn = (c) => {
+    const at = film.uses.get(c.asset.id)?.ranges ?? []; const all = inFilm(c) && (c.asset.type === 'image' || !at.length); const long = Number(c.duration_s ?? c.asset.duration) || Infinity;
+    return { all, at, free: all ? [] : subtractSpanList([[0, long]], at).filter(([a, b]) => !at.length || b - a >= LEAST_FREE_S) };
+  };
+  const chosen = { ...among(store, project, prof.clips, view === 'angles' ? { ...opts, asset: null } : bySeconds ? { ...opts, in_film: null } : opts, inFilm), has: inFilm, against, in_film: bySeconds ? opts.in_film ?? null : null };
+  // Nothing of a file that cannot be read is offered, unless that clip is asked for itself.
+  const damaged = damagedIn(store, project); const usable = (c) => !wholly(damaged.get(c.asset.id)) || c.asset.id === opts.asset;
+  if (damaged.size) { const { fits } = chosen; Object.assign(chosen, { fits: (c) => usable(c) && fits(c), clips: chosen.clips.filter(usable), gone: (id) => wholly(damaged.get(id)) && id !== opts.asset }); }
   const together = { windowS: opts.window_s ?? 60, diffCameraOnly: opts.diff_camera ?? true, includeInferred: opts.include_inferred ?? true, asset: opts.asset ?? null, limit: opts.limit ?? DEFAULT_LIMIT };
   const coming = (out) => (finding ? { ...out, line: joined(out.line, MORE_COME) } : out);
   if (view === 'takes') return coming(detectTakeGroups(store, project, together, reader, chosen));
@@ -318,14 +329,17 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const ways = opts.ways ?? null;
   const asked = opts.q || ways || opts.pieces ? askedOf({
     ways: ways ?? (opts.q ? [opts.q] : []), given: opts.pieces ?? null, skip: Object.entries(SAID_BY).filter(([, keys]) => keys.some((key) => isSet(opts[key]))).map(([kind]) => kind),
-    prof, head: store.head?.()?.hash ?? null, isOwner, factsOf, descriptionsOf, placesOf, inFilm, speechAllowed,
+    prof, head: store.head?.()?.hash ?? null, isOwner, factsOf, descriptionsOf, placesOf, usedIn, speechAllowed,
     speechBecause: reader.unread?.(project) ?? null, personWanted: (name) => personWanted(store, project, name),
     forPage: opts.for_page === true,
     pictured: pictures?.size ? picturesLike(store, project, reader, { dataDir, asset: opts.asset ?? null, wanted }) : null,
     placeNames: [...(store.placeNameMap?.(project)?.values() ?? [])].filter((x) => x.name && canSeeClass(reader, project, x.class)).map((x) => x.name),
   }) : null;
   // What somebody wrote who looked at the footage goes before what a label says: the clips by what happens in them.
-  const written = new Map(); if (asked && !asked.top && asked.saying.length) for (const x of findLines(store, project, reader, asked.saying)) written.set(x.asset, x);
+  const written = new Map(); if (asked && !asked.top && asked.saying.length) {
+    const lines = findLines(store, project, reader, asked.saying); if (pictures?.size) tellApart(store, project, reader, lines, opts.q || ways?.[0], { dataDir, wanted });
+    for (const x of lines) written.set(x.asset, x);
+  }
   // Next to a line that has all of it one with little of it does not fit; what somebody saw is held against what was asked alone.
   const mostTold = Math.max(0, ...[...written.values()].filter((x) => !x.misses).map((x) => x.score)); const leastTold = (line) => (line.looked ? TOLD_LEAST : Math.max(TOLD_LEAST, TOLD_NEAR * mostTold));
   // opts.short: each shot in one line (short.mjs), with the part of its description, or of what is said in
@@ -420,6 +434,14 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
     let spans = opts.within ? intersectSpanLists([[0, round6(baseDur)]], [opts.within]) : [[0, round6(baseDur)]];
+    spans = unbroken(spans, damaged.get(aid));
+    if (!spans.length) continue;
+    if (bySeconds && isSet(opts.in_film)) {
+      const { all, at, free } = usedIn(c);
+      if (all ? !opts.in_film : !(opts.in_film ? at : free).length) continue;
+      if (!all && at.length) spans = intersectSpanLists(spans, opts.in_film ? at : free);
+      if (!spans.length) continue;
+    }
 
     // 1. Person filter (single person) and multi-person AND filter (people_has=E,F)
     const matchFaceFact = (f, want, rawTok = want) => f.kind === 'face_appearance' && (
@@ -654,6 +676,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     fitting.push({ c, spans, r: null, visHit, counted });
   }
 
+  // Whether the film has these seconds, and which of the clip it has, as others of it may still be good.
+  const filmHas = (c, a, b) => { if (!inFilm(c)) return { in_film: false }; const { all, at } = usedIn(c); return { in_film: all || at.some(([x, y]) => a < y - 1e-6 && b > x + 1e-6), ...(at.length ? { film_has: at.map((r) => r.map(round2)) } : {}) }; };
   // One clip and its stretches as the answer gives them. words: what of the question it has.
   function put(to, { c, spans, r: words, visHit, counted, line = null }) {
     const aid = c.asset.id;
@@ -714,7 +738,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           duration_s: c.duration_s,
           device: c.device ?? c.inferred_device,
           day: c.day,
-          in_film: inFilm(c),
+          ...filmHas(c, fa, fb),
           ...(isOwner && c.place_name ? { place_name: c.place_name } : {}),
         },
         seen: ovSeen,
@@ -809,8 +833,11 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     finalList = deduped;
   }
 
+  // In the short list an agent chooses from, one moment has one place, however many files it lies in.
+  if (opts.short) finalList = oncePerMoment(store, project, prof.clips, finalList);
   const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
+  const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null });
   const here = opts.asset ? null : footageHere(store, project, { owner: isOwner });
   const coverage = covered(prof, descriptionsOf, files, lost, opts.asset);
   const close = ways ? new Set(matches.map((m) => m.asset)).size : null;
@@ -830,7 +857,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   // Asked for what is over in a moment: how much of the film is known from stills that may not show it.
   const far = asked?.quick ? farApart(store, project, reader, ofClip(prof, opts.asset), factsOf) : null; const missed = far && shortEventsLine(far, isOwner);
   // How it is known of a shot the film has where no list names its clip there, and once what of the film is not known.
-  const film = against ?? playedIn(store, project, null, reader); const unknown = openLine(film.open, reader);
+  const unknown = openLine(film.open, reader);
   const byWhat = (m) => { const how = [...new Set((film.uses.get(m.asset)?.uses ?? []).filter((u) => u.how && u.in_s < m.to_s && u.out_s > m.from_s).map((u) => u.how))].join(', '); return !how ? m : opts.short ? { ...m, in_film_by: how } : { ...m, clip: { ...m.clip, in_film_by: how } }; };
   outMatches.forEach((m, i) => { outMatches[i] = byWhat(m); });
 
@@ -843,7 +870,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     sort: sortMode,
     ...(visualHits ? { visual_search: { query: opts.visual_q ?? null, model: visualHits.model, indexed_frames: visualHits.indexed_frames } } : {}),
     total_ranges: matches.length,
-    total_clips: new Set(matches.map((m) => m.asset)).size,
+    total_clips: new Set((opts.short ? finalList : matches).map((m) => m.asset)).size,
     count: outMatches.length,
     ...(asked?.asks ? { asked: asAsked } : {}),
     ...(asked?.words.length ? { words: { clips_with: Object.fromEntries(asked.words.map((w) => [w.said, w.clips])), ...(asked.words.some((w) => !w.clips) && !ways ? { common_here: asked.common() } : {}) } } : {}),
@@ -854,13 +881,15 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(store, project, prof, pictures, files, opts.asset) : null,
       opts.speech_q || opts.no_speech || opts.has_speech || (close ?? finalList.length) < LITTLE ? unspoken : null,
     ),
-    ...(here ? { footage_here: here.line } : {}),
+    ...(here ? { footage_here: here.line } : {}), ...(broken ? { damaged: broken } : {}),
     ...(missed ? { short_events: missed } : {}), ...(missed && !isOwner ? { next: LOOK_AT_THEM } : finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
+    // In twelve lines only where it is asked, or where it is not the film as it plays here.
+    ...(!opts.short || film.apart || isSet(opts.in_film) || opts.unused ? { in_film_means: { line: opts.short ? `Held against ${film.said}.` : film.means.line } } : {}),
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set(matches.map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set((opts.short ? finalList : matches).map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {
@@ -878,6 +907,7 @@ const SAID_BY = {
   used: ['in_film', 'unused'], people: ['people'], person: ['person', 'people_has'], place: ['place'], day: ['day', 'from', 'to'], time: ['time_of_day'], sound: ['min_lufs', 'max_lufs'], feel: ['min_motion', 'max_motion'], camera: ['camera_motion'], framing: ['framing'],
   speech: ['no_speech', 'has_speech'], said: ['speech_q'], heard: ['sound'], length: ['min_duration_s', 'max_duration_s'], looks: ['min_aesthetics', 'max_aesthetics'],
 };
+const LEAST_FREE_S = 0.5; // shorter than this, what a film left of a clip is no stretch to offer
 const isSet = (v) => v !== null && v !== undefined && !(Array.isArray(v) && !v.length);
 const CONDITIONS = ['asset', 'in_film', 'device', 'day', 'from', 'to', 'folder', 'since', 'no_clipping', 'has_stutter', 'analyzer', 'analyzer_version', 'place', 'person', 'not_seen', 'no_speech', 'has_speech', 'camera_motion', 'framing', 'exclude_utility',
   'min_aesthetics', 'max_aesthetics', 'min_motion', 'max_motion', 'min_lufs', 'max_lufs', 'concept', 'vlm_backend', 'time_of_day', 'people', 'faces', 'min_duration_s', 'max_duration_s'];

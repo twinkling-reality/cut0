@@ -1,0 +1,128 @@
+// A film that was made outside cut0 and handed over as a finished file: the list of its pieces (cut0 kit used) is what is in the
+// film from then on, by the second, whoever asks; a newer cut without a list is said to have none; and no older list stands for a
+// newer cut. Everything here is made up.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { CLIPS, P, cut0, madeFilm, ok } from './loop-made.mjs';
+import { ownerPost } from './helpers.mjs';
+import { extractorActor } from '../src/store.mjs';
+import { readSentFilmTimeline } from '../src/sent-films.mjs';
+import { footageIn } from '../src/kit/footage.mjs';
+import { readUsed, usedTable } from '../src/work-folders/used-list.mjs';
+
+let f; let agent;
+const called = new Map(Object.entries(CLIPS).map(([k, v]) => [v, k]));
+const put = (rel, text, minutes = 0) => { const file = path.join(f.work, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); const t = Date.now() / 1000 - minutes * 60; fs.utimesSync(file, t, t); return file; };
+const table = (head, rows) => `${[head, ...rows].map((r) => r.join('\t')).join('\n')}\n`;
+const pieces = (...rows) => table(['file', 'from', 'to'], rows);
+const placed = (...rows) => { let at = 0; return table(['n', 'film_from', 'film_to', 'clip', 'clip_from', 'clip_to', 'speed', 'why'], rows.map(([c, a, b], i) => { const r = [i + 1, at, at + b - a, c, a, b, 1, '']; at += b - a; return r; })); };
+const read = async (uri) => JSON.parse(JSON.stringify(await f.ask(agent, 'read', { uri })));
+const footage = async (more) => { const r = await read(`cut0://footage/${P}?${more}`); return { line: r.in_film_means?.line, all: r.matches.map((m) => [called.get(m.asset), m.from_s, m.to_s, m.in_film, m.film_has ?? null]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]) }; };
+// The command as a chat types it, while cut0 looks in its folders as it does.
+async function handOver(...args) {
+  const looks = setInterval(() => f.d.workFolders.tick(), 150);
+  try { return await cut0(['kit', 'used', f.work, '--project', P, '--data', path.join(f.root, 'data'), ...args], { cwd: f.root }); } finally { clearInterval(looks); await f.look(); }
+}
+
+before(async () => {
+  f = await madeFilm('used-outside', { parts: ['Opening', 'Market'] });
+  agent = await f.lane('reader');
+  put('cut0.project.json', JSON.stringify({ project: P, parts_dir: 'film/v1', sent_dir: 'film/v1/sent', last_sent_file: 'film/v1/LAST-SENT.txt', previews_dir: 'renders' }), 200);
+  put('film/v1/sent/lake-v1/OPENING.tsv', placed(['boat.mov', 1, 3], ['gull.mov', 2, 4]), 180);
+  put('film/v1/sent/lake-v1/MARKET.tsv', placed(['net.mov', 1, 3], ['net.mov', 5, 6]), 180);
+  put('film/v1/sent/lake-v1/SENT.json', JSON.stringify({ told: 'The first.', date: new Date(Date.now() - 180 * 60000).toISOString(), parts: [{ name: 'Opening', frames: 96, starts: 0 }, { name: 'Market', frames: 72, starts: 96 }] }), 180);
+  await f.look();
+});
+after(async () => { await f?.d.stop(); });
+
+test('a film sent as a finished file alone: what is in the film is said of the cut before it, and that it is not of the newest', async () => {
+  put('renders/lake-v2.mp4', 'a film', 120);
+  put('film/v1/sent/lake-v2/SENT.json', JSON.stringify({ told: 'Built with my own tools.', date: new Date(Date.now() - 120 * 60000).toISOString() }), 120);
+  await f.look();
+  const { line, all } = await footage('in_film=true');
+  assert.deepEqual(all.map((x) => x.slice(0, 4)), [['boat', 1, 3, true], ['gull', 2, 4, true], ['net', 1, 3, true], ['net', 5, 6, true]]);
+  assert.match(line, /, and not lake-v2, which was sent later without a list of its shots \(cut0 kit used gives it\)\.$/);
+  assert.match((await read(`cut0://moments/${P}`)).in_film_means.line, /That is not the newest cut: lake-v2, sent .*, came without a list of its shots, so what it uses is not known\. cut0 kit used --name lake-v2 --list <file> says it\.$/);
+  // Nor does it get the lists of the cut before for its own.
+  assert.deepEqual(readSentFilmTimeline(f.d.store, P, { name: 'lake-v2' }).shots, []);
+});
+
+test('its list handed over is what is in the film, by the second; names cut0 has not are said, and the rest is taken', async () => {
+  const list = put('used.txt', pieces(['boat.mov', 8, 10], ['rope.mov', '0:02.0', '0:05.5'], ['boat.mov', 14, 15], ['lost.mov', 1, 2], ['net.mov', 4, 3]));
+  const r = await handOver('--name', 'lake-v2', '--list', list);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^lake-v2 has its list: 4 pieces of 2 clips cut0 knows\.\ncut0 has no clip of this name in the film, so 1 piece was not counted: lost\.mov\.\n1 line was left out: line 5, it ends before it begins\./);
+  const version = /In cut0 it is (b\d+)\./.exec(r.out)?.[1];
+  assert.ok(version, r.out);
+  const used = await footage('in_film=true');
+  assert.deepEqual(used.all, [['boat', 8, 10, true, [[8, 10], [14, 15]]], ['boat', 14, 15, true, [[8, 10], [14, 15]]], ['rope', 2, 5.5, true, [[2, 5.5]]]]);
+  assert.match(used.line, new RegExp(`^Held against ${version}, the cut of .* made outside cut0, by the list of its pieces\\.$`));
+  // What is not used yet: whole clips, and the other seconds of those that are.
+  assert.deepEqual((await footage('in_film=false')).all.map((x) => x.slice(0, 4)), [['boat', 0, 8, false], ['boat', 10, 14, false], ['boat', 15, 20, false], ['gull', 0, 20, false], ['lamp', 0, 20, false], ['net', 0, 20, false], ['rope', 0, 2, false], ['rope', 5.5, 20, false]]);
+  // No clip of which the film has a piece.
+  assert.deepEqual((await footage('unused=true')).all.map((x) => x[0]), ['gull', 'lamp', 'net']);
+});
+
+test('moments and the page of the footage say it the same way', async () => {
+  const run = f.d.store.startRun(extractorActor('motion', 'made', '1'), P, { asset: CLIPS.boat });
+  const times = Array.from({ length: 600 }, (_, i) => Math.round((i / 30) * 1000) / 1000); const near = (t, at) => (Math.abs(t - at) < 0.5 ? 20 * Math.cos((t - at) * Math.PI) ** 2 : 0);
+  f.d.store.observe(run, [{ name: 'motion.ydif', about: { asset: CLIPS.boat }, value: { times, values: times.map((t, i) => (i ? 0.3 + near(t, 9) + near(t, 17) : null)) } }]);
+  const m = await read(`cut0://moments/${P}?asset=${CLIPS.boat}&max_s=3`);
+  assert.deepEqual([...new Set(m.moments.map((x) => x.in_film))].sort(), [false, true], JSON.stringify(m));
+  for (const x of m.moments) assert.deepEqual([x.in_film, x.film_has], [x.in_s < 10 && x.out_s > 8, [[8, 10], [14, 15]]]);
+  assert.match(m.in_film_means.line, /made outside cut0/);
+  const here = put('Footage/boat.mov', 'a clip');
+  f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: CLIPS.boat, path: fs.realpathSync(here), type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
+  const page = await footageIn(f.d.store, P, path.dirname(here));
+  assert.match(page.line, /In the film means among the pieces that b\d+/);
+  assert.match(page.line, /boat\.mov[^\n]*\n  in the film: 8 to 10, 14 to 15 s\. Its other seconds are not/);
+});
+
+test('a list for an older cut never takes the place of a newer one, and a newer cut needs its own', async () => {
+  put('renders/lake-v3.mp4', 'a film', 60);
+  put('film/v1/sent/lake-v3/SENT.json', JSON.stringify({ told: 'Again.', date: new Date(Date.now() - 60 * 60000).toISOString() }), 60);
+  await f.look();
+  assert.match((await footage('in_film=true')).line, /and not lake-v3, which was sent later/);
+  // Written by hand, with whole seconds and no command.
+  put('film/v1/sent/lake-v3/USED.tsv', pieces(['lamp.mov', 5, 15]));
+  await f.look();
+  assert.deepEqual((await footage('in_film=true')).all.map((x) => x.slice(0, 3)), [['lamp', 5, 15]]);
+  const r = await handOver('--name', 'lake-v2', '--list', put('used-2.txt', pieces(['gull.mov', 1, 2])));
+  assert.match(r.out, /lake-v3 was sent after it, so what is in the film is said of that one\./);
+  const now = await footage('in_film=true');
+  assert.deepEqual(now.all.map((x) => x.slice(0, 3)), [['lamp', 5, 15]]);
+  assert.doesNotMatch(now.line, /and not/);
+});
+
+test('what they pick of a part since then stands beside it', async () => {
+  const b = f.d.workFolders.status().versions.find((v) => v.file.endsWith('lake-v1/OPENING.tsv')).branch;
+  const story = await f.board(`/api/board/story?project=${P}`);
+  const choice = story.film.children.flatMap((n) => n.choices).find((c) => c.options.some((o) => o.id === b));
+  ok(await ownerPost(f.d, 'story_pick', { project: P, choice: choice.id, option: b }), 201);
+  const { line, all } = await footage('in_film=true');
+  assert.deepEqual(all.map((x) => x.slice(0, 3)), [['boat', 1, 3], ['gull', 2, 4], ['lamp', 5, 15]]);
+  assert.match(line, /made outside cut0, by the list of its pieces, and what its parts have had since/);
+});
+
+test('what is refused says why, and nothing is kept', async () => {
+  const none = await handOver('--name', 'lake-v9', '--list', put('a.txt', pieces(['boat.mov', 1, 2])));
+  assert.match(none.err, /cut0 finds no film called lake-v9 here\. Say where it is: --file renders\/lake-v9\.mp4\./);
+  const own = await handOver('--name', 'lake-v1', '--list', path.join(f.work, 'a.txt'));
+  assert.match(own.err, /lake-v1 was made from lists of shots, and cut0 has those\./);
+  const what = await handOver('--name', 'lake-v3', '--list', put('b.txt', 'just words\n'));
+  assert.match(what.err, /This is no list of used pieces\. A list has a line for each piece/);
+  const unknown = await handOver('--name', 'lake-v3', '--list', put('c.txt', pieces(['x.mov', 1, 2])));
+  assert.match(unknown.err, /cut0 knows none of the files in the list: x\.mov\. Nothing was kept\./);
+  assert.match(fs.readFileSync(path.join(f.work, 'film/v1/sent/lake-v3/USED.tsv'), 'utf8'), /lamp/);
+});
+
+test('places in the film are kept where the list says them, and left out where two pieces are there at once', () => {
+  const at = usedTable(readUsed(placed(['a.mov', 1, 3], ['b.mov', 0, 1])));
+  assert.equal(at.placed, true);
+  const again = readUsed(at.text);
+  assert.deepEqual(again.rows.map((r) => [r.file, r.from, r.to, Math.round(r.at)]), [['a.mov', 1, 3, 0], ['b.mov', 0, 1, 2]]);
+  assert.equal(usedTable(again).text, at.text, 'read again it is the same');
+  assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, 1, 3]]))).placed, false);
+});
