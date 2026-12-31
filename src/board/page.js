@@ -57,9 +57,9 @@ const WORDS = '.lib-words, .bd-words, .tq-words, .rv-words, .st-detail';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // A line of the counts under the field. All of them stand on one where that is as wide as they are, else in columns: three where there are
-// more than four of them and that has room, or two. marks: { w: how wide they are on one line, n: how many }.
+// more than four of them and that has room, or two, or one where two are wider than that. marks: { w: how wide they are on one line, n: how many, two: how wide in two columns }.
 const MARKS = 18;
-const marksIn = (x, y, w, marks) => { const cols = w >= marks.w ? 0 : marks.n > 4 && w >= marks.w * 0.72 ? 3 : 2; return { x, y, w, cols, h: MARKS * (cols ? Math.ceil(marks.n / cols) : 1) }; };
+const marksIn = (x, y, w, marks) => { const cols = w >= marks.w ? 0 : marks.n > 4 && w >= marks.w * 0.72 ? 3 : w >= (marks.two ?? 0) ? 2 : 1; return { x, y, w, cols, h: MARKS * (cols ? Math.ceil(marks.n / cols) : 1) }; };
 
 // Where everything sits at a window W by H, in window pixels. `grid` is the middle, `box` the element that
 // scrolls it (8 wider all round for the corner marks, and the scroll bar); `right` runs from x to r.
@@ -217,9 +217,11 @@ export function openPage({ name, label, here, title, order = [], field = true, r
 
   // How wide the counts are where all of them stand on one line, measured once for each text of them.
   function marksWide(marks) {
-    if (P.marksWide?.text === marks.textContent) return P.marksWide.w;
+    if (P.marksWide?.text === marks.textContent) return P.marksWide;
     parts.marks.hidden = false; delete parts.marks.dataset.cols; parts.marks.style.width = 'max-content'; fill(parts.marks, [marks]);
-    P.marksWide = { text: marks.textContent, w: Math.ceil(parts.marks.offsetWidth) }; return P.marksWide.w;
+    // Each but the first has its dot before it, which columns do not show: a little too wide is not cut.
+    const each = [...marks.children].map((e) => e.offsetWidth); const most = (n) => Math.max(0, ...each.filter((_, i) => i % 2 === n));
+    return P.marksWide = { text: marks.textContent, w: Math.ceil(parts.marks.offsetWidth), two: most(0) + most(1) + 8 };
   }
 
   let soon = 0;
@@ -230,7 +232,7 @@ export function openPage({ name, label, here, title, order = [], field = true, r
     const beside = P.small && !!P.front.beside?.();
     const statusEl = P.front.status?.() ?? null;
     const marksEl = P.front.marks?.() ?? null;
-    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, marks: marksEl && { w: marksWide(marksEl), n: marksEl.children.length } });
+    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, marks: marksEl && { ...marksWide(marksEl), n: marksEl.children.length } });
     el.classList.toggle('small', P.small);
     el.dataset.phase = P.small ? (beside && P.phase === 'one' ? 'both' : P.phase) : 'all';
     for (const r of P.rooms) r.el.hidden = r !== P.front;
