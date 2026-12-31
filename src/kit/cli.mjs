@@ -72,6 +72,12 @@ function filmFor(a, dir, usual) {
   } catch (e) { close(); throw e; }
 }
 
+// The same for a look at any video file, which needs no film: cut0's records all the same, for what they say of the file.
+function recordsFor(a, dir, usual) {
+  try { const one = openOptionalStore(a, dir, usual); if (one.store) return one; } catch (e) { if (!(e instanceof Said) || typeof a.project === 'string') throw e; }
+  const { store, records, project = null, films, close } = filmFor(a, dir, usual); return { store: records, project: store ? project : null, unread: null, films, close };
+}
+
 // The clips and songs of a film whose files lie in this folder, by name: an agent that works in it has the names in front
 // of it, and the reads give ids alone.
 function clipsIn(store, project, dir) {
@@ -218,7 +224,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
   // They stand in the folder that is on, and the film is made in one inside it.
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
-  const { store, project, unread, films, close } = openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect'].includes(sub) ? usualData : null);
+  const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -238,9 +245,10 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
     }
 
     if (sub === 'look') {
-      if (!store) throw new Said(whichFilm(films, 'cut0 kit look . --project <id>'));
-      const [{ lookIn, clipIn }, { own }] = await Promise.all([import('./look.mjs'), import('./begin.mjs')]); const text = (k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit look --help says what.`); return a[k] ?? null; }; let form = null; const file = text('write');
-      if (a.clip !== undefined) { emit(a, await clipIn(store, project, args[0] ?? '.', String(text('clip')), { from: text('from'), to: text('to'), stills: a.stills === undefined ? null : Number(a.stills) })); return 0; }
+      if (!store && !loose) throw new Said(whichFilm(films, 'cut0 kit look . --project <id>'));
+      const text = (k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit look --help says what.`); return a[k] ?? null; }; let form = null; const file = text('write');
+      if (a.clip.length || a.file !== undefined) { const { closeIn } = await import('./close.mjs'); emit(a, await closeIn(store, project, args[0] ?? '.', { clips: a.clip.map(String), file: text('file'), from: text('from'), to: text('to'), stills: a.stills === undefined ? null : Number(a.stills), lift: a.lift === true })); return 0; }
+      const [{ lookIn }, { own }] = await Promise.all([import('./look.mjs'), import('./begin.mjs')]);
       if (file) { try { form = fs.readFileSync(file === '-' ? 0 : path.resolve(file), 'utf8'); } catch { throw new Said(`${file} is not there, or cannot be read. Nothing was written.`); } }
       emit(a, await lookIn(store, project, args[0] ?? '.', { keyDir, form, from: text('from'), to: text('to'), again: text('happening')?.split(/[\s,]+/).filter(Boolean) ?? null, ...(a.shares === undefined ? {} : { shares: Number(a.shares) }), ...(a.pages === undefined ? {} : { pages: Number(a.pages) }), cut0: keyDir ? own(keyDir) : 'cut0' }));
       return 0;

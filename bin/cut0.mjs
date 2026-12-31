@@ -22,7 +22,7 @@ const USAGE = `usage: cut0 <command> [options]
 
   New here: cut0 doctor says what this Mac needs, cut0 demo opens an example film, and
   docs/getting-started.md goes from your own footage to a film.
-  A value follows its option, or an =: --data <dir> is --data=<dir>.
+  A value follows its option, or an =: --data <dir> is --data=<dir>. cut0 <command> --help says how one works.
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
              [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--new] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
@@ -140,6 +140,7 @@ const USAGE = `usage: cut0 <command> [options]
              | clips <dir> [--project <id>]
              | footage <dir> [--sheets <folder>] [--day <yyyy-mm-dd> | --happening <name>] [--limit <n>] [--project <id>]
              | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
+               [--clip <name>[:<from>-<to>]]... [--file <video>] [--from <s>] [--to <s>] [--stills <n>] [--lift]   (clips, or any video file, closely)
              | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
@@ -169,6 +170,28 @@ const USAGE = `usage: cut0 <command> [options]
   A data folder that was moved finds its key folder there again.
   --accept-log starts even when the log does not match its chain or head, and says so in the log.
   --new starts an empty log where cut0 would ask about the one that was there before.`;
+
+// How cut0 run works, where its line in the usage is too short to go by.
+const RUN = `usage: cut0 run [--keys <dir>] [--data <dir>] <command> [its arguments]
+
+  Put it before a heavy command, such as ffmpeg or a script that cuts video: cut0 run ffmpeg -i in.mov out.mp4
+  The command runs in this folder, with its own input and output. What follows it is its own: cut0's options stand before it.
+
+  Its turn    It waits until a place among the jobs at once and enough memory are free, and says so when it waits.
+              The chats take turns, and a film with the first place goes ahead.
+  Its limits  It is stopped, with all it started, when it takes more memory or time than a job may. They are in cut0
+              under Settings, This Mac, and only the person sets them.
+  Exit code   The command's own. 137: stopped for memory. 124: stopped for time. 127, 126: no such command, or it may not be run.
+
+  It needs no running cut0. Inside another cut0 run it takes no second place. cut0 run cut0 ... runs a command of cut0's own.`;
+
+// The help of one command: its part of the usage, so that it is said in one place.
+function helpOf(cmd) {
+  if (cmd === 'run') return RUN;
+  const lines = USAGE.split('\n'); const at = lines.findIndex((l) => l.startsWith(`  ${cmd} `) || l === `  ${cmd}`); if (at < 0) return USAGE;
+  const end = lines.findIndex((l, i) => i > at && !l.startsWith('   ')); const part = lines.slice(at, end).map((l) => l.slice(2));
+  return [`usage: cut0 ${part[0].replace(/ +/, ' ')}`, ...part.slice(1).map((l) => `  ${l}`), '', '  cut0 help says which cut0 a command talks to, and names the other commands.'].join('\n');
+}
 
 const defaultData = () => usualData();
 
@@ -589,7 +612,8 @@ async function main(argv) {
   const [cmd, ...rest] = a._;
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
-  if (a.help !== undefined && cmd !== 'kit' && Object.hasOwn(COMMANDS, cmd ?? 'help')) { console.log(USAGE); return 0; }
+  if (a.help !== undefined && cmd !== 'kit' && Object.hasOwn(COMMANDS, cmd ?? 'help')) { console.log(helpOf(cmd ?? 'help')); return 0; }
+  if (cmd === 'help' && rest.length === 1 && rest[0] !== 'kit' && Object.hasOwn(COMMANDS, rest[0])) { console.log(helpOf(rest[0])); return 0; }
   const bad = old ?? (a.help !== undefined && cmd === 'kit' ? null : optionsLine(a));
   if (bad) return refused(cmd, bad);
   switch (cmd) {

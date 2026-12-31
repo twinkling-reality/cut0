@@ -15,15 +15,11 @@ import { FRAMES, FRAMES_ASK } from '../frames.mjs';
 import { LOOK_HERE } from '../happenings/by-mac.mjs';
 import { ALSO, HOW } from '../happenings/form.mjs';
 import { sheetsOf } from '../happenings/write.mjs';
-import { createNamedClips } from '../named-clips.mjs';
-import { displaySizeOf } from '../preview-plan.mjs';
-import { ASSET_ID } from '../records.mjs';
-import { groupsOf, lineOf, readHappenings } from '../happenings.mjs';
+import { lineOf, readHappenings } from '../happenings.mjs';
 import { waysLine } from '../stories-next.mjs';
-import { smallCopyOf } from '../small-copies.mjs';
 import { asChat, hasChat } from './as-chat.mjs';
 import { word } from './command-words.mjs';
-import { filesIn } from './files-in.mjs';
+import { mediaOf } from './close.mjs';
 import { plural, sheetFolder } from './footage.mjs';
 import { PAGE, dropHeld, dropPages, layPages, pagesOf, secondsOf } from './pages.mjs';
 
@@ -51,44 +47,6 @@ function stillsFor(sheets, { media, root }) {
     }
   });
   return { list, none, root };
-}
-
-// The files that can be shown, by clip: the small copy that plays where there is one, else the file itself.
-function mediaOf(store, project, dir) {
-  const { root, files, reading } = filesIn(store, project, dir); const here = new Map(files.map((x) => [x.asset.id, x.clip.file])); const { items } = groupsOf(store, project); const by = new Map(items.map((x) => [x.id, x])); const pathsOf = store.db.prepare('SELECT path FROM asset_paths WHERE asset = ? ORDER BY path'); const kept = new Map();
-  const heldOf = (id) => { const l = (by.get(id)?.files ?? [id]).map((f) => store.heldOf(f)).filter(Boolean); return l.includes(true) ? true : l.length ? l.flat() : null; };
-  const media = (id) => {
-    if (kept.has(id)) return kept.get(id); const hold = heldOf(id); let out = null;
-    if (hold !== true) for (const f of [id, ...(by.get(id)?.files ?? [])]) {
-      const a = store.getAsset(f); if (!a) continue; const small = hold ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const input = small ?? pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); if (!input) continue;
-      const [width, height] = displaySizeOf(a) ?? [16, 9]; out = { media: id, input, file: here.get(f) ?? here.get(id) ?? null, hold, width, height }; break;
-    }
-    kept.set(id, out); return out;
-  };
-  return { root, media, heldOf, reading };
-}
-
-// `--clip`: one clip closely, from one second to another, on one picture, each still with its second. It needs no form and writes
-// nothing down. The file is named by its name, its number or its id.
-const CLOSE = 12; export const MOST_CLOSE = 24;
-export async function clipIn(store, project, dir, said, { from = null, to = null, stills = null } = {}) {
-  if (stills !== null && !(Number.isInteger(stills) && stills >= 1 && stills <= MOST_CLOSE)) throw new Said(`--stills is how many, 1 to ${MOST_CLOSE}.`);
-  const second = (v, k) => { if (v === null) return null; const n = Number(v); if (!(Number.isFinite(n) && n >= 0)) throw new Said(`With --clip, --${k} is a second of the clip, as 12.5.`); return n; };
-  const { hits } = ASSET_ID.test(said) ? { hits: store.inProject(project, said) ? [said] : [] } : createNamedClips({ store, heldOf: (id) => store.heldOf(id), shown: () => true }).clipsCalled(project, said);
-  const seconds = (id) => Math.round((store.getAsset(id)?.duration ?? 0) * 10) / 10;
-  if (hits.length > 1) throw new Said(`${hits.length} clips have the name ${said}: ${hits.slice(0, 6).map((id) => `${id} (${seconds(id)} s)`).join(', ')}. Give the id of the one you mean.`);
-  const of = mediaOf(store, project, dir); const id = hits[0]; const asset = id ? store.getAsset(id) : null;
-  if (!asset || of.heldOf(id) === true) throw new Said(`No clip of this film is called ${said}. cut0 kit clips ${word(dir)} lists their names.`);
-  if (asset.type !== 'video' || !(asset.duration > 0)) throw new Said(`${said} is not a clip that plays.`);
-  const m = of.media(id); if (!m) throw new Said(`${said} is not on this Mac now, so it cannot be looked at.`);
-  const [a, b] = [second(from, 'from') ?? 0, Math.min(second(to, 'to') ?? asset.duration, asset.duration)]; if (!(b > a)) throw new Said(`${said} is ${seconds(id)} s long: --to is later than --from, and both are inside it.`);
-  const n = stills ?? Math.max(1, Math.min(CLOSE, Math.ceil(b - a - 1e-6))); const share = (b - a) / n;
-  const times = [...new Set(secondsOf({ seconds: b, hold: [...(m.hold ?? []), ...(a > 0 ? [[0, a]] : [])] }, n, share >= 0.5 ? undefined : (x) => Math.round(x * 100) / 100))];
-  if (!times.length) throw new Said('The person holds back all of that stretch, so there is no picture of it.');
-  const folder = path.join(sheetFolder(store, path.join(dir, 'frames')), 'look'); dropHeld(folder, of.heldOf); const name = path.basename(m.file ?? said);
-  const { pages } = await pagesOf([{ ...m, seconds: asset.duration, label: `${name}  ${Math.round(a * 100) / 100} to ${Math.round(b * 100) / 100} s`, times }], folder, { name: `clip-${id}-${a}-${b}-${n}`, size: 'large', most: 1 });
-  const allowed = store.settingOf(project, FRAMES) === true; const file = pages[0]?.file; if (!file) throw new Said(`No picture could be had of ${said}.`);
-  return { project, asset: id, from_s: a, to_s: b, sheet: file, times, line: [`${plural(times.length, 'still')} of ${name}, ${times[0]} to ${times.at(-1)} s, the second on each: ${file}`, m.hold ? 'What the person holds back in it is left out.' : null, allowed ? null : FRAMES_ASK].filter(Boolean).join('\n') };
 }
 
 // The happenings that go on the next pages: as many as fit, one at least.
