@@ -20,6 +20,7 @@ import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
 import { shotEndsInFilm } from './continuity/shot-ends.mjs';
 import { sceneProblems } from './problems-scene.mjs';
 import { stretchLine, stretchesOf } from './stretches.mjs';
+import { parseNoteOrigin } from './note-origin.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
@@ -99,8 +100,11 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
 
   const keeps = keptInFilm(store, project, tl, { agent: true, root });
   for (const x of keeps.lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });
+  // The first minute of a film alone answers for nothing that comes after it.
+  const ends = tl.first_minute ? Math.max(0, ...tl.shots.map((s) => s.film_out_s)) : Infinity;
+  const laterThanIt = (x) => { const on = ends < Infinity ? parseNoteOrigin(store.getPrecedent(x.id)?.origin) : null; return !!on && (on.until ?? on.t) > ends; };
   for (const x of stretchesOf(store).inFilm(project, { root, name })) {
-    if (x.state === 'whole' || !seen(x.private ? 'P' : 'D')) continue;
+    if (x.state === 'whole' || !seen(x.private ? 'P' : 'D') || laterThanIt(x)) continue;
     add({ blocking: true, source: 'not to touch', check: 'stretch_changed', says: stretchLine(x, { shown: (r) => reader.shown(r) }), id: x.id });
   }
 
@@ -109,7 +113,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   const moment = (x, more) => { if (reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })) add({ source: 'moment', clips: [x.clip], id: x.id, ...more, says: `${more.says}${x.text ? `: "${x.text}"` : '.'}` }); };
   for (const x of used) moment(x, { check: 'no_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they said no to that moment` });
   for (const x of unsure) moment(x, { check: 'unsure_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they were not sure about that moment` });
-  for (const x of missed) moment(x, { check: 'yes_left_out', says: `They said yes to ${momentWords(x)}, and no cut has had it` });
+  if (!tl.first_minute) for (const x of missed) moment(x, { check: 'yes_left_out', says: `They said yes to ${momentWords(x)}, and no cut has had it` });
 
   // How the scenes are told, as far as it is measured: waits, faces, the way to a laugh, a clip in two parts, a sentence without what comes of it.
   const scene = sceneProblems(store, project, tl, reader, { size: sizeOf(store, project, root) });
