@@ -162,22 +162,27 @@ function further(line, mine, others, pairs) {
 }
 
 // In which order the clips of a camera were made: by its clock, or by the numbers it gives its files, which go on where its clock
-// was set back and two of its settings lie over each other.
-function orders(mine) { const by = [{ by: 'time', list: sorted(mine) }]; if (mine.every((c) => c.n !== null && c.n !== undefined) && new Set(mine.map((c) => c.count)).size === 1) by.push({ by: 'count', list: mine.toSorted((a, b) => a.n - b.n || a.start - b.start) }); return by; }
+// was set back and two of its settings lie over each other. Those are held first where they show that it was, a few times at most: numbers
+// that began anew on every card go back and forth.
+function orders(mine) {
+  const by = [{ by: 'time', list: sorted(mine) }]; if (!mine.every((c) => c.n !== null && c.n !== undefined) || new Set(mine.map((c) => c.count)).size !== 1) return by;
+  const list = mine.toSorted((a, b) => a.n - b.n || a.start - b.start); const backs = list.filter((c, i) => i && c.start < list[i - 1].start - DAY_S).length; return backs > 0 && backs <= MOST_BACKS ? [{ by: 'count', list }, ...by] : [...by, { by: 'count', list }];
+}
+const MOST_BACKS = 6;
 // The clips each line stands for: from its pairs outward, up to where the clock was set again.
 function reaches(order, lines, span) {
   const { list } = order; const at = new Map(list.map((c, i) => [c, i])); const runs = lines.map((line) => { const i = line.pairs.map((p) => at.get(p.a)); return { line, from: Math.min(...i), to: Math.max(...i) }; }).sort((p, q) => p.from - q.from);
   for (let i = 1; i < runs.length; i += 1) if (runs[i].from <= runs[i - 1].to) return null;
-  const back = (i) => order.by === 'count' && list[i + 1].start < list[i].start - 3600; const gap = (i) => list[i + 1].start - list[i].start;
+  const back = (i, by = 3600) => order.by === 'count' && list[i + 1].start < list[i].start - by; const gap = (i) => list[i + 1].start - list[i].start;
   for (const r of runs) for (let i = r.from; i < r.to; i += 1) if (back(i)) return null;
-  // The clips past a break belong to the line unless they would be right as they are and are not where it puts them.
-  const own = (r, i) => { const t = list[i].start; const moved = t + offAt(r.line, t); return Math.abs(offAt(r.line, t)) <= FAR_S || inside(span, moved) || !inside(span, t); };
+  // The clips past its pairs belong to the line for as long as it puts them where the film was filmed, and up to where the clock went back by days.
+  const own = (r, i) => { const t = list[i].start; const add = offAt(r.line, t); return Math.abs(add) <= FAR_S || inside(span, t + add); };
   runs.forEach((r, k) => {
     const [before, after] = [runs[k - 1], runs[k + 1]];
-    while (r.from > 0 && !back(r.from - 1) && (!before || r.from - 1 > before.end) && own(r, r.from - 1)) r.from -= 1;
+    while (r.from > 0 && !back(r.from - 1, DAY_S) && (!before || r.from - 1 > before.end) && own(r, r.from - 1)) r.from -= 1;
     let last = list.length - 1;
     if (after) { let cut = null; for (let i = r.to; i < after.from; i += 1) if (back(i)) { cut = i; break; } else if (cut === null || gap(i) > gap(cut)) cut = i; last = cut; }
-    while (r.to < last && !back(r.to) && own(r, r.to + 1)) r.to += 1; r.end = after ? last : r.to;
+    while (r.to < last && !back(r.to, DAY_S) && own(r, r.to + 1)) r.to += 1; r.end = after ? last : r.to;
   });
   return runs.map((r) => ({ line: r.line, clips: list.slice(r.from, r.to + 1) }));
 }
@@ -199,6 +204,8 @@ export function settingsOf(mine, others, span) {
       if (line.pairs.length < 2 && !(isFar(line) && good(line, near, list, all))) break;
       if (line.own) steady ??= line.per_day_s; lines.push(line); left = near; if (lines.length > 12) break;
     }
+    // Beside settings that stand, one pair alone may tell of another one, which is for the person to say.
+    const one = lines.length ? lineThrough(left, steady) : null; if (one?.pairs.length === 1 && isFar(one) && good(one, left.filter((p) => !one.pairs.includes(p)), list, all)) lines.push({ ...one, asks: true });
     return !lines.length ? null : { lines, pairs: lines.reduce((s, l) => s + l.pairs.length, 0), off: Math.max(...lines.map((l) => median(l.pairs.map((p) => offOf(l, p))))) };
   };
   // One pair alone: as alike as no two clips of other moments were, in three slices at least, no music, nothing else as good, and
@@ -212,7 +219,16 @@ export function settingsOf(mine, others, span) {
   if (!told) return []; let lines = told.lines.map((l) => ({ ...l, pairs: l.pairs.map((p) => (ends ? { ...p, a: p.a.of } : p)) }));
   // Within the days of the others a far difference has to be said by three pairs, on two days.
   lines = lines.filter((l) => isFar(l) || Math.abs(l.add_s) <= FAR_S || (l.pairs.length >= 3 && new Set(l.pairs.map((p) => Math.floor(p.a.start / DAY_S))).size >= 2));
-  return laidOut(lines, mine, span).map((s) => ({ ...s, ends }));
+  const asks = lines.filter((l) => l.asks || (lines.length === 1 && l.pairs.length === 1)); const out = laidOut(lines.filter((l) => !asks.includes(l)), mine, span).map((s) => heldTo({ ...s, ends }, all));
+  return [...out, ...asks.filter((l) => !out.some((s) => s.clips.includes(l.pairs[0].a))).map((l) => ({ ...l, clips: [l.pairs[0].a], by: 'time', ends, asks: true }))];
+}
+// Past the first and the last of its pairs a setting stands only while what it says bears out as often as between them: where as many clips lie beside
+// others as would have given EXPECTED pairs, and not one did, the clock was another there.
+const EXPECTED = 5;
+function heldTo(s, others) {
+  const near = (list) => pairsNear(list.filter((c) => c.env).map((c) => (s.ends ? { ...c, start: c.start - c.dur } : c)), others, (c) => offAt(s, c.start)); const at = new Set(s.pairs.map((p) => p.a)); const i = s.clips.map((c, k) => (at.has(c) ? k : -1)).filter((k) => k >= 0); const [lo, hi] = [Math.min(...i), Math.max(...i)];
+  const core = near(s.clips.slice(lo, hi + 1)); const share = core.pairs.length / Math.max(1, core.of); const fails = (list) => { const n = near(list); return n.of * share >= EXPECTED && !n.pairs.length; };
+  return { ...s, clips: s.clips.slice(lo && fails(s.clips.slice(0, lo)) ? lo : 0, hi < s.clips.length - 1 && fails(s.clips.slice(hi + 1)) ? hi + 1 : s.clips.length) };
 }
 // Settings that lie over each other in every order are not both true: the weaker goes.
 function laidOut(lines, mine, span) {
@@ -222,6 +238,7 @@ function laidOut(lines, mine, span) {
 // The settings of a camera of which somebody said what its clock lacked at some of its clips, one of which is enough: points
 // [{ a: clip, add, z }]. steady: the drift it is known to have.
 export function settingsBy(points, mine, span, steady = null) {
+  if (!(span[0] <= span[1])) span = [-Infinity, Infinity];
   const lines = []; let left = points; while (left.length) { const line = lineThrough(left, steady); if (!line) break; lines.push(line); left = left.filter((p) => !line.pairs.includes(p) && offOf(line, p) > OFF_S); } return laidOut(lines, mine, span);
 }
 
@@ -246,8 +263,13 @@ export function farClocks(clips, { done = new Set() } = {}) {
   const unsure = home.filter((c) => !settled.has(c.asset)); // their own clock is all there is
   for (const [cam, list] of [...by].toSorted((p, q) => q[1].length - p[1].length)) {
     if (done.has(cam) || (placed.has(cam) && list.every((c) => settled.has(c.asset)))) continue; const mine = list.some((c) => here.has(c));
-    const held = (all) => settingsOf(list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)), all.filter((c) => c.cam !== cam), span).filter(worth); let told = held([...settled.values()]); if (!told.length && unsure.some((c) => c.cam !== cam) && !mine) told = held(unsure).map((s) => ({ ...s, unsure: true })); if (!told.length) continue;
-    const [one] = told; if (told.length === 1 && one.pairs.length === 1) { out.push({ camera: cam, clips: list.length, settings: [], maybe: one }); continue; } out.push({ camera: cam, clips: list.length, settings: told });
+    const held = (all) => {
+      const others = all.filter((c) => c.cam !== cam); const those = list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)); const got = settingsOf(those, others, span);
+      // What was not reached is looked at by itself, as the clock may have been set to something else, of which less is heard.
+      const has = new Set(got.flatMap((s) => s.clips.map((c) => c.asset))); const rest = those.filter((c) => !c.known && !has.has(c.asset) && !(c.start >= span[0] - DAY_S && c.start <= span[1] + DAY_S)); const real = got.filter((s) => !s.asks); if (!real.length || !rest.length) return got.filter(worth);
+      const more = settingsOf(rest, others, span); return [...real, ...(more.length ? more : got.filter((s) => s.asks))].filter(worth);
+    }; let told = held([...settled.values()]); if (!told.length && unsure.some((c) => c.cam !== cam) && !mine) told = held(unsure).map((s) => ({ ...s, unsure: true })); if (!told.length) continue;
+    const maybe = told.find((s) => s.asks); told = told.filter((s) => !s.asks); out.push({ camera: cam, clips: list.length, settings: told, ...(maybe ? { maybe } : {}) });
     for (const s of told) for (const c of s.clips) settled.set(c.asset, { ...c, start: c.start + offAt(s, c.start) - (s.ends ? c.dur : 0) });
   }
   return out;
