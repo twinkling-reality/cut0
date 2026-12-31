@@ -61,7 +61,7 @@ import { createSentMarks } from './sent-films.mjs';
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, progressThrottleMs: 250, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'story_plan', 'story_way', 'happening', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label', 'clip_answer'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'story_plan', 'story_way', 'happening', 'clock', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label', 'clip_answer'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
 const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log', 'sent'];
@@ -187,6 +187,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     story_plan: (p) => pick(p, ['premise', 'parts', 'songs']),
     story_way: (p) => pick(p, ['action', 'from', 'name']),
     happening: (p) => pick(p, ['act', 'happening']),
+    clock: (p) => pick(p, ['act', 'camera']),
     range_fact: (p) => pick(p, ['asset', 'subject', 'from_s', 'to_s', 'kind', 'label', 'source', 'checked']),
     range_fact_check: (p) => pick(p, ['fact', 'checked', 'dispute']),
     note_status: (p) => pick(p, ['note', 'status', 'version', 'verified', 'reason']),

@@ -9,7 +9,8 @@
 //
 // Then a line is laid through the pairs: how far the clock is off, and how much that grows in a day. A pair that lies off it is
 // no pair, however well it fits. Where the clock was set again there is a line for each setting, and one pair never makes one.
-// A camera nothing agrees on stays as it is: a wrong correction is worse than none.
+// A camera nothing agrees on stays as it is: a wrong correction is worse than none. What one strong pair alone says is a question for
+// the person and moves nothing, as the same song on two evenings fits as well.
 import { envelopeUnit } from './derived-audio.mjs';
 import { ALONE, FAR_S, alikeAnywhere, clocksOf, comparisons, differenceOf, heardTheSame, isClear, meet } from './clocks.mjs';
 
@@ -201,7 +202,7 @@ export function settingsOf(mine, others, span) {
     return !lines.length ? null : { lines, pairs: lines.reduce((s, l) => s + l.pairs.length, 0), off: Math.max(...lines.map((l) => median(l.pairs.map((p) => offOf(l, p))))) };
   };
   // One pair alone: as alike as no two clips of other moments were, in three slices at least, no music, nothing else as good, and
-  // nothing beside it that speaks against it.
+  // nothing beside it that speaks against it. That is worth asking about.
   function good(line, rest, list, others_) {
     const [p] = line.pairs; if (p.z < ALONE || p.slices < 3 || (p.a.music && p.b.music) || rest.some((x) => x.z >= p.z * 0.7)) return false;
     const { pairs, of } = pairsNear(list.filter((c) => Math.abs(c.start - p.a.start) < DAY_S), others_, () => line.add_s, 3); return of - pairs.length <= 2;
@@ -235,7 +236,8 @@ export function homeOf(clips) {
   const camsIn = (g) => new Set(g.map((c) => c.cam)); const names = (g) => Number(g.some((c) => zoned.has(c.cam))); const [home] = groups.toSorted((p, q) => names(q) - names(p) || camsIn(q).size - camsIn(p).size || q[0].start - p[0].start); return { home, span: spanOf(home), zoned };
 }
 // clips: as clocksOf has them, start as the camera wrote it, each with said ([[second, word]]), n and count (the number in its name and
-// what that counts), music, and named (a camera is named in it). done: cameras somebody set by hand. Returns [{ camera, clips, settings }].
+// what that counts), music, and named (a camera is named in it). done: cameras somebody set by hand. Returns [{ camera, clips, settings, maybe }], maybe
+// being the setting that one pair alone says.
 export function farClocks(clips, { done = new Set() } = {}) {
   const by = Map.groupBy(clips.filter((c) => c.named && !c.loose), (c) => c.cam); const out = []; if (by.size < 2) return out; const known = clips.filter((c) => c.named && !c.loose);
   const { home, span, zoned } = homeOf(known); const here = new Set(home); const { cameras, timeOf } = clocksOf(home); const first = cameras[0].camera; const placed = new Set(cameras.filter((c) => c.against === first).map((c) => c.camera)); const settled = new Map();
@@ -244,7 +246,8 @@ export function farClocks(clips, { done = new Set() } = {}) {
   const unsure = home.filter((c) => !settled.has(c.asset)); // their own clock is all there is
   for (const [cam, list] of [...by].toSorted((p, q) => q[1].length - p[1].length)) {
     if (done.has(cam) || (placed.has(cam) && list.every((c) => settled.has(c.asset)))) continue; const mine = list.some((c) => here.has(c));
-    const held = (all) => settingsOf(list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)), all.filter((c) => c.cam !== cam), span).filter(worth); let told = held([...settled.values()]); if (!told.length && unsure.some((c) => c.cam !== cam) && !mine) told = held(unsure).map((s) => ({ ...s, unsure: true })); if (!told.length) continue; out.push({ camera: cam, clips: list.length, settings: told });
+    const held = (all) => settingsOf(list.map((c) => (settled.has(c.asset) ? { ...c, known: true } : c)), all.filter((c) => c.cam !== cam), span).filter(worth); let told = held([...settled.values()]); if (!told.length && unsure.some((c) => c.cam !== cam) && !mine) told = held(unsure).map((s) => ({ ...s, unsure: true })); if (!told.length) continue;
+    const [one] = told; if (told.length === 1 && one.pairs.length === 1) { out.push({ camera: cam, clips: list.length, settings: [], maybe: one }); continue; } out.push({ camera: cam, clips: list.length, settings: told });
     for (const s of told) for (const c of s.clips) settled.set(c.asset, { ...c, start: c.start + offAt(s, c.start) - (s.ends ? c.dur : 0) });
   }
   return out;

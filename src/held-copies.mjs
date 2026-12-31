@@ -45,12 +45,12 @@ export function filesOf(store, asset, among = null) {
   return at;
 }
 
-// When a file says it was recorded, in milliseconds; null when it does not, or not in which time zone.
+// When a file itself says it was recorded, whatever its clock was found to be off by, in milliseconds; null when it does not, or not in which time zone.
 function recorded(store, id) {
   let at = store.getAsset(id)?.taken;
   if (!at) {
     const row = store.db.prepare("SELECT value FROM main.observations WHERE asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1").get(id);
-    try { at = JSON.parse(row?.value ?? 'null')?.time; } catch { /* one that cannot be read says nothing */ }
+    try { const v = JSON.parse(row?.value ?? 'null'); at = v?.said?.time ?? v?.time; } catch { /* one that cannot be read says nothing */ }
   }
   const ms = /(?:z|[+-]\d\d:?\d\d)$/i.test(String(at ?? '')) ? Date.parse(at) : NaN;
   return Number.isFinite(ms) ? ms : null;

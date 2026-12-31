@@ -37,7 +37,7 @@ export function newestRuns(db) {
 // or they change nothing in it. After an event of any other kind all of it is read in full again. So a new
 // kind is safe without a word here and only slow, and is added once it is known to be harmless or is read.
 // Left out with intent: chain and log_format, after which the log may mean something else.
-const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold passkey check asset_tag project_title project_premise story_plan story_way happening clip_answer precedent practice
+const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold passkey check asset_tag project_title project_premise story_plan story_way happening clock clip_answer precedent practice
   concept_link branch version_state version_hold connector identity outlet placement lift override arc series reference fact setup payoff run_decision
   allow role_merge scene thread prior_route scene_work listen_decision connect disconnect batch range_fact range_fact_check note_status agent_ask
   person_name person_link place_name asset_label project folder claim post checkpoint export token revoke decision concept step action guide lift_proposal conflict
