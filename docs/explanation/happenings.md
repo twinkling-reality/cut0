@@ -81,6 +81,10 @@ filmed with them. cut0 looks for that by itself, in the background and only when
   again and again, or a song that is heard on several days, says nothing.
 - A clock also runs a little fast or slow, some seconds a day. So the pairs are laid on a line, and a clip months from the
   first pair is right as well. A clock that was set again on the way has a line for each setting.
+- A second camera is in the bag most of the time, so a handful of moments in months is all there may be. One very sure
+  pair then says where to look for the others: two more on one line with it are enough to move the clips.
+- Files that name no camera any more, as a program made them smaller or passed them on, go with the camera whose way of
+  numbering they keep in their name (`GX010042.mp4`, also behind other words), or that the same recording names elsewhere.
 - One pair alone moves nothing. It becomes a question to you, with both clips to look at. So does what a chat knows of a
   clip, and nothing moves before you say yes.
 - Photos that leave out their time zone lie whole hours beside the films of the same camera. The films tell the zone, or
@@ -90,7 +94,7 @@ A camera that nothing agrees on stays as it is. Nothing is written into your fil
 one that was found, and days, happenings, search, pairs and links go by the one that was found. What was written of a
 happening before stays with its clips when they come to another day.
 
-With the clip in hand on Footage, F shows what was moved ("GoPro · 480 clips moved by 2,417 days and 18 hours"), what that
+With the clip in hand on Footage, F shows what was moved ("GoPro · 310 clips moved by 1,204 days and 6 hours"), what that
 rests on, and what the camera wrote. Set Time takes the day and time of that one clip and moves the others of its camera
 with it; what that does is said before you save. One more clip some weeks from the first makes the drift right. Keep
 Camera Time leaves the camera as it wrote, and Take Back undoes what you said.

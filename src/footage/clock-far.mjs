@@ -8,7 +8,7 @@
 // counts only where they lie at the same place. What was said is compared here and goes nowhere.
 //
 // Then a line is laid through the pairs: how far the clock is off, and how much that grows in a day. A pair that lies off it is
-// no pair, however well it fits. Where the clock was set again there is a line for each setting, and one pair never makes one.
+// no pair, however well it fits. Where there are only a handful, one sure pair says where to look for the others (anchored). Where the clock was set again there is a line for each setting, and one pair never makes one.
 // A camera nothing agrees on stays as it is: a wrong correction is worse than none. What one strong pair alone says is a question for
 // the person and moves nothing, as the same song on two evenings fits as well.
 import { envelopeUnit } from './derived-audio.mjs';

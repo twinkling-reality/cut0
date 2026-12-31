@@ -37,7 +37,7 @@ export function lengthOf(s) {
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 // The clips a correction moves, each once however many files it has: [{ f, c }].
 const movedBy = (store, project, standing, camera) => { const { canonicalOf } = copyIndexOf(store, project); return filesSaid(store, project).filter((f) => f.cam === camera && (canonicalOf.get(f.asset) ?? f.asset) === f.asset).map((f) => ({ f, c: correctionOf(standing, f) })).filter((x) => x.c); };
-// One line of what is moved: "GoPro · 480 clips move by 2,417 days and 18 hours". Where a clock was set again on the way the settings differ, and each is said.
+// One line of what is moved: "GoPro · 310 clips move by 1,204 days and 6 hours". Where a clock was set again on the way the settings differ, and each is said.
 function moveLine(camera, moved, said = 'move') {
   const parts = [...Map.groupBy(moved, (x) => x.c.setting)].map(([, list]) => `${count(list.length, 'clip')} ${said === 'move' && list.length === 1 ? 'moves' : said} by ${lengthOf(middle(list.map((x) => x.c.add_s)))}`); return `${camera} \u00b7 ${parts.length ? parts.join(', ') : 'no clip moves'}`;
 }
