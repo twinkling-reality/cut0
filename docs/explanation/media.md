@@ -595,19 +595,21 @@ after a second, or what set it up.
 | Kind | What makes it |
 |---|---|
 | `cause` | A vow, a warning or a bet and the very thing done later, a [pair to look at](#something-said-and-what-came-otherwise), a set-up and pay-off somebody sent, or the last words before a sudden movement and a splash or a crash at once |
-| `joke` | The same words again with a laugh, or a thing that comes up again in the very line the laugh comes on. A single word is one only where they laughed about it both times |
+| `joke` | The same words again with a laugh, or one certain thing (as for `back`) that comes up again in the very line the laugh comes on. Any other thing only where it was said that they would do it, or where they laughed about it both times and it is nothing that every house or street has |
 | `answer` | A question that names a thing and, in a later clip, something said or seen about it |
 | `missing` | One of the ten people seen most, gone from at least three happenings of those they are usually with, and back in a moment worth it: people laugh, something turns or goes wrong, or it is the best of its happening |
-| `back` | A thing or a line that comes up again |
-| `person`, `place` | The same one at least seven days apart, a person only where somebody named or described them |
+| `back` | A line that is said again, or one certain thing: it has a name, a person or an agent who looked noted it as one that comes back, or at both ends it is "my" or "this" one, comes up "again", or is lost, found, given, made or broken. A fence here and a fence there are two of a kind and no link |
+| `person` | The same one at least seven days apart, only where somebody named or described them |
+| `place` | One spot, by a name of its own or by its looks, at least seven days apart, where something is otherwise: nobody there and then many people, by day and at night, the first day and the last. A kind of place, such as "a cafe", is none |
 | `shape`, `movement` | People stand in the same places of the picture, or the camera is led the same way at about the same speed |
 
 Words count by how rare they are in this film. A word that many happenings have makes no link alone, nor do about 3,000 that people say or
 write of anything, such as "table", "feel" or "serious". So a sentence of nothing else, like "What are you going to do", joins nothing,
-however seldom it stands in the film. What lies far apart in time and is rare comes first. How many happenings a rare word may be in hardly grows
+however seldom it stands in the film. How many happenings a rare word may be in hardly grows
 with the film: 3 in a small one and 4 in a large one, or 8 where somebody who looked said that the thing may come back. From 80 happenings
 on it is the days that count, a single word in both says less, and what the two sentences have in common besides says more. A link whose
-own rule gives it less than 0.45 is not told, and of each kind only the best 4 to 12 are kept, 40 in all. So a film of any size has few, and one with nothing to join has none.
+own rule gives it less than 0.45 is not told, and of each kind only the best 2 to 8 are kept, no more than two of one thing. So a film of any size has few, and one with nothing to
+join has none. Causes and jokes come first, then `missing`, `answer`, `back` and `place`, then the others, and within a kind the surest.
 
 **When something was filmed.** Clips of a camera whose clock lies half a year or more from all others are in doubt (`clocks` says how many). What came first and
 how much later is not taken from them, so between them and the others there is no link. Two clips of two cameras in which one line of seven words or
@@ -627,21 +629,21 @@ and 2 GB of memory. Meanwhile it went on answering: what joins the shots of a pa
 links up to 94 ms, most of it to see which clips are copies. That is known only after the first look at the copies after a start, which
 reads what is kept of every clip. It begins by itself 3 seconds after a start and is done in turns with whatever else is asked for: it took 8 seconds of
 a very busy Mac, and held cut0 for 81 ms at the longest. Who asks before it is done waits for it, and nobody else does.
-A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and only runs when
-nothing else is to be done.
+A clip is held beside each other clip once, and what was compared stays. It begins when somebody first asks for links and waits in the line
+of new footage. What is caught up on for clips from before, such as hours of faces, does not hold it up.
 
 **What it misses.** On a made-up half year of 79 clips all ten planted links came back, and nothing else. The rules were made on that set, and
-made narrower after the first links of a real film were read, most of which did not hold. With the same ten links among 1,000 clips, whose words come as often as words do in talk, all ten came
-back among 26 links, seven of them the first seven, with three of the first ten not planted. In 3,500 clips eight of the ten came
-back among 37, with four of the first ten not planted. Those films are made up too, and what the rest is
-worth in a real one is for whoever reads it. On two sets written without sight of the rules, and only measured on, two and none of ten came back
-with their kind, among five and four links. That is the price: few are told, and most that somebody would see are missed. People say a thing in other words the second time, and ordinary code does not
+made narrower twice after the links of a real film were read, most of which did not hold or were worth nothing. With the same ten links among 1,000 clips, whose words come as often as words do
+in talk, all ten came back among 24 links, with six of the first ten not planted: words and laughs strewn at random meet by chance. In 3,500 clips there were 24 too, and seven of the ten:
+the other three were planted in a way that the rules turn down since. What the links of a real film are worth is for whoever reads them. On two sets
+written without sight of the rules two and none of ten came back with their kind, among three and no links. That is the price: few are told, and most that somebody would see are missed. People say a thing in other words the second time, and ordinary code does not
 see that "not a single puncture" and a wheel in a ditch are one story.
 
 So where the owner has turned on Describe on This Mac, the model on this Mac is asked about the pairs that have a little in common, words
-alone, at most two for each clip, 400 in a film, and none twice. With a stand-in that is never wrong, eight and six of ten came back, which is the most that
+alone, at most two for each clip, 400 in a film, and none twice. The best hundred come before what is caught up on for clips from before, and take a minute or two. The others
+wait until nothing else is to be done. `by_words` in the answer says how many still wait. With a stand-in that is never wrong, eight and six of ten came back, which is the most that
 way can give. With the real model, before the rules were made narrower, five of ten of the second set came back, with five of the first ten not planted, in 27 seconds for 36 pairs
-(`scripts/links-eval/run.mjs`). On another set written the same way it was seven of ten, where words alone had found four. What it says is marked as a guess by the model. Nor was it measured on
+(`scripts/links-eval/run.mjs`). On another set written the same way it was seven of ten, where words alone had found four. What it says is marked as a guess by the model, and a thing that it takes for the same one is not held against the rule for one certain thing. Nor was it measured on
 real pictures how alike two of them must be to be one place.
 
 ## What happens when in a clip
