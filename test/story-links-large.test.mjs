@@ -30,11 +30,11 @@ const measured = async (f) => { held.reset(); await wait(25); const x = await f(
 
 const madeAt = () => d.store.db.prepare('SELECT made FROM link_sets WHERE project = ? AND reader = ?').get(p, kindOf(agent, p)).made;
 
-test('some hundreds of links at the most, and the planted ones among the first', { timeout: 300000 }, async (t) => {
+test('forty links at the most, and the planted ones among the first', { timeout: 300000 }, async (t) => {
   await waitFor(async () => { const r = await read(`cut0://links/${p}`); return r.links && !r.pictures && !r.made; }, { timeoutMs: 280000, everyMs: 500 });
   const r = await read(`cut0://links/${p}?limit=60`); const all = lastSet(d.store, p, agent).list(); const h = heldAgainst(made.plants, all.map((x) => ({ kind: x.kind, also: x.more, from: { ...x.a, asset: x.a.clip }, to: { ...x.b, asset: x.b.clip }, also_from: x.also.map((e) => ({ asset: e.clip })) }))); const top = heldAgainst(made.plants, r.links);
   for (const [i, x] of h.ranks.entries()) t.diagnostic(`${x.kind}, ${x.name}: rank ${top.ranks[i].rank ?? '-'} of those told, ${x.rank ?? '-'} of all`); t.diagnostic(`${CLIPS} clips: ${r.total} links ${JSON.stringify(r.kinds)}, ${h.found} of ${made.plants.length} planted found, ${top.wrong.length} of the first ten not planted`);
-  assert.ok(r.total <= 400, `${r.total} links`); assert.ok(h.found >= 8, JSON.stringify(h.ranks)); assert.ok(top.ranks.filter((x) => x.rank && x.rank <= 15).length >= 5, JSON.stringify(top.ranks)); assert.ok(top.wrong.length <= 6);
+  assert.ok(r.total <= 40, `${r.total} links`); assert.ok(h.found >= 8, JSON.stringify(h.ranks)); assert.ok(top.ranks.filter((x) => x.rank && x.rank <= 15).length >= 5, JSON.stringify(top.ranks)); assert.ok(top.wrong.length <= 6);
 });
 
 test('cut0 is not held up while links are put together, nor by a page that asks what joins two shots right after a write', { timeout: 200000 }, async (t) => {

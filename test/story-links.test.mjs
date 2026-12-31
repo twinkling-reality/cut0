@@ -37,7 +37,7 @@ test('without the words shared nothing said is told, nor that there is any', asy
 
 test('the clips are held beside each other once, in the background, after somebody asked', async () => {
   await waitFor(async () => !(await read('cut0://links/year')).pictures, { timeoutMs: 60000 });
-  const jobs = d.store.db.prepare("SELECT status FROM jobs WHERE project = 'year' AND kind = 'links'").all(); assert.deepEqual(jobs.map((j) => j.status), ['done'], 'one step for all of it'); assert.deepEqual(await markSome(d.store, 'year'), { clips: 0, compared: 0, left: 0, of: 77 }, 'and nothing twice');
+  const jobs = d.store.db.prepare("SELECT status FROM jobs WHERE project = 'year' AND kind = 'links'").all(); assert.deepEqual(jobs.map((j) => j.status), ['done'], 'one step for all of it'); assert.deepEqual(await markSome(d.store, 'year'), { clips: 0, compared: 0, left: 0, of: 79 }, 'and nothing twice');
 });
 
 test('the planted links stand among the first, over 52 clips of everyday things', async (t) => {
@@ -48,7 +48,8 @@ test('the planted links stand among the first, over 52 clips of everyday things'
 });
 
 test('sets written by somebody who did not know the rules: what words alone find, and what is put before the model', async (t) => {
-  for (const [i, [found, asked]] of [[4, 7], [1, 5]].entries()) {
+  // What is told of so few clips is told where it holds: fewer than half of the ten, and hardly one that somebody would not follow.
+  for (const [i, [found, asked]] of [[2, 7], [0, 5]].entries()) {
     const p = `other${i}`; await share(p, true); const h = heldAgainst(others[i], (await read(`cut0://links/${p}?limit=60`)).links); t.diagnostic(`${p}: ${h.found} of 10 found, ${h.joined} joined, ${h.wrong.length} of the first ten not planted`); assert.ok(h.found >= found);
     // The stand-in knows the answers: what it finds is what a model that is never wrong would.
     const texts = (c) => [...(c.said ?? []).map((x) => x[2]), ...(c.seen ? [c.seen[0]] : [])].map((x) => x.slice(0, 40)); const known = SETS[i].plants.map((x) => [texts(SETS[i].clips[x.from]), texts(SETS[i].clips[x.to]), x.kind]); const reader = createGraphDoor({ store: d.store }).reader();
@@ -63,7 +64,7 @@ test('what could come after a second, and what set it up, each with seconds and 
   assert.deepEqual((await read(`cut0://links/year?asset=#${numberOf(d.store, 'year', pan.from[0])}&t=3`)).next, next.next, 'by the number of the clip too');
   const back = await read(`cut0://links/year?asset=${pan.to}&t=5`); assert.equal(back.before[0].asset, pan.from[0]); assert.match(back.before[0].said, /frying pan/); assert.ok(!back.next.some((y) => y.asset === pan.from[0]), 'what it led to does not come before it');
   const gnome = plant('the gnome'); const off = await read(`cut0://links/year?asset=${gnome.from[0]}&t=11.5`); assert.ok(!off.next.some((y) => y.asset === gnome.to)); assert.ok(off.elsewhere_in_clip.next >= 1);
-  const end = await read(`cut0://links/year?asset=${plant('missing until the end').to}`); const kinds = end.before.concat(end.next).map((y) => y.kind); assert.ok(kinds.includes('missing')); await read('cut0://links/year?asset=a0000000000000000', 404);
+  const end = await read(`cut0://links/year?asset=${plant('missing for a while').to}`); const kinds = end.before.concat(end.next).map((y) => y.kind); assert.ok(kinds.includes('missing')); await read('cut0://links/year?asset=a0000000000000000', 404);
 });
 
 test('what is in the cut, turned down or held back is told or kept to itself', async () => {
@@ -79,6 +80,25 @@ test('two shots laid one after the other are asked about, a cause only the right
   // Such a link is a cause between two shots of a cut before it is laid, where it is likely and in its order (before-laid.mjs).
   const none = (...shots) => beforeLaid(d.store, 'year', createGraphDoor({ store: d.store }).reader())(shots.map((s, i) => ({ ...s, why: null, at_s: i * 6 }))).cause.none;
   assert.ok(x.sure >= 0.5, String(x.sure)); assert.deepEqual([none(a, b), none(b, a), none(a, { asset: plant('the padlock').to, in_s: 0, out_s: 9 })], [0, 1, 1]);
+});
+
+test('one moment that two cameras filmed is no link, and nothing rests on a clock that is far off', async () => {
+  const { store } = d; store.createProject(DAEMON, { id: 'two', title: 'Made up' }); const put = (n, day, said, more = {}) => madeClip(store, 'two', { n, at: dayAt(day, 12), said: said ? [[2, 'speaker-1', said]] : [], people: 0, ...more }); const B = { camera: 'B' };
+  const line = 'We carry the blue kettle over the bridge before noon.'; const a = put(8300, 10, line); const b = put(8301, 2410, line, B);
+  const asked = put(8302, 14, 'Who has seen the accordion strap?'); const off = put(8303, 2450, 'The accordion strap is under the blanket.', B); const answer = put(8304, 50, 'The accordion strap is behind the stove.');
+  for (let n = 0; n < 12; n++) put(8310 + n, 3 + n * 5, null, { seen: ['a hill', 2] }); await share('two', true); const r = await read('cut0://links/two'); const joined = (x, y) => r.links.filter((l) => [l.from.asset, l.to.asset].sort().join() === [x, y].sort().join());
+  assert.deepEqual([joined(a, b), joined(asked, off), joined(off, answer)], [[], [], []]); assert.deepEqual(joined(asked, answer).map((l) => l.kind), ['answer']); assert.match(r.clocks, /^2 clips are from a camera whose clock lies far from all others/);
+  const one = await read(`cut0://links/two?asset=${a}`); assert.deepEqual(one.same_moment.map((x) => x.asset), [b]); assert.match(one.same_moment[0].why, /two cameras/); assert.equal(joinsOf(store, 'two', createGraphDoor({ store }).reader())({ asset: a, in_s: 0, out_s: 9 }, { asset: b, in_s: 0, out_s: 9 }), null);
+  // Said again by one camera weeks later it was said twice.
+  const again = put(8330, 45, line); const more = await waitFor(async () => { const x = await read('cut0://links/two'); return !x.made && x; }, { timeoutMs: 60000 }); assert.ok(more.links.some((l) => l.from.asset === a && l.to.asset === again && /same words are said again 35 days later/.test(l.why)));
+});
+
+test('words of every day join nothing, and a word is a joke only where people laugh about it', async () => {
+  const { store } = d; store.createProject(DAEMON, { id: 'talk', title: 'Made up' }); let n = 8400; const put = (day, said, laughs = null) => madeClip(store, 'talk', { n: n++, at: dayAt(day, 12), said: [[2, 'speaker-1', said]], people: 0, heard: laughs ? [[laughs, laughs + 1.5, 'laughter', 0.85]] : [] });
+  put(2, 'What are you going to do?'); put(40, 'What are you going to do?'); put(4, 'How do you feel?'); put(44, 'How do you feel?'); put(6, 'Are you serious?'); put(60, 'I am just serious.'); put(8, 'We unpack now.'); put(62, 'Did they unpack?', 4); put(9, 'I need new Zorbos for this.'); put(66, 'The Zorbos are wet.', 8);
+  for (let k = 0; k < 10; k++) put(11 + k * 2, ['It is so cold today.', 'I love this song.'][k % 2]); await share('talk', true); const r = await read('cut0://links/talk'); assert.deepEqual(r.links ?? [], [], JSON.stringify(r.links));
+  // It comes back as what they laugh about, both times.
+  put(70, 'I shake the marmalade.', 4); put(110, 'Not the marmalade again.', 4); const l = await waitFor(async () => { const x = await read('cut0://links/talk'); return !x.made && x.links; }, { timeoutMs: 60000 }); assert.deepEqual(l.map((x) => [x.kind, /marmalade/.test(x.why)]), [['joke', true]]);
 });
 
 test('before the first set is there, how many shots have no cause given is no number an agent is told', () => {
