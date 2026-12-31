@@ -311,7 +311,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await liked(false);
   await ev('document.querySelector("[data-act=like]").click()');
   await liked(true);
-  assert.deepEqual(await comments(), ['0:02 +']);
+  await becomes(comments, ['0:02 +']);
   const last = keptShots(d.store, 'made').at(-1);
   assert.deepEqual([last.asset, last.in_s, last.out_s, last.liked_in], [asset, 0, 1, { version: branch, shot: 2 }]);
   await key('Escape');
