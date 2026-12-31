@@ -649,11 +649,13 @@ Every press is answered within 100 ms, whatever cut0 is doing. One module holds 
 | --- | --- |
 | A button that sends something, or its key | Three small frames in the place of its words, lit one after the other, in the button's own size. Pressed again it does nothing, so nothing goes twice. |
 | A switch or a choice | The new state. Pressed again meanwhile, the last choice is what is saved. |
+| `Return` in a field | The same three frames at the end of the field. |
 | What has something read | The same three frames, where nothing else on the page changed by the press. |
 
 It works until what is read again because of it is there. Refused, it is as before, with why it was refused. After ten
 seconds the top line says what is waited for: cut0, the folder window on this Mac, or the passkey. How far it is is never
-shown there, as cut0 does not know it. What goes to an agent, and what is taken out, is shown as done only once cut0 has it.
+shown there, as cut0 does not know it. What goes to an agent, and what cannot be undone, is
+shown as done only once cut0 has it.
 
 A page has its frame at once. From 200 ms on, still grey shapes stand where its pictures and lines will be
 (`src/board/waiting.js`). One that could not be read says so, with `Try Again`.
