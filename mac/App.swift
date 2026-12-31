@@ -274,6 +274,90 @@ final class Engine {
   }
 }
 
+// cut0's name, drawn from the page's own file of it (src/board/name.svg): the letters, the ring of the 0 and the film inside it.
+// While cut0 is at work the film runs, one of its five frames lit after the other. That is the screen's own work and not this
+// program's, so it goes on evenly while cut0 is busy. The page has the same (src/board/board.css .only-runs).
+final class Logo: NSView {
+  static let shape: CGFloat = 962 / 2647.73
+  private static let lit = CGColor(srgbRed: 252 / 255, green: 253 / 255, blue: 253 / 255, alpha: 1)
+  private static let dark = CGColor(srgbRed: 17 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1)
+  private let whole = CALayer()
+  private var frames: [CAShapeLayer] = []
+  var runs = false { didSet { if runs != oldValue { run() } } }
+  override var isFlipped: Bool { true }
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(whole)
+    whole.anchorPoint = .zero
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityLabel("cut0")
+    guard let at = Bundle.main.resourceURL?.appendingPathComponent("engine/src/board/name.svg"), let text = try? String(contentsOf: at, encoding: .utf8),
+      let find = try? NSRegularExpression(pattern: "fill=\"#([0-9a-f]{6})\"[^>]* d=\"([^\"]+)\"") else { return }
+    let ns = text as NSString
+    let parts = find.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { (ns.substring(with: $0.range(at: 1)), ns.substring(with: $0.range(at: 2))) }
+    for (i, (fill, d)) in parts.enumerated() {
+      let rgb = Int(fill, radix: 16) ?? 0
+      // After the letters, the ring and the band come the frames, several in one path.
+      for one in i < 3 ? [d] : d.split(separator: "M").map({ "M" + $0 }) {
+        let l = CAShapeLayer()
+        l.path = Logo.path(one)
+        l.fillRule = .evenOdd
+        l.fillColor = CGColor(srgbRed: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        whole.addSublayer(l)
+        if i >= 3 { frames.append(l) }
+      }
+    }
+    frames.sort { $0.path!.boundingBox.midY < $1.path!.boundingBox.midY }
+  }
+  required init?(coder: NSCoder) { nil }
+
+  // The file has only these five, each with its places in full.
+  private static func path(_ d: String) -> CGPath {
+    let p = CGMutablePath()
+    let read = Scanner(string: d)
+    read.charactersToBeSkipped = CharacterSet(charactersIn: " ,\n")
+    var does: Character = "M"
+    func at() -> CGPoint { CGPoint(x: read.scanDouble() ?? 0, y: read.scanDouble() ?? 0) }
+    while !read.isAtEnd {
+      if let c = "MLCQZ".first(where: { read.scanString(String($0)) != nil }) { does = c } else if does == "Z" { break }
+      switch does {
+      case "M": p.move(to: at()); does = "L"
+      case "L": p.addLine(to: at())
+      case "C": let a = at(), b = at(); p.addCurve(to: at(), control1: a, control2: b)
+      case "Q": let a = at(); p.addQuadCurve(to: at(), control: a)
+      default: p.closeSubpath()
+      }
+    }
+    return p
+  }
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    whole.setAffineTransform(CGAffineTransform(scaleX: bounds.width / 2647.73, y: bounds.width / 2647.73))
+    for l in whole.sublayers ?? [] { l.contentsScale = (window?.backingScaleFactor ?? 2) * max(0.05, bounds.width / 2647.73) }
+    CATransaction.commit()
+  }
+  private func run() {
+    for (i, l) in frames.enumerated() {
+      l.removeAllAnimations()
+      guard runs, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
+      let a = CAKeyframeAnimation(keyPath: "fillColor")
+      a.values = [Logo.lit, Logo.dark]
+      a.keyTimes = [0, 0.2, 1]
+      a.calculationMode = .discrete
+      a.duration = 1
+      a.timeOffset = Double(5 - i) * 0.2
+      a.repeatCount = .infinity
+      a.isRemovedOnCompletion = false
+      l.add(a, forKey: "runs")
+    }
+  }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply {
   private var window: NSWindow!
   private var web: WKWebView!
@@ -291,7 +375,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private var titleObservation: NSKeyValueObservation?
   private let copy = Copy()
   private var away = 0
-  private let spinner = NSProgressIndicator()
+  private let logo = Logo()
   private let said = NSTextField(wrappingLabelWithString: "")
   private let under = NSStackView()
   private var space: NSLayoutConstraint!
@@ -366,13 +450,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     window.titlebarAppearsTransparent = true
     // The board has one look, a light one: the window around it is the same, whatever the Mac is set to.
     window.appearance = NSAppearance(named: .aqua)
-    window.backgroundColor = NSColor(srgbRed: 252 / 255, green: 253 / 255, blue: 253 / 255, alpha: 1)
+    window.backgroundColor = NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 246 / 255, alpha: 1) // --page in board.css
     window.minSize = NSSize(width: 960, height: 640)
     window.isReleasedWhenClosed = false
     window.delegate = self
     let room = NSView()
-    spinner.style = .spinning
-    spinner.controlSize = .small
     said.textColor = .secondaryLabelColor
     said.isSelectable = false
     said.alignment = .center
@@ -386,12 +468,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     let all = NSView()
     cover = all
     for v in [web!, all] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; room.addSubview(v) }
-    for v in [spinner, said, under, act] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; all.addSubview(v) }
-    // The words keep the middle, with the spinner above, what stands under them and the button below: they stay where they are
-    // when one of the two comes or goes.
+    for v in [logo, said, under, act] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; all.addSubview(v) }
+    // cut0's name stands where the page has it while it opens (src/board/board.css .only.waits), so that the page comes in under
+    // it with nothing moving; the words, what stands under them and the button follow below, and stay where they are when one of
+    // them comes or goes.
+    let wide = logo.widthAnchor.constraint(equalTo: all.widthAnchor, multiplier: 0.26)
+    wide.priority = .defaultHigh
     NSLayoutConstraint.activate([
-      said.centerXAnchor.constraint(equalTo: all.centerXAnchor), said.centerYAnchor.constraint(equalTo: all.centerYAnchor),
-      spinner.centerXAnchor.constraint(equalTo: all.centerXAnchor), spinner.bottomAnchor.constraint(equalTo: said.topAnchor, constant: -16),
+      said.centerXAnchor.constraint(equalTo: all.centerXAnchor), said.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 32),
+      wide, logo.widthAnchor.constraint(greaterThanOrEqualToConstant: 200), logo.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+      logo.heightAnchor.constraint(equalTo: logo.widthAnchor, multiplier: Logo.shape), logo.centerXAnchor.constraint(equalTo: all.centerXAnchor),
+      NSLayoutConstraint(item: logo, attribute: .centerY, relatedBy: .equal, toItem: all, attribute: .bottom, multiplier: 0.42, constant: 0),
       act.centerXAnchor.constraint(equalTo: all.centerXAnchor), act.topAnchor.constraint(equalTo: under.bottomAnchor, constant: 16),
       space, under.centerXAnchor.constraint(equalTo: all.centerXAnchor),
       all.topAnchor.constraint(equalTo: room.topAnchor), all.bottomAnchor.constraint(equalTo: room.bottomAnchor),
@@ -508,13 +595,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       under.addArrangedSubview(t)
     }
     space.constant = more.isEmpty ? 0 : 8
-    spinner.isHidden = !working
-    if working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+    logo.runs = working
     act.isHidden = title == nil
     act.title = title ?? ""
   }
   private func uncover() {
+    if !cover.isHidden {
+      // The page has the same name at the same place while it still opens, and is there itself when it does not.
+      let t = CATransition()
+      t.type = .fade
+      t.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+      window.contentView?.wantsLayer = true
+      window.contentView?.layer?.add(t, forKey: "page")
+    }
     cover.isHidden = true
+    logo.runs = false
     web.isHidden = false
     window.makeFirstResponder(web)
   }
@@ -925,7 +1020,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     case "state":
       menuNeedsUpdate(item.menu!)
       done(["word": ["state": keeper.word.state, "line": keeper.word.line ?? "", "status": keeper.word.status ?? "", "act": keeper.word.act ?? "", "ours": keeper.word.ours ?? false, "port": keeper.word.port ?? 0] as [String: Any],
-        "covered": !cover.isHidden, "said": cover.isHidden ? "" : said.stringValue, "under": cover.isHidden ? [] : under.arrangedSubviews.map { ($0 as! NSTextField).stringValue }, "turns": !cover.isHidden && !spinner.isHidden, "button": act.isHidden ? "" : act.title, "visible": window.isVisible, "dock": NSApp.activationPolicy() == .regular,
+        "covered": !cover.isHidden, "said": cover.isHidden ? "" : said.stringValue, "under": cover.isHidden ? [] : under.arrangedSubviews.map { ($0 as! NSTextField).stringValue }, "turns": !cover.isHidden && logo.runs, "button": act.isHidden ? "" : act.title, "visible": window.isVisible, "dock": NSApp.activationPolicy() == .regular,
         "page": (web.url?.absoluteString ?? "").replacingOccurrences(of: "#code=.*", with: "", options: .regularExpression), "menu": item.menu!.items.map(\.title), "login": login.on, "noted": Check.noted, "lines": Check.lines,
         "pid": Int(ProcessInfo.processInfo.processIdentifier)] as [String: Any])
     case "shot":

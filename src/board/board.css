@@ -86,7 +86,7 @@ p { margin: 0; }
 .canvas { position: fixed; inset: 0; overflow: hidden; display: flex; }
 /* A page that only holds a message (frame.js only, and starting-page.mjs): always at the same place, its
    left edge the frame's. The line is the one large one in cut0; the button is the house light grey. */
-.only { position: absolute; left: 5%; right: 5%; top: 22.5%; display: flex; flex-direction: column; align-items: flex-start; }
+.only { position: absolute; left: clamp(16px, 2.5vw, 40px); right: clamp(16px, 2.5vw, 40px); top: 22.5%; display: flex; flex-direction: column; align-items: flex-start; }
 .only-name { display: block; width: 88px; height: 32px; margin-bottom: 36px; }
 .only-title { margin: 0; max-width: 18em; font-size: var(--large-size); line-height: var(--large-line); font-weight: 400; letter-spacing: -0.02em; text-wrap: balance; }
 .only-line { margin-top: var(--gap); max-width: 34em; color: var(--ink-2); text-wrap: pretty; }
@@ -102,13 +102,32 @@ p { margin: 0; }
 :is(.only-action, .only-more):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* What stands before the page's modules are here (index.html): it says by itself, with no script, that it takes long, and
    after a longer wait how to go on. Each comes in the place of nothing, so nothing moves. */
-.opening-first { margin: 0; animation: opening-off 1ms 3s forwards; }
-.opening-slow { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; animation: opening-on 1ms 3s forwards; }
-.opening-long { position: absolute; top: calc(var(--large-line) * 2 + var(--gap) * 2); left: 0; display: flex; gap: 8px; visibility: hidden; animation: opening-on 1ms 12s forwards; }
+.opening-slow { visibility: hidden; animation: opening-on 1ms 3s forwards; }
+.opening-long { display: flex; gap: 8px; margin-top: var(--block); visibility: hidden; animation: opening-on 1ms 12s forwards; }
 html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 .opening-long .only-action { margin-top: 0; }
 @keyframes opening-on { to { visibility: visible; } }
-@keyframes opening-off { to { visibility: hidden; } }
+/* While something opens: cut0's name large in the middle, its film running frame by frame, and what is to be said under it.
+   The Mac app draws the same at the same place before there is a page (App.swift Logo), so that one goes over into the other. */
+.only.waits { --name: clamp(200px, 26vw, 340px); left: 0; right: 0; top: calc(42% - var(--name) * 0.1817); align-items: center; padding: 0 16px; text-align: center; }
+.only-runs { display: block; width: var(--name); height: calc(var(--name) * 0.3633); overflow: visible; }
+.waits .only-title { margin-top: 32px; font-size: var(--text-size); line-height: var(--text-line); font-weight: 500; letter-spacing: var(--text-track); }
+.waits .only-line { margin-top: 4px; font-variant-numeric: tabular-nums; }
+.only-letters { fill: var(--ink); }
+.only-ring { fill: #1e69fe; fill-rule: evenodd; }
+.only-band { fill: #0045c8; }
+.only-frame { fill: #111212; animation: only-lit 1s steps(1, end) infinite; }
+.only-frame:nth-of-type(5) { animation-delay: -0.8s; }
+.only-frame:nth-of-type(6) { animation-delay: -0.6s; }
+.only-frame:nth-of-type(7) { animation-delay: -0.4s; }
+.only-frame:nth-of-type(8) { animation-delay: -0.2s; }
+@keyframes only-lit { 0% { fill: #fcfdfd; } 20%, 100% { fill: #111212; } }
+/* What it opens is there: through the 0 and into it, over the page, which can be used at once (boot.js). */
+.only-through { position: fixed; inset: 0; z-index: 90; overflow: hidden; background: var(--page); pointer-events: none; animation: only-gone 340ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+.only-through .only-runs { animation: only-near 340ms cubic-bezier(0.5, 0, 0.9, 0.5) forwards; transform-origin: 87.4% 49.8%; }
+@keyframes only-near { to { transform: scale(7); } }
+@keyframes only-gone { 35% { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .only-frame { animation: none; } .only-frame:nth-of-type(6) { fill: #fcfdfd; } .only-through { display: none; } }
 @media (prefers-reduced-motion: reduce) { .only-action, .only-more { transition: none; } .only-action:active { transform: none; } }
 .plane { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .items { position: absolute; inset: 0; }

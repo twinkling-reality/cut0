@@ -16,6 +16,8 @@ const GAP = { x: 24, y: 28 };
 const WIDE = 248;
 const ROWS = 2;
 const HEAD = 14 + 14;
+// Where there is room below, the cards are larger, in fewer places across, but never fewer than this.
+const FEWEST = 3;
 // Room for a card's shadow and the brackets inside the box that scrolls, and how much of a third row shows.
 const ROOM = 16;
 const MORE = 30;
@@ -85,13 +87,20 @@ export function createFilms({ api, draw, open, here }) {
     },
     // How high they stand, the head over them, so that what is above can leave them their room.
     high(band) { return HEAD + this.lay(band, shown().length).high; },
-    lay(band, n) {
+    // `deep`: how much room there is for them, when that is known: as large as they can be with all of them whole.
+    lay(band, n, deep = 0) {
       const wide = band.right - band.left;
-      const cols = Math.max(2, Math.ceil((wide + GAP.x) / (WIDE + GAP.x)));
-      const card = cardAt((wide - (cols - 1) * GAP.x) / cols, 16 / 9);
-      const rows = Math.ceil(n / cols);
-      const tall = (r) => r * card.h + (r - 1) * GAP.y;
-      return { cols, card, all: tall(rows), high: rows > ROWS ? tall(ROWS) + MORE : tall(rows), more: rows > ROWS };
+      const most = Math.max(2, Math.ceil((wide + GAP.x) / (WIDE + GAP.x)));
+      const by = (cols) => {
+        const card = cardAt((wide - (cols - 1) * GAP.x) / cols, 16 / 9);
+        const rows = Math.ceil(n / cols);
+        return { cols, card, rows, tall: (r) => r * card.h + (r - 1) * GAP.y };
+      };
+      let at = by(most);
+      let whole = at.rows <= ROWS;
+      for (let cols = Math.min(FEWEST, most); cols < most; cols++) { const t = by(cols); if (t.tall(t.rows) <= deep) { at = t; whole = true; break; } }
+      const { cols, card, rows, tall } = at;
+      return { cols, card, all: tall(rows), high: whole ? tall(rows) : tall(ROWS) + MORE, more: !whole };
     },
     // On the page, from `y` down; null while they are closed.
     draw(top, isOpen, { band, y }) {
@@ -99,7 +108,7 @@ export function createFilms({ api, draw, open, here }) {
       top.parentElement?.toggleAttribute('data-films', isOpen);
       if (!isOpen) { el?.remove(); return null; }
       const list = shown();
-      const { cols, card, all, high, more } = this.lay(band, list.length);
+      const { cols, card, all, high, more } = this.lay(band, list.length, band.lowEnd - y - HEAD);
       F.cols = cols;
       if (!el) {
         el = h('section', { class: 'films', 'aria-label': 'Your films' }, h('h2', { class: 'films-head', text: 'Your films' }), h('div', { class: 'films-box' }, h('div', { class: 'films-high' })));

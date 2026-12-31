@@ -25,4 +25,26 @@
     if (does === 'reload') location.reload();
     if (does === 'app') location.href = inApp();
   });
+  // What cut0's name ran for is there (board.css .only-through): the name goes on over it for a moment, and is gone.
+  const through = (was) => {
+    const name = was.querySelector('.only-runs')?.cloneNode(true);
+    if (!name || document.querySelector('#board > .only')) return;
+    const over = document.createElement('div');
+    over.className = 'only-through';
+    over.setAttribute('aria-hidden', 'true');
+    const at = document.createElement('div');
+    at.className = 'only waits';
+    at.append(name);
+    over.append(at);
+    over.addEventListener('animationend', (e) => { if (e.target === over) over.remove(); });
+    setTimeout(() => over.remove(), 1000);
+    document.body.append(over);
+  };
+  const see = new MutationObserver((all) => {
+    const was = all.flatMap((m) => [...m.removedNodes]).find((n) => n.nodeType === 1 && n.matches('.only.waits'));
+    if (was) through(was);
+  });
+  // This runs before the page is read to its end, and its place may not be there yet.
+  const watch = () => { const at = document.getElementById('board'); if (at) see.observe(at, { childList: true }); return !!at; };
+  if (!watch()) { const wait = new MutationObserver(() => { if (watch()) wait.disconnect(); }); wait.observe(root, { childList: true, subtree: true }); }
 })();

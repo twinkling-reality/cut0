@@ -121,7 +121,7 @@ function gone(e) {
   return true;
 }
 
-const page = (name, { line = PAGES[name].line ?? null, run = null, film = null, copy = null } = {}) => only(root, { title: PAGES[name].title, line, film, copy, action: run && { label: PAGES[name].button, onClick: run } });
+const page = (name, { line = PAGES[name].line ?? null, run = null, film = null, copy = null } = {}) => only(root, { title: PAGES[name].title, line, film, copy, runs: name === 'busy' || name === 'starting', action: run && { label: PAGES[name].button, onClick: run } });
 const reasonOf = (e) => (e instanceof Refused && e.status !== 500 && typeof e.answer?.line === 'string' ? e.answer.line.replace(/^Refused: ./, (x) => x.at(-1).toUpperCase()) : null);
 
 const signIn = createSignIn({

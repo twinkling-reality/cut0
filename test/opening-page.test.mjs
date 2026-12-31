@@ -11,6 +11,7 @@ import { openPage } from './next-page.mjs';
 import { realFilm, PROJECT } from './canvas-real.mjs';
 import { aheadIn } from '../src/board-ahead.mjs';
 import { PAGES } from '../src/board/page-words.js';
+import { SHAPES, logoHtml } from '../src/board/logo.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_SHOTS ?? null;
@@ -34,6 +35,15 @@ test('the page names every module it needs, each once, and only files that are t
   assert.ok(!named.includes('settings.js'));
   // The words that stand there before any script are the ones the page has.
   assert.ok(html.includes(`>${PAGES.busy.title}<`) && html.includes(PAGES.busy.line) && html.includes(`>${PAGES.openApp.button}<`));
+});
+
+test('the name that runs is the one of name.svg, and the first page has it written out', () => {
+  const svg = fs.readFileSync(path.join(BOARD, 'name.svg'), 'utf8');
+  const whole = (d) => d.replace(/-?\d+\.?\d*/g, (n) => String(Math.floor(Number(n) + 0.5)));
+  const [letters, ring, band, ...frames] = [...svg.matchAll(/ d="([^"]+)"/g)].map((m) => whole(m[1]));
+  assert.deepEqual([SHAPES.letters, SHAPES.ring, SHAPES.band], [letters, ring, band]);
+  assert.deepEqual([...SHAPES.frames].sort(), frames.flatMap((d) => d.split(/(?=M)/)).sort());
+  assert.ok(fs.readFileSync(path.join(BOARD, 'index.html'), 'utf8').includes(logoHtml()));
 });
 
 test('the place an address named is there after signing in with a link, and the code is in no address', { skip, timeout: 120000 }, async () => {
@@ -66,7 +76,10 @@ for (const [name, width, height] of [['desktop', 1380, 800], ['phone', 375, 812]
     const says = "return [...document.querySelectorAll('[data-opening] :is(p, h1, button)')].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => e.textContent)";
     await p.wait("return document.querySelector('[data-opening]')");
     const t = performance.now();
-    if (await p.ev('return performance.now() < 2500')) assert.deepEqual(await p.ev(says), ['Opening the board.']);
+    if (await p.ev('return performance.now() < 2500')) assert.deepEqual(await p.ev(says), []);
+    // cut0's name runs from the start, in the middle, one frame of its film lit.
+    const name = await p.ev("const r = document.querySelector('[data-opening] .only-runs').getBoundingClientRect(); return { middle: Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1, wide: r.width, lit: [...document.querySelectorAll('.only-frame')].filter((e) => getComputedStyle(e).fill === 'rgb(252, 253, 253)').length };");
+    assert.ok(name.middle && name.wide >= 200 && name.lit === 1, JSON.stringify(name));
     await p.wait("return !location.hash");
     await p.wait("return document.querySelector('.opening-slow').checkVisibility({ visibilityProperty: true })", 8000);
     assert.ok(performance.now() - t < 7000);

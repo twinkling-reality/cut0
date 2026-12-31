@@ -3,16 +3,19 @@
 // changing view changes what is inside the frame and never the frame itself.
 import { h, fill, wordsWhole } from './view.js';
 import { sayOn } from './live.js';
+import { logoEl } from './logo.js';
 
-export const FRAME = { side: 0.05, line: 0.05, lineLeast: 44, under: 16, bar: 0.08, keys: 22 };
+// `side`: the margin's share of the width, never less than `sideLeast` nor more than `sideMost`, for what is wide is there
+// to be used; `foot`: from the command row to the window's lower edge.
+export const FRAME = { side: 0.025, sideLeast: 16, sideMost: 40, line: 0.05, lineLeast: 44, under: 16, foot: 20, keys: 22 };
 
 // The frame at a window W by H, in window pixels: `left` and `right` are the side margins' inner
 // edges, the top line is `keys` tall at `lineTop` inside the `line` band, and the command row is
 // `keys` tall at `barTop`, ending at `right`. Content starts at `top`.
 export function frameOf(W = innerWidth, H = innerHeight) {
-  const side = Math.round(FRAME.side * W);
+  const side = Math.round(Math.min(FRAME.sideMost, Math.max(FRAME.sideLeast, FRAME.side * W)));
   const line = Math.round(Math.max(FRAME.lineLeast, FRAME.line * H));
-  const barTop = H - Math.round(FRAME.bar * H) - FRAME.keys;
+  const barTop = H - FRAME.foot - FRAME.keys;
   return { W, H, left: side, right: W - side, line, lineTop: Math.round((line - FRAME.keys) / 2), top: line + FRAME.under, barTop, keys: FRAME.keys };
 }
 
@@ -108,15 +111,15 @@ function sayBeside(left) {
 // for an address cut0 does not have draw the same one without a script): cut0's name, one line large, at
 // most one quiet line under it (`strong`: the word in it to look at), and one button where there is
 // something to press. `more` is a second way, said quietly under the button. `copy` is a line for Terminal,
-// and the button copies it.
-export function message({ title, line = null, strong = null, copy = null, action = null, more = null }) {
+// and the button copies it. `runs`: cut0 goes on by itself from here, so its name stands large in the middle and runs.
+export function message({ title, line = null, strong = null, copy = null, action = null, more = null, runs = false }) {
   const way = (cls, a) => a && h('button', { class: cls, type: 'button', text: a.label, onclick: () => a.onClick() });
   const [before, after] = strong ? line.split(strong) : [line];
   const copies = async (ev) => {
     const b = ev.currentTarget;
     try { await navigator.clipboard.writeText(copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousSibling); }
   };
-  return h('section', { class: 'only' }, h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' }), h('h1', { class: 'only-title', text: title }),
+  return h('section', { class: `only${runs ? ' waits' : ''}` }, runs ? logoEl() : h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' }), h('h1', { class: 'only-title', text: title }),
     line ? h('p', { class: 'only-line' }, before, strong && h('b', { text: strong }), after) : null,
     copy ? h('p', { class: 'only-copy' }, ...wordsWhole(copy)) : null,
     copy ? h('button', { class: 'only-action', type: 'button', text: 'Copy', onclick: copies }) : way('only-action', action), way('only-more', more));

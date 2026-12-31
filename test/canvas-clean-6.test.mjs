@@ -17,6 +17,7 @@ import { realFilm, PICS } from './canvas-clean-real.mjs';
 import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
 import { tmpDir } from './helpers.mjs';
+import { frameOf } from '../src/board/frame.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,6 +80,8 @@ async function open(chrome, url, { width, height, pics = true }) {
   return { tab, errors, refused, ev, wait, key, type, shot, frame, close: () => tab.send('Page.close').catch(() => {}) };
 }
 
+// The side margin at a window w wide (frame.js FRAME).
+const sideAt = (w) => frameOf(w, 800).left;
 test('one frame for every view: the top line and the command row never move', { skip, timeout: 900000 }, async () => {
   const clipDir = await makeCanvasMedia(tmpDir('frame-clip'));
   const lib = madeLibrary();
@@ -218,7 +221,7 @@ test('one frame for every view: the top line and the command row never move', { 
       const r = await open(chrome, signedOut.url, { width: w, height: h });
       await r.wait("return document.querySelector('.only-action')");
       const out = await r.ev("return ['.only-name', '.only-title', '.only-action', '.only-more'].map((s) => document.querySelector(s).getBoundingClientRect().left);");
-      assert.ok(out.every((x) => near(x, 0.05 * w)), `${size}: all of it on the left margin (${out})`);
+      assert.ok(out.every((x) => near(x, sideAt(w))), `${size}: all of it on the left margin (${out})`);
       // With a passkey enrolled that is the first way in.
       assert.deepEqual(await r.ev("return ['.only-title', '.only-action', '.only-more'].map((s) => document.querySelector(s).textContent);"), ['Sign in to cut0', 'Use passkey', 'Another way'], size);
       await r.close();
@@ -229,7 +232,7 @@ test('one frame for every view: the top line and the command row never move', { 
         assert.deepEqual(v.line, first.line, `${size}: the top line of ${v.name} (${JSON.stringify(v.line)}) is ${first.name}'s (${JSON.stringify(first.line)})`);
         assert.deepEqual([v.bar.y, v.bar.h, v.bar.r], [first.bar.y, first.bar.h, first.bar.r], `${size}: the command row of ${v.name} (${JSON.stringify(v.bar)}) is ${first.name}'s (${JSON.stringify(first.bar)})`);
       }
-      assert.ok(near(first.line.x, Math.round(0.05 * w)) && near(first.bar.r, w - Math.round(0.05 * w)), `${size}: the same margin on both sides`);
+      assert.ok(near(first.line.x, sideAt(w)) && near(first.bar.r, w - sideAt(w)), `${size}: the same margin on both sides`);
     }
   } finally {
     await chrome.close();
