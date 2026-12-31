@@ -101,8 +101,8 @@ test('one call gives one sheet of a clip from one second to another, each still 
   const kit = (...more) => new Promise((done) => { execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'kit', 'look', path.join(dir, 'footage'), '--project', 'film', '--data', path.join(dir, 'data'), '--keys', d.keyDir, ...more], (e, stdout, stderr) => done({ code: e?.code ?? 0, stdout, stderr })); });
   const r = await kit('--clip', 'phone_0042', '--from', '3', '--to', '7', '--stills', '8', '--json'); assert.equal(r.code, 0, r.stderr);
   const out = JSON.parse(r.stdout); assert.deepEqual(out.times, [3.3, 3.8, 4.3, 4.8, 5.3, 5.8, 6.3, 6.8]);
-  // Eight upright stills stand beside each other in one line: each is higher than wide, and the line is as high as an upright still.
-  const page = (await probe(out.sheet)).streams[0]; assert.ok(page.height < 330 && page.width > 1200, `${page.width}x${page.height}`);
+  // Eight upright stills in two lines of four fill the page.
+  const page = (await probe(out.sheet)).streams[0]; assert.ok(page.height > 1600 && page.height <= 1880 && page.width > 1800 && page.width <= 1948, `${page.width}x${page.height}`);
   if (process.env.KEEP_SHEETS) { fs.copyFileSync(file, path.join(process.env.KEEP_SHEETS, 'mcp.jpg')); fs.copyFileSync(out.sheet, path.join(process.env.KEEP_SHEETS, 'kit.jpg')); }
   const wrong = await kit('--clip', 'nothing.mov'); assert.equal(wrong.code, 2); assert.match(wrong.stderr, /No clip of this film is called nothing\.mov/);
 });

@@ -15,7 +15,7 @@ import { readNumber } from '../number-log.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { filesOf as copiesOf } from '../held-copies.mjs';
 import { FRAMES, FRAMES_ASK } from '../frames.mjs';
-import { contentId, inspect, probeOf } from '../media.mjs';
+import { SMALL, contentId, inspect, probeOf } from '../media.mjs';
 import { displaySizeOf } from '../preview-plan.mjs';
 import { ASSET_ID } from '../records.mjs';
 import { readSentFilmTimeline, readSentLedger } from '../sent-films.mjs';
@@ -27,7 +27,7 @@ import { word } from './command-words.mjs';
 import { LIST_COLUMNS } from './cut-shots.mjs';
 import { findingClips } from './files-in.mjs';
 import { plural, sheetFolder } from './footage.mjs';
-import { dropHeld, layPages, pagesOf, secondsOf } from './pages.mjs';
+import { dropHeld, fillPage, pagesOf, secondsOf } from './pages.mjs';
 
 const CLOSE = 12; export const MOST_CLOSE = 24; const MOST_AT_ONCE = 24;
 const span = (t) => (t.length > 1 ? `${t[0]} to ${t.at(-1)} s, the second on each` : `at ${t[0]} s`); const r2 = (x) => Math.round(x * 100) / 100;
@@ -47,8 +47,10 @@ export function mediaOf(store, project, dir, { alone = false } = {}) {
   const media = (id) => {
     if (kept.has(id)) return kept.get(id); const hold = heldOf(id); let out = null;
     if (hold !== true) for (const f of filesOf(id)) {
-      const a = f === id || store.inProject(project, f) ? store.getAsset(f) : null; if (!a) continue; const small = hold ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const input = small ?? pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); if (!input) continue;
-      const [width, height] = displaySizeOf(a) ?? [16, 9]; out = { media: id, input, file: hereOf(f) ?? hereOf(id), hold, width, height }; break;
+      const a = f === id || store.inProject(project, f) ? store.getAsset(f) : null; if (!a) continue; const small = hold ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const own = pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); const input = small ?? own; if (!input) continue;
+      // Finer than the small copy: the copy that plays, else the clip itself, but for one in HDR, whose colours only a copy has as they are seen.
+      const plays = a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null; const fine = small ? plays ?? (a.plan?.hdr ? null : own) : null;
+      const [width, height] = displaySizeOf(a) ?? [16, 9]; out = { media: id, input, ...(fine && fine !== input ? { fine } : {}), most: small && !fine ? SMALL : Math.max(width, height), file: hereOf(f) ?? hereOf(id), hold, width, height }; break;
     }
     kept.set(id, out); return out;
   };
@@ -167,9 +169,9 @@ export async function closeIn(store, project, dir, { clips = [], file = null, fr
   if (!shown.length) throw new Said(faults.join('\n'));
 
   const frames = path.join(dir, 'frames'); const folder = path.join(store ? sheetFolder(store, frames) : path.resolve(frames), 'look'); if (store) dropHeld(folder, heldOf);
-  const list = shown.map((s) => s.clip); const size = ['large', 'middle'].find((k) => layPages(list.map((clip) => ({ clip, times: clip.times })), { size: k }).length === 1) ?? 'large'; const one = shown.length === 1 ? shown[0] : null;
+  const list = shown.map((s) => s.clip); const full = fillPage(list.map((clip) => ({ clip, times: clip.times }))); const one = shown.length === 1 ? shown[0] : null;
   const what = one ? `${one.x.file ? `file-${crypto.hash('sha256', one.clip.key).slice(0, 10)}` : `clip-${one.x.clip}`}-${r2(one.a)}-${r2(one.b)}-${one.n}` : `clips-${crypto.hash('sha256', JSON.stringify(shown.map((s) => [s.clip.media, s.clip.key, s.a, s.b, s.n]))).slice(0, 10)}`;
-  const { pages } = await pagesOf(list, folder, { name: `${what}${lift ? '-lifted' : ''}`, size, light: lift ? 'lift' : 'tell' });
+  const { pages } = await pagesOf(full?.list.map((x) => x.clip) ?? list, folder, { name: `${what}${lift ? '-lifted' : ''}`, size: full?.size ?? 'large', w: full?.w ?? null, light: lift ? 'lift' : 'tell' });
   if (!pages.length) throw new Said(`No picture could be had of ${shown.map((s) => s.x.said).join(', ')}.`);
   const files = pages.map((p) => p.file); const dark = pages.reduce((n, p) => n + (p.dark ?? 0), 0); const allowed = !!store && !!project && store.settingOf(project, FRAMES) === true;
   const where = `${files.join(' ')}`; const told = one ? `${plural(one.times.length, 'still')} of ${one.name}, ${span(one.times)}: ${where}`

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownerPost, startTestDaemon, ROOT } from './helpers.mjs';
 import { kitFilmFolder } from './kit-film.mjs';
+import { PAGE, fillPage, layPages, lifted } from '../src/kit/pages.mjs';
 import { DAEMON, extractorActor, openStore } from '../src/store.mjs';
 
 const film = kitFilmFolder({ Opening: ['white', 'gray'], Ending: ['blue'] }); const clip = (n) => path.join(film, 'Footage', n);
@@ -80,4 +81,29 @@ test('what is held back of one copy is on no sheet of the other, nor of a cut or
   assert.match(await refused('--file', again), /holds back all of/); assert.ok((await seen('--file', made)).times.every((t) => t < 2 || t >= 4));
   // Lists that were written into since say nothing of the cut that was made before.
   fs.appendFileSync(path.join(film, 'film/v1/OPENING.tsv'), '\n'); assert.match((await seen('--file', made)).line, /does not know what is in cut-1\.mp4/);
+});
+
+test('a few stills fill the page: as large as they go in as many rows as that takes, all of one size, and no page costs more than a full one', async () => {
+  const of = (n, width = 1920, height = 1080, more = {}) => ({ clip: { width, height, label: 'x', ...more }, times: Array.from({ length: n }, (_, i) => i) });
+  const still = (list, kind = 'wide') => { const f = fillPage(list); const [page, more] = layPages(f.list, { size: f.size, w: f.w }); assert.equal(more, undefined); assert.ok(f.w <= PAGE.w && page.h <= PAGE.h, `${f.w}x${page.h}`); return f.size[kind]; };
+  assert.deepEqual([4, 9, 12].map((n) => still([of(n)])), [[972, 546], [644, 362], [644, 362]]); assert.deepEqual([4, 9, 12].map((n) => still([of(n, 2160, 3840)], 'upright')), [[508, 906], [386, 688], [332, 592]]);
+  for (const n of [1, 2, 3, 5, 7, 16, 24]) for (const s of [[1920, 1080], [1080, 1920], [1440, 1080], [3840, 1608]]) still([of(n, ...s)]);
+  // None larger than the clip is, or than what there is of it; several clips all of one size; too many for one page are laid as before.
+  assert.ok(still([of(1, 640, 360)])[0] <= 640); assert.ok(still([of(1, 3840, 2160, { most: 640 })])[0] <= 640); assert.ok(still([of(1), of(1), of(1)])[0] > 900); still([of(4), of(4, 1080, 1920)]); assert.equal(fillPage(Array.from({ length: 24 }, () => of(24))), null);
+  // On a sheet: the still that was asked for is as wide as the clip itself, the page no wider than it.
+  const r = await seen('--clip', 'white.mp4:1-2'); assert.match(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width', '-of', 'csv=p=0', r.sheet], { encoding: 'utf8' }), /^320/);
+});
+
+test('a lifted picture keeps its colours and its shapes: a dark one, one in one strong colour, and one with a small bright lamp', () => {
+  // From nearly black to a part of the light, each step a little brighter than the one before, in the light of a colour.
+  const made = (light, to, lamp = 0) => { const steps = Array.from({ length: 1000 }, (_, i) => light.map((c) => Math.round((4 + (i / 999) ** 2 * to) * c))); return Buffer.from([...steps, ...Array.from({ length: lamp }, () => [236, 232, 226])].flat()); };
+  const luma = (b, i) => (b[i * 3] * 54 + b[i * 3 + 1] * 183 + b[i * 3 + 2] * 19) >> 8; const most = (b, i) => Math.max(...b.subarray(i * 3, i * 3 + 3));
+  for (const [name, light, to, lamp] of [['dark', [1, 0.9, 0.75], 90, 0], ['purple', [0.6, 0.08, 1], 200, 0], ['blue', [0.02, 0.05, 1], 250, 0], ['with a lamp', [1, 0.95, 0.9], 60, 20]]) {
+    const rgb = made(light, to, lamp); const all = Array.from({ length: rgb.length / 3 }, (_, i) => luma(rgb, i)).sort((a, b) => a - b); const { rgb: out } = lifted({ w: 1, h: rgb.length / 3, rgb }, all[all.length >> 1]);
+    assert.ok(most(out, 500) >= most(rgb, 500) * 1.7, `${name}: the middle goes from ${most(rgb, 500)} to ${most(out, 500)}`);
+    // What was brighter is brighter still, by a third of the step at least, and nothing is at its end that was not.
+    for (let i = 100; i < 1000; i += 50) { const [was, now] = [most(rgb, i) - most(rgb, i - 50), most(out, i) - most(out, i - 50)]; assert.ok(now >= Math.floor(was / 3), `${name}, ${i}: ${was} became ${now}`); }
+    for (let i = 0; i < 1000; i++) { const [a, b] = [most(rgb, i), most(out, i)]; assert.ok(b >= a && (b < 250 || a === b), `${name}: ${a} became ${b}`); for (let c = 0; c < 3; c++) assert.ok(Math.abs(out[i * 3 + c] - (rgb[i * 3 + c] * b) / a) <= 1 + b / a / 2, `${name}: the colours of dot ${i}`); }
+    for (let i = 1000; i < 1000 + lamp; i++) assert.deepEqual([...out.subarray(i * 3, i * 3 + 3)], [236, 232, 226], 'the lamp is as it was');
+  }
 });
