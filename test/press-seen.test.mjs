@@ -18,6 +18,7 @@ import { madeCoverage, madeSettings, serveSettings } from './settings-made.mjs';
 import { madeMorning, madeReview, serveReview } from './review-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
 import { offerOf, serveChats } from './agents-made.mjs';
+import { madeClips, madeFaces, madeMoments, madePresence, serveBreakdown } from './breakdown-made.mjs';
 import { craftFilm, P } from './craft-made.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
@@ -55,6 +56,15 @@ const pages = {
   Settings: { open: async () => to(keep(await serveSettings(madeSettings({ coverage: madeCoverage() }))).url), sends: 3 },
   Review: { open: async () => to(`${keep(await serveReview({ ...madeReview(), morning: madeMorning() })).url}review-test.html`), sends: 3 },
   Footage: { open: async () => to(`${keep(await serveLibrary(madeLibrary())).url}?view=footage#code=made-up`), sends: 1 },
+  'the people of the film': {
+    open: async () => {
+      const presence = madePresence();
+      const d = keep(await serveBreakdown(presence, madeClips()));
+      d.morning({ faces: madeFaces(presence), moments: madeMoments(presence) });
+      return to(d.url);
+    },
+    first: /^button\.(frame-command|bd-press)/, sends: 5,
+  },
   'the panel of chats': { open: async () => to(`${keep((await serveChats(6, 5)).d).url}?view=agents#code=made-up`, "return !!document.querySelector('.place-chat')"), first: /^(input|button)\.place-(?!button)/, sends: 1 },
   'what waits for an answer': {
     open: async () => {
