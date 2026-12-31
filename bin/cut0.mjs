@@ -141,7 +141,7 @@ const USAGE = `usage: cut0 <command> [options]
              | footage <dir> [--sheets <folder>] [--day <yyyy-mm-dd> | --happening <name>] [--limit <n>] [--project <id>]
              | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
                [--clip <name>[:<from>-<to>]]... [--file <video>] [--from <s>] [--to <s>] [--stills <n>] [--lift]   (clips, or any video file, closely)
-             | song <dir> --list | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
+             | song <dir> --names | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
              | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>]

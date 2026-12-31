@@ -54,7 +54,7 @@ test('every way to name a song leads to it, and the answer has its id alone', as
   for (const n of [boats, 'Paper Boats.m4a', 'paper boats', 'songs/Paper Boats.m4a', 'songs/Paper Boats', path.join(at, 'songs', 'Paper Boats.m4a')]) for (const form of [encodeURIComponent(n), n.replaceAll(' ', '%20')]) { if (form.startsWith('/')) continue; const s = await read(`cut0://song/${P}/${form}?at=20`); assert.equal(s.song, boats, n); assert.equal(s.uri, `cut0://song/${P}/${boats}?at=20`); }
   const s = await read(`cut0://song/${P}/${boats}`); assert.equal(s.singing.lines.length, made.one.lines.length); for (const kind of ['song-maps', 'assemble']) { const a = await read(`cut0://${kind}/${P}/${encodeURIComponent('songs/Paper Boats.m4a')}`); assert.equal(a.uri, `cut0://${kind}/${P}/${boats}`); }
   const two = await read(`cut0://song/${P}/paper%20boats?then=old-street&at=33.5`); assert.equal(two.first.song, boats); assert.equal(two.then.song, street);
-  assert.match(await no(`cut0://song/${P}/nothing.m4a`, 404), /has no song of that name or id\. cut0 kit song \. --list/); await read(`cut0://song/${P}/paper%20boats?long=20`);
+  assert.match(await no(`cut0://song/${P}/nothing.m4a`, 404), /has no song of that name or id\. cut0 kit song \. --names/); await read(`cut0://song/${P}/paper%20boats?long=20`);
 });
 
 test('they are songs and not footage: no clip, no job, nothing said and no file touched', async () => {
@@ -91,8 +91,8 @@ test('the kit knows them: a scene with two songs to choose from, and a song at a
 });
 
 test('which file is which is said in the folder of the film, and no answer to a chat names a file of a song', async (t) => {
-  const r = await kit('song', at, '--list', '--project', P); assert.equal(r.code, 0, r.err); t.diagnostic(r.out); for (const f of ['songs/Paper Boats.m4a', 'songs/old-street.m4a', 'songs/more/boats-again.wav', 'takes/street-fast.wav']) assert.ok(r.out.split('\n').some((l) => l.startsWith('a') && l.includes(f)), f);
-  assert.ok(r.out.includes(await id('songs/Paper Boats.m4a'))); assert.match(r.out, /Not read: songs\/broken\.m4a/); assert.ok(!r.out.includes('their-tune')); const j = JSON.parse((await kit('song', at, '--list', '--json', '--project', P)).out); assert.equal(j.songs.find((s) => s.file === 'songs/old-street.m4a').song, await id('songs/old-street.m4a'));
+  const r = await kit('song', at, '--names', '--project', P); assert.equal(r.code, 0, r.err); t.diagnostic(r.out); for (const f of ['songs/Paper Boats.m4a', 'songs/old-street.m4a', 'songs/more/boats-again.wav', 'takes/street-fast.wav']) assert.ok(r.out.split('\n').some((l) => l.startsWith('a') && l.includes(f)), f);
+  assert.ok(r.out.includes(await id('songs/Paper Boats.m4a'))); assert.match(r.out, /Not read: songs\/broken\.m4a/); assert.ok(!r.out.includes('their-tune')); const j = JSON.parse((await kit('song', at, '--names', '--json', '--project', P)).out); assert.equal(j.songs.find((s) => s.file === 'songs/old-street.m4a').song, await id('songs/old-street.m4a'));
   for (const u of [`cut0://problems/${P}/cut-1`, `cut0://song-maps/${P}`, `cut0://footage/${P}`, `cut0://so-far/${P}`, `cut0://film-shape/${P}`, `cut0://story-plan/${P}`, `cut0://ask/${P}`]) { const x = await tool(d, token, 'read', { uri: u }); answers.push([u, x.text]); }
   assert.ok(answers.length > 30); // A refusal of an address of another film says that address again, as it was asked for, before anything is looked for.
   for (const [uri, said] of answers) { const text = said.replaceAll(`no ${uri} in project`, 'no'); assert.ok(!/paper.?boats|old.street|boats.again|street.fast|new.tune|their.tune|broken\.m4a|ding\.wav|\.m4a/i.test(text) && !text.includes(dir), `${uri} names a file: ${text.slice(0, 1500)}`); }

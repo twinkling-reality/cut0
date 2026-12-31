@@ -1,4 +1,4 @@
-// cut0 kit song --list: the songs of the film with their files, beside the ids that cut0://song has for them. A file is named here, in the
+// cut0 kit song --names: the songs of the film with their files, beside the ids that cut0://song has for them. A file is named here, in the
 // film's own folder, and in no answer that goes through the door.
 import { createGraphDoor } from '../door-graph.mjs';
 import { createSongEars } from '../song-ears.mjs';

@@ -47,7 +47,7 @@ export function addressOf(uri, project, ref, then = null) {
   const [, asked] = uri.split(/\?(.*)/s); let q = asked ? `?${asked}` : ''; if (then) { const p = new URLSearchParams(asked); p.set('then', then); q = `?${p}`; } return `${uri.slice(0, uri.indexOf('://') + 3)}${uri.slice(uri.indexOf('://') + 3).split('/')[0]}/${encodeURIComponent(project)}/${encodeURIComponent(ref)}${q}`;
 }
 const PUT = 'Put the audio files, each at least 30 s long, into a folder called songs in the work folder of the film.';
-const LIST = 'cut0 kit song . --list, in the folder of the film, says which file is which';
+const LIST = 'cut0 kit song . --names, in the folder of the film, says which file is which';
 const apart = (s) => (s.counts ? { beats_a_minute: s.counts.beats_a_minute ?? 'not known', sung: s.counts.sung_percent === null ? 'not known' : s.counts.sung_percent ? `${s.counts.sung_percent}% of it` : 'nobody was heard singing' } : {});
 export function songsTold(uri, { songs, short, unread, followed }) {
   const n = songs.filter((s) => !s.measured && s.about_s).length; const last = Math.max(...songs.map((s) => s.about_s ?? 0)); const why = new Map(); for (const u of unread) why.set(u.why, (why.get(u.why) ?? 0) + 1);

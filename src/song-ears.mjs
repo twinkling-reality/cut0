@@ -85,7 +85,7 @@ export function createSongEars({ store, extractor = null, sourceOf = () => null,
   function hits(project, ref, reader) { const all = songs(project, reader); const own = all.filter((s) => s.ref === ref); const files = all.filter((s) => !s.page); const by = own.length ? own : namedSongs(store, project, files, ref); return { all, by: by.length ? by : all.filter((s) => s.page && s.name.toLowerCase() === String(ref).toLowerCase()) }; }
   function find(project, ref, reader) {
     // Neither says a file's name, not even the one that was asked for: which file is which is said in the film's folder.
-    const { all, by } = hits(project, ref, reader); if (by.length === 1) return by[0]; const WHICH = 'cut0 kit song . --list, in the folder of the film, says each song with its id and its file.';
+    const { all, by } = hits(project, ref, reader); if (by.length === 1) return by[0]; const WHICH = 'cut0 kit song . --names, in the folder of the film, says each song with its id and its file.';
     if (by.length) throw new Refusal({ field: 'song', fix: `that is the name of ${by.length} songs. Say which by its id: ${by.map((s) => s.ref).join(', ')}. ${WHICH}` }, 409);
     throw new Refusal({ field: 'song', fix: `${project} has no song of that name or id. ${all.some((s) => s.page || s.seconds >= LEAST_S) ? WHICH : 'It has no songs yet: cut0://song/<project> says where to put them.'}` }, 404);
   }

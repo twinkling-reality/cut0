@@ -250,7 +250,7 @@ only the owner's own views show it.
 
 The songs in a film's work folder are no exception: a chat hears of each by its id. It may ask for one by a file's name or
 path, and is answered with the id. cut0 opens no file that a chat names outside the work folders of that film. Which file is
-which, `cut0 kit song . --list` says in the folder of the film, as `cut0 kit clips` does of clips.
+which, `cut0 kit song . --names` says in the folder of the film, as `cut0 kit clips` does of clips.
 
 ## Pictures and sound in a chat
 

@@ -92,7 +92,7 @@ ids, with the state of each, and says where to put songs when there are none ([t
 file. Which file is which says this, in the folder of the film:
 
 ```sh
-cut0 kit song . --list
+cut0 kit song . --names
 ```
 
 ## The version file

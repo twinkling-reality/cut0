@@ -43,7 +43,7 @@ test('a song says where each line is sung, where the full band comes in, where i
 test('a song in which nobody is heard is told so, and one that is held back is told to nobody', async () => {
   const s = await read(`cut0://song/${P}/band`); assert.equal(s.song, bare); assert.deepEqual(spans(s.singing.lines).filter(([a, b]) => b - a > 3), []); if (s.singing.lines.length) assert.match(s.singing.known_by, /may be/);
   const list = await read(`cut0://song/${P}`); assert.deepEqual(list.songs.map((x) => x.song).sort(), [id, bare].sort());
-  const no = await tool(d, token, 'read', { uri: `cut0://song/${P}/nothing` }); assert.equal(no.status, 404); assert.match(no.text, /cut0 kit song \. --list/); assert.ok(!/sung|band/.test(no.text), no.text);
+  const no = await tool(d, token, 'read', { uri: `cut0://song/${P}/nothing` }); assert.equal(no.status, 404); assert.match(no.text, /cut0 kit song \. --names/); assert.ok(!/sung|band/.test(no.text), no.text);
   const hold = await ownerPost(d, 'hold', { asset: id, hold: [[24, 30]] }); assert.ok(hold.status < 300, hold.text); await idle();
   const part = await waitFor(async () => { const x = await read(`cut0://song/${P}/${id}`); return x.singing && x; }, { timeoutMs: 60000 }); assert.deepEqual(part.held_back, ['24-30']); assert.ok(!spans(part.singing.lines).some(([a, b]) => a < 30 && b > 24), part.singing.lines.join()); assert.ok(spans(part.singing.lines).length >= one.lines.length - 3);
 });

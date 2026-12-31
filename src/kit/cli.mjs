@@ -297,7 +297,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
 
     if (sub === 'song') {
       if (!store) throw new Said('Say which film it is: cut0 kit song . --project <id>.');
-      if (a.list === true) { const { songListIn } = await import('./song-list.mjs'); emit(a, songListIn(store, project)); return 0; }
+      if (a.names === true) { const { songListIn } = await import('./song-list.mjs'); emit(a, songListIn(store, project)); return 0; }
       const { songCutIn } = await import('./song-cut.mjs'); const { readInNamed } = await import('./song-named.mjs'); await readInNamed({ store, project, dir: args[0] ?? '.', keyDir }, [a.song]);
       emit(a, await songCutIn(args[0] ?? '.', { store, project, song: a.song, length: a.length, within: a.within, big_at: a['big-at'], big: a.big, ends: a.ends, start: a.start, keep: a.keep, without: a.without, use: a.use }));
       return 0;
