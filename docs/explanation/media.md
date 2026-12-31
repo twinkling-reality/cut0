@@ -42,6 +42,8 @@ Ingest runs as background jobs, in this order:
 Every reader is given a still whole, the way up it says it has and in its own colours. A HEIC or AVIF is stored as a grid of
 tiles, of which ffmpeg takes one, and the readers in Python open no HEIC at all: those are given a JPEG that macOS makes of it,
 the one cut0 keeps to show it where there is one.
+A photo taken in before cut0 did so had the size of one tile, and one sent on as `.jpg` had a tile for its picture: when cut0 starts, the
+size and the pictures of each are made again, once, and only those looks at it that failed.
 
 A step that fails is looked at a second time before its clip is called damaged. What the decoder and the neural engine say when
 other programs have them is what they say of a broken file, so ffmpeg, which decodes in software, is asked for one picture or
@@ -49,6 +51,14 @@ one second of sound. Where that reads, or another step read the clip before, the
 ([what failed](../how-to/ingest-footage.md#try-again-what-failed)). A frame the neural engine failed on is never kept as one with nobody in it.
 What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
 `cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
+
+A clip of which nothing can be decoded, or some seconds of the picture cannot, is called damaged (`src/damaged.mjs`): on its picture and in
+its facts on the Footage page, in Settings under its folder, and to agents in `find`, `cut0://footage`, `cut0://asset` and `cut0 kit`, each time
+with what puts it right: fetch the file again. Which seconds is measured with the movement of a clip, where every picture is decoded anyway: no
+picture for half a second or longer, and the decoder of the processor says of those seconds that the file is at fault. A recording of a
+screen, which has a picture only when something changes, is whole. Nothing that cannot be read is offered for a cut or laid in one. A clip
+measured before cut0 looked for this is measured once more where far fewer pictures came out than are in the file. What a decoder makes up
+in place of a broken picture, and says nothing of, is not found.
 
 Pictures are decoded by the video chip of the Mac first: stills, picture sheets, previews, playback copies and copies with a part
 blacked out (`src/on-chip.mjs`). The chip makes them small before they are brought over, by halves, so one still of a 4K clip in 10-bit

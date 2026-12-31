@@ -1,4 +1,5 @@
 // Startup backfills, failed-job retries, and non-destructive layer re-analysis queuing.
+import { DAMAGE } from '../damaged.mjs';
 import { NO_DECODER_RE } from '../media.mjs';
 import { heardHeld } from '../holds.mjs';
 import { LATER_TIER } from '../store-schema.mjs';
@@ -286,6 +287,37 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
         if (faces?.status === 'done' && /^0 unnamed/.test(faces.note ?? '')) looks.push(store.enqueueJob({ project, ref, kind: 'faces', later: true }));
         if (store.jobFor('visual-embed', ref, project)) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [looks[0].id], later: true });
         store.enqueueJob({ project, ref, kind: 'segment', after: looks.map((j) => j.id), later: true });
+      }
+    });
+    return rows.length;
+  }
+
+  // Videos with far fewer pictures decoded than are in the file, measured before cut0 looked where they are missing (damaged.mjs):
+  // measured once more, behind all other work. One whose pictures are all to be had is only what its camera or an edit made of it.
+  function backfillDamage() {
+    const rows = store.db.prepare(`SELECT o.project, o.asset, json_extract(o.value, '$.frames') AS got, json_extract(a.data, '$.frames') AS has FROM observations o JOIN assets a ON a.id = o.asset
+      WHERE o.name = 'motion.summary' AND a.type = 'video' AND json_extract(o.value, '$.frames') < 0.9 * json_extract(a.data, '$.frames')
+      AND EXISTS (SELECT 1 FROM asset_paths p WHERE p.project = o.project AND p.asset = o.asset AND p.path LIKE '/%')
+      AND NOT EXISTS (SELECT 1 FROM observations d WHERE d.project = o.project AND d.asset = o.asset AND d.name = ?)
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'motion' AND j.ref = o.asset AND j.project = o.project AND (j.status IN ('queued', 'running') OR json_extract(j.data, '$.gaps') = 1))
+      GROUP BY o.project, o.asset`).all(DAMAGE).filter((r) => store.heldOf(r.asset) !== true && localFile(r.project, r.asset));
+    store.atomic(() => { for (const { project, asset } of rows) store.enqueueJob({ project, ref: asset, kind: 'motion', data: { gaps: true }, later: true }); });
+    return rows.length;
+  }
+
+  // Stills in tiles (HEIC, AVIF, DNG) taken in before cut0 asked macOS how large the whole is: one tile, or the small picture beside
+  // them, was taken for it. Their size is read and their pictures are made again, once, behind all other work, and of the looks at
+  // them only those that failed, as some readers opened no such file. What was looked at was read by macOS, so it was whole.
+  function backfillTiles() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, a.id AS asset FROM assets a JOIN asset_paths p ON p.asset = a.id
+      WHERE a.type = 'image' AND json_extract(a.data, '$.whole') IS NULL
+      AND (json_extract(a.data, '$.codec') IN ('hevc', 'av1') OR lower(p.path) LIKE '%.heic' OR lower(p.path) LIKE '%.heif' OR lower(p.path) LIKE '%.avif' OR lower(p.path) LIKE '%.dng')
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'proxy' AND j.ref = a.id AND j.project = p.project AND (j.status IN ('queued', 'running') OR json_extract(j.data, '$.whole') = 1))`).all()
+      .filter((r) => store.heldOf(r.asset) !== true && localFile(r.project, r.asset));
+    store.atomic(() => {
+      for (const { project, asset } of rows) {
+        const after = [store.enqueueJob({ project, ref: asset, kind: 'proxy', data: { whole: true }, later: true }).id];
+        for (const kind of ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints']) if (store.jobFor(kind, asset, project)?.status === 'failed') store.enqueueJob({ project, ref: asset, kind, after, later: true });
       }
     });
     return rows.length;
@@ -591,6 +623,8 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     takeUpStopped,
     backfillUndecoded,
     backfillRefusedPrints,
+    backfillDamage,
+    backfillTiles,
     backfillFaces,
     backfillFinerFaces,
     retryFailed,

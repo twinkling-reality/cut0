@@ -14,17 +14,21 @@ import { projectFolder } from '../claude-code/hook-settings.mjs';
 import { CLONE } from '../key-folder.mjs';
 import { clock, plural } from '../agent-loop/words.mjs';
 import { beginLine, callLine, closeLine, CUT0_LINE, endLine, kitLine, mcpAdd, newsLine, shortLine, SIGN_IN_LINE, startLine, useLine } from '../agent-loop/lines.mjs';
+import { outSaid } from './made.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { PROGRAMS, foundHere, isProgram, planProgram, programName, whoAsks } from './programs.mjs';
 
 export const EVERY_MS = 2000;
 export const MOST_WAIT_MS = 12 * 3600000;
 export const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
+// Every kind of file by its number, as the person says yes to all of them: "137 clips, 53 photos and 1 sound file".
+const allOf = (f) => (f.clips ?? 0) + (f.stills ?? 0) + (f.sounds ?? 0);
+const filesOf = (f) => { const what = [[f.clips, 'clip'], [f.stills, 'photo'], [f.sounds, 'sound file']].filter(([n]) => n).map(([n, one]) => plural(n, one)); return what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0] ?? null; };
 // What an agent says once its chat was connected with no press: where the film is, and what still waits there.
 const openLines = (r) => [
   SAY,
   `  ${r.there ? `${r.title} is in cut0, which you have open` : r.opened ? `cut0 opened ${r.title} on your screen` : `This chat is in ${r.title} again`}: ${r.url}`,
-  ...(r.asks ? [`  ${r.asks.clips ? `${plural(r.asks.clips, 'clip')} outside this folder` : 'Footage outside this folder'} can be added too, with one press there.`] : []),
+  ...(r.asks ? [`  ${filesOf(r.asks) ? `${filesOf(r.asks)} outside this folder` : 'Footage outside this folder'} can be added too, with one press there.`] : []),
   ...(r.signed === false ? [`  ${SIGN_IN_LINE}`, 'Never do that for them: it signs in as the person.'] : []),
 ];
 
@@ -33,8 +37,9 @@ const openLines = (r) => [
 // line that puts its tools in the list of Claude Code, or null in another program. program: which other one
 // its lines were put in the settings of, or null. folder: which one it is, said since an agent may stand in another
 // than it believes. permissions: the address of the switches that only the person turns.
-export const howLines = ({ project, folder = null, chat, hooks, follows, words = true, permissions = null, call, begin, end, kit, add = null, program = null }) => [
-  `cut0 is on in this folder: the film is ${project}${chat ? `, and this chat is ${chat} there` : ''}.${folder ? ` The folder is ${folder}.` : ''}`,
+export const howLines = ({ project, folder = null, chat, hooks, follows, words = true, permissions = null, call, begin, end, kit, add = null, program = null, unsure = null }) => [
+  `cut0 is on in this folder: the film is ${project}${chat && !unsure ? `, and this chat is ${chat} there` : ''}.${folder ? ` The folder is ${folder}.` : ''}`,
+  ...(unsure ? [`${unsure.length} chats are connected here: ${unsure.join(', ')}. cut0 cannot tell which of them you are, and the lines below are for ${chat}. If you are another one, run this again with --lane and its name.`] : []),
   ...(chat ? [
     `Below, cut0 is short for: ${CUT0_LINE()}`,
     `To make a film here, run this first. Its page has all a first cut needs: what they asked for, every clip, the songs, pictures to look at, and the exact next command: ${kit.replace('<command>', 'begin .')}`,
@@ -100,15 +105,18 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     offLines(start()).forEach((l) => out(l));
     return 1;
   }
+  // Which chat asks, where several work in the folder.
+  const session = env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID;
+  const which = typeof a.lane === 'string' ? { lane: a.lane } : session ? { session } : {};
   const seen = await lookIn(folder, { also, skip, only: adds });
   const r = await asked('POST', '/api/setup', {
-    folder, ...(adds ? { adds } : { hear: { hooks: program ? PROGRAMS[program].hooks : asks === 'claude-code', ...(program ? { program } : {}) }, follow: { versions: seen.versions } }), footage: seen.footage,
+    folder, ...(adds ? { adds } : which), ...(adds ? {} : { hear: { hooks: program ? PROGRAMS[program].hooks : asks === 'claude-code', ...(program ? { program } : {}) }, follow: { versions: seen.versions } }), footage: seen.footage,
     // Run again only to wait, it is for the question as it stands.
     ...(a.wait === true && !also.length ? { stands: true } : {}),
     ...(typeof a.project === 'string' ? { project: a.project } : {}), ...(typeof a.title === 'string' ? { title: a.title } : {}), ...(a.again === true ? { again: true } : {}),
   });
   if (r.off) { if (adds) return 'off'; offLines(start()).forEach((l) => out(l)); return 1; }
-  const on = (s) => howLines({ project: s.project, folder: s.folder ?? folder, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, words: s.on.words, permissions: s.on.permissions ?? null, program: s.on.program ?? null, ...Object.fromEntries(Object.entries({ call: callLine, begin: newsLine, end: closeLine }).map(([k, l]) => [k, shortLine(l(keyDir, s.on.several ? s.on.chat : null))])), kit: shortLine(kitLine(keyDir)), add: s.on.chat && s.on.hooks && !s.on.program ? mcpAdd(s.on.chat, keyDir) : null });
+  const on = (s) => howLines({ project: s.project, folder: s.folder ?? folder, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, words: s.on.words, permissions: s.on.permissions ?? null, program: s.on.program ?? null, unsure: s.on.unsure ?? null, ...Object.fromEntries(Object.entries({ call: callLine, begin: newsLine, end: closeLine }).map(([k, l]) => [k, shortLine(l(keyDir, s.on.several ? s.on.chat : null))])), kit: shortLine(kitLine(keyDir)), add: s.on.chat && s.on.hooks && !s.on.program ? mcpAdd(s.on.chat, keyDir) : null });
   if (adds && r.state === 'on' && !r.refused) return null;
   if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true) return 0; }
   if (r.state === 'on' || (adds && r.state === 'no')) {
@@ -125,9 +133,9 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     return 0;
   }
   if (!a.json) {
-    const part = r.offers.every((k) => k.startsWith('footage:'));
+    const part = r.offers.every((k) => k.startsWith('footage:') || k === 'speech');
     out(SAY);
-    out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
+    out(`  ${part ? (filesOf(r) ? `There ${allOf(r) === 1 ? 'is' : 'are'} ${filesOf(r)} cut0 has not read in: add ${allOf(r) === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);
     if (!part) {
       out(`It is for ${r.made ? 'a new film' : 'the film'}, "${r.title}". If that is not the one they mean, run this again with --project <id>, before you say that to the person.`);
@@ -135,6 +143,9 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
       foundLines(seen.footage).forEach((l) => out(l));
     }
     if (r.offers.includes('speech')) out('One thing on that page is off until they turn it on: that you read what people say in the footage, since the words leave this Mac. Only they can turn it on, also where they wrote that you may: say so in the same message, in one sentence.');
+    // Files passed over in a place are said with it. The others are in no place, and there is no other word of them.
+    const past = Object.fromEntries(Object.entries(seen.passed).map(([k, n]) => [k, n - seen.footage.reduce((s, f) => s + (k === 'made' ? 0 : f.out?.[k] ?? 0), 0)]));
+    if (outSaid(past)) out(`Not counted here, and not read in: ${outSaid(past)}.`);
     // Said while the film has no footage of its own: what the agent made is known to it.
     const left = seen.left.length > 5 ? `${seen.left.slice(0, 5).join(', ')} and ${seen.left.length - 5} more` : seen.left.join(', ');
     const name = useLine(keyDir, '--footage', '<that folder>');
@@ -154,7 +165,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   for (;;) {
     await new Promise((res) => setTimeout(res, EVERY_MS));
     const s = await asked('GET', `/api/setup?id=${r.id}`).catch((e) => { if (e instanceof Said) return { off: true }; throw e; });
-    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
+    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder, ...(s.chat ? { lane: s.chat } : which), ...(program ? { hear: { hooks: PROGRAMS[program].hooks, program } } : {}) }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
     if (s.state === 'no') { out('The person said no. Go on without cut0, and do not ask again by yourself.'); return 0; }
     if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }
   }
@@ -173,8 +184,7 @@ function showWhat(program, { folder, keyDir, out, env }) {
 function foundLines(footage) {
   const some = footage.filter((f) => f.clips + f.stills + f.sounds);
   return some.map((f) => {
-    const what = [[f.clips, 'clip'], [f.stills, 'photo'], [f.sounds, 'sound file']].filter(([n]) => n).map(([n, one]) => plural(n, one));
-    return `It found ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]} in ${f.folders.map((x) => path.basename(x)).join(', ')}.`;
+    return `It found ${filesOf(f)} in ${f.folders.map((x) => path.basename(x)).join(', ')}.${outSaid(f.out) ? ` Not read in with them: ${outSaid(f.out)}.` : ''}`;
   });
 }
 // Whether cut0 is there at all.

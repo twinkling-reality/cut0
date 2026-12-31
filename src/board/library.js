@@ -330,7 +330,7 @@ function clipsIn(r, files) {
   const setOf = (bits) => { if (!sets.has(bits)) sets.set(bits, names.filter((_, i) => (bits >> i) & 1)); return sets.get(bits); };
   return (Array.isArray(r?.clips) ? r.clips : []).map(([id, shape, day, bits, number, folders]) => {
     const found = setOf(bits);
-    return { id, number: number || null, folders: (r.folder_sets?.[folders] ?? []).map((i) => r.folders[i]), files: [id, ...files.get(id) ?? []], width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), held: found.includes('held') ? 'held' : 'open', like: found.includes('like') ? {} : null, told: false };
+    return { id, number: number || null, folders: (r.folder_sets?.[folders] ?? []).map((i) => r.folders[i]), files: [id, ...files.get(id) ?? []], width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), held: found.includes('held') ? 'held' : 'open', like: found.includes('like') ? {} : null, damaged: found.includes('damaged'), told: false };
   });
 }
 // What is shown of a clip beyond its place in the list (its name, its length, its pictures) is asked when
@@ -698,7 +698,7 @@ function waitPlaces(W, H) {
 // The room for words under each picture: two lines when a clip shown has a plain label or is held back in
 // part, a third when that one is held for looking like another, one for its number, and none otherwise. One held whole has its
 // words in its picture's place (AWAY high).
-const underPictures = (clips) => (clips.some((c) => c.like && !away(c)) ? 48 : clips.some((c) => c.labeled || (heldBack(c) && !away(c))) ? 34 : clips.some((c) => c.number) ? 20 : 0);
+const underPictures = (clips) => (clips.some((c) => c.like && !away(c)) ? 48 : clips.some((c) => c.labeled || c.damaged || (heldBack(c) && !away(c))) ? 34 : clips.some((c) => c.number) ? 20 : 0);
 const AWAY = 48;
 // The place of a clip's picture in its cell, its foot on the row's line.
 function placeOf(c, cw) {
@@ -807,7 +807,7 @@ function drawGrid() {
     // comes close, what it lacks.
     const name = el.lastChild;
     const lacks = L.results?.rows[i].lacks;
-    const lines = c.told && heldBack(c) ? heldLines(c, cw) : lacks ? twoLines(numbered(c, lacks), cw) : c.told && calledOf(c) ? twoLines(numbered(c, nameIn(c, (t) => !twoLines(numbered(c, t), cw).at(-1)?.endsWith('…'))), cw) : c.number ? [numberSaid(c)] : [];
+    const lines = c.told && heldBack(c) ? heldLines(c, cw) : c.damaged ? damagedLines(c, cw) : lacks ? twoLines(numbered(c, lacks), cw) : c.told && calledOf(c) ? twoLines(numbered(c, nameIn(c, (t) => !twoLines(numbered(c, t), cw).at(-1)?.endsWith('…'))), cw) : c.number ? [numberSaid(c)] : [];
     if (name.dataset.text !== `${lines.join('|')}|${cw}`) { fill(name, lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
     el.classList.toggle('held', heldBack(c));
     el.classList.toggle('away', away(c));
@@ -1009,6 +1009,7 @@ function factsOf(c, rec) {
   const cam = rec?.camera ?? o.one('meta.camera');
   const uses = (rec?.film ?? c.film)?.uses ?? [];
   const known = [
+    ...line(['damaged', rec?.damaged && damageSaid(rec.damaged)]),
     ...line(['known', ownMarks(rec?.known)]),
     ...line(['people', first(names.join(', '))]),
     ...line(['seen', first(seen.join(', '))]),
@@ -1021,6 +1022,8 @@ function factsOf(c, rec) {
   const from = line(['from', c.folders?.length && `In ${c.folders.map((f) => f.name).join(', ').replace(/, (?=[^,]*$)/, ' and ')}`]);
   return held.length ? [...held, ...known, ...from] : [...known, ...from, ...copies];
 }
+// What of the file cannot be read, and what puts it right (damaged.mjs).
+const damageSaid = (x) => `The file is damaged: ${x.all ? `no ${x.all} can be read` : `no picture ${x.spans.slice(0, 2).map(([a, b]) => `from ${time(a)} to ${time(Math.ceil(b))}`).join(', ')}${x.spans.length > 2 ? ` and ${x.spans.length - 2} more times` : ''}`}. Fetch the file again and put it in its place.`;
 // Why nothing stands there that is said in it.
 const wordless = ({ words, hold } = {}) => (words?.partly ? 'More may be said than was read' : null) ?? ({ not_read: 'Speech not read yet', failed: `Speech could not be read: ${words?.why}`, ...(hold ? {} : { nobody: 'Nobody talks', unclear: 'A voice, no words understood' }) })[words?.state] ?? null;
 const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
@@ -1172,7 +1175,7 @@ function drawChosen(lay, H) {
 // One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
 // used in, each a way there.
 const PALE = new Set(['known', 'words', 'taken', 'camera', 'from', 'length', 'copies']);
-const BESIDE = new Set([...PALE, 'held', 'like', 'used']); BESIDE.delete('known');
+const BESIDE = new Set([...PALE, 'damaged', 'held', 'like', 'used']); BESIDE.delete('known');
 function factOf(id, words, open) {
   if (id === 'said') {
     const shown = words.slice(0, open ? 2 : 1);
@@ -1256,6 +1259,11 @@ function forget(me, c) {
   for (const k of me.stills.keys()) if (k.startsWith(`clip:${c.id}@`)) me.stills.delete(k);
 }
 // The lines under a held clip: that it is, then its name, or the clip it looks like when that alone holds it.
+// A clip whose file is damaged says so before what it is called.
+function damagedLines(c, room) {
+  const fits = (t) => { const l = twoLines(t, room); return l.length === 1 && !l[0].endsWith('…'); };
+  return ['File Damaged', c.told && calledOf(c) ? numbered(c, nameIn(c, (t) => fits(numbered(c, t)))) : c.number ? numberSaid(c) : ''].filter(Boolean);
+}
 function heldLines(c, room) {
   const fits = (t) => { const l = twoLines(t, room); return l.length === 1 && !l[0].endsWith('…'); };
   const held = c.held === 'partly' ? 'Part Held Back' : 'Held Back';

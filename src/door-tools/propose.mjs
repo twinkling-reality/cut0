@@ -1,5 +1,5 @@
 // Door tool handlers for find, propose_many, and propose.
-import { numbersBeside, numbersIn } from '../clip-numbers.mjs';
+import { clipNumbers, numbersBeside, numbersIn } from '../clip-numbers.mjs';
 import { albumCheck } from '../album-check.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from '../refusal.mjs';
 import { readTime, round6, ASSET_ID } from '../records.mjs';
@@ -14,6 +14,7 @@ import { happeningsOf, happeningsSaying } from '../happenings/given.mjs';
 import { piecesGiven } from '../footage/sentence.mjs';
 import { problemsAt } from '../problems.mjs';
 import { askInRecords, needReasons } from '../says-why.mjs';
+import { clipsWhen } from '../clip-when.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { namedLine } from '../named-clips.mjs';
 import { queryRangeFacts } from '../range-facts.mjs';
@@ -46,6 +47,12 @@ export function createProposeTools({
   } = views;
 
   const clipItems = (project, { type, only = null } = {}) => clipsTold(project, { type }).filter((x) => !only || only.has(x.id)).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
+  // Each clip handed out with its number, how long it is and when it was filmed, behind its id: put there before the answer is cut to its length.
+  const withWhen = (project, list) => {
+    let of = null; let numbers = null; const clip = (v) => (typeof v.asset === 'string' ? v.asset : v.type === 'asset' ? v.id : null);
+    return !project ? list : list.map((v) => { const id = clip(v); if (!id) return v; of ??= clipsWhen(store, project, graph.reader()); numbers ??= clipNumbers(store, project).of; const n = numbers.get(id);
+      const { id: own, asset, ...rest } = v; return { ...(own === undefined ? {} : { id: own }), ...(asset === undefined ? {} : { asset }), ...(n ? { number: n } : {}), ...of(id), ...rest }; });
+  };
   function findRaw(ctx, a = {}) {
     need(ctx, 'read');
     const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
@@ -76,7 +83,7 @@ export function createProposeTools({
       const there = a.project && asked && ofFootage ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
       const coming = !there && a.project && types && ofFootage ? graph.comingFor(a.project) : null;
       const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : coming ? { looked: coming } : {};
-      const { items, items_left_out: cut, standing: stList, standing_left_out: stLeft, happenings } = fitFindBudget({ items: found, ...(laughs ? { laughs } : {}), ...written(found.slice(0, limit), first) }, { standing, project: a.project, budget: BUDGET.find });
+      const { items, items_left_out: cut, standing: stList, standing_left_out: stLeft, happenings } = fitFindBudget({ items: withWhen(a.project, found), ...(laughs ? { laughs } : {}), ...written(found.slice(0, limit), first) }, { standing, project: a.project, budget: BUDGET.find });
       const more = past + (cut?.count ?? 0);
       return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(happenings ? { happenings } : {}), ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
     };
@@ -95,16 +102,16 @@ export function createProposeTools({
       const first = graph.picturesFirst(...question);
       if (first) return first.then(inFootage);
       const shots = graph.shotsFor(...question);
-      const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
+      const typed = withWhen(a.project, shots.matches.map((m) => ({ type: 'shot', ...m })));
       if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots), ...written(typed.slice(0, BESIDE.shots)) };
-      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
+      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: withWhen(a.project, shots.near) } : {}), ...written(typed.slice(0, a.limit === undefined ? BEST : limit)), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
       const { total_clips: all, near, near_clips: some } = shots;
       const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
       const fit = !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
       const [alone, never] = [true, false].map((seen) => (shots.asked?.could_not_use ?? []).filter((x) => !!x.pictures === seen).map((x) => `"${x.said}"`).join(', '));
       const not = `${never ? ` Without ${never}, which could not be looked for.` : ''}${alone ? ` ${alone}: looked for in the pictures alone, and what looks most like it stands first.` : ''}`;
       const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
-      const how = [...(items.length ? [`One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>; with its words, sounds and movement on one clock: ?view=clock after it. All that was filmed around it: cut0://happenings/${a.project}/<id of its happening>.`] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
+      const how = [...(items.length ? [`One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>; with its words, sounds and movement on one clock: ?view=clock after it. All that was filmed around it: cut0://happenings/${a.project}/<id of its happening>. With a shell, straight to a clip and its stills: cut0 kit look . --clip <number>.`] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
       return {
         count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${shots.short_events ? ` ${shots.short_events}` : ''}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
         ...(shots.short_events ? { next: LOOK_AT_THEM } : all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,

@@ -81,3 +81,9 @@ test('care is no car and to stare no star: a word finds its own forms and not an
   const found = (q) => findLines(store, 'roots', read, [q]).filter((x) => x.has.length && lines.includes(x.c.what?.replace(/^./, (c) => c.toLowerCase()))).map((x) => x.c.what); for (const q of ['the car', 'stars', 'a hug', 'who wins']) assert.deepEqual(found(q), [], q);
   assert.match(found('caring')[0], /great care/); assert.match(found('staring')[0], /stares/); store.close();
 });
+
+test('two words that stand in a title as they were typed come before a line that has both in another sense', () => {
+  const store = openStore(path.join(tempDir('find-titles'), 'cut0.db')); madeTrip(store, 'trip', ['cabin', 'pier', 'walk'].map((name, i) => ({ name, at: `2024-06-0${i + 1}T1${i}:00:00+02:00`, clips: 3 }))); const [c, p, w] = sheetsOf(store, 'trip', OWNER_READER);
+  writeForm(store, agentActor('looker', { tool: 'test' }), 'trip', [`A ${c.h.id}.${c.code} | Playing cards | Three of them sit on the floor`, 'A1-3 | they sit round the deck', `B ${p.h.id}.${p.code} | At the pier with joined hands | They stand`, 'B1-3 | they stand in a row', `C ${w.h.id}.${w.code} | At the desk | Papers`, 'C1 | he is playing with his health card', 'C2 | she joins him, a mug in her hands', 'C3 | he waits'].join('\n'), OWNER_READER);
+  for (const [text, h] of [['playing cards', c.h.id], ['joined hands', p.h.id]]) assert.equal(findLines(store, 'trip', OWNER_READER, [text])[0].h.id, h, text); store.close();
+});

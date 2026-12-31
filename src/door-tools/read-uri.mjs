@@ -22,6 +22,8 @@ import { CEILING, asItGoes, firstOf, fitAnswer, restOf, splitMore } from '../rea
 import { pageOf } from '../footage/short.mjs';
 import { plainLabels } from '../footage/common.mjs';
 import { notLookedIn } from '../not-looked.mjs';
+import { clipsWhen } from '../clip-when.mjs';
+import { damageSaid, damagedIn } from '../damaged.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from '../footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from '../batches/schema.mjs';
 import { batchMetricsOf, taskCountsOf, elapsedSecondsOf } from '../batches/digest.mjs';
@@ -71,6 +73,12 @@ export function createUriReader({
   // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
   function readBare(uri, bound, rest = false) {
     checkAddress(uri, getToolNames());
+    // With the film before it, as the other addresses have it. One that is no clip of that film is one that is not there.
+    const of = /^cut0:\/\/asset\/([^/?]+)\/([^/?]+)$/.exec(uri);
+    if (of) {
+      const [, named, id] = of; if ((bound && named !== bound) || !ASSET_ID.test(id) || !store.getProject(named) || !hears(named) || !store.inProject(named, id)) throw new Refusal({ field: 'uri', fix: `no asset ${id}.` }, 404);
+      return { ...readBare(`cut0://asset/${id}`, bound ?? named, rest), uri };
+    }
     gate.uri(uri, bound);
     // The film it is answered for: a run's one, or the one of a chat's that the address is of.
     const film = bound ?? gate.film(uri);
@@ -94,12 +102,12 @@ export function createUriReader({
       const project = film ?? store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
       const copy = hold === true ? null : copyOf(store, project, a.id);
-      const lost = project ? notLookedIn(store, project, a.id) : null;
+      const lost = project ? notLookedIn(store, project, a.id) : null; const broken = project ? damagedIn(store, project).get(a.id) : null;
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...answersTold(store, project, a.id, graph.reader()),
+        uri, project, asset: assetView(a, project), ...(project && hold !== true ? (({ length_s, taken }) => ({ ...(length_s ? { length_s } : {}), ...(taken ? { taken } : {}) }))(clipsWhen(store, project, graph.reader())(a.id)) : {}), ...(copy ? { copy } : {}), ...(broken ? { damaged: damageSaid(broken) } : {}), ...(lost ? { not_looked_at: lost } : {}), ...knownIn(project, a.id), ...answersTold(store, project, a.id, graph.reader()),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map(lineOf(project, a.id)), ...wordsIn(project, a.id, speech.length),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),

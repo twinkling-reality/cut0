@@ -191,7 +191,7 @@ test('new clips later: the same page with those alone; a no is remembered until 
   fs.mkdirSync(card);
   for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(card, n));
   const r = await use(['--footage', card]);
-  assert.match(r.out, new RegExp(`There (is|are) ${clips} clips? cut0 has not read in: add (it|them)\\?`), r.err);
+  assert.match(r.out, new RegExp(`There are ${clips} clips? and 1 sound file cut0 has not read in: add them\\?`), r.err);
   const id = idIn(r.out);
   const v = await view(id);
   assert.deepEqual([v.question, v.made, v.items.map((x) => x.name)], ['Add this to Harbour film?', true, ['Read in the footage in Card 2']]);
@@ -234,7 +234,7 @@ test('footage the person took out again: not offered by itself, not said to be i
   assert.match(r.out, /^The person said no to that footage, or took it out of the film, \d\d:\d\d\. Do not ask again by yourself\./);
   const back = await use(['--footage', card, '--again']);
   const v = await view(idIn(back.out));
-  assert.deepEqual([v.question, v.items.map((x) => x.name)], ['Add this to Harbour film?', ['Read in the footage in Card 2']]);
+  assert.deepEqual([v.question, v.items.map((x) => [x.name, !!x.off])], ['Add this to Harbour film?', [['Read in the footage in Card 2', false], ['Spoken Words', true]]]);
   const added = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'folder' AND json_extract(payload, '$.path') = ?").get(card).n;
   const before = added();
   ok(await press(v.id, ['footage:0']), 201);
@@ -250,7 +250,7 @@ test('cut0 ingest with nobody at a terminal: the person is asked on the page, an
   const isIn = () => d.store.folders('harbour-film').some((x) => x.path === card);
   const r = await ingest('harbour-film');
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, new RegExp(`^Say this to the person, .*\n  There (is|are) ${clips} clips? cut0 has not read in: add (it|them)\\? http`));
+  assert.match(r.out, new RegExp(`^Say this to the person, .*\n  There are ${clips} clips? and 1 sound file cut0 has not read in: add them\\? http`));
   const id = idIn(r.out);
   const v = await view(id);
   assert.deepEqual([v.question, v.items.map((x) => x.name), isIn()], ['Add this to Harbour film?', ['Read in the footage in Card 3'], false]);

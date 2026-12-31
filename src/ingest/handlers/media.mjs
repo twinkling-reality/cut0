@@ -162,9 +162,15 @@ export function createMediaHandlers(ctx) {
   }
 
   async function proxy(job) {
-    const asset = store.getAsset(job.ref);
+    let asset = store.getAsset(job.ref);
     const file = sourceFile(job.project, asset.id);
     const hold = store.holdOf(asset.id, file);
+    // A still in tiles that an older cut0 took one tile of for the whole (backfillTiles): its size is read again, and its pictures are made again.
+    const anew = job.data?.whole === true && asset.type === 'image' && hold !== true; let probe = null;
+    if (anew) {
+      const { width, height, proxy: made, reasons, whole } = await inspect(file, 'path', { id: asset.id });
+      if (whole) { probe = { width, height, proxy: made, reasons, whole }; asset = { ...asset, ...probe }; }
+    }
     let m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
     const env = await actor('proxy', 'ffmpeg');
     if (hold === true) {
@@ -198,7 +204,7 @@ export function createMediaHandlers(ctx) {
         if (made.sound_status) soundStatus = made.sound_status;
       } else if (m.proxy) {
         const proxySize = store.settingsOf?.(job.project)?.['proxy.size'] === '720p' ? '720p' : '1080p';
-        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job), proxySize });
+        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job), proxySize, anew });
         serve = made.out;
         note = made.note;
         tag = made.held_tag ?? null;
@@ -214,12 +220,12 @@ export function createMediaHandlers(ctx) {
     }
     const reasons = soundStatus === 'no decoder' && !m.reasons.includes('sound cannot be decoded') ? [...m.reasons, 'sound cannot be decoded'] : m.reasons;
     const update = {
-      status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons, note, held_tag: tag, poster_status: 'none',
+      ...(probe ? { probe } : {}), status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons, note, held_tag: tag, poster_status: 'none',
       ...(soundStatus ? { sound_status: soundStatus } : {}),
     };
     if (asset.type !== 'audio') {
       try {
-        const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters });
+        const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters, anew });
         Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
       } catch (e) {
         Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });

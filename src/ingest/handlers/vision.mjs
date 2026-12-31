@@ -1,5 +1,6 @@
 // Visual analysis handlers: Apple Vision frame analysis, ffmpeg motion/YDIF, and frame prints.
 import path from 'node:path';
+import { DAMAGE, damageOf, damageShort, damagedIn } from '../../damaged.mjs';
 import { checkInput } from '../../media.mjs';
 import { ASKED, seenFile } from '../asked.mjs';
 import { HELD, AV_READS, missed, topLabels } from '../common.mjs';
@@ -13,6 +14,7 @@ export function createVisionHandlers(ctx, frames) {
     if (hold === true) return HELD;
     const file = sourceFile(job.project, asset.id);
     const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-${job.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job), stream: Number.isInteger(asset.plan?.video) ? asset.plan.video : 0 });
+    const damage = await damageOf(file, asset, out.times);
     const { tool, params } = ASKED.motion(asset);
     const run = store.startRun(await actor('motion', tool), job.project, { asset: asset.id, params });
     const ydif = clip('motion.ydif', { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' }, hold);
@@ -23,8 +25,10 @@ export function createVisionHandlers(ctx, frames) {
       { name: 'motion.ydif', value: ydif },
       { name: 'motion.held', value: stutter, text: stutter.count ? `held frame stutter ${stutter.count}` : '' },
       ...(hold ? [] : [{ name: 'motion.summary', value: { frames: ydif.values.length, median } }]),
+      // Seconds without a picture, or that there are none any more (damaged.mjs).
+      ...(damage || damagedIn(store, job.project).get(asset.id)?.spans ? [{ name: DAMAGE, value: damage ?? { spans: [] } }] : []),
     ]);
-    return { note: `${ydif.values.length} frames, ${stutter.count} held` };
+    return { note: `${ydif.values.length} frames, ${stutter.count} held${damage ? `; ${damageShort(damage)}` : ''}` };
   }
 
   async function vision(job) {

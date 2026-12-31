@@ -358,7 +358,7 @@ export async function copyIntoStoreNamed(file, id, storeDir) {
 // What of a probe is kept on the asset (class D): no path, no file name.
 export function probeOf(info) {
   const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'sound_status', 'transfer', 'color',
-    'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
+    'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan', 'whole'];
   return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
 }
 
@@ -957,7 +957,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
     // A browser shows an AVIF, and no HEIC whatever its name is.
     const proxy = !IMAGE_OK.has(ext) || (tiled && ext !== '.avif');
     return {
-      ...base, type: 'image', width: size?.width ?? v.width ?? null, height: size?.height ?? v.height ?? null, duration: null, fps: null,
+      ...base, type: 'image', width: size?.width ?? v.width ?? null, height: size?.height ?? v.height ?? null, duration: null, fps: null, ...(size ? { whole: true } : {}),
       codec: v.codec_name, proxy, reasons: proxy ? [`${IMAGE_OK.has(ext) ? 'heic' : ext.slice(1)} still, made into JPEG`] : [],
       status: proxy ? 'pending' : 'ready', poster_status: 'pending',
     };
@@ -1196,8 +1196,8 @@ export async function makeRemux(m, { proxyDir, log = () => {}, onProgress } = {}
     : { out, note: 'HEVC as it is, in MP4' };
 }
 
-// Make the proxy a browser can play. Returns { out, note }. Reuses a finished proxy of the same file.
-export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxySize = m?.proxySize ?? '1080p' } = {}) {
+// Make the proxy a browser can play. Returns { out, note }. Reuses a finished proxy of the same file, but for a still where `anew` is asked.
+export async function makeProxy(m, { anew = false, proxyDir, log = () => {}, onProgress, proxySize = m?.proxySize ?? '1080p' } = {}) {
   fs.mkdirSync(proxyDir, { recursive: true });
   if (Array.isArray(m.hold)) {
     const own = m.reasons.filter((r) => r !== HELD_REASON);
@@ -1215,7 +1215,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxy
   const ext = m.type === 'image' ? '.jpg' : m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, m.hash + ext);
   const hadNoDecoder = m.sound_status === 'no decoder' || (m.reasons ?? []).includes('sound cannot be decoded');
-  if (fs.existsSync(out)) return hadNoDecoder ? { out, note: 'sound cannot be decoded', sound_status: 'no decoder' } : { out, note: null };
+  if (fs.existsSync(out) && !(anew && m.type === 'image')) return hadNoDecoder ? { out, note: 'sound cannot be decoded', sound_status: 'no decoder' } : { out, note: null };
   const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}${ext}`;
   let note = null;
   let noDecoder = hadNoDecoder;
@@ -1284,13 +1284,13 @@ function posterTime(m) {
   return tries.find((t) => t < dur && !inHold(t)) ?? null;
 }
 
-export async function makePoster(m, served, { posterDir }) {
+export async function makePoster(m, served, { posterDir, anew = false }) {
   fs.mkdirSync(posterDir, { recursive: true });
   const at = m.type === 'video' ? posterTime(m) : 0;
   if (at === null) throw new Error('every moment is held: no poster');
   const tag = Array.isArray(m.hold) ? `-held-${holdTag(m.hold)}` : '';
   const out = path.join(posterDir, `${m.hash}${tag}.jpg`);
-  if (fs.existsSync(out)) return { out, at };
+  if (fs.existsSync(out) && !anew) return { out, at };
   const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}.jpg`;
   const args = (way) => ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...way.first, ...(m.type === 'video' ? ['-ss', String(at)] : []),
     ...inputOf(served), '-frames:v', '1', '-vf', `${way.vf}scale='min(640,iw)':-2`, '-q:v', '3', '-f', 'image2', tmp];

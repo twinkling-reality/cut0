@@ -35,6 +35,11 @@ export function madeFile(file) {
   return !!w.length && (SAYS.has(w[0]) || SAYS.has(w.at(-1)));
 }
 
+// A photo that was edited on an iPhone lies as FullSizeRender in a folder called as the photo, or alone where only it was sent on: then it
+// is the one copy there is, and no output. stems: the names of all files there, without their endings and in small letters.
+export const editedAlone = (file, stems) => /^FullSizeRender\b/i.test(path.parse(file).name)
+  && !file.split(path.sep).slice(0, -1).some((dir) => /\d/.test(dir) && stems.has(dir.toLowerCase().normalize('NFC')));
+
 // Names that differ in their numbers alone are one run: "shot2_0001.png" is of "shot#_#.png".
 export const runOf = (file) => path.basename(file).replace(/\d+/g, '#');
 const LEAST_RUN = 3;
@@ -54,3 +59,7 @@ export function runsIn(pictures, says) {
   }
   return out;
 }
+
+// Why files of a folder are not read in with it, and how many of each: "2 made by an edit, 473 links to files elsewhere".
+export const NOT_READ = { made: () => 'made by an edit', link: (k) => (k === 1 ? 'link to a file elsewhere' : 'links to files elsewhere'), hidden: () => 'in a folder with a dot in front of its name', cloud: () => 'in iCloud and not downloaded' };
+export const outSaid = (out) => Object.entries(NOT_READ).filter(([k]) => out?.[k]).map(([k, say]) => `${out[k].toLocaleString('en-US')} ${say(out[k])}`).join(', ');

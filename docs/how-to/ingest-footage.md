@@ -186,7 +186,7 @@ A failed job is counted in `failed`, never in `finished`.
 | `closed` | The permissions of the folder or file do not let cut0 read it. | Change them in Finder, Get Info |
 | `gone` | It is not where it was. | Put it back |
 | `link` | A link stands where the file was. cut0 does not follow it. | Put the file itself there |
-| `damaged` | The file is damaged, or is no clip at all. | Put a good copy in its place |
+| `damaged` | The file is damaged, or is no clip at all, or some seconds of its picture cannot be read. | Fetch it again and put it in its place |
 | `kind` | The file is of a kind cut0 does not read. This is no failure. | Put a copy beside it as MP4, MOV, JPEG or WAV |
 | `job-memory`, `job-time` | The job took more memory or time than a job may, and was stopped. | Raise that [limit](limit-heavy-work.md) in Settings, This Mac |
 | `job-programs` | The job started more programs at once than a job may, and was stopped. | Try again; if it happens again it is a fault of cut0 |

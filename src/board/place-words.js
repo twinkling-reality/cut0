@@ -16,7 +16,7 @@ export const CONNECTION = {
   does: (hear, follow) => (hear && follow ? 'It sees your comments and choices, and its versions show up here.' : hear ? 'It sees your comments and choices.' : follow ? 'Its versions show up here.' : null),
   // Both kinds by their number: a yes to a folder of photos is one to the clips in it too.
   footage: ({ clips = 0, stills = 0 }) => [clips && n(clips, 'new clip'), stills && n(stills, 'new photo')].filter(Boolean).join(' and ') || 'Your Footage',
-  footageHow: (s) => (s >= 60 ? `Read on this Mac only, in about ${roughly(s)}` : 'Read on this Mac only'),
+  footageHow: (s, out = 0) => `${s >= 60 ? `Read on this Mac only, in about ${roughly(s)}` : 'Read on this Mac only'}${out ? `. ${n(out, 'file')} there ${out === 1 ? 'is' : 'are'} left out` : ''}`,
   speech: 'Spoken Words', speechHow: 'Agents can search what is said in your footage. The words leave this Mac.',
   writes: (files) => `Writes ${files.join(' and ')}.`,
   yes: 'Connect', add: 'Add', notNow: 'Not Now', busy: 'Connecting',

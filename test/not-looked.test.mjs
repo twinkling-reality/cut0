@@ -37,7 +37,7 @@ test('it is said how many could not be looked at, why, and what cut0 does about 
   // What an older cut0 left with no cause.
   fails('vision', 4, 'other', 'Building espresso plan [espresso error: -1]');
   fails('vision', 5, 'other', "/Users/somebody/private.mov: it's odd");
-  assert.equal(notLookedLine(notLooked(store, 'film', SEEN)), '5 clips could not be looked at, which does not say that nothing is in them: this Mac had too much to do (3); the file is damaged (1); the step that looks at it failed (1). cut0 tries 3 of them again by itself.');
+  assert.equal(notLookedLine(notLooked(store, 'film', SEEN)), '5 clips could not be looked at, which does not say that nothing is in them: this Mac had too much to do (3); the file is damaged and has to be fetched again (1); the step that looks at it failed (1). cut0 tries 3 of them again by itself.');
   // Looked at before, held back, or waiting for its turn again: none of these.
   sees(3, 'boat');
   store.hold(DAEMON, { asset: id(5), hold: true, project: 'film' });
