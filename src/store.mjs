@@ -33,6 +33,7 @@ import { relayGuard } from './relays.mjs';
 import { sceneStore } from './scenes.mjs';
 import { batchStore } from './batches.mjs';
 import { rangeFactStore } from './range-facts-store.mjs';
+import { clockStore } from './clock-kinds.mjs';
 import { happeningStore } from './happenings/store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { jobStore } from './jobs-store.mjs';
@@ -393,7 +394,7 @@ export function openStore(file, {
     getAsset: (id) => assetOut(q.asset.get(id)),
     inProject: (project, id) => !!q.inProject.get(project, id),
   }));
-  Object.assign(store, happeningStore({ tx, append }));
+  Object.assign(store, happeningStore({ tx, append }), clockStore({ tx, append }));
   Object.assign(store, noteStateStore(db, { needProject }));
   Object.assign(store, askStore({ db, tx, append }));
   store.readOnly = readOnly;

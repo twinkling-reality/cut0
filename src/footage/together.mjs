@@ -41,8 +41,8 @@ export function settled(store, clips) {
 // later than any clock can be set ahead: then it is the time the copy was made. A day alone is no time to go by.
 const WRITTEN = 'file.written';
 const AHEAD_S = 14 * 3600; // the time zone furthest ahead
-function saysWhen(files) {
-  const said = files.map((c) => (c.taken_time ? { file: c, time: c.taken_time, by: c.taken_source } : { file: c, time: c.file_written ?? '', by: WRITTEN }))
+function saysWhen(files, asWritten) {
+  const said = files.map((c) => (asWritten && c.clock ? { file: c, time: c.clock.said, by: c.clock.source } : c.taken_time ? { file: c, time: c.taken_time, by: c.taken_source } : { file: c, time: c.file_written ?? '', by: WRITTEN }))
     .filter((x) => /\dT\d/.test(x.time) && Number.isFinite(Date.parse(x.time))).map((x) => ({ ...x, at: Date.parse(x.time) / 1000 })).sort((x, y) => x.at - y.at);
   const own = said.filter((x) => x.by === 'meta.taken');
   const first = own.find((x) => x.file.device) ?? own[0];
@@ -52,6 +52,28 @@ function saysWhen(files) {
 // its own times, for the two do not mean the same.
 const LOOSE = '\n';
 
+// The video clips that have a time, one for every clip that is there in more than one file, as clocksOf takes them. asWritten: with
+// the time each camera wrote, also where another was found since.
+export function clipsTimed(store, project, profiles, { includeInferred = true, asWritten = false } = {}) {
+  const { canonicalOf, siblingsOf } = copyIndexOf(store, project);
+  const clips = [];
+  for (const c of profiles.clips.values()) {
+    const id = c.asset.id;
+    if (c.asset.type !== 'video' || (canonicalOf.get(id) ?? id) !== id) continue;
+    const files = [c, ...(siblingsOf.get(id) ?? []).filter((x) => x !== id).map((x) => profiles.clips.get(x)).filter((x) => x?.asset.type === 'video')];
+    const when = saysWhen(files, asWritten);
+    if (!when || (!includeInferred && when.by !== 'meta.taken')) continue;
+    const { file } = when; const loose = when.by === WRITTEN;
+    const own = Date.parse(when.time) / 1000;
+    const env = [file, ...files].map((x) => profiles.audioEnvs.get(x.asset.id)).find(Boolean) ?? null;
+    clips.push({
+      asset: id, c, file, files, by: when.by, loose, cam: `${file.device ?? file.inferred_device ?? 'unknown'}${loose ? LOOSE : ''}`, start: own, dur: Number(file.asset.duration) || 0, env,
+      day: asWritten && file.clock ? new Date(own * 1000).toISOString().slice(0, 10) : file.day ?? new Date(own * 1000).toISOString().slice(0, 10), zone: !file.zone_from && /[+-]\d{2}:?\d{2}$/.test(when.time), seen: new Set(c.seen.map((s) => s.label)),
+    });
+  }
+  return { clips, canonicalOf };
+}
+
 const memo = new WeakMap();
 // The video clips that have a time, one for every clip that is there in more than one file, in the order
 // they were filmed: { items, clocks, of }, start and end in seconds. Kept with the profiles of the reader.
@@ -60,22 +82,7 @@ function timed(store, project, profiles, reader, includeInferred) {
   let by = memo.get(profiles);
   if (!by) memo.set(profiles, by = new Map());
   if (by.has(includeInferred)) return by.get(includeInferred);
-  const { canonicalOf, siblingsOf } = copyIndexOf(store, project);
-  const clips = [];
-  for (const c of profiles.clips.values()) {
-    const id = c.asset.id;
-    if (c.asset.type !== 'video' || (canonicalOf.get(id) ?? id) !== id) continue;
-    const files = [c, ...(siblingsOf.get(id) ?? []).filter((x) => x !== id).map((x) => profiles.clips.get(x)).filter((x) => x?.asset.type === 'video')];
-    const when = saysWhen(files);
-    if (!when || (!includeInferred && when.by !== 'meta.taken')) continue;
-    const { file } = when; const loose = when.by === WRITTEN;
-    const own = Date.parse(when.time) / 1000;
-    const env = [file, ...files].map((x) => profiles.audioEnvs.get(x.asset.id)).find(Boolean) ?? null;
-    clips.push({
-      asset: id, c, files, by: when.by, loose, cam: `${file.device ?? file.inferred_device ?? 'unknown'}${loose ? LOOSE : ''}`, start: own, dur: Number(file.asset.duration) || 0, env,
-      day: file.day ?? new Date(own * 1000).toISOString().slice(0, 10), zone: !file.zone_from && /[+-]\d{2}:?\d{2}$/.test(when.time), seen: new Set(c.seen.map((s) => s.label)),
-    });
-  }
+  const { clips, canonicalOf } = clipsTimed(store, project, profiles, { includeInferred });
   const clocks = settled(store, clips);
   const against = new Map(clocks.cameras.map((x) => [x.camera, x.against]));
   const borneOut = new Set(clocks.cameras.filter((x) => x.pairs).map((x) => x.against));

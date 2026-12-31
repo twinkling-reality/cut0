@@ -1,4 +1,5 @@
 // Incremental per-asset footage profile cache with fine-grained SQLite event watermarks.
+import { cameraInName } from '../camera-name.mjs';
 import { zonesOf } from './zones.mjs';
 import { round6, rangeUri } from '../records.mjs';
 import { laughWindows } from './laughs.mjs';
@@ -926,10 +927,11 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       asset: a,
       duration_s: round2(dur),
       device,
-      inferred_device: device ?? (a.codec && a.width && a.height ? `${a.codec} ${a.width}x${a.height}${a.plan?.interlaced ? ' interlaced' : ''}` : null),
+      inferred_device: device ?? cameraInName(device ? null : db.prepare("SELECT path FROM asset_paths WHERE project = ? AND asset = ? AND path LIKE '/%' ORDER BY event LIMIT 1").get(project, a.id)?.path.split('/').at(-1)) ?? (a.codec && a.width && a.height ? `${a.codec} ${a.width}x${a.height}${a.plan?.interlaced ? ' interlaced' : ''}` : null),
       taken_time: takenTime,
       taken_source: takenObs?.value?.time ? 'meta.taken' : (a.taken ? 'asset.taken' : (a.created ? 'container.created' : null)),
       day: takenDay,
+      ...(takenObs?.value?.said && takenObs.value.rests ? { clock: { said: takenObs.value.said.time, source: takenObs.value.said.from, moved_s: takenObs.value.moved_s, rests: takenObs.value.rests } } : {}),
       ...(takenTime ? {} : { file_written: readOne('meta.file')?.value?.written ?? null }),
       ...(isOwner ? { place_cell: placeCell, place_name: placeNamed } : {}),
       in_film: !!filmUse,

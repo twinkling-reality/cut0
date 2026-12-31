@@ -1,0 +1,103 @@
+// How far the clocks of the cameras of a film are off, as it was found or said, and the time each clip has by that.
+//
+// Kept in the log, one act each: `found` (cut0, by what the cameras heard: footage/clock-far.mjs), `propose` (a chat), and of the
+// owner `set` (one clip whose time is known), `no`, `leave` (the camera stands as it wrote) and `take_back`. What the owner said
+// of a camera goes before what was found. No act has a word of what is said in a clip, only which clips and seconds of them.
+//
+// The time by it is written beside the one the file says, as a newer record of the same name (meta.taken, with `said`: what the
+// file says). So whatever goes by when a clip was filmed goes by the right one, and nothing has to know of clocks. Nothing is
+// written into a file, and where a correction is taken back the time of the file is written as the newest again.
+import path from 'node:path';
+import { DAEMON, extractorActor } from './refusal.mjs';
+import { cameraInName, numberIn } from './camera-name.mjs';
+import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
+
+const folded = new WeakMap();
+// All of it: { found: { event, cameras }, sets: Map camera -> [{ event, clip, at_s, add_s, by, of }], leaves: Map camera -> event, asks: [{ event, camera, ... }] }.
+export function clockActs(store, project) {
+  let by = folded.get(store.db); if (!by) folded.set(store.db, by = new Map()); const head = store.db.prepare('SELECT MAX(event) AS m FROM clock_acts WHERE project = ?').get(project).m; const was = by.get(project); if (was?.head === head) return was.value;
+  const rows = head === null ? [] : store.db.prepare('SELECT * FROM clock_acts WHERE project = ? ORDER BY event').all(project).map((r) => ({ event: r.event, time: r.time, author: r.author, act: r.act, camera: r.camera, ...JSON.parse(r.data) }));
+  const gone = new Set(rows.filter((r) => r.act === 'take_back').map((r) => r.of)); const value = { found: { event: null, cameras: [] }, sets: new Map(), leaves: new Map(), asks: [] }; const answered = new Set();
+  for (const r of rows) {
+    if (r.act === 'found') { value.found = r; continue; } if (r.act === 'no') answered.add(r.of); if (gone.has(r.event)) continue;
+    if (r.act === 'propose') value.asks.push(r);
+    if (r.act === 'set') { value.sets.set(r.camera, [...(value.sets.get(r.camera) ?? []), r]); value.leaves.delete(r.camera); if (r.of) answered.add(r.of); }
+    if (r.act === 'leave') { value.leaves.set(r.camera, r.event); value.sets.delete(r.camera); }
+  }
+  value.asks = value.asks.filter((r) => !answered.has(r.event)); by.set(project, { head, value }); return value;
+}
+
+// ---------- what the files say ----------
+
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const FORM = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$/i;
+// A time so many seconds on, in the form and the zone it is written in.
+export function movedOn(time, add) { const m = FORM.exec(time ?? ''); return m ? `${new Date(Math.round((Date.parse(`${m[1].length === 16 ? `${m[1]}:00` : m[1]}Z`) + add * 1000) / 1000) * 1000).toISOString().slice(0, 19)}${m[2] ?? ''}` : null; }
+const cache = new WeakMap();
+// Every file of a film with what it says of its time: { asset, type, cam, named, dur, time (as it says), from, now (the newest record), start (seconds), zone,
+// name, folder, n, count }. A camera without a name goes by the form of its picture and is none to put right.
+export function filesSaid(store, project) {
+  const head = store.head?.()?.hash ?? null; const was = cache.get(store.db); if (head && was?.head === head && was.project === project) return was.list; const { db } = store; const newest = new Map(); const paths = new Map();
+  for (const r of db.prepare("SELECT asset, name, value FROM observations WHERE project = ? AND asset IS NOT NULL AND name IN ('meta.taken', 'meta.camera') ORDER BY event").all(project)) newest.set(`${r.name} ${r.asset}`, parse(r.value));
+  for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? AND reference = 0 ORDER BY event').all(project)) if (!paths.has(r.asset) && r.path.startsWith('/')) paths.set(r.asset, r.path);
+  const list = store.listAssets(project).filter((a) => paths.has(a.id) && ['video', 'audio', 'image'].includes(a.type)).map((a) => {
+    const now = newest.get(`meta.taken ${a.id}`) ?? null; const own = now?.said ?? (now?.time ? { time: now.time, day: now.day ?? null, from: 'meta.taken', ...(now.from ? { beside: now.from } : {}) } : a.taken ? { time: a.taken, from: 'asset.taken' } : a.created ? { time: a.created, from: 'container.created' } : null);
+    const camera = newest.get(`meta.camera ${a.id}`); const file = paths.get(a.id); const name = path.basename(file); const cam = [camera?.make, camera?.model].filter(Boolean).join(' ') || cameraInName(name); const start = own && FORM.test(own.time ?? '') ? Date.parse(own.time) / 1000 : NaN;
+    return { asset: a.id, type: a.type, cam, named: !!cam, dur: Number(a.duration) || 0, own, now, start: Number.isFinite(start) && start > 0 ? start : null, zone: /[+-]\d{2}:?\d{2}$/.test(own?.time ?? ''), name, folder: path.dirname(file), ...numberIn(name) };
+  });
+  if (head) cache.set(store.db, { head, project, list }); return list;
+}
+
+// ---------- which correction a clip has ----------
+
+const DAY_S = 86400; const NEAR_S = DAY_S / 2;
+const filmsOf = (files) => files.filter((f) => f.type !== 'image' && f.named && f.start !== null && !f.own.beside);
+// The settings of one camera as the owner's words say: each clip they named is right, and the others go with it.
+function byHand(sets, mine, span, found) {
+  const by = new Map(mine.map((f) => [f.asset, f])); const steady = found?.settings.map((s) => s.per_day_s).find((k) => k) ?? null; const points = sets.flatMap((s) => { const a = by.get(s.clip); return a ? [{ a, add: s.add_s, z: 12, slices: 9 }] : []; });
+  return settingsBy(points, mine, span, steady).map((s) => ({ ...kept(s), hand: true }));
+}
+const r1 = (x) => Math.round(x * 10) / 10; const r3 = (x) => Math.round(x * 1000) / 1000; const MOST_ON = 12;
+// A setting as it is written down: which times of the camera it is for, the line, and the pairs it rests on, the strongest first.
+export function kept(s) {
+  const starts = s.clips.map((c) => c.start); const on = s.pairs.filter((p) => p.b).toSorted((p, q) => q.z - p.z);
+  return { from_s: Math.min(...starts), to_s: Math.max(...starts), ...(s.by === 'count' ? { clips: s.clips.flatMap((c) => c.files ?? [c.asset]) } : {}), t0: Math.round(s.t0), first_s: Math.round(s.first_s), last_s: Math.round(s.last_s), add_s: r1(s.add_s), per_day_s: r3(s.per_day_s), off_s: r1(s.off_s), ...(s.ends ? { ends: true } : {}), ...(s.unsure ? { unsure: true } : {}),
+    pairs: s.pairs.length, at: s.pairs.map((p) => Math.round(p.a.start)).sort((a, b) => a - b), ...(on.length ? { beside: [...new Set(on.map((p) => p.b.cam))], on: on.slice(0, MOST_ON).map((p) => [p.a.asset, r1(p.a_s), p.b.asset, r1(p.b_s)]) } : {}) };
+}
+// What stands of each camera: Map camera -> { by: 'sound' | 'person', settings, event }.
+export function clocksStanding(store, project) {
+  const acts = clockActs(store, project); const out = new Map(); if (acts.found.event === null && !acts.sets.size) return out;
+  for (const c of acts.found.cameras) if (!acts.sets.has(c.camera) && !acts.leaves.has(c.camera)) out.set(c.camera, { by: 'sound', settings: c.settings, event: acts.found.event });
+  if (acts.sets.size) { const films = filmsOf(filesSaid(store, project)); for (const [camera, sets] of acts.sets) out.set(camera, { by: 'person', event: sets.at(-1).event, settings: byHand(sets, films.filter((f) => f.cam === camera), homeOf(films.filter((f) => f.cam !== camera)).span, acts.found.cameras.find((c) => c.camera === camera)) }); }
+  return out;
+}
+// Which setting a file falls under, what it is moved by, and what that rests on: a pair of its own day, or that it lies between pairs or beyond them.
+export function correctionOf(standing, f) {
+  const c = standing.get(f.cam); if (!c || f.start === null || !f.named || f.own?.beside) return null;
+  const s = c.settings.find((x) => (x.clips ? x.clips.includes(f.asset) : f.start >= x.from_s - DAY_S && f.start <= x.to_s + DAY_S)); if (!s) return null;
+  const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: c.by === 'person' ? 'person' : near <= NEAR_S ? 'heard' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
+}
+
+// ---------- the time of each clip ----------
+
+const LOOSE_S = 2; // a line that moved by less is the same
+export const ACTOR = extractorActor('clock', 'cut0 clock', '1');
+// The record each file should have as its newest, where that is another than it has: [{ about, name, value }].
+export function timesToWrite(store, project, { now = Date.now() } = {}) {
+  const standing = clocksStanding(store, project); const out = [];
+  for (const f of filesSaid(store, project)) {
+    if (!f.own) continue; const c = f.type === 'image' ? null : correctionOf(standing, f); const time = c && movedOn(f.own.time, c.add_s);
+    // A clip that comes from tomorrow was not filmed with the clock as it stood then.
+    if (time && (c.by === 'person' || Date.parse(time) <= now + DAY_S * 1000)) {
+      const was = f.now?.said ? f.now : null; if (was && was.rests === c.rests && Math.abs(Date.parse(was.time) - Date.parse(time)) <= LOOSE_S * 1000) continue;
+      out.push({ name: 'meta.taken', about: { asset: f.asset }, value: { time, day: time.slice(0, 10), said: f.own, moved_s: Math.round(c.add_s), rests: c.rests } });
+    } else if (f.now?.said && f.now.time !== (f.own.from === 'meta.taken' ? f.own.time : null)) out.push({ name: 'meta.taken', about: { asset: f.asset }, value: f.own.from === 'meta.taken' ? { time: f.own.time, day: f.own.day ?? f.own.time.slice(0, 10), said: f.own } : { time: null, day: null, said: f.own } });
+  }
+  return out;
+}
+// Writes them down. Gives how many.
+export function writeTimes(store, project) {
+  const list = timesToWrite(store, project); if (!list.length) return 0;
+  store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return list.length;
+}
+export const foundClocks = (store, project, cameras) => { const was = clockActs(store, project).found.cameras; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };

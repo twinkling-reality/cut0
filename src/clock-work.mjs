@@ -1,0 +1,40 @@
+// Looks for clocks that are far off by itself (footage/clock-far.mjs): in a thread, behind the gate for heavy work, as the last of all, and once for what
+// there is to go by. A film whose clips have the same times, sound and words as at the last search is not searched again.
+import { Worker } from 'node:worker_threads';
+import { foundClocks, writeTimes } from './clock-said.mjs';
+import { openGate } from './heavy/gate.mjs';
+import { madeTables } from './link-verdicts.mjs';
+
+const EVERY_MS = 5 * 60000; const QUIET_MS = 2 * 60000; const THREAD_MS = 20 * 60000; const HEAP_MB = 3072; const AGAIN_MS = 3600000;
+const TABLE = 'CREATE TABLE IF NOT EXISTS clock_searches (project TEXT PRIMARY KEY, upto INTEGER NOT NULL, key TEXT NOT NULL, made TEXT NOT NULL, took_ms INTEGER NOT NULL)';
+const GOES_BY = ['loudness.momentary', 'speech.text', 'meta.taken', 'meta.camera', 'copy.of'];
+
+export function createClockWork({ store, heavy = openGate, onMade = () => {}, log = () => {}, everyMs = EVERY_MS, quietMs = QUIET_MS }) {
+  const { db } = store; madeTables(store, TABLE); let closed = false; let busy = null; let timer = null; let every = null; const stop = new AbortController(); const failed = new Map();
+  const q = { was: db.prepare('SELECT upto, key FROM clock_searches WHERE project = ?'), put: db.prepare('INSERT OR REPLACE INTO clock_searches (project, upto, key, made, took_ms) VALUES (?, ?, ?, ?, ?)'), last: db.prepare(`SELECT max(event) AS event, max(time) AS time FROM observations WHERE project = ? AND extractor != 'cut0.clock' AND name IN (${GOES_BY.map(() => '?').join(', ')})`), cameras: db.prepare("SELECT count(DISTINCT json_extract(value, '$.model')) AS n FROM observations WHERE project = ? AND name = 'meta.camera'") };
+  const last = (project) => q.last.get(project, ...GOES_BY);
+  // What the thread found, or null where nothing is new. It ends with the daemon.
+  const search = (project, was) => new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./clock-worker.mjs', import.meta.url), { workerData: { file: db.location(), project, was }, resourceLimits: { maxOldGenerationSizeMb: HEAP_MB } }); let late = null;
+    const end = (go, v) => { clearTimeout(late); stop.signal.removeEventListener('abort', gone); w.removeAllListeners(); w.on('error', () => {}); w.terminate().then(() => go(v)); }; const gone = () => end(resolve, null); if (stop.signal.aborted) { gone(); return; }
+    stop.signal.addEventListener('abort', gone, { once: true }); late = setTimeout(() => end(reject, new Error('it took too long')), THREAD_MS); late.unref?.();
+    w.once('message', (m) => (m.error ? end(reject, new Error(m.error)) : end(resolve, m))); w.once('error', (e) => end(reject, e)); w.once('exit', (code) => end(reject, new Error(`the thread ended with ${code}`)));
+  });
+  // One film, now. Gives how many clips have another time since.
+  async function look(project) {
+    const upto = last(project).event ?? 0; const was = q.was.get(project); const began = performance.now(); const got = await heavy.run({ kind: 'looking for clocks that are off', back: true, yields: true, film: project }, () => search(project, was?.key ?? null)); if (!got || closed) return 0;
+    let moved = 0; store.atomic(() => { if (!got.same) foundClocks(store, project, got.cameras); moved = writeTimes(store, project); }); q.put.run(project, upto, got.key, new Date().toISOString(), Math.round(performance.now() - began)); if (moved) onMade(project); return moved;
+  }
+  async function all() {
+    for (const { id } of store.listProjects()) {
+      if (closed) return; const at = last(id); if (at.event === null || (q.was.get(id)?.upto ?? -1) >= at.event || Date.now() - Date.parse(at.time) < quietMs || Date.now() - (failed.get(id) ?? 0) < AGAIN_MS) continue;
+      try { await look(id); failed.delete(id); } catch (e) { if (closed || e?.name === 'AbortError') return; failed.set(id, Date.now()); log(`the clocks of ${id} could not be looked at: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); }
+    }
+  }
+  const go = () => { busy ??= all().catch((e) => log(`the clocks could not be looked at: ${e?.message ?? e}`)).finally(() => { busy = null; }); return busy; };
+  return {
+    look,
+    ahead(ms = 30000) { if (closed || every) return; timer = setTimeout(go, ms); timer.unref?.(); every = setInterval(go, everyMs); every.unref?.(); },
+    async close() { closed = true; stop.abort(); clearTimeout(timer); clearInterval(every); await busy?.catch(() => {}); },
+  };
+}

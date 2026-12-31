@@ -1,0 +1,80 @@
+// Made-up months of footage by several cameras as clocksOf and farClocks take them, without any files: what each camera heard of
+// a place is a loudness curve made straight from what happened there, and what was said is said by nobody. What each clock is off
+// by is known here and told to nobody.
+import { buildAudioEnvelope } from '../src/footage/derived-audio.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
+import { dice } from './two-cameras-made.mjs';
+
+export const DAY = 86400;
+const STEP = 0.05;
+const WORDS = 'river window orange button ladder carpet yellow bottle garden pocket silver candle hammer pepper blanket mirror tunnel basket feather anchor lantern saddle violin compass pillow marble copper ginger helmet jacket kettle lemon magnet napkin oyster parcel quarry ribbon salmon turnip umbrella velvet walnut zipper acorn barrel cactus dragon engine falcon goblet hazel island jungle kitten locket meadow needle orchid paddle quiver rocket shovel temple urchin valley wagon'.split(' ');
+const SMALL = 'the a it is we you and to so of in that this was on'.split(' ');
+export const SAYINGS = ['where are we going to go now', 'can you take a picture of us please', 'i think we should go and eat something', 'oh my god look at that over there', 'wait wait wait let me get my camera out'];
+
+// What happens in a place: bangs, talk and laughs as a level every 50 ms, and what is said in it.
+export function scene(r, seconds, { talk = true, words = true, own = null } = {}) {
+  const n = Math.ceil(seconds / STEP); const level = new Float32Array(n).fill(-46); const said = [];
+  const up = (at, long, db) => { for (let i = Math.max(0, Math.floor(at / STEP)); i < Math.min(n, (at + long * 3) / STEP); i += 1) { const t = i * STEP - at; const v = db - (t > long ? (t - long) * 40 : 0); if (v > level[i]) level[i] = v; } };
+  for (let t = r() * 2; t < seconds; t += 0.5 + r() * 4) up(t, 0.05 + r() * 0.4, -34 + r() * 22);
+  if (talk) for (let t = r() * 3; t < seconds - 2;) {
+    const line = own ?? (r() < 0.2 ? SAYINGS[Math.floor(r() * SAYINGS.length)].split(' ') : Array.from({ length: 4 + Math.floor(r() * 9) }, () => (r() < 0.55 ? SMALL[Math.floor(r() * SMALL.length)] : WORDS[Math.floor(r() * WORDS.length)])));
+    for (const w of line) { up(t, 0.08 + r() * 0.14, -30 + r() * 12); if (words) said.push([t, w]); t += 0.22 + r() * 0.2; } t += 0.6 + r() * 5;
+  }
+  return { seconds, level, said };
+}
+// What one camera has of it from `from` on: its own microphone, noise and level, and a few words it hears as others.
+export function hears(r, s, from, seconds, { noise = 3, deaf = 0.12 } = {}) {
+  const n = Math.floor(seconds / STEP); const k = Math.round(from / STEP); const floor = -44 + r() * 8; const gain = -4 + r() * 8; const values = []; let wind = 0;
+  for (let i = 0; i < n; i += 1) { wind = 0.98 * wind + 0.02 * r.bell(); const v = Math.max((s.level[i + k] ?? -60) + gain, floor + wind * 25); values.push(Math.round((v + r.bell() * noise * 0.5) * 100) / 100); }
+  // Each value is of 400 ms, so what is loud for a moment is loud in eight of them.
+  const curve = values.map((_, i) => { let p = 0; for (let j = Math.max(0, i - 7); j <= i; j += 1) p += 10 ** (values[j] / 10); return 10 * Math.log10(p / 8); });
+  return { values: curve, said: s.said.filter(([t]) => t >= from && t < from + seconds - 0.3).map(([t, w]) => [t - from, r() < deaf ? 'hm' : w]) };
+}
+export const T0 = Date.parse('2024-05-01T00:00:00Z') / 1000;
+
+// cams: [{ cam, clips (a day), share (how often it stands beside another), off(t) (what its clock lacks at a moment), days (which), zone }]. The
+// first is the one the others are beside. songs: so many songs are played now and then wherever somebody films, each always the same. Gives clips with `real`, when each truly began, and `off`.
+export function season(seed, cams, { days = 120, words = true, talk = 0.8, each = [8, 40], songs = 0, played = 0.15 } = {}) {
+  const r = dice(seed); const known = Array.from({ length: songs }, () => scene(r, 60, { words })); const clips = []; let made = 0; const main = [];
+  const put = (cam, real, seconds, heard, env = true) => {
+    const start = Math.floor(real - (cam.off?.(real) ?? 0)); const id = `a${String(made).padStart(5, '0')}`; made += 1;
+    const x = { asset: id, cam: cam.cam, start, dur: seconds, day: new Date(start * 1000).toISOString().slice(0, 10), env: env ? buildAudioEnvelope({ values: heard.values, step: STEP, t0: 0.4 }, null) : null, zone: !!cam.zone, loose: false, named: true, music: false, said: words ? heard.said : [], n: made, count: 'c', real, curve: heard.values };
+    clips.push(x); return x;
+  };
+  // A song over what else is heard there.
+  const sung = (s) => {
+    if (!songs || r() >= played) return s; const k = known[Math.floor(r() * songs)]; const from = Math.floor(r() * 200); const level = s.level.map((v, i) => Math.max(v - 4, k.level[i + from] ?? -60)); s.music = r() < 0.7;
+    return { ...s, level, music: s.music, said: k.said.filter(([t]) => t >= from * STEP && t < from * STEP + s.seconds).map(([t, w]) => [t - from * STEP, w]) };
+  };
+  const long = () => each[0] + r() * (each[1] - each[0]);
+  for (let d = 0; d < days; d += 1) {
+    const [first, ...rest] = cams; const at = []; const many = first.days && !first.days(d) ? 0 : Math.round(first.clips * (0.5 + r()));
+    for (let i = 0; i < many; i += 1) { const seconds = long(); const real = T0 + d * DAY + 3600 * (8 + r() * 12); const s = sung(scene(r, seconds + 40, { talk: r() < talk, words })); put(first, real, seconds, hears(r, s, 20, seconds)).music = !!s.music; at.push({ s, real: real - 20, seconds: seconds + 40 }); main.push(at.at(-1)); }
+    for (const cam of rest) {
+      if (cam.days && !cam.days(d)) continue; const n = Math.round(cam.clips * (0.5 + r()));
+      for (let i = 0; i < n; i += 1) {
+        const with_ = at.length && r() < cam.share ? at[Math.floor(r() * at.length)] : null; const seconds = long(); let alone = null;
+        if (with_) { const from = Math.max(0, Math.min(with_.seconds - 12, 5 + r() * 25)); const lasts = Math.min(seconds, with_.seconds - from); put(cam, with_.real + from, lasts, hears(r, with_.s, from, lasts)).music = !!with_.s.music; } else put(cam, T0 + d * DAY + 3600 * (8 + r() * 12), seconds, hears(r, alone = sung(scene(r, seconds, { talk: r() < talk, words })), 0, seconds)).music = !!alone.music;
+      }
+    }
+  }
+  clips.sort((a, b) => a.real - b.real); clips.forEach((c, i) => { c.n = i + 1; }); return clips;
+}
+
+// The same season as clips of a film in a store, as cut0 has them once it read them: a camera called GoPro writes its name nowhere but in that of its files,
+// and its time as the creation time of the file alone; the others say both. zone: what a camera that names one writes.
+export function putSeason(store, project, clips, { zone = '+00:00' } = {}) {
+  if (!store.getProject(project)) store.createProject(DAEMON, { id: project, title: 'A made-up season' }); const of = Object.fromEntries(['probe', 'meta', 'loudness', 'speech'].map((n) => [n, extractorActor(n, 'made', '1')])); const off = (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4))) * (zone[0] === '-' ? -60 : 60); const count = new Map();
+  store.atomic(() => {
+    for (const c of clips) {
+      const id = `a${c.asset.slice(1).padStart(16, '0')}`; const gopro = c.cam === 'GoPro'; const n = (count.get(c.cam) ?? 0) + 1; count.set(c.cam, n); const time = new Date((c.start + (c.zone ? off : 0)) * 1000).toISOString().slice(0, 19) + (c.zone ? zone : 'Z');
+      const name = gopro ? `GX01${String(n).padStart(4, '0')}.MP4` : `${c.cam.replace(/\W/g, '')}_${String(n).padStart(4, '0')}.MOV`; c.id = id; c.name = name;
+      store.recordAsset(of.probe, project, { id, path: `/made-up/${project}/${c.cam.replace(/\W/g, '')}/${name}`, type: 'video', probe: { type: 'video', bytes: 1000 + Number(c.asset.slice(1)), width: 1920, height: 1080, duration: c.dur, duration_exact: String(c.dur), rate: '25', codec: 'h264', sound: { rate: 48000, channels: 2 }, ...(gopro ? { created: time } : {}) } });
+      const about = { asset: id }; if (!gopro) store.observe(store.startRun(of.meta, project, { asset: id }), [{ name: 'meta.camera', about, value: { make: 'Made', model: c.cam } }, { name: 'meta.taken', about, value: { time, day: time.slice(0, 10) } }]);
+      store.observe(store.startRun(of.loudness, project, { asset: id }), [{ name: 'loudness.momentary', about, value: { t0: 0.4, step: 0.05, unit: 'LUFS', values: c.curve.map((v) => Math.round(v * 100) / 100) } }]);
+      const lines = []; for (const [t, w] of c.said) { const last = lines.at(-1); if (last && t - last.at(-1)[1] < 0.5) last.push([t, t + 0.2, w]); else lines.push([[t, t + 0.2, w]]); }
+      store.observe(store.startRun(of.speech, project, { asset: id }), lines.map((l) => ({ name: 'speech.text', class: 'P', about: { asset: id, in: String(l[0][0]), out: String(l.at(-1)[1]), in_s: l[0][0], out_s: l.at(-1)[1] }, value: { text: l.map((w) => w[2]).join(' '), words: l, speaker: 'speaker-1', locale: 'en' } })));
+    }
+  });
+  return clips;
+}

@@ -26,6 +26,7 @@ import { KEPT_VIEWS, KEPT_TABLES } from './learned-kept.mjs';
 import { VERSION_RESULT_KINDS, VERSION_RESULT_VIEWS, VERSION_RESULT_TABLES } from './version-results-store.mjs';
 import { STORY_PLAN_KINDS, STORY_PLAN_VIEWS, STORY_PLAN_TABLES } from './story-plan-store.mjs';
 import { STORY_WAY_KINDS, STORY_WAY_VIEWS, STORY_WAY_TABLES } from './stories-store.mjs';
+import { CLOCK_KINDS, CLOCK_VIEWS, CLOCK_TABLES } from './clock-kinds.mjs';
 import { HAPPENING_KINDS, HAPPENING_VIEWS, HAPPENING_TABLES } from './happenings/store.mjs';
 import { CLIP_ANSWER_KINDS, CLIP_ANSWER_VIEWS, CLIP_ANSWER_TABLES } from './clip-questions/store.mjs';
 import { OUT_VIEWS, OUT_TABLES, show } from './clips-out.mjs';
@@ -33,14 +34,14 @@ import { OUT_VIEWS, OUT_TABLES, show } from './clips-out.mjs';
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...STORY_PLAN_KINDS.owner, ...STORY_WAY_KINDS.owner, ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner, ...CLIP_LABEL_KINDS.owner, ...CLIP_ANSWER_KINDS.owner, ...HAPPENING_KINDS.owner];
-export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', 'project_premise', ...STORY_PLAN_KINDS.agent, ...STORY_WAY_KINDS.agent, ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent, ...RANGE_FACT_KINDS.agent, ...ASK_KINDS.agent, ...HAPPENING_KINDS.agent];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...STORY_PLAN_KINDS.owner, ...STORY_WAY_KINDS.owner, ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner, ...CLIP_LABEL_KINDS.owner, ...CLIP_ANSWER_KINDS.owner, ...HAPPENING_KINDS.owner, ...CLOCK_KINDS.owner];
+export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', 'project_premise', ...STORY_PLAN_KINDS.agent, ...STORY_WAY_KINDS.agent, ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent, ...RANGE_FACT_KINDS.agent, ...ASK_KINDS.agent, ...HAPPENING_KINDS.agent, ...CLOCK_KINDS.agent];
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 export const STEP_EXTRACTORS = ['cut0.fcp-library'];
 // log_format: the log holds from here on what older versions would read wrongly (log-format.mjs).
 // chain: a new chain begun after the key of the old one was lost (new-chain.mjs).
-export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon, ...HAPPENING_KINDS.daemon];
+export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon, ...HAPPENING_KINDS.daemon, ...CLOCK_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed, ...STORY_WAY_KINDS.relayed];
 export const ZERO = '0'.repeat(64);
 export const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
@@ -175,6 +176,7 @@ ${KEPT_VIEWS}
 ${STORY_PLAN_VIEWS}
 ${STORY_WAY_VIEWS}
 ${HAPPENING_VIEWS}
+${CLOCK_VIEWS}
 ${CLIP_ANSWER_VIEWS}
 ${OUT_VIEWS}`;
 
@@ -343,7 +345,7 @@ export const planOf = (kind, data = null) => {
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'search_private', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES, ...DID_TABLES, ...KEPT_TABLES, ...STORY_PLAN_TABLES, ...STORY_WAY_TABLES, ...HAPPENING_TABLES, ...CLIP_ANSWER_TABLES];
+  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'search_private', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES, ...DID_TABLES, ...KEPT_TABLES, ...STORY_PLAN_TABLES, ...STORY_WAY_TABLES, ...HAPPENING_TABLES, ...CLOCK_TABLES, ...CLIP_ANSWER_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   log_format: LOG_FORMAT,

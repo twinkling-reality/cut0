@@ -24,6 +24,7 @@ import { applyLearnedDid } from './learned-did.mjs';
 import { applyLearnedKept } from './learned-kept.mjs';
 import { applyStoryPlan } from './story-plan-store.mjs';
 import { applyStoryWay } from './stories-store.mjs';
+import { applyClock } from './clock-kinds.mjs';
 import { applyHappening } from './happenings/store.mjs';
 import { applyClipAnswer } from './clip-questions/store.mjs';
 import { COLS, NUMBERED, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
@@ -590,6 +591,9 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'happening':
       applyHappening(db, ev, p);
+      break;
+    case 'clock':
+      applyClock(db, ev, p);
       break;
     case 'clip_answer':
       applyClipAnswer(db, ev, p);

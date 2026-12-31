@@ -18,9 +18,9 @@ const LEAST = Math.round(4 / STEP_S);
 const BIN_S = 0.5;
 // A camera writes the second a clip began in, so the pairs of two cameras agree to about a second.
 const SPREAD = 4;
-// A clock may be in another time zone, or set by hand: it is looked for within a day and a little.
-const FAR_S = 26 * 3600;
-const DAY_S = 86400;
+// A clock may be in another time zone, or set by hand: it is looked for within a day and a little. One that is
+// further off is found in the background (clock-far.mjs), and its clips come here with that put right.
+export const FAR_S = 26 * 3600;
 // Under this a likeness is what chance gives (in spreads of the likeness over all places of the two pieces).
 const BY_CHANCE = 2.5;
 // What the agreement of the pairs has to come to, and how far it has to stand out from the next best place;
@@ -30,11 +30,13 @@ const BY_CHANCE = 2.5;
 const ENOUGH = 14;
 const ENOUGH_NEAR = 4;
 const CLEARER = 1.6;
-const ALONE = 8.5;
+export const ALONE = 8.5;
 // Two clocks within this agree; days within this of each other are one setting of the clock.
 export const AGREES_S = 2;
 const ENDED = 'the end of a clip';
 const SAME_SETTING_S = 4;
+// A clock may run this much further off in a day and was not set for that.
+const RUNS_S = 8;
 
 // ---------- the sums ----------
 
@@ -159,7 +161,23 @@ export function differenceOf(mine, others, { around = 0, half = FAR_S } = {}) {
   if (best < 0) return { add: around, score: 0, next: 0, compared };
   return { add: around - half + (at / score) * BIN_S, score, next, compared };
 }
-const isClear = (d) => !!d && d.score >= ENOUGH && d.score >= CLEARER * d.next;
+export const isClear = (d) => !!d && d.score >= ENOUGH && d.score >= CLEARER * d.next;
+
+// Where two clips of any times are most alike, for every pair of them that is this far above chance: [{ a, b, add, z }],
+// add being what the start of a lacks to lie there beside b. It goes through all of them, so it is work for a thread of its own.
+export function alikeAnywhere(mine, others, least) {
+  const pieces = others.flatMap((b) => piecesOf(b.env).map((p) => ({ b, p }))); const out = [];
+  for (const a of mine) for (const p of piecesOf(a.env)) for (let i = 0; i < pieces.length; i += 2) {
+    const two = pieces.slice(i, i + 2); let n = 0;
+    compare(p, two[0].p, two[1]?.p ?? null, { set: (_piece, peaks) => {
+      const { b, p: q } = two[n]; n += 1; if (!peaks) return; let top = least; let k = null; for (let x = 0; x < peaks.length; x += 2) if (peaks[x + 1] > top) { top = peaks[x + 1]; k = peaks[x]; }
+      if (k !== null) out.push({ a, b, add: b.start + q.at + k * STEP_S - a.start - p.at, z: top });
+    } });
+  }
+  return out;
+}
+// How many comparisons that is.
+export const comparisons = (mine, others) => mine.reduce((s, a) => s + piecesOf(a.env).length, 0) * others.reduce((s, b) => s + piecesOf(b.env).length, 0);
 
 // Where two clips meet to a twentieth of a second, near where their settled times say: { add, r, z, next }, add
 // being what is left to add to the start of a. r: how alike they are there, of 1; z: how far above chance.
@@ -215,33 +233,17 @@ function checked(mine, others, add) {
 
 const isSure = (c, least) => (c.pairs >= least && c.pairs * 4 >= c.of) || c.best >= ALONE;
 
-// mine, others as above, others in the order of their times; order: every day the camera filmed on. years: look
-// for a clock that is off by more than a day, and for that alone. Returns Map of a day to { add, pairs, of,
+// mine, others as above, others in the order of their times; order: every day the camera filmed on. Returns Map of a day to { add, pairs, of,
 // from }, from being 'sound', or 'near' for a day that has the difference of the days beside it; or null.
-function dayByDay(mine, others, order, years) {
+function dayByDay(mine, others, order) {
   const byDay = new Map(order.map((d) => [d, []]));
   for (const m of mine) byDay.get(m.day).push(m);
   const found = new Map();
   const take = (day, d, least) => { const c = checked(byDay.get(day), others, d.add); if (isSure(c, least)) found.set(day, { ...c, from: 'sound' }); };
-  if (!years) for (const day of order) { const d = differenceOf(byDay.get(day), others); if (d?.score >= ENOUGH / 2) take(day, d, isClear(d) ? 2 : 3); }
-  if (!years && !found.size && order.length > 1) {
+  for (const day of order) { const d = differenceOf(byDay.get(day), others); if (d?.score >= ENOUGH / 2) take(day, d, isClear(d) ? 2 : 3); }
+  if (!found.size && order.length > 1) {
     const d = differenceOf(mine, others); const c = isClear(d) ? checked(mine, others, d.add) : null;
     if (c && isSure(c, 2)) for (const day of order) take(day, { add: c.add }, 1);
-  }
-  if (years) {
-    // A clock that was never set: the days with most sound are held beside every day there is.
-    const days = [...new Set(others.map((o) => Math.floor(o.start / DAY_S)))];
-    const loud = [...order].sort((a, b) => byDay.get(b).length - byDay.get(a).length).slice(0, 3).filter((x) => byDay.get(x).length);
-    let best = null;
-    for (const day of loud) {
-      const own = Math.floor(byDay.get(day)[0].start / DAY_S);
-      for (const o of days) {
-        if (Math.abs(o - own) < 2) continue;
-        const d = differenceOf(byDay.get(day), others, { around: (o - own) * DAY_S, half: 14 * 3600 });
-        if (isClear(d) && (!best || d.score > best.d.score)) best = { day, d };
-      }
-    }
-    if (best) take(best.day, best.d, 3);
   }
   if (!found.size) return null;
   // The other days: near the difference of the days beside them, where little is left to choose from.
@@ -263,7 +265,7 @@ function settingsOf(days) {
   const out = [];
   for (const day of [...days.keys()].sort()) {
     const d = days.get(day); const last = out.at(-1);
-    if (last && Math.abs(last.adds.at(-1) - d.add) <= SAME_SETTING_S) { last.to_day = day; last.adds.push(d.add); last.pairs += d.pairs; last.of += d.of; } else out.push({ from_day: day, to_day: day, adds: [d.add], pairs: d.pairs, of: d.of });
+    if (last && Math.abs(last.adds.at(-1) - d.add) <= Math.max(SAME_SETTING_S, RUNS_S * ((Date.parse(day) - Date.parse(last.to_day)) / 86400000))) { last.to_day = day; last.adds.push(d.add); last.pairs += d.pairs; last.of += d.of; } else out.push({ from_day: day, to_day: day, adds: [d.add], pairs: d.pairs, of: d.of });
   }
   return out;
 }
@@ -276,19 +278,16 @@ function settingsOf(days) {
 function daysOf(cam, refs) {
   const order = [...new Set(cam.list.map((c) => c.day))].sort();
   const ended = cam.heard.map((c) => ({ ...c, start: c.start - c.dur }));
-  for (const years of [false, true]) {
-    let plain = null; let other = null;
-    for (const ref of refs) for (const end of [false, true]) {
-      const days = dayByDay(end ? ended : cam.heard, ref.others, order, years);
-      if (!days) continue;
-      const settings = settingsOf(days); const pairs = settings.reduce((x, s) => x + s.pairs, 0);
-      const it = { days, settings, end, refEnd: ref.end, pairs, worth: pairs - settings.length + 1 };
-      if (!end && !ref.end) plain = it;
-      else if (pairs >= 3 && (!other || it.worth > other.worth)) other = it;
-    }
-    if (plain || other) return other && (!plain || other.worth > plain.worth * 1.25) ? other : plain;
+  let plain = null; let other = null;
+  for (const ref of refs) for (const end of [false, true]) {
+    const days = dayByDay(end ? ended : cam.heard, ref.others, order);
+    if (!days) continue;
+    const settings = settingsOf(days); const pairs = settings.reduce((x, s) => x + s.pairs, 0);
+    const it = { days, settings, end, refEnd: ref.end, pairs, worth: pairs - settings.length + 1 };
+    if (!end && !ref.end) plain = it;
+    else if (pairs >= 3 && (!other || it.worth > other.worth)) other = it;
   }
-  return null;
+  return other && (!plain || other.worth > plain.worth * 1.25) ? other : plain;
 }
 
 const FEW = 3;
