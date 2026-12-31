@@ -1,4 +1,5 @@
-// Writing down what somebody saw who looked at the footage, all of a form or nothing of it. What is written is the word of
+// Writing down what somebody saw who looked at the footage: of each happening of a form all or nothing, and one with a fault keeps
+// none of the others from being written. What is written is the word of
 // whoever wrote it, never the person's; what the person wrote or put together stays on top of it.
 import crypto from 'node:crypto';
 import { subtractSpanList } from '../footage/common.mjs';
@@ -51,10 +52,12 @@ export const cutAt = (s, n) => { if (s.length <= n) return s; const t = s.slice(
 export const labelled = (state) => (k) => { const p = personOf(state, k); return p && { ...p, name: p.name_class === 'P' ? null : p.name }; };
 
 // env: who writes. Gives { wrote: { happenings, clips }, people: { N1: 'P7' }, ids, line }, or refuses with every fault and its line.
-export function writeForm(store, env, project, text, reader) {
+// badLine(text): what is wrong with a line as a whole, or null.
+export function writeForm(store, env, project, text, reader, { badLine = () => null } = {}) {
   if (typeof text !== 'string' || !text.trim()) throw new Refusal({ field: 'form', fix: 'form is the lines you wrote, as text.' });
   if (text.length > MOST_FORM) throw new Refusal({ field: 'form', fix: `a form is at most ${MOST_FORM} letters: write it down in parts.` }, 413);
   const form = readForm(text); const { faults } = form; const bad = (line, what) => faults.push({ line, what });
+  text.split(/\r?\n/).forEach((t, i) => { const what = badLine(t); if (what) bad(i + 1, what); });
   if (form.groups.length > MOST_AT_ONCE) throw new Refusal({ field: 'form', fix: `at most ${MOST_AT_ONCE} happenings at once.` }, 413);
   const { happenings } = readHappenings(store, project, reader); const seen = new Map(happenings.map((h) => [h.id, h]));
   const world = groupsOf(store, project); const state = saidOf(store, project); const items = indexItems(world.items); const mine = env.type !== 'owner';
@@ -131,6 +134,13 @@ export function writeForm(store, env, project, text, reader) {
     const into = groupBy(s.into, s.line); return { ok: !!into && !fixed(into) && (into.id !== at.g.h.id || (bad(s.line, 'it is there already.'), false)), ...at, into };
   }
 
+  // A happening whose own lines are at fault is left out and told with what is wrong, where others are whole. Any other fault, as of a line that is
+  // nobody's or of somebody described, may be meant for all of them.
+  const lineOf = new Map([...form.groups.flatMap((g) => [[g.line, g.letter], ...(g.at ? [[g.at, g.letter]] : [])]), ...form.rows.map((r) => [r.line, r.of])]);
+  const wrong = new Map(); for (const f of faults) { const k = lineOf.get(f.line) ?? null; wrong.set(k, [...wrong.get(k) ?? [], f]); }
+  const amiss = !wrong.size || wrong.has(null) || rearrange.length || looks.every(({ g }) => wrong.has(g.letter)) ? [] : [...wrong].map(([letter, list]) => ({ g: letters.get(letter) ?? form.groups.find((x) => x.letter === letter), list }));
+  if (amiss.length) { faults.length = 0; const kept = looks.filter(({ g }) => !wrong.has(g.letter)); looks.splice(0, looks.length, ...kept); clips = kept.flatMap(({ g, got }) => g.rows.filter((r) => got.size && !got.get(r.n)?.unseen).flatMap((r) => r.clips)).length; }
+
   if (!looks.length && !acts.length && !rearrange.length && stale.length) for (const x of stale) bad(x.g.line, x.reason);
   if (!looks.length && !acts.length && !rearrange.length && !faults.length) throw new Refusal({ field: 'form', fix: 'the form says nothing: a line for each happening, a line for each of its rows.' });
   if (faults.length) { faults.sort((a, b) => a.line - b.line); throw new Refusal([...faults.slice(0, MOST_FAULTS).map((f) => ({ field: `line ${f.line}`, fix: f.what })), ...(faults.length > MOST_FAULTS ? [{ field: 'form', fix: `and ${faults.length - MOST_FAULTS} more. Nothing was written.` }] : [])]); }
@@ -170,7 +180,8 @@ export function writeForm(store, env, project, text, reader) {
   const said = [looks.length ? `${looks.length} happening${looks.length === 1 ? '' : 's'} and ${clips} clip${clips === 1 ? '' : 's'} are written down` : null, rearrange.length ? `${rearrange.length} change${rearrange.length === 1 ? '' : 's'} to what is there ${rearrange.length === 1 ? 'is' : 'are'} made` : null, Object.keys(renamed).length ? `from now on ${Object.entries(renamed).map(([k, v]) => `${k} is ${v}`).join(', ')}` : null].filter(Boolean).join('; ') || 'It is written down';
   const perhaps = doubts.map(([k, p]) => ` ${k} may be ${p.key.toUpperCase()}, ${p.looks}: if they are one, write ${k} = ${p.key.toUpperCase()}.`).join('');
   const againLine = stale.length ? ` ${stale.map((x) => `${x.id}${x.g.code ? `.${x.g.code}` : ''}`).join(', ')} changed since ${stale.length === 1 ? 'its sheet was' : 'their sheets were'} made and ${stale.length === 1 ? 'was' : 'were'} not written: ask again only for ${stale.length === 1 ? 'that one' : 'those'}.` : '';
-  return { wrote: { happenings: looks.length, clips }, ids: [...ids], ...(Object.keys(renamed).length ? { people: renamed } : {}), ...(stale.length ? { again: stale.map((x) => x.id), skipped: stale.map((x) => ({ id: x.id, code: x.g.code, line: x.g.line, reason: x.reason })) } : {}), line: `${said[0].toUpperCase()}${said.slice(1)}.${perhaps}${againLine}` };
+  const nameOf = ({ g }) => `${g.letter} (${g.h?.id ?? g.id}${g.code ? `.${g.code}` : ''})`; const amissLine = amiss.length ? ` Not written, send ${amiss.length === 1 ? 'it' : 'them'} again with this put right: ${amiss.map((x) => `${nameOf(x)}: ${x.list.sort((a, b) => a.line - b.line).slice(0, MOST_DOUBTS).map((f) => `line ${f.line} ${f.what}`).join(' ')}${x.list.length > MOST_DOUBTS ? ` And ${x.list.length - MOST_DOUBTS} more.` : ''}`).join(' ')}` : '';
+  return { wrote: { happenings: looks.length, clips }, ids: [...ids], ...(amiss.length ? { put_right: amiss.map((x) => ({ id: x.g.h?.id ?? x.g.id, lines: x.list.map((f) => ({ line: f.line, fix: f.what })) })) } : {}), ...(Object.keys(renamed).length ? { people: renamed } : {}), ...(stale.length ? { again: stale.map((x) => x.id), skipped: stale.map((x) => ({ id: x.id, code: x.g.code, line: x.g.line, reason: x.reason })) } : {}), line: `${said[0].toUpperCase()}${said.slice(1)}.${perhaps}${againLine}${amissLine}` };
 }
 const plain = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/^(the|a|an) /, '').trim();
 const spans = (l) => { const out = []; for (const n of l) { const last = out.at(-1); if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]); } return out.map(([a, b]) => (a === b ? a : `${a} to ${b}`)).join(', '); };

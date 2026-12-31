@@ -1,7 +1,7 @@
 // `look_at_happenings`: what `cut0 kit look` does, for an agent that has cut0's tools. Without a form it gives the next few
-// happenings nobody looked at, with their clips and the lines to fill in; with one it writes them down, all or nothing. The
+// happenings nobody looked at, with their clips and the lines to fill in; with one it writes them down. The
 // kit sends its forms here as well, so there is one way in, with the rights of whoever writes.
-import { checkShape } from '../door-filter.mjs';
+import { looksLikeFile } from '../door-filter.mjs';
 import { ALSO, HOW } from '../happenings/form.mjs';
 import { saidOf } from '../happenings/store.mjs';
 import { leftToLook, lineOf, readHappenings } from '../happenings.mjs';
@@ -13,7 +13,7 @@ import { whenOf } from './happenings.mjs';
 
 export const LOOK_TOOL = {
   name: 'look_at_happenings', title: 'Look at the footage once and write down what happens',
-  description: `For a new film: look once, write a line for each clip, and every later search finds by what happens. Without form: the next happenings nobody looked at (most, 4), their clips with the seconds to look at (look_at_frames), the people known so far, and how to fill in the form. With form: writes it down, all of it or, where a line is wrong, nothing, and says which. A happening is what was filmed in one go. The form:\n${HOW}\nAlso, by itself or in a form: ${ALSO}\nWhat you write stays yours, never the person's. With a shell use cut0 kit look: it makes sheets.`,
+  description: `For a new film: look once, write a line for each clip, and every later search finds by what happens. Without form: the next happenings nobody looked at (most, 4), their clips with the seconds to look at (look_at_frames), the people known so far, and how to fill in the form. With form: writes it down, but for a happening with a wrong line, and says which. A happening is what was filmed in one go. The form:\n${HOW}\nAlso, by itself or in a form: ${ALSO}\nWhat you write stays yours, never the person's. With a shell use cut0 kit look: it makes sheets.`,
   inputSchema: {
     type: 'object', required: ['project'], additionalProperties: false,
     properties: {
@@ -39,12 +39,13 @@ export function peopleKnown(store, project, reader, { happenings: given = null }
   const { people } = saidOf(store, project); return [...seen.values()].filter((p) => p.looks || p.name).sort((a, b) => Number(a.key.slice(1)) - Number(b.key.slice(1))).map((p) => ({ ...p, looks: people.get(p.key)?.looks ?? p.looks }));
 }
 export const peopleLines = (list) => list.map((p) => `${p.key.toUpperCase()} = ${p.looks ?? 'somebody'}${p.name ? ` (${p.name})` : ''}`);
+const NO_FILES = 'has a file name or a path in it: say what is to be seen, in words.';
 const STILLS = [0.12, 0.38, 0.64, 0.9];
 
 export function lookAtHappenings(a, { store, env, reader }) {
   checkProjectId(a.project, 'project'); const bad = unknownFields(a, Object.keys(LOOK_TOOL.inputSchema.properties), { what: 'look_at_happenings' }); if (bad.length) throw new Refusal(bad); store.needProject(a.project);
   if (a.form !== undefined) {
-    checkShape(a.form, 'form'); const out = writeForm(store, env, a.project, a.form, reader); const { happenings } = readHappenings(store, a.project, reader); const left = leftToLook(happenings);
+    const out = writeForm(store, env, a.project, a.form, reader, { badLine: (t) => (looksLikeFile(t) ? NO_FILES : null) }); const { happenings } = readHappenings(store, a.project, reader); const left = leftToLook(happenings);
     return { ...out, left: left.length, ...(left.length ? {} : { all_looked_at: [`cut0://happenings/${a.project} is the film as what happened in it now.`, waysLine(store, a.project, reader, happenings)].filter(Boolean).join(' ') }) };
   }
   const { happenings } = readHappenings(store, a.project, reader);

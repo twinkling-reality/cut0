@@ -144,6 +144,21 @@ test('holdNow and rowsOf stay safe when a clip item is missing during ingest', (
   store.close();
 });
 
+test('a happening with a line that is wrong is given back with what is wrong, and the others are written', () => {
+  const { store, read, who } = film('look-put-right'); const [a, b, c] = sheetsOf(store, 'trip', read); const send = (form) => lookAtHappenings({ project: 'trip', form }, { store, env: who, reader: read });
+  const second = (row) => filled(b, 'B', 'Second', (n) => (n === 2 ? row : null)); const text = (row) => ['N1 = the bald bearded one in orange', filled(a, 'A', 'First', (n) => (n === 1 ? 'N1 rows' : null)), second(row), filled(c, 'C', 'Third')].join('\n');
+  for (const [row, why] of [['x'.repeat(321), /is 321 letters long, and at most 320/], ['the same as in IMG_0001.MOV', /has a file name or a path in it/]]) {
+    const f = film('look-put-right-too'); const [, bb] = sheetsOf(f.store, 'trip', f.read); assert.equal(bb.code, b.code);
+    const out = lookAtHappenings({ project: 'trip', form: text(row) }, { store: f.store, env: f.who, reader: f.read });
+    assert.deepEqual([out.wrote, out.ids], [{ happenings: 2, clips: a.rows.length + c.rows.length }, [a.h.id, c.h.id]]); assert.equal(out.put_right[0].id, b.h.id); assert.match(out.put_right[0].lines[0].fix, why); assert.match(out.line, /Not written, send it again with this put right: B \(hp[0-9a-f.]+\): line 11 /);
+    assert.ok(!out.line.includes('IMG_0001')); const [left] = sheetsOf(f.store, 'trip', f.read); assert.equal(left.h.id, b.h.id);
+    // Whoever was described with it is the same one when it is sent again.
+    const more = f.write(`N1 = the bald bearded one in orange\n${second('N1 buys bread')}`); assert.deepEqual(more.people, { N1: 'P1' }); f.store.close();
+  }
+  assert.ok(refused(() => send(second('x'.repeat(321)))), 'alone it is refused'); assert.ok(refused(() => send(`${text('fine')}\nwhat is this`)), 'a line that is nobody\'s');
+  store.close();
+});
+
 test('when one scene changed in a multi-scene form, the others are kept and only that one is asked again', () => {
   const { store, write, read } = film('look-partial-stale');
   const [a, b, c] = sheetsOf(store, 'trip', read);
