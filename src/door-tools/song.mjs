@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { saidOfSongs } from '../as-agreed.mjs';
 import { parseEditTableTsv } from '../edit-table-parse.mjs';
 import { Refusal } from '../refusal.mjs';
-import { countsOf, passagesOf, readScene, rankSongs, sceneOfLength } from '../song-for-scene.mjs';
+import { countsOf, nearLength, passagesOf, readScene, rankSongs, sceneOfLength } from '../song-for-scene.mjs';
 import { clipOfRow } from '../sent-films.mjs';
 
 const FORM = 'the address is cut0://song/<project> for its songs, or cut0://song/<project>/<song>?at=<seconds>, where <song> is its id, its file name or its path in the work folder, with several seconds as at=12,40.5.';
@@ -70,13 +70,13 @@ export function songTold(uri, s, at = []) {
   return {
     ...head, seconds: m.seconds, line: `${line}.`, ...(s.held_back ? { held_back: s.held_back.map(([a, b]) => `${a}-${b}`), } : {}),
     ...(at.length ? { at: at.map((t) => secondTold(m, t)) } : {}),
-    singing: { known_by: m.singing.how, lines: lines.map((l) => `${span(l)}${how(l)}`), pauses: pauses.map(span) },
+    singing: { known_by: m.singing.how, lines: lines.map((l) => `${span(l)}${how(l)}${l.end ? ` (end ${l.end})` : ''}`), ...(lines.some((l) => l.end) ? { ends: 'Where an end is likely or perhaps one, the singer hardly pauses: a short breath or dip was measured there, and it may be between two words of one line, seldom inside a word. Let a person hear a cut that is made there.' } : {}), pauses: pauses.map(span) },
     full_hits: m.full_hits.map((h) => `${h.at_s}${how(h)}${h.after_hole ? ', after a hole' : h.rise_db ? `, ${h.rise_db} dB up` : ''}`),
     holes: m.holes.map((h) => `${span(h)}${how(h)}${h.full_after ? ', then the full band' : ', then what was before'}`),
     can_stop: m.can_stop.map((x) => `${x.at_s}${how(x)}: ${x.why}${x.last_struck_s ? `, last struck at ${x.last_struck_s}` : ''}${x.let_ring ? ' (what is played goes on, so let it fade behind the cut)' : ''}`),
     phrases: { sung: 'each line of singing is one', played: playedPhrases(s) },
     unheard: s.page ? 'A page can not be joined: only where it can be left is known.' : `To leave seconds out, or take a passage at another length, so that the join is likely not heard: cut0 kit song . --song ${s.ref} --length <s> with --without <from-to>, or --start <s> --ends any, or --keep <from-to>. It says for each join how likely it is heard, and --use makes the file.`,
-    known_by: KNOWN.song, good_to_a_s: m.within_s, not_known: 'What is sung, and what the song feels like. A backing voice or an instrument like a voice may stand among the lines, and right where the full band comes in a line can seem to begin up to half a second early.', more: 'What comes after a second you mean to cut at: ?at=<seconds>, several with commas. Which passage of it fits a scene: ?for=<part>, or ?long=<seconds>. How another song follows it: ?then=<song>&at=<second left>&in=<second of the other>.',
+    known_by: KNOWN.song, good_to_a_s: m.within_s, not_known: 'What is sung, and what the song feels like. A backing voice or an instrument like a voice may stand among the lines, and right where the full band comes in a line can seem to begin up to half a second early.', more: 'What comes after a second you mean to cut at: ?at=<seconds>, several with commas. Which passage of it fits a scene: ?for=<part>, or ?long=<seconds>, with the nearest better length beside it. How another song follows it: ?then=<song>&at=<second left>&in=<second of the other>.',
   };
 }
 
@@ -94,9 +94,10 @@ const sceneTold = (name, cut, scene) => ({ ...(name ? { name } : {}), ...(cut ? 
 export async function passagesFor(uri, { store, project, filmCut, song, scene: asked, long, on, reader }) {
   store.needProject(project); const s = asked === null ? null : rowsOf(store, project, filmCut, asked, reader); const scene = s ? await readScene({ store, project, ...s, reader, on }) : sceneOfLength(long, on); const of = await filmCut.songs.of(project, song, reader);
   const head = { uri: addressOf(uri, project, of.ref), ...named(of), scene: sceneTold(s?.name, s?.cut, scene) }; if (!of.cutter) return { ...head, ...waitsFor(of), line: `Which passage fits is not known: ${whyNot(of)}.` };
-  const plain = (l) => (s ? l : l.map((x) => x.replaceAll('the scene', 'the passage'))); const list = passagesOf(scene, { ...of, off: of.page?.from_s ?? 0 }).map((x) => ({ ...x, for: plain(x.for), against: plain(x.against) })); const [a] = list; const where = s ? `under ${s.name}` : `for ${scene.seconds} s`;
+  const plain = (l) => (s ? l : l.map((x) => x.replaceAll('the scene', 'the passage'))); const list = passagesOf(scene, { ...of, off: of.page?.from_s ?? 0 }).map((x) => ({ ...x, for: plain(x.for), against: plain(x.against) })); const [a] = list; const near = nearLength(scene, { ...of, off: of.page?.from_s ?? 0 }, a ?? null); const says = near && `${near.seconds} s, ${Math.abs(near.by_s)} s ${near.by_s < 0 ? 'shorter' : 'longer'}: it begins ${near.begins} and ends ${near.ends}`; const where = s ? `under ${s.name}` : `for ${scene.seconds} s`;
   return {
-    ...head, line: a ? `Best ${where} as far as it is measured: ${a.song_s} to ${a.to_s} s of the song${a.enters_s ? `, coming in at ${a.enters_s} s of the scene` : ''}. ${a.for.length ? `For it: ${a.for.join('; ')}.` : 'Nothing measured speaks for it.'}${a.against.length ? ` Against it: ${a.against.join('; ')}.` : ''}` : `No passage of it can be laid ${where}.`,
+    ...head, line: a ? `Best ${where} as far as it is measured: ${a.song_s} to ${a.to_s} s of the song${a.enters_s ? `, coming in at ${a.enters_s} s of the scene` : ''}. ${a.for.length ? `For it: ${a.for.join('; ')}.` : 'Nothing measured speaks for it.'}${a.against.length ? ` Against it: ${a.against.join('; ')}.` : ''}${near ? ` Better where the length may change: ${near.song_s} to ${near.to_s} s, ${says}.` : ''}` : `No passage of it can be laid ${where}.`,
+    ...(near ? { nearest_better: { seconds: near.seconds, from_s: near.song_s, to_s: near.to_s, says, for: plain(near.for), against: plain(near.against) } } : {}),
     passages: list.map((x) => ({ from_s: x.song_s, to_s: x.to_s, comes_in_at_s: x.enters_s, for: x.for, against: x.against, measured: partsTold(x, scene) })), known_by: KNOWN.scene,
     more: `Where a passage is too long or too short, or its end is bad: ${of.page ? 'take another one' : `cut0 kit song . --song ${of.ref} --length ${scene.seconds} --start <s> joins it to that length and says how likely the join is heard`}. To hear it under the scene: cut0 kit audition.`,
   };
