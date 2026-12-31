@@ -102,6 +102,11 @@ button.lib-looked:hover { background: var(--hair); }
 button.lib-looked.on { background: var(--here); color: var(--card); }
 button.lib-looked.on:hover { opacity: 0.9; }
 button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.lib-status { display: inline-flex; align-items: center; gap: var(--gap); }
+.page.small .pg-status .lib-status { width: 100%; gap: 8px; }
+.page.small .pg-status .lib-status > .lib-asks { width: auto; flex: none; }
+.library .lib-answer-acts { display: flex; gap: var(--gap); }
+.library .lib-answer-field { width: 100%; margin: 2px 0; }
 .lib-looked.done { background: none; padding: 0; color: var(--ink-3); }
 .lib-looked-bar { position: relative; flex: none; width: 52px; height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
 .lib-looked.on .lib-looked-bar { background: color-mix(in srgb, var(--card) 35%, transparent); }
@@ -119,7 +124,8 @@ button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset:
 .lib-known b { color: var(--ink-2); font-weight: 400; }
 :is([data-cols='2'], [data-cols='3']) > .lib-known { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; column-gap: 24px; }
 [data-cols='3'] > .lib-known { grid-template-columns: repeat(3, auto); }
-:is([data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
+[data-cols='1'] > .lib-known { display: block; }
+:is([data-cols='1'], [data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
 @media (prefers-reduced-motion: reduce) { button.lib-looked, .lib-looked-fill, .lib-looked-work { transition: none; } }
 
 /* Scenes an agent was handed and has not written yet. */

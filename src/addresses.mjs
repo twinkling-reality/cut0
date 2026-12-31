@@ -14,6 +14,7 @@ const table = {
   moments: of('moments', [P], 'from to max_s in_film sort limit asset min_score'),
   turns: of('turns', [P], 'kind q asset limit'),
   pairs: of('pairs', [P, `${P}/<happening>`], 'limit kind'),
+  links: of('links', [P], 'asset t kind limit'),
   seconds: of('seconds', [`${P}/<clip>`], 'long most limit after before'),
   facts: of('facts', [P], 'asset kind label q source checked from_s to_s include_measured analyzer version run include_history limit'),
   speech: of('speech', [P], 'q asset speaker takes partly limit'),

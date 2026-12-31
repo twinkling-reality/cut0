@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { copyIndexOf } from './copies.mjs';
 import { OWNER_READER, mergeSpans, n, round2, subtractSpanList } from './footage/common.mjs';
+import { answerLine, answersOf, standing } from './clip-questions/answers.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { timesOf } from './footage/together.mjs';
 import { FAR_S, partInto, placeUntimed, scaleOf } from './happenings/group.mjs';
@@ -291,25 +292,31 @@ const wroteOf = new WeakMap();
 export function wroteOfSeconds(store, project, reader = OWNER_READER) {
   const { happenings } = readHappenings(store, project, reader); const was = wroteOf.get(happenings); if (was) return was;
   const clipOf = new Map(groupsOf(store, project).items.flatMap((x) => x.files.map((f) => [f, x]))); const out = new Map();
-  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN (${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS);
+  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN ('question', ${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS);
   const claims = store.db.prepare("SELECT asset, in_s AS from_s, out_s AS to_s, COALESCE(owner_value, value) AS what, actor_type, class FROM claims WHERE project = ? AND asset IS NOT NULL AND superseded_by IS NULL AND status != 'rejected' AND actor_type IN ('owner', 'agent') ORDER BY event").all(project).map((r) => ({ ...r, what: parse(r.what) }));
   for (const r of [...labels, ...claims]) {
     const x = clipOf.get(r.asset); if (!x || typeof r.what !== 'string' || !/\S\s+\S/.test(r.what)) continue; const [from_s, to_s] = [r.from_s ?? 0, r.to_s ?? x.dur];
     if (!reader.owner && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: from_s, out_s: to_s }))) continue;
     const all = [...(out.get(x.id) ?? []), { from_s, to_s, what: r.what, by: r.actor_type === 'owner' ? 'person' : 'agent' }]; for (const f of x.files) out.set(f, all);
   }
+  // What they answered of a clip, in whichever film: not asked again, and found by its words. Who somebody is stands in every line of theirs.
+  for (const x of new Set([...standing(store).of.keys()].map((id) => clipOf.get(id)).filter(Boolean))) for (const a of answersOf(store, project, x.id, reader)) {
+    if (!a.said || a.kind === 'person') continue; const all = [...(out.get(x.id) ?? []), { from_s: a.in_s, to_s: a.out_s, what: answerLine(a), by: 'person' }]; for (const f of x.files) out.set(f, all);
+  }
   wroteOf.set(happenings, out); return out;
 }
 // The same as an answer says it of a clip, or of these seconds of it: { seen: { what, at_s, by }, looked_at: false }. by is said where it was
 // no agent, and looked_at where neither an agent nor the person looked, whatever a model wrote.
 export function seenTold(store, project, reader = OWNER_READER) {
-  const all = seenByClip(store, project, reader);
+  const all = seenByClip(store, project, reader); const any = standing(store).of.size > 0;
+  // What they answered of it comes with it, wherever a clip or seconds of it are handed out.
+  const says = (asset, from, to) => { const l = any ? answersOf(store, project, asset, reader).filter((a) => a.said && (from === null || (a.in_s < to && a.out_s > from))) : []; return l.length ? { person_says: l.map(answerLine) } : {}; };
   return (asset, from = null, to = null) => {
-    const x = all.get(asset); if (!x) return { looked_at: false };
+    const x = all.get(asset); if (!x) return { ...says(asset, from, to), looked_at: false };
     const here = from === null ? [] : x.parts.map((p) => ({ p, s: Math.min(p.to_s, to) - Math.max(p.from_s, from) })).filter(({ s }) => s > 0).sort((a, b) => lookedBy(b.p.by) - lookedBy(a.p.by) || b.s - a.s); const part = here[0]?.p ?? null; const own = part ?? (x.what ? x : null);
     return {
       ...(own ? { seen: { what: own.what, ...(part ? { from_s: round2(part.from_s), to_s: round2(part.to_s) } : x.at_s !== null ? { at_s: x.at_s } : {}), ...(own.by === 'agent' ? {} : { by: saidBy(own) }), ...(x.wrong ? { wrong: x.wrong } : {}) } } : {}),
-      ...(lookedBy(x.by) || (from === null ? x.parts.some((p) => lookedBy(p.by)) : lookedBy(part?.by)) ? {} : { looked_at: false }),
+      ...says(asset, from, to), ...(lookedBy(x.by) || (from === null ? x.parts.some((p) => lookedBy(p.by)) : lookedBy(part?.by)) ? {} : { looked_at: false }),
     };
   };
 }

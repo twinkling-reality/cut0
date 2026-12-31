@@ -34,6 +34,7 @@ import {
   standCut, typeInCut, seeInCut,
   openWatch, closeWatch, watchOpen,
   openFaceCheck, closeFaceCheck, faceCheckOpen,
+  openClipQuestions, closeClipQuestions, clipQuestionsOpen,
   openingView, onViewLoadError, onViewOpened, warmSecondaryViews,
 } from './lazy-views.js';
 import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
@@ -627,18 +628,21 @@ const linked = createLinked({
 const nameOfLane = (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null;
 const VIEWS = {
   story: { label: 'Story', isOpen: storyOpen, close: closeStory, open: () => openStory({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), film: () => goView('film'), front: () => !placeOpen() && !behind, closed: draw }) },
-  footage: { label: 'Footage', isOpen: footageOpen, close: closeFootage, open: (at) => openFootage({ api, project: st.project, title: st.title, film: () => st.film, runs: () => st.runs, goPart, see: seeThing, nameOf: nameOfLane, ask: () => openPlace('ask'), ...(at ? { open: at } : {}), closed: draw }) },
+  footage: { label: 'Footage', isOpen: footageOpen, close: closeFootage, open: (at) => openFootage({ api, project: st.project, title: st.title, film: () => st.film, runs: () => st.runs, goPart, see: seeThing, nameOf: nameOfLane, ask: () => openPlace('ask'), questions: askedOfClips, ...(at ? { open: at } : {}), closed: draw }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (at) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), nameOf: nameOfLane, onFaceCheck: () => goView('face-check'), notSaved: (line) => notice([{ text: line, fault: true }]), toFilm: async (id, to) => { await liveSync.goFilm(id); if (st.project !== id) return false; goView('settings', to); return true; }, openAt: (technique) => goView('footage', technique), ...(typeof at === 'string' ? { open: at } : at), closed: () => { draw(); liveSync.readRuleAgain(); if (firstFlow.firstMinute()) liveSync.reread(); typedBack(); } }) },
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: (at) => openReview({ api, project: st.project, title: st.title, film: st.film, at, onGoto: reviewGoto, closed: draw }) },
   sent: { label: 'Sent', isOpen: sentOpen, close: closeSent, open: () => openSent({ api, project: st.project, title: st.title, onWatch: (name) => goView('watch', name), closed: draw }) },
   watch: { label: 'Watch', isOpen: watchOpen, close: closeWatch, open: (ver) => openWatch({ api, project: st.project, title: st.title, version: ver, closed: draw }) },
   'face-check': { label: 'Face Check', isOpen: faceCheckOpen, close: closeFaceCheck, open: () => openFaceCheck({ api, project: st.project, title: st.title, closed: () => goView('settings', 'analysed') }) },
+  'clip-questions': { label: 'Clip Questions', isOpen: clipQuestionsOpen, close: closeClipQuestions, open: (from) => openClipQuestions({ api, project: st.project, title: st.title, nameOf: nameOfLane, closed: draw, back: () => { if (from) goView(from); } }) },
   'story-plan': { label: 'Plan', isOpen: () => st.writes, close: () => { st.writes = false; closeBefore(); draw(); }, open: () => { if (beforeStanding(st.project)) return; st.writes = true; draw(); firstFlow.readFirst().then(draw); } },
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) liveSync.reread(); } }) },
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
 };
 const ROW = ['story', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
-const pageOf = (id) => (id === 'face-check' ? 'settings' : ROW.some((p) => p.id === id) ? id : 'film');
+const pageOf = (id) => (id === 'face-check' ? 'settings' : id === 'clip-questions' ? 'footage' : ROW.some((p) => p.id === id) ? id : 'film');
+// The run of questions about clips, and from which page it was opened: that one is there again after it.
+const askedOfClips = () => { const at = currentViewId(); goView('clip-questions', ROW.some((p) => p.id === at) && at !== 'film' ? at : null); };
 const MOVED = { library: ['footage', 'clips'], breakdown: ['footage', 'people'], techniques: ['footage', 'techniques'] };
 
 function reviewGoto({ part, film_s }) {
@@ -690,7 +694,7 @@ function drawPhoneDock(activeId = currentViewId()) {
 }
 
 startPlace({
-  api: mac, project: () => (st.gone || !st.read ? undefined : st.project), waiting: waitingNow, words: (x) => wordsHere(st, x),
+  api: mac, questions: askedOfClips, project: () => (st.gone || !st.read ? undefined : st.project), waiting: waitingNow, words: (x) => wordsHere(st, x),
   answer: (x, question, a) => answer(x, question, a, false), see: seeThing,
   nameOf: (m) => { const v = m.kind === 'version' && m.scene ? st.film.byId.get(m.scene)?.versions.find((y) => y.branch === m.id) : null; return v ? shortName(v, m.place) : null; },
   pictures(x) { if (x.key) return picturesAbout(x); const p = st.film.byId.get(x.scene)?.versions.find((v) => v.branch === x.id)?.preview; return [p?.ask, p?.still].filter((a) => a?.of); },

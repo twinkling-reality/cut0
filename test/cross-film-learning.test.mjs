@@ -34,7 +34,7 @@ test('repeated work rules across two films of one identity suggest an identity l
   assert.deepEqual(lift.works, ['Ep 2', 'Ep 1']);
   assert.equal(lift.reach.level, 'identity');
   assert.equal(lift.reach.name, 'Harbor Log');
-  assert.equal(ruleWords(lift, { project: 'ep2' }).who, 'Seen In Ep 2 and Ep 1: apply to Harbor Log?');
+  assert.equal(ruleWords(lift, { project: 'ep2' }).who, 'Seen in Ep 2 and Ep 1: apply to Harbor Log?');
 
   // Unrelated identity does not see Harbor Log's films.
   const otherView = await getRules('other');

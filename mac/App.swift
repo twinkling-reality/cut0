@@ -283,6 +283,7 @@ final class Logo: NSView {
   private static let dark = CGColor(srgbRed: 17 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1)
   private let whole = CALayer()
   private var frames: [CAShapeLayer] = []
+  private var letters: CAShapeLayer?
   var runs = false { didSet { if runs != oldValue { run() } } }
   override var isFlipped: Bool { true }
 
@@ -310,6 +311,7 @@ final class Logo: NSView {
         if i >= 3 { frames.append(l) }
       }
     }
+    letters = whole.sublayers?.first as? CAShapeLayer
     frames.sort { $0.path!.boundingBox.midY < $1.path!.boundingBox.midY }
   }
   required init?(coder: NSCoder) { nil }
@@ -340,6 +342,10 @@ final class Logo: NSView {
     whole.setAffineTransform(CGAffineTransform(scaleX: bounds.width / 2647.73, y: bounds.width / 2647.73))
     for l in whole.sublayers ?? [] { l.contentsScale = (window?.backingScaleFactor ?? 2) * max(0.05, bounds.width / 2647.73) }
     CATransaction.commit()
+  }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    effectiveAppearance.performAsCurrentDrawingAppearance { letters?.fillColor = Ground.ink.cgColor }
   }
   private func run() {
     for (i, l) in frames.enumerated() {
@@ -418,7 +424,7 @@ final class Tip: NSView {
     let (name, does) = lines[Int(now / Tip.turn) % lines.count]
     let middle = NSMutableParagraphStyle()
     middle.alignment = .center
-    let look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(srgbRed: 17 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1), .paragraphStyle: middle]
+    let look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Ground.ink, .paragraphStyle: middle]
     let text = NSMutableAttributedString(string: "\(name) \(does)", attributes: look)
     text.addAttribute(.font, value: NSFont.systemFont(ofSize: 13, weight: .semibold), range: NSRange(location: 0, length: (name as NSString).length))
     words.attributedStringValue = text
@@ -426,6 +432,51 @@ final class Tip: NSView {
       MainActor.assumeIsolated { self?.tell() }
     }
   }
+}
+
+// Light, dark, or as the Mac is: what the person chose in Settings (src/board/appearance.js), kept here so that the window has
+// it before there is a page.
+@MainActor enum Appearance {
+  #if CHECK
+  private static let file = URL(fileURLWithPath: Check.home + "/appearance")
+  private static var kept: String? { get { try? String(contentsOf: file, encoding: .utf8) } set { try? newValue?.write(to: file, atomically: true, encoding: .utf8) } }
+  #else
+  private static var kept: String? { get { UserDefaults.standard.string(forKey: "appearance") } set { UserDefaults.standard.set(newValue, forKey: "appearance") } }
+  #endif
+  private static let names: [String: NSAppearance.Name?] = ["system": nil, "light": .aqua, "dark": .darkAqua]
+  static var now: String { kept.flatMap { names[$0] == nil ? nil : $0 } ?? "system" }
+  static func choose(_ v: String) -> Bool {
+    guard names[v] != nil else { return false }
+    kept = v
+    return true
+  }
+  // nil is the Mac's own, which the app then follows by itself.
+  static var look: NSAppearance? { (names[now] ?? nil).flatMap { NSAppearance(named: $0) } }
+  // What the page is told before anything of it is drawn.
+  static var script: WKUserScript { WKUserScript(source: "globalThis.cut0App = { appearance: '\(now)', glass: true };", injectionTime: .atDocumentStart, forMainFrameOnly: true) }
+}
+
+// One colour over all of a view, another in dark.
+final class Ground: NSView {
+  var color: NSColor { didSet { needsDisplay = true } }
+  override var wantsUpdateLayer: Bool { true }
+  init(_ c: NSColor) { color = c; super.init(frame: .zero); wantsLayer = true }
+  required init?(coder: NSCoder) { nil }
+  override func updateLayer() { layer?.backgroundColor = color.cgColor }
+  override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+
+  static func pair(_ light: (Int, Int, Int, CGFloat), _ dark: (Int, Int, Int, CGFloat)) -> NSColor {
+    NSColor(name: nil) { a in
+      let c = a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+      return NSColor(srgbRed: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: c.3)
+    }
+  }
+  // The page's own (src/board/board.css): --ink, --page, --ground, and the last as a tint on the window's glass. With it the
+  // smallest words on the edge keep a contrast of 4.6 over a white, a black and a red desktop; with less they do not.
+  static let ink = pair((17, 18, 18, 1), (241, 242, 242, 1))
+  static let page = pair((246, 246, 246, 1), (20, 21, 21, 1))
+  static let edge = pair((236, 237, 239, 1), (31, 33, 34, 1))
+  static let tint = pair((238, 239, 241, 0.55), (26, 27, 28, 0.55))
 }
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply {
@@ -445,6 +496,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private var titleObservation: NSKeyValueObservation?
   private let copy = Copy()
   private var away = 0
+  private let tint = Ground(Ground.tint)
   private let logo = Logo()
   private let tip = Tip()
   private var below: NSLayoutConstraint!
@@ -498,6 +550,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     set.mediaTypesRequiringUserActionForPlayback = []
     set.preferences.isElementFullscreenEnabled = true
     set.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folder")
+    set.userContentController.addUserScript(Appearance.script)
     #if CHECK
     set.websiteDataStore = .nonPersistent()
     #endif
@@ -510,6 +563,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     // Its window stands behind all others, where a page would stop moving.
     web.setValue(false, forKey: "windowOcclusionDetectionEnabled")
     #endif
+    // The window's glass is behind the page, and shows where the page leaves it free.
+    web.setValue(false, forKey: "drawsBackground")
     web.navigationDelegate = self
     web.uiDelegate = self
     web.isHidden = true
@@ -518,19 +573,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
     let vis = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let w = min(1440, floor(vis.width * 0.92))
-    let h = min(900, floor(vis.height * 0.90))
+    let h = min(932, floor(vis.height * 0.90)) // with the 32 of the title, which the glass is under too
     let initRect = NSRect(x: vis.origin.x + floor((vis.width - w) / 2), y: vis.origin.y + floor((vis.height - h) / 2), width: w, height: h)
     window = NSWindow(contentRect: initRect,
-      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.title = "cut0"
     window.titlebarAppearsTransparent = true
-    // The board has one look, a light one: the window around it is the same, whatever the Mac is set to.
-    window.appearance = NSAppearance(named: .aqua)
-    window.backgroundColor = NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 246 / 255, alpha: 1) // --page in board.css
+    window.appearance = Appearance.look
+    window.backgroundColor = Ground.edge
     window.minSize = NSSize(width: 960, height: 640)
     window.isReleasedWhenClosed = false
     window.delegate = self
-    let room = NSView()
+    // Glass from edge to edge, under the title too: one pane, tinted, with the page on it.
+    let room = NSVisualEffectView()
+    room.material = .popover
+    room.blendingMode = .behindWindow
+    #if CHECK
+    // A build for checking is never in front, where glass is grey.
+    room.state = .active
+    #endif
+    room.addSubview(tint)
+    tint.autoresizingMask = [.width, .height]
+    clear()
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.clear() }
+    }
     said.textColor = .secondaryLabelColor
     said.isSelectable = false
     said.alignment = .center
@@ -541,7 +608,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     act.keyEquivalent = "\r"
     act.target = self
     act.action = #selector(pressed)
-    let all = NSView()
+    let all = Ground(Ground.page)
     cover = all
     for v in [web!, all] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; room.addSubview(v) }
     for v in [logo, tip, said, under, act] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; all.addSubview(v) }
@@ -549,8 +616,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     // it with nothing moving; the words, what stands under them and the button follow below, and stay where they are when one of
     // them comes or goes.
     let wide = logo.widthAnchor.constraint(equalTo: all.widthAnchor, multiplier: 0.26)
-    wide.priority = .defaultHigh
+    // Under the window's own size (.windowSizeStayPut): else the name's widest would hold the whole window to 1308.
+    wide.priority = NSLayoutConstraint.Priority(490)
     below = said.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: Tip.gap)
+    window.contentView = room
+    let free = window.contentLayoutGuide as! NSLayoutGuide
     NSLayoutConstraint.activate([
       said.centerXAnchor.constraint(equalTo: all.centerXAnchor), below,
       tip.centerXAnchor.constraint(equalTo: all.centerXAnchor), tip.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: Tip.gap), tip.widthAnchor.constraint(equalToConstant: Tip.wide), tip.heightAnchor.constraint(equalToConstant: Tip.high),
@@ -559,18 +629,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       NSLayoutConstraint(item: logo, attribute: .centerY, relatedBy: .equal, toItem: all, attribute: .bottom, multiplier: 0.42, constant: 0),
       act.centerXAnchor.constraint(equalTo: all.centerXAnchor), act.topAnchor.constraint(equalTo: under.bottomAnchor, constant: 16),
       space, under.centerXAnchor.constraint(equalTo: all.centerXAnchor),
-      all.topAnchor.constraint(equalTo: room.topAnchor), all.bottomAnchor.constraint(equalTo: room.bottomAnchor),
+      all.topAnchor.constraint(equalTo: free.topAnchor), all.bottomAnchor.constraint(equalTo: room.bottomAnchor),
       all.leadingAnchor.constraint(equalTo: room.leadingAnchor), all.trailingAnchor.constraint(equalTo: room.trailingAnchor),
-      web.topAnchor.constraint(equalTo: room.topAnchor), web.bottomAnchor.constraint(equalTo: room.bottomAnchor),
+      web.topAnchor.constraint(equalTo: free.topAnchor), web.bottomAnchor.constraint(equalTo: room.bottomAnchor),
       web.leadingAnchor.constraint(equalTo: room.leadingAnchor), web.trailingAnchor.constraint(equalTo: room.trailingAnchor),
     ])
-    window.contentView = room
     #if !CHECK
     if !window.setFrameUsingName("board") { window.setFrame(initRect, display: false) }
     window.setFrameAutosaveName("board")
     #else
     window.center()
     #endif
+  }
+
+  // Where the Mac is asked for less transparency the edge is one plain grey.
+  private func clear() { tint.color = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? Ground.edge : Ground.tint }
+
+  // Chosen in Settings: the window has it at once, and a page that opens later too.
+  private func take(_ appearance: String) -> Bool {
+    guard Appearance.choose(appearance) else { return false }
+    window.appearance = Appearance.look
+    let c = web.configuration.userContentController
+    c.removeAllUserScripts()
+    c.addUserScript(Appearance.script)
+    return true
   }
 
   private func updateWindowTitle() {
@@ -895,6 +977,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       return
       #endif
     }
+    if let b = m.body as? String, b.hasPrefix("appearance ") { return replyHandler(take(String(b.dropFirst(11))), nil) }
     if (m.body as? String) == "access" {
       // Where the person lets an app read a folder: System Settings, Privacy & Security, Files & Folders.
       reveal(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")!)

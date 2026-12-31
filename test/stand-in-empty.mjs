@@ -26,6 +26,7 @@
 //   learned                     what he learned from his notes (nothing)
 //   marks                       the moments he liked and turned down (none)
 //   loved                       what he keeps for all his films (nothing)
+//   clip-questions              what cut0 asks about his clips (nothing)
 //   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
@@ -36,6 +37,8 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/setup': { offers: [] },
   '/api/board/claude': { program: 'Claude', there: false, can: false, on: false, folders: 0 },
   '/api/board/said': { said: [] },
+  '/api/board/links': { project: 'film', asset: null, links: [] },
+  '/api/board/clip-questions': { project: 'film', questions: [], waiting: 0 },
   '/api/board/learned': { entries: [] },
   '/api/board/marks': { project: 'film', lists: [] },
   '/api/board/loved': { items: [] },

@@ -61,7 +61,7 @@ import { createSentMarks } from './sent-films.mjs';
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, progressThrottleMs: 250, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'story_plan', 'story_way', 'happening', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'story_plan', 'story_way', 'happening', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label', 'clip_answer'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
 const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log', 'sent'];
@@ -196,6 +196,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     person_link: (p) => pick(p, ['act']),
     place_name: (p) => pick(p, ['cell', 'name']),
     asset_label: (p) => pick(p, ['asset', 'label']),
+    clip_answer: (p) => pick(p, ['act', 'key']),
     version_result: (p) => ({
       ...pick(p, ['branch', 'scene', 'state', 'rule_count', 'breaks', 'line']),
       rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'of', 'cuts', 'unmeasured', 'shots', 'kept', 'locked', 'line'])),

@@ -31,6 +31,7 @@ const NEEDS = {
   techniques: [copies, names],
   coverage: [copies, names],
   story: [copies],
+  links: [copies, names, profiles, happenings],
   ledger: [copies],
 };
 const HERE = '/api/board/';

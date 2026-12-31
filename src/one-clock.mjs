@@ -122,7 +122,7 @@ export function tellClock(store, project, asset, [lo, hi], { step = null } = {},
   const shut = clip.closed.filter(([a, b]) => a < end && b > lo);
   const told = seenTold(store, project, reader)(id);
   return {
-    asset: id, from_s: round2(lo), to_s: round2(end), row_s: long, ...(told.seen ? { clip_shows: told.seen } : {}), ...(told.looked_at === false ? { looked_at: false } : {}),
+    asset: id, from_s: round2(lo), to_s: round2(end), row_s: long, ...(told.seen ? { clip_shows: told.seen } : {}), ...(told.person_says ? { person_says: told.person_says } : {}), ...(told.looked_at === false ? { looked_at: false } : {}),
     ...(mayRead ? {} : { words: SPEECH_WITHHELD }), ...(Object.keys(faceOf).length ? { speaker_is: faceOf } : {}),
     rows: rows.map(({ a, b: _b, said, happens, saw: seen, ...r }) => ({ s: round2(a), ...(said.length ? { said: said.join(' ') } : {}), ...r, ...(happens.length ? { happens } : {}), ...(seen.length ? { saw: seen } : {}) })),
     from, ...(shut.length ? { held_back: shut.map(([a, b]) => [round2(a), round2(b)]) } : {}), ...(not_known.length ? { not_known } : {}),

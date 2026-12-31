@@ -1,0 +1,8 @@
+/* What a moment goes with elsewhere (link-rows.js): what it is and the other clip, and under it why. */
+.link-rows { display: grid; gap: 8px; margin: 12px 0; }
+.link-rows > .link-row { display: block; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: var(--corner); background: none; color: var(--ink); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
+.link-row > .link-to { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.link-row:hover > .link-to { text-decoration-color: var(--ink); }
+.link-row > .link-to > b { font-weight: 600; }
+.link-row > .link-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ink-3); overflow-wrap: anywhere; }
+@media (pointer: coarse) { .link-rows > .link-row { padding: 4px 0; } }

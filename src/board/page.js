@@ -57,9 +57,9 @@ const WORDS = '.lib-words, .bd-words, .tq-words, .rv-words, .st-detail';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // A line of the counts under the field. All of them stand on one where that is as wide as they are, else in columns: three where there are
-// more than four of them and that has room, or two. marks: { w: how wide they are on one line, n: how many }.
+// more than four of them and that has room, or two, or one where two are wider than that. marks: { w: how wide they are on one line, n: how many, two: how wide in two columns }.
 const MARKS = 18;
-const marksIn = (x, y, w, marks) => { const cols = w >= marks.w ? 0 : marks.n > 4 && w >= marks.w * 0.72 ? 3 : 2; return { x, y, w, cols, h: MARKS * (cols ? Math.ceil(marks.n / cols) : 1) }; };
+const marksIn = (x, y, w, marks) => { const cols = w >= marks.w ? 0 : marks.n > 4 && w >= marks.w * 0.72 ? 3 : w >= (marks.two ?? 0) ? 2 : 1; return { x, y, w, cols, h: MARKS * (cols ? Math.ceil(marks.n / cols) : 1) }; };
 
 // Where everything sits at a window W by H, in window pixels. `grid` is the middle, `box` the element that
 // scrolls it (8 wider all round for the corner marks, and the scroll bar); `right` runs from x to r.
@@ -88,12 +88,13 @@ export function layoutOf(W, H, { field = true, phase = 'middle', beside = false,
   const x = fr.left + w + 28;
   // The lists end one clear gap above the command row: the bottom band is the commands' alone.
   const end = fr.barTop - 24;
+  // The field and the counts belong to the middle: the list has the window's edge to itself, from the top (page.css --sheet-left).
   const from = field ? fr.top + 32 + 20 : fr.top;
-  const marksBox = marks ? marksIn(fr.left, from - 10, mid - 20 - fr.left, marks) : null;
+  const marksBox = marks ? marksIn(x, from - 10, mid - 20 - x, marks) : null;
   const y = from + (marksBox ? marksBox.h + 4 : 0);
   // Room at the right for the scroll bar, so the marks round the last column are never cut.
   const wide = mid - 20 - x - 14;
-  return at({ small: false, marks: marksBox, search: { x: fr.left, y: fr.top, w: mid - 20 - fr.left }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y, w, h: end - y }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
+  return at({ small: false, marks: marksBox, search: { x, y: fr.top, w: mid - 20 - x }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y: fr.top, w, h: end - fr.top }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
 }
 
 // The page over the board; whoever opens it has its sheet loaded. `order` the headings' keys as they stand (any other
@@ -216,9 +217,11 @@ export function openPage({ name, label, here, title, order = [], field = true, r
 
   // How wide the counts are where all of them stand on one line, measured once for each text of them.
   function marksWide(marks) {
-    if (P.marksWide?.text === marks.textContent) return P.marksWide.w;
+    if (P.marksWide?.text === marks.textContent) return P.marksWide;
     parts.marks.hidden = false; delete parts.marks.dataset.cols; parts.marks.style.width = 'max-content'; fill(parts.marks, [marks]);
-    P.marksWide = { text: marks.textContent, w: Math.ceil(parts.marks.offsetWidth) }; return P.marksWide.w;
+    // Each but the first has its dot before it, which columns do not show: a little too wide is not cut.
+    const each = [...marks.children].map((e) => e.offsetWidth); const most = (n) => Math.max(0, ...each.filter((_, i) => i % 2 === n));
+    return P.marksWide = { text: marks.textContent, w: Math.ceil(parts.marks.offsetWidth), two: most(0) + most(1) + 8 };
   }
 
   let soon = 0;
@@ -229,7 +232,7 @@ export function openPage({ name, label, here, title, order = [], field = true, r
     const beside = P.small && !!P.front.beside?.();
     const statusEl = P.front.status?.() ?? null;
     const marksEl = P.front.marks?.() ?? null;
-    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, marks: marksEl && { w: marksWide(marksEl), n: marksEl.children.length } });
+    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, marks: marksEl && { ...marksWide(marksEl), n: marksEl.children.length } });
     el.classList.toggle('small', P.small);
     el.dataset.phase = P.small ? (beside && P.phase === 'one' ? 'both' : P.phase) : 'all';
     for (const r of P.rooms) r.el.hidden = r !== P.front;

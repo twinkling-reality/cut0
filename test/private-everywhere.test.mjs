@@ -68,7 +68,7 @@ const NO_WORDS = new Set([
   ...['asset', 'in', 'out', 'from_s', 'to_s', 'range', 'subject', 'scene', 'scenes', 'planned_after', 'after', 'parent', 'branch', 'branches', 'version', 'post', 'supersedes', 'evidence', 'cites', 'decision', 'run', 'from', 'to',
     'retracts', 'thread', 'sequence', 'song_in', 'film_in', 'media', 'about', 'held_about', 'date', 'dropped_at', 'as_of', 'answers_notes', 'reference', 'current', 'replaced_by', 'project', 'route', 'technique', 'heard', 'status', 'id', 'methods',
     'concepts', 'version_file', 'verdict', 'export', 'file', 'arc', 'setup', 'url', 'option', 'action', 'clip', 'pick', 'claims', 'range_facts', 'versions', 'ranges', 'said_at', 'chat_time', 'origin',
-    'children', 'at_s', 'part', 'model', 'confidence', 'checked', 'verified', 'let_go', 'unlock', 'drop', 'take_back', 'suggestion'],
+    'children', 'at_s', 'part', 'model', 'confidence', 'checked', 'verified', 'let_go', 'unlock', 'drop', 'take_back', 'skip', 'suggestion'],
   // A song starts at a time; a step is done at a place on the screen, in words.
   'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.guides[].made.clips[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
@@ -173,6 +173,7 @@ const ACTS = {
   note_verify: [[async (f) => ({ note: await f.note() }), ['reason'], 'rests']],
   note_reopen: [[async (f) => ({ note: await f.note() }), ['reason'], 'rests']],
   ask_agent: [[(f) => ({ scene: f.opening }), ['text']], [async (f) => { const from = await f.version(); return { shot_back: { version: await f.version(f.middle, { parent: from, ranges: [f.range(f.a, 0, 2)] }), from, shot: 1 } }; }, ['text', 'shot_back.why']]],
+  clip_answer: [[async (f) => ({ question: await f.openQuestion() }), ['text']]],
   name_person: [[() => ({ person: 'person-1', same: false }), ['name']]],
   name_place: [[() => ({ cell: '37.8,-122.4' }), ['name']]],
   asset_label: [[(f) => ({ asset: f.b }), ['label']]],
@@ -312,6 +313,7 @@ test('nothing kept private is in anything another agent gets', { timeout: 150000
     f.rule = async (more = {}) => (await f.own('precedent', { kind: 'rule', text: `Hold shot ${++n} a moment longer`, ...P, ...more })).ref;
     f.note = async () => (await f.own('precedent', { kind: 'note', scene: f.opening, text: `Look at ${++n} again`, ...P })).ref;
     f.promise = async () => (await f.own('setup', { range: f.range(f.a, 0, 1), promise: 'it pays off', ...P })).ref;
+    f.openQuestion = async () => { const label = `Which boat is it, of the ${++n}?`; store.addRangeFact(agentActor('writer'), 'film', { asset: f.a, from_s: 0, to_s: 2, kind: 'question', label }); return (await boardGet(d, '/api/board/clip-questions?project=film')).json.questions.find((q) => q.question === label).key; };
     f.fact = async () => (await f.own('range_fact', { asset: f.a, from_s: 0, to_s: 1, kind: 'mood', label: `calm ${++n}`, ...P })).ref;
     f.claim = async () => (await f.made('propose', { project: 'film', claims: [{ subject: f.range(f.a, 0, 1), predicate: `mood.${'abcdefgh'[n++ % 8]}`, value: 'calm', confidence: 0.5, ...P }] }, all)).ids[0];
     f.decision = async () => (await add({ decisions: [{ choice: `choice-${++n}`, question: 'Which?', options: [{ id: 'A', label: 'one' }, { id: 'B', label: 'two' }] }] })).decisions[0];

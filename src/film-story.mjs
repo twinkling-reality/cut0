@@ -44,7 +44,7 @@ const breathe = () => new Promise((go) => { setImmediate(go); });
 // story is made again when it is asked for.
 const OTHER = `kind IN ('comment', 'post', 'checkpoint', 'owner_words', 'token', 'revoke', 'passkey', 'check', 'practice', 'export', 'export_download', 'post-media',
     'run', 'run_decision', 'allow', 'role', 'role_join', 'role_merge', 'connect', 'disconnect', 'batch', 'batch_state', 'agent_ask', 'agent_ask_reply', 'note_status',
-    'concept_link', 'person_name', 'person_link', 'place_name', 'asset_label', 'range_fact', 'range_fact_check', 'version_result')
+    'concept_link', 'person_name', 'person_link', 'place_name', 'asset_label', 'clip_answer', 'range_fact', 'range_fact_check', 'version_result')
   OR (kind = 'precedent' AND json_extract(payload, '$.decision') IS NULL AND json_extract(payload, '$.branches') IS NULL AND json_extract(payload, '$.kind') <> 'pick')
   OR (kind = 'observation' AND (json_extract(payload, '$.name') GLOB 'speech.*' OR json_extract(payload, '$.name') GLOB 'sound.*' OR json_extract(payload, '$.name') GLOB 'vlm.*'
     OR json_extract(payload, '$.name') GLOB 'music.*' OR json_extract(payload, '$.name') GLOB 'segment.*' OR json_extract(payload, '$.name') GLOB 'vision.faces*'))`;

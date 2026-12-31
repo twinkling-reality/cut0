@@ -75,7 +75,9 @@ const SNAP = `(() => {
       add(out.size, String(Math.round(parseFloat(cs.fontSize) * 10) / 10), c);
       add(out.weight, cs.fontWeight, c);
       const t = rgb(cs.color);
-      if (t) { add(out.text, t, c); if (t === '${ALLOW.page}') out.onInk.push(c + ' on ' + rgb(cs.backgroundColor)); }
+      // White only on the smoked glass over a picture (board.css .picture-play), which is the same in light and dark.
+      // And the quietest words of a panel that floats are a step darker, since something is behind it (board.css --float).
+      if (t && !(t === '255,255,255' && e.matches('.picture-play')) && !(t === '92,93,93' && e.closest('.place-card, .once, .chapter-ask, .tq-panel, .cut-menu'))) { add(out.text, t, c); if (t === '${ALLOW.page}') out.onInk.push(c + ' on ' + rgb(cs.backgroundColor)); }
       // Words in the third ink at the label size (11), printed at the end.
       if (t === '${ALLOW.text[2]}' && Math.round(parseFloat(cs.fontSize)) === 11) out.small3.push(e.className && typeof e.className === 'string' ? e.className.trim() : e.tagName.toLowerCase());
       if (!['INPUT', 'TEXTAREA'].includes(e.tagName)) { const k = clipped(e); if (k.width > 1 && k.height > 4) leafs.push({ c: k, k: Math.round(k.left) + '/' + Math.round(parseFloat(cs.fontSize)) + '/' + cs.fontWeight + '/' + cs.color.replace(/[^\\d,]/g, ''), cl: c, lines: Math.max(1, Math.round(k.height / (parseFloat(cs.lineHeight) || 18))) }); }
@@ -151,7 +153,9 @@ function strays(s) {
   // Where he is: the blue fills the page bar and the open section's
   // bar, the sign grey (--sign) a closed section's bar, the tint a chosen row's band; the page's own
   // colour, thinned, lies over the page behind the panel.
-  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar', 'switch-sign', 'st-scope-btn', 'st-seg-btn', 'frame-key', 'lib-looked'], '140,141,141': ['grp-bar'], '1,1,1@0.76': ['place-behind'], '198,198,199': ['switch-sign'] };
+  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar', 'switch-sign', 'st-scope-btn', 'st-seg-btn', 'frame-key', 'lib-looked'], '140,141,141': ['grp-bar'], '1,1,1@0.55': ['place-behind'], '255,255,255@0.86': ['place-card', 'once', 'chapter-ask', 'tq-panel', 'cut-menu'], '198,198,199': ['switch-sign'],
+    // The window's edge (--ground), and on it the greys and the tint as a shade of what is behind, for the Mac app's glass (board.css).
+    '236,237,239': ['body', 'html', 'canvas', 'chapters', 'page', 'cut', 'shots-view', 'sn-view', 'wp-view', 'fc-view'], '17,18,18@0.07': ['frame-view-key', 'frame-key', 'pg-act', 'set-act', 'look-way'], '30,105,254@0.13': ['grp-row'], '17,18,18@0.05': ['grp-row'] };
   const fill = Object.fromEntries(Object.entries(s.fill).filter(([k]) => k !== '236,240,248').map(([k, v]) => [k, only[k] ? v.filter((c) => !only[k].includes(c)) : v]).filter(([, v]) => v.length));
   return [...off(s.size, ALLOW.size).map((x) => `size ${x}`), ...off(s.weight, ALLOW.weight).map((x) => `weight ${x}`), ...text,
     ...off(fill, ALLOW.fill).map((x) => `fill ${x}`), ...s.grad.map((c) => `gradient on ${c}`)];

@@ -4,6 +4,9 @@
    fonts/OFL.txt. */
 @font-face { font-family: Inter; src: url(/fonts/InterVariable.woff2) format('woff2'); font-weight: 100 900; font-style: normal; font-display: block; }
 :root {
+  /* Each colour once, its light value and then its dark one. Which of them counts is color-scheme's: the Mac's own, or what
+     he chose in Settings (appearance.js). */
+  color-scheme: light dark;
   /* Type: one face, two sizes (and one large line, below) and two weights besides the regular; the system face while it loads. */
   --face: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --text-size: 13px;
@@ -16,32 +19,34 @@
   --large-line: 44px;
   --name-weight: 500;
 
-  /* The ground, and the card that lies on it: white, lifted by a soft shadow. Greys are for the ground. */
-  --page: #f6f6f6;
-  --card: #ffffff;
-  --lift: 0 4px 12px rgb(17 18 18 / 0.11);
-  --lift-over: 0 6px 18px rgb(17 18 18 / 0.16);
-  --ink: #111212;
-  --ink-2: #454747;
-  --ink-3: #6a6b6b;
-  --rule: #c6c6c7;
+  /* Three grounds, one on the other. The window's edge, which holds the top line and the list at the left: grey, and in the
+     Mac app glass ([data-glass], below). The sheet in it, where footage and words are. The card on that, lifted by a soft shadow. */
+  --ground: light-dark(#ecedef, #1f2122);
+  --page: light-dark(#f6f6f6, #141515);
+  --card: light-dark(#ffffff, #1d1e1e);
+  --lift: 0 4px 12px light-dark(rgb(17 18 18 / 0.11), rgb(0 0 0 / 0.45));
+  --lift-over: 0 6px 18px light-dark(rgb(17 18 18 / 0.16), rgb(0 0 0 / 0.55));
+  --ink: light-dark(#111212, #f1f2f2);
+  --ink-2: light-dark(#454747, #b4b6b6);
+  --ink-3: light-dark(#6a6b6b, #8c8e8e);
+  --rule: light-dark(#c6c6c7, #424545);
   /* A grey mark that must be seen (3.07:1 on the page): a closed section's bar. */
-  --sign: #8c8d8d;
-  --hair: #e2e2e2;
-  --button: #ededed;
+  --sign: light-dark(#8c8d8d, #737575);
+  --hair: light-dark(#e2e2e2, #2d3030);
+  --button: light-dark(#ededed, #262828);
   /* A part with no still: a tone just off the ground. */
-  --chapter-empty: #eaebeb;
+  --chapter-empty: light-dark(#eaebeb, #1f2121);
   /* The joining line: pale grey, between parts that do not both play. */
-  --chapter-line: #d3d5d6;
+  --chapter-line: light-dark(#d3d5d6, #343636);
   /* The film's line: the one colour on the screen, on the line between two parts that both play. */
-  --film-line: #1e69fe;
+  --film-line: light-dark(#1e69fe, #4c8bff);
   /* Where he is: the film's chosen line and tick, the current page's bar, the bar of an open
      section. Never the colour of letters. Its tint (the same hue, pale) is the chosen row's band. */
   --here: var(--film-line);
-  --here-tint: #ecf0f8;
+  --here-tint: light-dark(#ecf0f8, #1b273d);
   /* A fault: red-orange, 5.08:1 as words on the page. On words
      only, always beside the word that says what is wrong; never a fill, a bar or a background. */
-  --fault: #c2410c;
+  --fault: light-dark(#c2410c, #fb923c);
 
   /* Space, on a 4 px base */
   --row: 8px;
@@ -51,43 +56,48 @@
      --ink the one thing to do, --button every other press. */
   --corner: 6px;
   --name-ring: #1e69fe; /* the ring in cut0's own name, the same in light and dark */
-  --switch-knob: #ffffff;
-  --switch-knob-on: #ffffff;
-
-  color-scheme: light;
+  --switch-knob: light-dark(#ffffff, #f1f2f2);
+  --switch-knob-on: light-dark(#ffffff, #f1f2f2);
+  /* What floats over footage and is read: the card, a little see-through, what is behind it blurred. */
+  --float: light-dark(rgb(255 255 255 / 0.86), rgb(29 30 30 / 0.88));
+  --float-blur: blur(24px) saturate(1.5);
+  /* What lies on a picture and is pressed: smoked, the same in light and dark, since a picture is the same in both. */
+  --smoke: rgb(22 24 26 / 0.62);
+  --smoke-over: rgb(22 24 26 / 0.78);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #141515;
-    --card: #1d1e1e;
-    --lift: 0 4px 14px rgb(0 0 0 / 0.45);
-    --lift-over: 0 8px 24px rgb(0 0 0 / 0.55);
-    --ink: #f1f2f2;
-    --ink-2: #b4b6b6;
-    --ink-3: #8c8e8e;
-    --rule: #424545;
-    --sign: #737575;
-    --hair: #2d3030;
-    --button: #262828;
-    --chapter-empty: #1f2121;
-    --chapter-line: #343636;
-    --film-line: #4c8bff;
-    --here: var(--film-line);
-    --here-tint: #1b273d;
-    --fault: #fb923c;
-    --switch-knob: #f1f2f2;
-    --switch-knob-on: #f1f2f2;
-    color-scheme: dark;
-  }
-}
+:root[data-appearance=light] { color-scheme: light; }
+:root[data-appearance=dark] { color-scheme: dark; }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--page); }
+/* The Mac app's window is glass behind the page, tinted there (mac/App.swift Glass): the edge is that window, and its small words
+   are a step darker for it. One pane for the whole window, so that nothing on a page costs more. */
+@media (min-width: 721px) { :root[data-glass] { --ground: transparent; } }
+/* Through glass the view under the one in front would show. */
+:root[data-glass] body > :is(.chapters, .page, .cut, .shots-view, .sn-view, .wp-view, .fc-view):has(~ :is(.chapters, .page, .cut, .shots-view, .sn-view, .wp-view, .fc-view):not(.leaving, [data-behind])) { visibility: hidden; }
+/* The panels that float (their own sheets give them --float): their quietest words a step darker, over whatever is behind. */
+:is(.place-card, .once, .chapter-ask, .tq-panel, .cut-menu) { -webkit-backdrop-filter: var(--float-blur); backdrop-filter: var(--float-blur); --ink-3: light-dark(#5c5d5d, #a0a2a2); }
+@media (prefers-reduced-transparency: reduce) { :root { --float: var(--card); --float-blur: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --float: var(--card); } }
+html, body { margin: 0; height: 100%; background: var(--ground); }
+:root[data-glass], :root[data-glass] > body { background: none; }
+/* A phone has no room for an edge: all of it is the sheet. */
+@media (max-width: 720px) { :root { --ground: var(--page); } }
+@media (min-width: 721px) {
+  /* A view: its edge, and the sheet in it. A page with a list at the left (page.js layoutOf) keeps that on the edge too. */
+  :is(.chapters, .page, .cut, .shots-view, .sn-view, .wp-view, .fc-view)::before { content: ''; position: absolute; z-index: -1; left: var(--sheet-left, 8px); right: 8px; top: max(44px, 5vh); bottom: 8px; border-radius: 12px; background: var(--page); box-shadow: 0 0 0 1px light-dark(rgb(17 18 18 / 0.06), rgb(255 255 255 / 0.07)); pointer-events: none; }
+  /* On the edge a grey is a shade of what is behind it, so that a key cap, a press and the chosen row show on glass as on grey. */
+  .frame-line { --card: light-dark(#ffffff, #35383a); }
+  .frame-line, .page > .pg-groups { --button: light-dark(rgb(17 18 18 / 0.07), rgb(255 255 255 / 0.09)); --hair: light-dark(rgb(17 18 18 / 0.12), rgb(255 255 255 / 0.15)); --chapter-empty: light-dark(rgb(17 18 18 / 0.05), rgb(255 255 255 / 0.06)); --here-tint: light-dark(rgb(30 105 254 / 0.13), rgb(76 139 255 / 0.24)); --rule: light-dark(rgb(17 18 18 / 0.2), rgb(255 255 255 / 0.2)); }
+  :root[data-glass] :is(.frame-line, .page > .pg-groups) { --ink-2: light-dark(#2f3131, #d0d2d2); --ink-3: light-dark(#4c4e4e, #b4b6b6); }
+}
 body { font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); color: var(--ink); -webkit-font-smoothing: antialiased; }
 p { margin: 0; }
 
 /* The screen: fixed to the window, nothing scrolls. Everything on it is placed by chapters.js in
    window pixels. */
 .canvas { position: fixed; inset: 0; overflow: hidden; display: flex; }
+/* A message alone is on the sheet, all over. */
+:is(:root[data-glass] .canvas, .canvas:has(> .only)) { background: var(--ground); }
+.canvas:has(> .only) { --ground: var(--page); }
 /* A page that only holds a message (frame.js only, and starting-page.mjs): always at the same place, its
    left edge the frame's. The line is the one large one in cut0; the button is the house light grey. */
 .only { position: absolute; left: clamp(16px, 2.5vw, 40px); right: clamp(16px, 2.5vw, 40px); top: 22.5%; display: flex; flex-direction: column; align-items: flex-start; }
@@ -194,12 +204,17 @@ html:not([data-app]) .opening-long [data-way="app"] { display: none; }
 /* A sign (icons.js), drawn in the ink of what holds it. */
 .icon { display: block; flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .icon > .solid { fill: currentColor; stroke: none; }
+/* A word on a picture is on the same smoked glass as a player's signs, so that no white plate covers what was filmed. */
+.play-button.picture-play { background: var(--smoke); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14); color: #fff; transition: background-color 200ms ease-out; }
+.play-button.picture-play:hover { background: var(--smoke-over); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14); }
+.play-button.picture-play:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
+@media (prefers-reduced-transparency: reduce) { .play-button.picture-play { background: rgb(22 24 26 / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 /* What lies on a picture that plays: smoked glass, under the signs of a player. */
-.cut-glass { display: flex; align-items: center; height: 40px; border-radius: var(--corner); background: rgb(22 24 26 / 0.62); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16); pointer-events: auto; transition: opacity 160ms ease-out, translate 160ms ease-out; }
+.cut-glass { display: flex; align-items: center; height: 40px; border-radius: var(--corner); background: var(--smoke); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16); pointer-events: auto; transition: opacity 160ms ease-out, translate 160ms ease-out; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .cut-glass { background: rgb(22 24 26 / 0.84); } }
 @media (prefers-reduced-transparency: reduce) { .cut-glass { background: rgb(22 24 26 / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 .cut-glass.picture-play { width: 40px; padding: 0; border: 0; color: #fff; cursor: pointer; }
-.cut-glass.picture-play:hover { background: rgb(22 24 26 / 0.78); }
+.cut-glass.picture-play:hover { background: var(--smoke-over); }
 .cut-glass.picture-play:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
 .picture-acts > [hidden] { display: none; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }

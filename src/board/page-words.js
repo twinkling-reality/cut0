@@ -17,10 +17,10 @@ export const PAGES = Object.freeze({
   passkey: { title: 'Sign in to cut0', button: 'Use Passkey', more: ANOTHER },
   passkeyFailed: { title: 'The passkey did not work', button: 'Try Again', more: ANOTHER },
   usedLink: { title: 'This link was used already', line: 'A link signs in one browser, once.', button: 'Sign In', more: ANOTHER },
-  link: { title: 'Sign in with a link', line: 'Run this in Terminal and open the link it prints.' },
+  link: { title: 'Sign in with a link', line: 'This browser is not signed in. Run a command in Terminal, then open the link it prints.', back: 'Back' },
   // cut0 gave no answer: nothing took the call, it took it and said nothing, or it still reads its log.
   // How it was started, and so is again, is what this browser keeps (how-started.js); `line`: nothing is known.
-  stopped: { title: 'cut0 is not running', hand: 'Run this in Terminal and this page goes on by itself.', service: 'It starts again by itself.', line: 'Open the cut0 app, or start it where you started it before.' },
+  stopped: { title: 'cut0 is not running', hand: 'Run a command in Terminal and this page goes on by itself.', service: 'It starts again by itself.', line: 'Open the cut0 app, or start it where you started it before.' },
   busy: { title: 'cut0 is busy' },
   // `reading`: how far a start is, of the text "412,000 of 1,049,432" (start-progress.mjs recordsCount).
   starting: { title: 'cut0 is starting', reading: (count) => { const [done, all] = count.split(' of ').map((x) => Number(x.replace(/\D/g, ''))); return all > 0 ? `Reading Records · ${Math.min(99, Math.floor((100 * done) / all))}%` : null; } },
