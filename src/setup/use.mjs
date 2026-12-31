@@ -133,7 +133,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     return 0;
   }
   if (!a.json) {
-    const part = r.offers.every((k) => k.startsWith('footage:'));
+    const part = r.offers.every((k) => k.startsWith('footage:') || k === 'speech');
     out(SAY);
     out(`  ${part ? (filesOf(r) ? `There ${allOf(r) === 1 ? 'is' : 'are'} ${filesOf(r)} cut0 has not read in: add ${allOf(r) === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);

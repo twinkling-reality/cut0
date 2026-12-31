@@ -304,15 +304,16 @@ export function createOffers({
     const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, ...(chat && isProgram(chat.program) ? { program: chat.program } : {}), ...(several ? { several } : {}), ...(unsure ? { unsure } : {}), follows: followsIn(project, folder), words: saidTo(project), permissions: permissionsAt(origin, project), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
     if (a.stands === true && had) return asked(had, on);
     const title = made ? made.title : null;
-    // Asked for with the chat that would read them and never alone, and not on until the person adds it.
-    if (offer.hear && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
+    // Asked for with the chat that would read them, or with footage for one that is connected, never alone, and not on until the person
+    // turns it on.
+    if ((offer.hear || (chat && !adds && offer.footage.length)) && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
     if (!offer.hear && !offer.follow && !offer.footage.length) {
       const last = open(q.last.get(folder));
       return { state: refused.length && !chat ? 'no' : 'on', ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
     }
     if (adds && had) {
       offer.hear = chat ? null : had.offer.hear;
-      if (offer.hear && had.offer.speech && canAskWords(project)) offer.speech = true;
+      if ((offer.hear || chat) && had.offer.speech && canAskWords(project)) offer.speech = true;
       offer.follow = followsIn(project, folder) ? null : had.offer.follow;
       const now = new Set(offer.footage.flatMap((f) => f.folders));
       offer.footage.unshift(...had.offer.footage.filter((f) => !f.folders.some((x) => now.has(x) || readIn(project, x))));

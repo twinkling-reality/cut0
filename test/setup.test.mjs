@@ -234,7 +234,7 @@ test('footage the person took out again: not offered by itself, not said to be i
   assert.match(r.out, /^The person said no to that footage, or took it out of the film, \d\d:\d\d\. Do not ask again by yourself\./);
   const back = await use(['--footage', card, '--again']);
   const v = await view(idIn(back.out));
-  assert.deepEqual([v.question, v.items.map((x) => x.name)], ['Add this to Harbour film?', ['Read in the footage in Card 2']]);
+  assert.deepEqual([v.question, v.items.map((x) => [x.name, !!x.off])], ['Add this to Harbour film?', [['Read in the footage in Card 2', false], ['Spoken Words', true]]]);
   const added = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'folder' AND json_extract(payload, '$.path') = ?").get(card).n;
   const before = added();
   ok(await press(v.id, ['footage:0']), 201);

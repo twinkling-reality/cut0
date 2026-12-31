@@ -300,7 +300,7 @@ cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--fo
 What an agent runs when the person says "use cut0", in the folder they work in (or `<folder>`). It looks
 at the folder: which folders hold footage, how many clips and how long, and whether versions are saved
 there. Then it puts one question to the person and prints the line with the page that asks it. `--footage`
-names a folder elsewhere that the chat uses clips from. Where a chat is to be connected, the page also offers that it reads
+names a folder elsewhere that the chat uses clips from. Where a chat is to be connected, or one that is asks for footage, the page also offers that it reads
 what people say in the footage (`share.speech`); that is off there until the person turns it on. Nothing is on, and the daemon reads nothing in the
 folder, before the person's press on that page; no option of this command takes its place. Once they have
 pressed Connect Claude, a chat of Claude Code that runs this in its own folder is connected at once instead,

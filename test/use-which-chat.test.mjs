@@ -28,4 +28,9 @@ test('the chat that asks is the one that is answered for', async (t) => {
   const named = await use(['--for', 'codex', '--lane', two]); assert.equal(chat(named), two, named);
   const unknown = await use(['--for', 'codex'], { CLAUDE_CODE_SESSION_ID: 'made-three' }); assert.equal(chat(unknown), undefined); assert.match(unknown, new RegExp(`2 chats are connected here: ${one}, ${two}\\. cut0 cannot tell which of them you are`));
   assert.match(await use(['--lane', 'chat-77']), /chat-77 is no chat of this folder\. Here are/);
+  // A chat that is connected already asks for footage: whether it may read what is said in it is asked on the same page, off until the person turns it on.
+  const far = path.join(root, 'More', 'Clips'); fs.mkdirSync(far, { recursive: true }); fs.writeFileSync(path.join(far, 'IMG_0001.MOV'), 'x'); const of = async (out) => ok(await boardGet(d, `/api/board/setup?id=${/#\/see\/(s\d+)/.exec(out)[1]}`)).items.map((x) => [x.key, !!x.off]);
+  // They left it off when the chat was connected: that no is remembered, until it is asked again on purpose.
+  assert.deepEqual(await of(await use(['--for', 'codex', '--lane', one, '--footage', far])), [['footage:0', false]]);
+  const out = await use(['--for', 'codex', '--lane', one, '--footage', far, '--again']); assert.deepEqual(await of(out), [['footage:0', false], ['speech', true]]); assert.match(out, /There is 1 clip cut0 has not read in: add it\?/); assert.match(out, /One thing on that page is off until they turn it on/);
 });
