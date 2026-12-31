@@ -190,18 +190,19 @@ export function sends(ask, { shown = false, waits = null, sign = false } = {}) {
 // Read because of a press: that works, where nothing else on the page has answered it. made: it is made when it is asked for, so
 // only the press that asks for it waits for it.
 export function reads(ask, { made = false } = {}) {
-  if (after && all.has(after)) { if (made) return ask; if (after.sign) until(after, ask); }
-  else if (press?.el && (press.typed || !press.el.matches(CHOICE))) { if (!all.has(press.w)) press.w = begin({ asks: true }); until(press.w, ask); }
+  if (after && all.has(after)) { if (made) return ask; if (after.sign) until(after, ask, true); }
+  else if (press?.el && (press.typed || !press.el.matches(CHOICE))) { if (!all.has(press.w)) press.w = begin({ asks: true }); until(press.w, ask, true); }
   return ask;
 }
-function until(w, ask) {
+// read: that it could not be read is said by the page in its place, or by the top line, and what was sent went through all the same.
+function until(w, ask, read = false) {
   w.n++;
   const over = (wrong) => {
     if (wrong) w.wrong = wrong;
     const mine = after = w;
     setTimeout(() => { if (after === mine) after = null; if (!--w.n) end(w); }, 0);
   };
-  ask.then(() => over(null), (e) => over(e?.line ?? 'cut0 could not be reached.'));
+  ask.then(() => over(null), (e) => over(read ? null : e?.line ?? 'cut0 could not be reached.'));
 }
 // Nothing of a film that was left works any more.
 export function letGo() { for (const w of [...all]) end(Object.assign(w, { wrong: null, said: false })); after = null; }
