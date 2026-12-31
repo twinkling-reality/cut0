@@ -14,7 +14,9 @@ import { momentsIn } from './moments-said.mjs';
 import { momentWords } from './note-origin.mjs';
 import { notesOfProject } from './notes.mjs';
 import { asAgreed, unmeasured } from './as-agreed.mjs';
-import { inPart, problemsAt, problemsOf } from './problems.mjs';
+import { comesAgain } from './clip-comes-again.mjs';
+import { shotsOfCut } from './before-laid.mjs';
+import { comesBack, inPart, problemsAt, problemsOf } from './problems.mjs';
 import { findRepeats } from './repeat-finder.mjs';
 import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
 import { shotEndsInFilm } from './continuity/shot-ends.mjs';
@@ -80,7 +82,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     const own = problemsOf(store, project, version, { reader, inWords: false });
     // Those of the film are told once, for the whole of it: a version is held against the parts the film has now, and
     // what plays twice in a cut is what its own parts play.
-    for (const x of own.problems.filter((y) => !OF_FILM.has(y.source) && y.check !== 'duplicate_footage')) add({ ...x, part: p.name, at_s: x.at_s === undefined ? null : x.at_s + p.from_s });
+    for (const x of own.problems.filter((y) => !OF_FILM.has(y.source) && !['duplicate_footage', 'clip_comes_back'].includes(y.check))) add({ ...x, part: p.name, at_s: x.at_s === undefined ? null : x.at_s + p.from_s });
     return { ...p, version, checked: own.checked };
   });
   const unknown = new Set(parts.filter((p) => !p.version).map((p) => p.name));
@@ -98,6 +100,8 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   for (const x of together(again.findings.filter((f) => f.occurrences))) {
     add({ blocking: again.findings.some((f) => f.key === x.key && f.blocking), source: 'cut', check: 'duplicate_footage', at_s: x.at[1].film_in_s, part: x.at[1].part, says: twiceSaid(x), clips: [x.at[0].asset] });
   }
+
+  for (const x of comesAgain(shotsOfCut(tl).filter((s) => reader.shown({ asset: s.asset, in_s: s.in_s, out_s: s.out_s })), (id) => canonicalOf.get(id) ?? id)) add({ ...comesBack(x), part: x.at[1].part ?? null });
 
   const keeps = keptInFilm(store, project, tl, { agent: true, root });
   for (const x of keeps.lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });

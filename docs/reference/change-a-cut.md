@@ -81,9 +81,14 @@ Nothing is held up by it.
   ([Seen in motion](../explanation/media.md)). A photo is not counted.
 - **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or
   more of their shots are here again by the same seconds. Each has their own words and the day. What only sounds alike is not counted.
+- **Comes back**: a clip that stands three times or more within 6 seconds, with other shots between (`src/clip-comes-again.mjs`): "This clip comes back at 1:02, 1:04 and 1:07".
+  Pieces of it that follow one another are one, once more after another shot is a cutaway, and a return whose why says that it is meant ("split in two", "back to her", "cut between
+  the two on purpose") does not count. `cut0://problems` has it as `clip_comes_back` for a version, a sent cut and a list of used pieces that says when each plays. In 500 made-up cuts of each kind
+  it was silent over travel films, a scene of 12 clips, talks with cutaways and a refrain. It spoke in about half of the one minute talks that go to and fro
+  between two cameras every 1.2 to 2.5 seconds, and in about half of the fast song cuts whose 30 clips were strewn by chance.
 
 `--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`, and `links` where what
-joins two clips was not looked at in full), `never_in_motion` (`shots`, `of`, `clips`, `at`) and
+joins two clips was not looked at in full), `never_in_motion` (`shots`, `of`, `clips`, `at`), `comes_back` where there is one (`clip`, `at`, `over_s`) and
 `turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
 
 ## Small first

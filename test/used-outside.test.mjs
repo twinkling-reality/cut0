@@ -126,3 +126,12 @@ test('places in the film are kept where the list says them, and left out where t
   assert.equal(usedTable(again).text, at.text, 'read again it is the same');
   assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, 1, 3]]))).placed, false);
 });
+
+test('a clip that comes back within seconds is said of a list that was handed over too, where it says when each piece plays', async () => {
+  const again = async (name) => (await read(`cut0://problems/${P}/${name}`)).problems.filter((x) => x.check === 'clip_comes_back').map((x) => x.says.replace(/^\S+/, called.get(x.clips[0])));
+  put('renders/lake-v8.mp4', 'a film', 1); const r = await handOver('--name', 'lake-v8', '--file', path.join(f.work, 'renders/lake-v8.mp4'), '--list', put('used8.txt', placed(['net.mov', 0, 6], ['boat.mov', 1, 2], ['gull.mov', 1, 2], ['boat.mov', 5, 6], ['lamp.mov', 1, 3], ['boat.mov', 8, 9]))); assert.equal(r.code, 0, r.err);
+  assert.match((await again('lake-v8')).join(), /^boat comes back at 0:06, 0:08 and 0:11, with other shots between/); assert.equal((await again(/In cut0 it is (b\d+)\./.exec(r.out)[1])).length, 1);
+  // Without a place in the film nobody knows which piece stands where.
+  put('renders/lake-v9.mp4', 'a film', 0); const s = await handOver('--name', 'lake-v9', '--file', path.join(f.work, 'renders/lake-v9.mp4'), '--list', put('used9.txt', pieces(['boat.mov', 1, 2], ['gull.mov', 1, 2], ['boat.mov', 5, 6], ['lamp.mov', 1, 2], ['boat.mov', 8, 9]))); assert.equal(s.code, 0, s.err);
+  assert.deepEqual([await again('lake-v9'), await again(/In cut0 it is (b\d+)\./.exec(s.out)[1])], [[], []]);
+});
