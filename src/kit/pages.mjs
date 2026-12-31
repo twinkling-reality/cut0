@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ffmpeg, inputOf } from '../media.mjs';
+import { ffmpeg } from '../media.mjs';
+import { rgbOf } from '../on-chip.mjs';
 import { digits, plate } from './clock.mjs';
 
 const execFileP = promisify(execFile);
@@ -69,13 +70,6 @@ export function choose(clips, { most = MOST_PAGES } = {}) {
   for (let k = 2; ; k++) { const list = one.filter((_, i) => i % k === 0); if (fits(list, 'small')) return { list, size: 'small', every_s: null, one_in: k }; }
 }
 
-const SCALE = ([w, h]) => `scale='trunc(iw*sar/2)*2':ih,scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
-async function pictures(inputs, box) {
-  const parts = [];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...inputs, '-frames:v', '1', '-vf', SCALE(box), '-c:v', 'ppm', '-pix_fmt', 'rgb24', '-f', 'image2pipe', 'pipe:1'], { onData: (d) => { parts.push(d); } });
-  const all = Buffer.concat(parts); const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
-  return head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null;
-}
 // The still of a cell, by going to its second: from the copy that plays where there is one, which is quicker to go into.
 // Where the clip is over by then, a little earlier. A second that is held back is not even read.
 async function still({ clip, t, w, h }) {
@@ -83,7 +77,7 @@ async function still({ clip, t, w, h }) {
   for (const at of [t, Math.max(0, t - 0.5)]) {
     if (hold.some(([a, b]) => at >= a && at < b)) continue;
     const long = Math.min(NEAR_S, Math.min(Infinity, ...hold.map(([a]) => a).filter((a) => a > at)) - at);
-    const got = await pictures(['-ss', at.toFixed(6), '-t', long.toFixed(6), ...inputOf(clip.input), '-map', '0:v:0'], [w, h]); if (got) return got;
+    const got = await rgbOf(clip.input, { first: ['-ss', at.toFixed(6), '-t', long.toFixed(6)], box: [w, h] }); if (got) return got;
   }
   return null;
 }

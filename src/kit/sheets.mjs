@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ffmpeg, inputOf } from '../media.mjs';
+import { ffmpeg } from '../media.mjs';
+import { rgbOf } from '../on-chip.mjs';
 import { digits, plate } from './clock.mjs';
 
 export const MOST_STILLS = 24; // on one sheet: more are too small to see anything in
@@ -23,13 +24,7 @@ export function timesOf(from, to) {
 }
 
 // The picture at a second as { w, h, rgb }, or null where there is none. until: no picture from there on.
-async function stillAt(file, t, until, long) {
-  const parts = [];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-ss', t.toFixed(6), '-t', Math.min(NEAR_S, until - t).toFixed(6), ...inputOf(file), '-map', '0:v:0', '-frames:v', '1',
-    '-vf', `scale='trunc(iw*sar/2)*2':ih,scale=${long}:${long}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`, '-c:v', 'ppm', '-pix_fmt', 'rgb24', '-f', 'image2pipe', 'pipe:1'], { onData: (d) => { parts.push(d); } });
-  const all = Buffer.concat(parts); const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
-  return head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null;
-}
+const stillAt = (file, t, until, long) => rgbOf(file, { first: ['-ss', t.toFixed(6), '-t', Math.min(NEAR_S, until - t).toFixed(6)], box: [long, long] });
 
 // The digits are drawn once, by macOS (clock.mjs), for all sheets with stills of one size.
 export const digitsFor = (dir, long = LONG) => digits(Math.max(12, Math.round(long * 0.07)), dir);

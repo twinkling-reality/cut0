@@ -22,6 +22,7 @@ import { Refusal, checkProjectId, isStr, didYouMean } from './refusal.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, inputOf, withQos, withReadCheck } from './media.mjs';
+import { pictures } from './on-chip.mjs';
 import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
@@ -111,17 +112,23 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
   const heldAt = (asset, t) => { const h = store.heldOf(asset); return h === true || (Array.isArray(h) && h.some(([a, b]) => t >= a && t < b)); };
   // The first frame at or after a time, with the time it is at; null where the clip shows none there.
   async function frameAt(source, t) {
-    const jpeg = [];
-    const args = [
-      '-nostdin', '-hide_banner', '-loglevel', 'info', '-copyts', '-start_at_zero', '-ss', t.toFixed(6), ...inputOf(source), '-map', '0:v:0', '-frames:v', '1',
-      '-vf', `showinfo,scale='trunc(iw*sar/2)*2':ih,scale='if(gte(iw,ih),min(${EDGE},iw),-2)':'if(gte(iw,ih),-2,min(${EDGE},ih))',setsar=1`,
+    let jpeg = [];
+    const args = (way) => [
+      '-nostdin', '-hide_banner', '-loglevel', 'info', ...way.first, '-copyts', '-start_at_zero', '-ss', t.toFixed(6), ...inputOf(source), '-map', '0:v:0', '-frames:v', '1',
+      '-vf', `${way.vf}showinfo,scale='trunc(iw*sar/2)*2':ih,scale='if(gte(iw,ih),min(${EDGE},iw),-2)':'if(gte(iw,ih),-2,min(${EDGE},ih))',setsar=1`,
       '-map_metadata', '-1', '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', 'pipe:1',
     ];
-    const go = () => ffmpeg(args, { signal: AbortSignal.timeout(FRAME_MS), onData: (d) => jpeg.push(d) });
-    const { stderr } = await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+    let said = '';
+    const go = () => pictures(source, { long: EDGE, loud: true }, async (way) => {
+      jpeg = [];
+      const { stderr } = await ffmpeg(args(way), { signal: AbortSignal.timeout(FRAME_MS), onData: (d) => jpeg.push(d) });
+      said = stderr;
+      return { stderr, got: jpeg.length ? jpeg : null };
+    });
+    await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
     // The frame's own time in the file, counted from where the file starts, in the file's own units.
-    const unit = /config in time_base:\s*(\d+)\/(\d+)/.exec(stderr);
-    const at = /\bn:\s*0\s+pts:\s*(-?\d+)/.exec(stderr);
+    const unit = /config in time_base:\s*(\d+)\/(\d+)/.exec(said);
+    const at = /\bn:\s*0\s+pts:\s*(-?\d+)/.exec(said);
     return jpeg.length && unit && at ? { at_s: round6(Math.max(0, (Number(at[1]) * Number(unit[1])) / Number(unit[2]))), jpeg: Buffer.concat(jpeg) } : null;
   }
 

@@ -34,14 +34,14 @@ export function stillBox(size, edge = 480) {
 }
 export const stillAspect = ({ w, h }) => Number((w / h).toFixed(4));
 // ffmpeg arguments for one aspect-aware media still: scales cleanly to sp.box without black
-// pillarbox or letterbox padding and strips source metadata.
-export function stillArgs(sp, filePath, out) {
+// pillarbox or letterbox padding and strips source metadata. way: what decodes it (on-chip.mjs).
+export function stillArgs(sp, filePath, out, way = { first: [], vf: '' }) {
   const { w, h } = sp.box;
   return [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-    ...(sp.still ? [] : ['-ss', seconds(sp.src).toNumber().toFixed(6)]),
+    ...way.first, ...(sp.still ? [] : ['-ss', seconds(sp.src).toNumber().toFixed(6)]),
     ...inputOf(filePath),
-    '-map', '0:v:0', '-frames:v', '1', '-vf', `scale=${w}:${h},setsar=1`,
+    '-map', '0:v:0', '-frames:v', '1', '-vf', `${way.vf}scale=${w}:${h},setsar=1`,
     '-map_metadata', '-1', '-q:v', '4', '-f', 'image2', out,
   ];
 }
@@ -50,12 +50,12 @@ export function stillArgs(sp, filePath, out) {
 // the picture there, however dark: a later one may be another shot's.
 const FADE_S = 3;
 const NOT_BLACK = 24; // the mean brightness, 16 being black
-export function stillMovieArgs(sp, out, { any = sp.movie.at !== undefined } = {}) {
+export function stillMovieArgs(sp, out, { any = sp.movie.at !== undefined, way = { first: [], vf: '' } } = {}) {
   const { w, h } = sp.box;
   const lit = any ? '' : `,signalstats,metadata=mode=select:key=lavfi.signalstats.YAVG:value=${NOT_BLACK}:function=greater`;
   return [
-    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(sp.movie.at ? ['-ss', String(sp.movie.at)] : []), ...(any ? [] : ['-t', String(FADE_S)]), ...inputOf(sp.movie.file),
-    '-map', '0:v:0', '-frames:v', '1', '-vf', `scale=${w}:${h},setsar=1${lit}`,
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...way.first, ...(sp.movie.at ? ['-ss', String(sp.movie.at)] : []), ...(any ? [] : ['-t', String(FADE_S)]), ...inputOf(sp.movie.file),
+    '-map', '0:v:0', '-frames:v', '1', '-vf', `${way.vf}scale=${w}:${h},setsar=1${lit}`,
     '-map_metadata', '-1', '-q:v', '4', '-f', 'image2', out,
   ];
 }
@@ -136,8 +136,12 @@ function fadeExpr(f) {
 }
 
 // The ffmpeg arguments for a job. resolve(contentId) gives { path, sound } (sound: the index of the
-// sound stream among the file's audio streams). out is the file to write.
-export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', comment = '' } = {}) {
+// sound stream among the file's audio streams). out is the file to write. ways: how a file is decoded, by its path
+// (on-chip.mjs), for the first MOST_ON_CHIP pieces: each holds pictures of its own there, and a grid opens them all at once.
+export const MOST_ON_CHIP = 8;
+export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', comment = '', ways = null } = {}) {
+  let onChip = 0;
+  const wayFor = (file) => { const way = ways?.get(file); return way?.chip && onChip++ < MOST_ON_CHIP ? way : { first: [], vf: '' }; };
   const { w, h } = job.box;
   const rate = seconds(job.rate);
   const R = job.rate;
@@ -167,8 +171,9 @@ export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', c
         const k = input(inputOf(f.path));
         return graph.push(`[${k}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
       }
-      const k = input(['-ss', seconds(p.src).toNumber().toFixed(6), '-t', dur, ...inputOf(f.path)]);
-      return graph.push(`[${k}:v:0]setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
+      const way = wayFor(f.path);
+      const k = input([...way.first, '-ss', seconds(p.src).toNumber().toFixed(6), '-t', dur, ...inputOf(f.path)]);
+      return graph.push(`[${k}:v:0]${way.vf}setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
     });
     if (!v.length) { black(seg.frames, `${tag}p0`); v.push(`${tag}p0`); }
     graph.push(`${v.map((l) => `[${l}]`).join('')}concat=n=${v.length}:v=1:a=0[${tag}v]`);

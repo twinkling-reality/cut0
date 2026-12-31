@@ -50,6 +50,14 @@ one second of sound. Where that reads, or another step read the clip before, the
 What stays unread is said wherever the footage is told, in `find`, `cut0://footage`, `cut0://faces`, `cut0://presence`, `cut0://asset`, the brief and
 `cut0 kit`: how many clips could not be looked at, why, and whether cut0 tries them again (`src/not-looked.mjs`).
 
+Pictures are decoded by the video chip of the Mac first: stills, picture sheets, previews, playback copies and copies with a part
+blacked out (`src/on-chip.mjs`). The chip makes them small before they are brought over, by halves, so one still of a 4K clip in 10-bit
+HEVC takes about 0.15 s of the processor instead of 3 to 4. ffmpeg does not turn what stays on the chip, so the turn is read from
+the file and made on the small picture. HDR stays as it was filmed in a still, and is made SDR in a playback copy, as before.
+Clips of 1280x720 and less, interlaced or mirrored ones, and kinds of picture the chip does not take are decoded by the
+processor. So is a file where the chip fails, says something about it, or gives a green picture or none. An HDR clip the chip cannot
+decode still gets its colours made on the GPU.
+
 Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
 picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with
 `sound_status` `"no decoder"`, while its sound and loudness jobs are skipped. File details jobs are
