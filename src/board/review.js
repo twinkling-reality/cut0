@@ -252,8 +252,8 @@ const DIFFERS = {
     line: (x) => (x.delta_in_frames ? `Shot ${x.index} starts ${frames(x.delta_in_frames)} ${x.delta_in_frames > 0 ? 'late' : 'early'} in Final Cut.` : `Shot ${x.index} is ${frames(x.delta_frames)} ${x.delta_frames > 0 ? 'longer' : 'shorter'} in Final Cut.`),
     rows: (x) => [x.delta_in_frames && ['Starts', `${frames(x.delta_in_frames)} ${x.delta_in_frames > 0 ? 'late' : 'early'}`], x.delta_frames && ['Length', `${frames(x.delta_frames)} ${x.delta_frames > 0 ? 'longer' : 'shorter'}`]],
   },
-  level_mismatches: { line: (x) => `Shot ${x.index} plays at ${db(x.stored_db)} in Final Cut, not ${db(x.intended_db)}.`, rows: (x) => [['In the cut', db(x.intended_db)], ['In Final Cut', db(x.stored_db)]] },
-  speed_mismatches: { line: (x) => `Shot ${x.index} runs at ${percent(x.stored_speed)} of its speed in Final Cut, not ${percent(x.intended_speed)}.`, rows: (x) => [['In the cut', percent(x.intended_speed)], ['In Final Cut', percent(x.stored_speed)]] },
+  level_mismatches: { line: (x) => `Shot ${x.index} plays at ${db(x.stored_db)} in Final Cut, not ${db(x.intended_db)}.`, rows: (x) => [['In the Cut', db(x.intended_db)], ['In Final Cut', db(x.stored_db)]] },
+  speed_mismatches: { line: (x) => `Shot ${x.index} runs at ${percent(x.stored_speed)} of its speed in Final Cut, not ${percent(x.intended_speed)}.`, rows: (x) => [['In the Cut', percent(x.intended_speed)], ['In Final Cut', percent(x.stored_speed)]] },
 };
 // What each of the cut list's checks faults a piece of it for, to follow "Shot 12" (or "The piece
 // here" where the piece is no shot of the film).
@@ -672,7 +672,7 @@ function placeByShot() {
 // the Library's row of a search result and as far from the next (56 and 8), a part's name as high
 // as the Library's heading of a group and as clear above (22 and 10); 32 under the last row, so it
 // rests clear of the fade. The box begins TOP above the first of them, for the marks round a picture.
-const partName = (x) => partIn(x)?.name ?? (x.footage ? 'Footage' : 'Whole film');
+const partName = (x) => partIn(x)?.name ?? (x.footage ? 'Footage' : 'Whole Film');
 // Notes in film order, then those of the whole film, then those of the footage, each kind together under its name.
 const inNotes = (a, b) => inFilm(a, b) || Number(!!a.footage) - Number(!!b.footage);
 const TOP = 8;
@@ -1212,16 +1212,16 @@ function wordsOf(x) {
     const can = k?.can?.(x.raw);
     const on = R.play.of(x);
     // Which of how many: of all the read counts, where only a page of them is in hand.
-    kids.push(h('p', { class: 'rv-name', text: k?.name ?? words(x.kind) }), h('p', { class: 'rv-sub' }, h('span', { text: `${R.chosen + 1} of ${R.more.get(x.set)?.n(x.kind) ?? R.list.length}` }), on?.waits || on?.failed ? h('span', { class: 'rv-making', text: on.failed ? 'It could not be made' : 'Being made' }) : null),
+    kids.push(h('p', { class: 'rv-name', text: k?.name ?? words(x.kind) }), h('p', { class: 'rv-sub' }, h('span', { text: `${R.chosen + 1} of ${R.more.get(x.set)?.n(x.kind) ?? R.list.length}` }), on?.waits || on?.failed ? h('span', { class: 'rv-making', text: on.failed ? 'It could not be made' : 'Being Made' }) : null),
       sentence ? h('p', { class: 'rv-sentence', text: sentence }) : null, can ? h('p', { class: 'rv-can', text: can }) : null);
     // Of a check this screen does not know, the clips it names.
     const [r0, r1] = k ? [] : x.raw.ranges ?? x.raw.clips ?? [];
     if (r0 && num(r0.film_in_s) != null && num(r0.film_out_s) != null) rows.push([r1 ? 'Clips' : 'Clip', r1 ? `${time(r0.film_in_s)} to ${time(r0.film_out_s)}, then ${time(r1.film_in_s)} to ${time(r1.film_out_s)}` : `${time(r0.film_in_s)} to ${time(r0.film_out_s)}`, 'clip']);
-    if (many && places.length > MOST_PLACES) rows.push(['Also at', listed(places.slice(MOST_PLACES, MOST_PLACES + 3).map((p) => p.line), places.length - MOST_PLACES - 3), 'also']);
+    if (many && places.length > MOST_PLACES) rows.push(['Also At', listed(places.slice(MOST_PLACES, MOST_PLACES + 3).map((p) => p.line), places.length - MOST_PLACES - 3), 'also']);
     // The two shots say their own numbers under them.
     for (const [a, b] of places ? [] : x.rows) rows.push([a, b, 'number']);
     const bs = R.cont?.beat_sync;
-    if (x.kind === 'off_beat_cuts' && bs?.total) rows.push(['In the film', `${bs.aligned} of ${plural(bs.total, 'cut')} on the beat`, 'beats']);
+    if (x.kind === 'off_beat_cuts' && bs?.total) rows.push(['In the Film', `${bs.aligned} of ${plural(bs.total, 'cut')} on the beat`, 'beats']);
   }
   const dl = h('dl', { class: 'rv-rows' });
   for (const [a, b, id] of rows.filter(Boolean)) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, text: b }));
@@ -1249,18 +1249,18 @@ function ruleOf(x) {
   const part = partIn(x)?.name || null;
   const dr = R.ruleDraft;
   if (dr?.kind !== x.kind) {
-    return h('div', { class: 'rv-more', 'data-testid': 'rule-suggestion' }, h('p', { class: 'rv-can', text: sug.prompt || 'Make this a rule for this film?' }), h('div', { class: 'rv-acts' }, button('Make a rule', () => {
+    return h('div', { class: 'rv-more', 'data-testid': 'rule-suggestion' }, h('p', { class: 'rv-can', text: sug.prompt || 'Make this a rule for this film?' }), h('div', { class: 'rv-acts' }, button('Make Rule', () => {
       R.ruleDraft = { kind: x.kind, measure: sug.measure, label: sug.label || words(x.kind), scope: 'film', part, exemptMarked: true, condition: { ...sug.suggested_condition }, busy: false };
       draw();
     }, { 'data-testid': 'make-rule-btn' })));
   }
   const terms = Object.entries(dr.condition).filter(([k]) => k !== 'exempt_marked_intent').map(termOf);
-  return h('div', { class: 'rv-more', 'data-testid': 'rule-builder' }, h('p', { class: 'rv-more-head', text: 'New rule' }), h('p', { class: 'rv-can', text: dr.label }),
+  return h('div', { class: 'rv-more', 'data-testid': 'rule-builder' }, h('p', { class: 'rv-more-head', text: 'New Rule' }), h('p', { class: 'rv-can', text: dr.label }),
     terms.length ? h('dl', { class: 'rv-terms' }, ...terms.flatMap(([a, b]) => [h('dt', { text: a }), h('dd', { text: b })])) : null,
     h('select', { class: 'field rv-select', 'data-testid': 'rule-scope-select', 'aria-label': 'Where it holds', onchange: (ev) => { dr.scope = ev.target.value; } },
-      ...[['film', 'This film'], part && ['part', `Only in ${part}`], ['kind', `Only ${dr.label}`]].filter(Boolean).map(([value, text]) => h('option', { value, text, selected: dr.scope === value }))),
+      ...[['film', 'This Film'], part && ['part', `Only in ${part}`], ['kind', `Only ${dr.label}`]].filter(Boolean).map(([value, text]) => h('option', { value, text, selected: dr.scope === value }))),
     h('label', { class: 'rv-check' }, h('input', { type: 'checkbox', checked: dr.exemptMarked, onchange: (ev) => { dr.exemptMarked = ev.target.checked; } }), 'Allow agent-marked exceptions'),
-    h('div', { class: 'rv-acts' }, button(dr.busy ? 'Saving' : 'Save rule', saveSuggestedRule, { disabled: dr.busy, 'data-testid': 'save-suggested-rule' }), button('Cancel', () => { R.ruleDraft = null; draw(); })));
+    h('div', { class: 'rv-acts' }, button(dr.busy ? 'Saving' : 'Save Rule', saveSuggestedRule, { disabled: dr.busy, 'data-testid': 'save-suggested-rule' }), button('Cancel', () => { R.ruleDraft = null; draw(); })));
 }
 
 // The sign of a player on the picture of what can be played: Play, or Pause while it plays. Where the picture is a
@@ -1362,7 +1362,7 @@ function commands() {
     // On a phone the sign on the picture is enough.
     !R.page.small && runsOf(x).length > 0 && { id: 'play', keys: ['Space'], label: R.play.of(x)?.playing ? 'Pause' : 'Play' },
     x && R.onGoto && x.film_s != null && { id: 'goto', keys: ['Return'], label: 'Go to' },
-    canWave(x) && { id: 'fine', keys: ['F'], label: x.set === 'fine' ? 'Bring back' : 'Fine as it is' },
+    canWave(x) && { id: 'fine', keys: ['F'], label: x.set === 'fine' ? 'Bring Back' : 'Fine as it is' },
     ...noteActions(x),
   ];
 }

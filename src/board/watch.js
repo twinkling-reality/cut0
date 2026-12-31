@@ -11,7 +11,7 @@ let WP = null;
 export const watchOpen = () => !!WP;
 
 const CHIPS = Object.freeze([
-  { id: 'keep', label: 'Keep shot', placeholder: 'Why keep this shot? (optional)' },
+  { id: 'keep', label: 'Keep Shot', placeholder: 'Why keep this shot? (optional)' },
   { id: 'cut', label: 'Cut / No', placeholder: 'What should go or change? (optional)' },
   { id: 'note', label: 'Note', placeholder: 'Say or type what you noticed...' },
   { id: 'rule', label: 'Rule', placeholder: 'Write the rule for this film...' },
@@ -65,7 +65,7 @@ export async function openWatch({ api, project, title, version = null, closed = 
   if (WP !== me) return;
   const top = h('div', { class: 'wp-top' });
   const body = h('div', { class: 'wp-scroll' });
-  const el = h('section', { class: 'wp-view', 'aria-label': 'Watch and note' }, top, body);
+  const el = h('section', { class: 'wp-view', 'aria-label': 'Watch and Note' }, top, body);
   me.el = el;
   me.top = top;
   me.body = body;
@@ -511,7 +511,7 @@ function renderNoteComposer(me) {
     ? h('div', { class: 'wp-shot-pill', 'data-testid': 'resolved-shot' },
         kept ? h('span', { class: 'wp-kept', 'data-testid': 'shot-kept' },
           h('span', { text: 'You keep this shot' }),
-          h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': kept.id, text: 'Stop keeping it', disabled: me.saving, onclick: () => letGo(me, kept) })) : null,
+          h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': kept.id, text: 'Stop Keeping It', disabled: me.saving, onclick: () => letGo(me, kept) })) : null,
         h('strong', { text: [shot.part, shot.row ? `Row ${shot.row}` : null, fmtExact(t)].filter(Boolean).join(' · ') }),
         h('span', { class: 'wp-shot-sub', text: [
           shot.media,
@@ -639,7 +639,7 @@ function renderLost(me) {
         x.state === 'gone' ? 'gone' : `${x.lost_s.toFixed(1)} s shorter`,
         x.text ? `"${x.text}"` : null,
       ].filter(Boolean).join(' · ') }),
-      h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': x.id, text: 'Stop keeping it', disabled: me.saving, onclick: () => letGo(me, x) }))),
+      h('button', { class: 'wp-letgo', type: 'button', 'data-let-go': x.id, text: 'Stop Keeping It', disabled: me.saving, onclick: () => letGo(me, x) }))),
   );
 }
 

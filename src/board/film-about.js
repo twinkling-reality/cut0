@@ -15,11 +15,11 @@ export function aboutRows(st, placed, on) {
   const premise = premiseOf(st.explain?.film?.premise);
   const said = saidOfFilm(st.sayings ?? [], { placed }).slice(0, SAID);
   return [
-    ['The film', premise && h('dd', { text: premise })],
-    ['You said', said.length > 0 && h('dd', { class: 'about-said' }, ...said.map((x) => h('p', { 'data-said': x.id, text: x.text })))],
+    ['Film', premise && h('dd', { text: premise })],
+    ['You Said', said.length > 0 && h('dd', { class: 'about-said' }, ...said.map((x) => h('p', { 'data-said': x.id, text: x.text })))],
     // A file an address named that belongs to no version (app.js goFile).
     ['File', st.chap.file && h('dd', {}, st.chap.file.url ? h('a', { class: 'reading-download', href: st.chap.file.url, download: '', text: fileName(st.chap.file) }) : h('span', { text: fileName(st.chap.file) }))],
-    ['Movie file', movieWords(st.movie) && movieCell(st.movie, on)],
+    ['Movie File', movieWords(st.movie) && movieCell(st.movie, on)],
   ].filter(([, cell]) => cell);
 }
 // The name in the top line: a button while there is something behind it. Pressed, it takes no keys, as every other

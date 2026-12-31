@@ -50,12 +50,12 @@ const plain = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '
 const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 // How far a rule reaches, as a fact of it; and the heading its section has in the left list.
-const REACH = { work: 'This film', person: 'All my work' };
-const reachName = (r) => REACH[r?.level] ?? r?.name ?? (r?.level === 'outlet' ? 'This channel' : 'This identity');
-const HEADINGS = { suggested: 'Suggested', person: 'My rules', work: 'Film rules' };
+const REACH = { work: 'This Film', person: 'All Films' };
+const reachName = (r) => REACH[r?.level] ?? r?.name ?? (r?.level === 'outlet' ? 'This Channel' : 'This Identity');
+const HEADINGS = { suggested: 'Suggested', person: 'My Rules', work: 'Film Rules' };
 const headingOf = (r) => HEADINGS[r?.level] ?? `${r?.name ?? (r?.level === 'outlet' ? 'Channel' : 'Identity')} rules`;
 // The answer that keeps a rule there.
-const keepFor = (r) => `Keep for ${REACH[r?.level] ? REACH[r.level].charAt(0).toLowerCase() + REACH[r.level].slice(1) : reachName(r)}`;
+const keepFor = (r) => `Keep for ${reachName(r)}`;
 
 // What he did that a suggestion rests on, counted (owner-rules.mjs acts): after "You", and after how
 // many. An option is a pick that was not among versions.
@@ -229,7 +229,7 @@ export function createRules({ api, project, changed, went }) {
   function sections() {
     if (R.failed) return [{ key: 'work', heading: HEADINGS.work, rows: [], empty: 'Your rules could not be read.' }];
     if (!R.data) return [];
-    const add = { key: NEW, skip: true, node: h('span', { class: 'tq-new' }, h('span', { text: 'New rule' }), h('span', { class: 'frame-key', text: 'N' })) };
+    const add = { key: NEW, skip: true, node: h('span', { class: 'tq-new' }, h('span', { text: 'New Rule' }), h('span', { class: 'frame-key', text: 'N' })) };
     // A number and its unit stay on one line of the row.
     const said = (t) => t.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
     const row = (key) => {
@@ -339,16 +339,16 @@ export function createRules({ api, project, changed, went }) {
   function facts(r) {
     const out = [];
     const put = (k, v, id, long = false) => { if (v && out.length < FACTS) out.push([k, v, id, long]); };
-    put('You said', r.said ? `\u201c${r.said}\u201d` : null, 'said', true);
+    put('You Said', r.said ? `\u201c${r.said}\u201d` : null, 'said', true);
     put('Rests on', restsOn(r.acts, r.lengths), 'acts');
-    put('Suggested by', r.suggested ? r.suggested.by ?? 'An agent' : null, 'suggested');
-    put('Passed on', r.passed_on ? (r.passed_on.by ? `By ${r.passed_on.by}` : 'By an agent') : null, 'passed');
+    put('Suggested By', r.suggested ? r.suggested.by ?? 'An agent' : null, 'suggested');
+    put('Passed On', r.passed_on ? (r.passed_on.by ? `By ${r.passed_on.by}` : 'By an agent') : null, 'passed');
     put('Since', day(r.time, true), 'since');
     put('Reaches', `${reachName(r.reach)}${r.made_in ? `, from ${r.made_in}` : ''}`, 'reach');
     put('Checked', checkedFact(r.checked, r.text, r.can_check), 'checked');
-    put('Clashes with', clashFact(r), 'clash', true);
+    put('Clashes With', clashFact(r), 'clash', true);
     // What they said since that goes the other way, twice and more with nothing for it after.
-    put('Since then', r.against, 'against', true);
+    put('Since Then', r.against, 'against', true);
     // The film first, with the number its row says; then what other versions have.
     const [now, others] = [r.broken.filter((b) => b.in_film), r.broken.filter((b) => !b.in_film)];
     const by = (list, what) => {
@@ -356,18 +356,18 @@ export function createRules({ api, project, changed, went }) {
       const where = list.length === 1 && !what ? versionName(list[0]) : count(list.length, what ?? 'version');
       return shots ? `${count(shots, 'shot')} in ${where}` : where;
     };
-    put('Broken by', [now.length && by(now), others.length && by(others, 'other version')].filter(Boolean).join(', and ') || null, 'broken');
+    put('Broken By', [now.length && by(now), others.length && by(others, 'other version')].filter(Boolean).join(', and ') || null, 'broken');
     // Of the parts that have had enough versions, in the read's own words: Broken by is of the whole film.
     // That there are too few to say is the last of the facts, where there is room for it.
     const over = r.over_versions;
-    put('Then and now', over?.then || over?.now ? over.line : null, 'then');
+    put('Then and Now', over?.then || over?.now ? over.line : null, 'then');
     // How much of them was read, where that is not all; and of the film by itself, where it breaks it nowhere.
     put('Not broken in', r.kept ? `${count(r.kept, 'version')}${r.read ? `: ${r.read}` : ''}` : null, 'kept');
-    put('In the film', r.film_read ? `Kept in ${r.film_read}` : null, 'film');
+    put('In the Film', r.film_read ? `Kept in ${r.film_read}` : null, 'film');
     put('Not read in', r.unread ? count(r.unread, 'version') : null, 'unread');
-    put('Set aside', r.aside, 'aside');
+    put('Set Aside', r.aside, 'aside');
     r.before.slice(0, 2).forEach((b, i) => put(i ? 'Earlier' : 'Before', `${b.text ?? reachName({ level: b.level })}, until ${day(b.until)}`, `before${i || ''}`));
-    put('Then and now', over?.too_few ? over.line : null, 'then');
+    put('Then and Now', over?.too_few ? over.line : null, 'then');
     return out;
   }
 
@@ -379,7 +379,7 @@ export function createRules({ api, project, changed, went }) {
   function choices() {
     const p = R.panel;
     if (!p || (p.mode === 'new' && !p.text)) return [];
-    if (p.mode === 'dropped') return [{ n: 3, label: 'Take it back', back: true }];
+    if (p.mode === 'dropped') return [{ n: 3, label: 'Take Back', back: true }];
     // One passed on from a chat is not measured before he keeps it himself, so its own reach is an answer too.
     const now = p.mode === 'change' && !p.text && !p.item.can_check ? p.item.reach.level : null;
     const to = p.mode === 'take' && p.item.from === 'lift' ? p.item.reach : { level: 'person' };
@@ -486,7 +486,7 @@ export function createRules({ api, project, changed, went }) {
   // pressed, the whole of it.
   function quote(e, text, did, p) {
     if (!text) { e.textContent = did; e.classList.remove('more'); e.onclick = null; return; }
-    const said = (t) => { e.textContent = `${did ? `${did}${p.item.lengths ? ',' : ''} and said` : 'You said'} \u201c${t}\u201d`; };
+    const said = (t) => { e.textContent = `${did ? `${did}${p.item.lengths ? ',' : ''} and said` : 'You Said'} \u201c${t}\u201d`; };
     const most = 2 * parseFloat(getComputedStyle(e).lineHeight) + 1;
     said(text);
     const long = e.scrollHeight > most;
@@ -505,7 +505,7 @@ export function createRules({ api, project, changed, went }) {
 
   // The field he types a rule's words in, kept across drawings with its focus and its words.
   function fieldOf(p) {
-    const field = h('input', { class: 'field tq-field', type: 'text', maxlength: String(MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
+    const field = h('input', { class: 'field tq-field', type: 'text', maxlength: String(MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your Words' });
     field.addEventListener('input', () => typed(field.value));
     field.addEventListener('focus', () => { if (R.panel === p && !p.typing) edit(); });
     field.addEventListener('blur', () => { if (R.panel === p && document.hasFocus()) done(); });
@@ -547,7 +547,7 @@ export function createRules({ api, project, changed, went }) {
     const said = ruleWords(p.item, { project });
     const { how, clash } = notesOf(p);
     const words = {
-      ...said, who: !s ? 'You dropped it' : p.text ? 'In your own words' : said.who, question: p.text ?? said.question, said: s ? said.said : null,
+      ...said, who: !s ? 'You dropped it' : p.text ? 'Your Own Words' : said.who, question: p.text ?? said.question, said: s ? said.said : null,
       notes: s ? [how || (p.text ? '\u00a0' : null), clash].filter(Boolean) : [], more: s && !p.text ? said.more : null,
       answers: choices().map((c) => ({ key: String(c.n), label: c.label, note: null, on: !!c.on })),
     };
@@ -585,7 +585,7 @@ export function createRules({ api, project, changed, went }) {
     const [name, by, rule, checked, clash, row, field] = ['.tq-panel-name', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-panel-clash', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
     const set = (e, text) => { e.textContent = text ?? ''; e.hidden = !text; };
     el.dataset.mode = p.mode;
-    name.textContent = p.mode === 'new' ? 'New rule' : 'Change rule';
+    name.textContent = p.mode === 'new' ? 'New Rule' : 'Change Rule';
     el.setAttribute('aria-label', name.textContent);
     set(by, p.line);
     by.classList.toggle('said', !!p.line);

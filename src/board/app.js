@@ -677,7 +677,7 @@ onViewOpened((id) => { notice(null); drawPhoneDock(id); });
 onViewLoadError((id, _err, retry) => {
   drawPhoneDock();
   const label = VIEWS[id]?.label ?? 'This view';
-  notice([{ text: `${label} could not be opened.`, fault: true }, { text: 'Try again', run: () => { notice(null); retry(); } }]);
+  notice([{ text: `${label} could not be opened.`, fault: true }, { text: 'Try Again', run: () => { notice(null); retry(); } }]);
 });
 function drawPhoneDock(activeId = currentViewId()) {
   if (!st.project || st.gone) { phoneDockEl?.remove(); phoneDockEl = null; return; }
@@ -923,7 +923,7 @@ async function send(part, text, own, body, more = {}) {
     const held = !more.again && !st.ask.text && (unsent || e.status >= 500);
     if (held) st.ask.text = text;
     const unsaved = !unsent && e.status >= 500 && /^(?:refused: )?not saved: (.)([^]*)$/i.exec(e.line);
-    st.ask.refused = { part, text, held, by: unsent ? 'Not sent' : unsaved ? 'Not saved' : 'Refused by cut0', line: e.gone ? SIGNED_OUT : unsent ? 'cut0 could not be reached.' : unsaved ? unsaved[1].toUpperCase() + unsaved[2] : e.line };
+    st.ask.refused = { part, text, held, by: unsent ? 'Not Sent' : unsaved ? 'Not Saved' : 'Refused by cut0', line: e.gone ? SIGNED_OUT : unsent ? 'cut0 could not be reached.' : unsaved ? unsaved[1].toUpperCase() + unsaved[2] : e.line };
     draw();
     return;
   }

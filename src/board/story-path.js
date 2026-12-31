@@ -36,10 +36,10 @@ export function feelsOf(moments) {
 }
 // What a place does for a story by where it stands, with the word for it: { word, line }, or null where it stands on the way.
 const OPENING = { word: 'Opening', line: 'What is seen first is a promise: from here on one waits for it.' };
-const TURN = { word: 'Turning point', line: 'It goes the other way here, and one wants to know how it ends.' };
-const LOW = { word: 'Low point', line: 'The worst it gets. The longer it lasts, the more what comes after counts.' };
+const TURN = { word: 'Turning Point', line: 'It goes the other way here, and one wants to know how it ends.' };
+const LOW = { word: 'Low Point', line: 'The worst it gets. The longer it lasts, the more what comes after counts.' };
 const CLIMAX = { word: 'Climax', line: 'What everything before it was for. Little needs to come after it.' };
-const LAST = { word: 'Last image', line: 'What is seen last is what stays with one.' };
+const LAST = { word: 'Last Image', line: 'What is seen last is what stays with one.' };
 export function doesAt(moments, i) {
   const n = moments.length;
   if (i < 0 || i >= n) return null;
@@ -129,8 +129,8 @@ export function createPath({ picture, press, from = () => null, grab = () => {},
   const gone = lines.appendChild(svg('path', { class: 'sp-line sp-gone' }));
   const tie = lines.appendChild(svg('path', { class: 'sp-tie' }));
   const now = h('i', { class: 'sp-now', 'aria-hidden': 'true', hidden: true });
-  const well = h('span', { class: 'sp-axis', text: 'Goes well' });
-  const wrong = h('span', { class: 'sp-axis', text: 'Goes wrong' });
+  const well = h('span', { class: 'sp-axis', text: 'Goes Well' });
+  const wrong = h('span', { class: 'sp-axis', text: 'Goes Wrong' });
   const list = h('div', { class: 'sp-moments', role: 'list', 'aria-label': 'The story, in its order' });
   const el = h('div', { class: 'sp-path' }, lines, well, wrong, list, now);
   const bodies = new Map(); // by its key: { el, x, y, w, h, to: { x, y }, speed: { x, y } }

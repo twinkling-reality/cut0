@@ -58,7 +58,7 @@ const dayWords = (d) => { const t = Date.parse(`${d}T12:00:00`); return Number.i
 const lengthWords = (s) => (s <= 0 ? null : s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`);
 export const clipWords = (c) => c.name ?? ([c.day ? dayWords(c.day) : null, lengthWords(c.length)].filter(Boolean).join(', ') || 'Clip');
 // What waits, on its button. Of the whole film it needs no name: this is its page.
-const nextLabel = (x) => (x.act === 'answer' && !x.part ? 'Answer a question' : labelOf(x));
+const nextLabel = (x) => (x.act === 'answer' && !x.part ? 'Answer' : labelOf(x));
 // What is typed to the chat, kept till it is sent.
 const keyOf = (me) => `cut0.toChat.${me.project}`;
 const keep = (me, text) => { me.draft = text; try { if (text) localStorage.setItem(keyOf(me), text); else localStorage.removeItem(keyOf(me)); } catch { /* it is there for as long as the page is open */ } };
@@ -198,7 +198,7 @@ function commands(at = B.look()) {
   const go = { id: 'play', keys: ['Space'], label: me.clip && !me.video.paused ? 'Pause' : 'Play' };
   if (me.clip) return [things(at).length > 1 && { id: 'clips', keys: ['\u2190', '\u2192'], label: madeOf(at).length ? 'Parts' : 'Clips' }, go, { id: 'back', keys: ['Esc'], label: 'Back' }].filter(Boolean);
   // Space plays the first of them also before one is chosen: it is said once one is.
-  return [...next, at.undo && { id: 'undo', keys: ['Z'], label: 'Take out' }, at.parts && { id: 'parts', keys: ['P'], label: 'Parts' }, at.back && { id: 'back', keys: ['Esc'], label: 'Back' }].filter(Boolean);
+  return [...next, at.undo && { id: 'undo', keys: ['Z'], label: 'Take Out' }, at.parts && { id: 'parts', keys: ['P'], label: 'Parts' }, at.back && { id: 'back', keys: ['Esc'], label: 'Back' }].filter(Boolean);
 }
 function run(id) {
   const me = B;
@@ -285,7 +285,7 @@ function drawHead(at) {
   // What went wrong stands before what goes on: it is his to put right.
   const told = clip ? '' : [said, note].filter(Boolean).join(' ') || work || '';
   fill(me.player.firstChild, [
-    clip ? h('button', { class: 'cut-name', type: 'button', 'data-act': 'back', title: madeOf(at).length ? 'All parts (Esc)' : 'All clips (Esc)', onclick: () => run('back') }, icon('back'), h('span', { text: clipWords(clip) }))
+    clip ? h('button', { class: 'cut-name', type: 'button', 'data-act': 'back', title: madeOf(at).length ? 'All Parts (Esc)' : 'All Clips (Esc)', onclick: () => run('back') }, icon('back'), h('span', { text: clipWords(clip) }))
       : h('button', { class: 'cut-name', type: 'button', 'data-act': 'footage', title: 'Footage (L)', onclick: () => me.act('footage'), text: several(f.total || f.count, f.total ? 'clip' : 'file') }),
     opensLonger(h('button', { class: `cut-told${fault ? ' fault' : ''}`, type: 'button', text: told, onclick: (ev) => ev.currentTarget.classList.toggle('all') }), 'all'),
     h('span', { class: 'cut-clock', text: clip ? clockText() : line ?? '' })], clip?.id ?? '');
@@ -307,7 +307,7 @@ function drawWall({ pw, ph }) {
 function nextOne({ waits, first, asked }) {
   if (asked) return null;
   if (waits && waits.kind !== 'rule') return { id: 'next', label: nextLabel(waits) };
-  if (B.lines.proposed) return { id: 'agree', label: 'Use this story' };
+  if (B.lines.proposed) return { id: 'agree', label: 'Use This Story' };
   if (!first.chats.length) return { id: 'connect', label: ACTS.connect };
   return null;
 }

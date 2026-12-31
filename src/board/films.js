@@ -30,11 +30,11 @@ export const NEW = 'new';
 export function createFilms({ api, draw, open, here }) {
   const F = { list: null, fault: false, at: null, cols: 1, asking: false, again: 0, cards: new Map() };
   const k = stillsKeeper(api, draw);
-  const begin = h('button', { class: 'item empty film-new', type: 'button', 'data-key': `film:${NEW}` }, h('span', { class: 'frame-label', text: 'New film' }));
+  const begin = h('button', { class: 'item empty film-new', type: 'button', 'data-key': `film:${NEW}` }, h('span', { class: 'frame-label', text: 'New Film' }));
   const shown = () => {
     const me = here();
     const list = (F.list ?? []).filter((f) => f.holds || f.id === me.id).map((f) => (f.id === me.id ? { ...f, title: me.title ?? f.title } : f));
-    return [...list, { id: NEW, title: 'New film' }];
+    return [...list, { id: NEW, title: 'New Film' }];
   };
   const inHand = (list) => Math.max(0, list.findIndex((f) => f.id === (F.at ?? here().id ?? NEW)));
   async function load() {
@@ -111,7 +111,7 @@ export function createFilms({ api, draw, open, here }) {
       const { cols, card, all, high, more } = this.lay(band, list.length, band.lowEnd - y - HEAD);
       F.cols = cols;
       if (!el) {
-        el = h('section', { class: 'films', 'aria-label': 'Your films' }, h('h2', { class: 'films-head', text: 'Your films' }), h('div', { class: 'films-box' }, h('div', { class: 'films-high' })));
+        el = h('section', { class: 'films', 'aria-label': 'Your Films' }, h('h2', { class: 'films-head', text: 'Your Films' }), h('div', { class: 'films-box' }, h('div', { class: 'films-high' })));
         top.append(el);
         if (!calmNow()) el.animate([{ opacity: 0, transform: `translateY(${-MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { duration: MOVE.rise, easing: OUT });
       }

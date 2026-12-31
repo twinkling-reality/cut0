@@ -47,14 +47,14 @@ test('a second film opens on what the one before it taught, and he answers each'
   let s = await until(p, (x) => x.rows.length === 3, 'the rules');
   assert.equal(s.name, 'Rules from The lantern boat');
   assert.deepEqual(s.rows.map((r) => r[0]).sort(), ['No cut inside a spoken word', 'No shot shorter than 2 seconds.', 'Open on the water before anyone speaks.']);
-  assert.deepEqual(s.rows.at(-1), ['No cut inside a spoken word', 'All my work'], 'the one that holds already stands last');
+  assert.deepEqual(s.rows.at(-1), ['No cut inside a spoken word', 'All Films'], 'the one that holds already stands last');
   assert.equal(s.keep, 'Keep all for this film');
   assert.equal(s.out, false, 'it stands clear of everything else');
   // To the one about the short shot, by the arrows.
   for (let i = 0; i < 2 && s.open.text !== 'No shot shorter than 2 seconds.'; i++) { await p.key('Down'); s = await p.ev(LOOK); }
   assert.deepEqual(s.open, {
     text: 'No shot shorter than 2 seconds.', said: '\u201cNo shot shorter than 2 seconds. The pier is gone before I see it.\u201d', became: '1 version broke it. It holds since Opening 4.',
-    moments: ['Opening 3'], answers: ['1 Keep for this film', '2 Keep for all my work', '3 Change', '4 Drop'],
+    moments: ['Opening 3'], answers: ['1 Keep for This Film', '2 Keep for All Films', '3 Change', '4 Drop'],
   });
   if (SHOTS) { await p.wait("return document.querySelectorAll('.first-rules .reading-picture img').length === 1", 60000); await pause(500); await p.shot('second-film-first-screen'); }
   assert.deepEqual(await rulesIn(NEXT), there, 'looking writes nothing');
@@ -64,7 +64,7 @@ test('a second film opens on what the one before it taught, and he answers each'
   assert.equal(s.typing, 'first-rules-field');
   await p.type('No shot shorter than 3 seconds.');
   await p.key('Return', 600);
-  s = await until(p, (x) => x.rows.some((r) => r[0] === 'No shot shorter than 3 seconds.' && r[1] === 'This film'), 'changed');
+  s = await until(p, (x) => x.rows.some((r) => r[0] === 'No shot shorter than 3 seconds.' && r[1] === 'This Film'), 'changed');
   // The other one is open now; dropped, and taken back.
   s = await until(p, (x) => x.open?.text === 'Open on the water before anyone speaks.', 'the next one');
   assert.equal(s.open.became, 'Agents are told it. Nothing checks it.');
@@ -74,7 +74,7 @@ test('a second film opens on what the one before it taught, and he answers each'
   assert.equal((await rulesIn(NEXT)).some((r) => r[0].startsWith('Open on')), false);
   await p.press('.first-rule.dropped .first-rules-row');
   s = await p.ev(LOOK);
-  assert.deepEqual(s.open.answers, ['1 Take back']);
+  assert.deepEqual(s.open.answers, ['1 Take Back']);
   await pause(600);
   await p.key('1', 600);
   await until(p, (x) => !x.rows.some((r) => r[1] === 'Dropped') && x.open?.answers.length === 4, 'back');
@@ -98,7 +98,7 @@ test('the page of what he learned says which versions broke it and since which i
   await p.press(`.ln-card[data-id="${e.id}"]`, 400);
   await p.wait("return document.querySelector('.ln-lesson[data-who=agents] .ln-versions')");
   const said = await p.ev("const el = document.querySelector('.ln-lesson[data-who=agents]'); return { rows: [...el.querySelectorAll('dl > div')].map((x) => [x.querySelector('dt').textContent, x.querySelector('dd').textContent]), line: el.querySelector('.ln-versions').getAttribute('aria-label') };");
-  assert.deepEqual(said.rows.slice(1), [['Broken in', 'Opening 1, Opening 2, Opening 3 and Opening 5'], ['Kept since', 'Opening 6']]);
+  assert.deepEqual(said.rows.slice(1), [['Broken In', 'Opening 1, Opening 2, Opening 3 and Opening 5'], ['Kept Since', 'Opening 6']]);
   assert.equal(said.line, 'Broken in Opening 1, Opening 2, Opening 3 and Opening 5, kept since Opening 6');
   if (SHOTS) { await p.wait("const i = [...document.querySelectorAll('.ln-card img')]; const v = [...document.querySelectorAll('.ln-video')]; return i.length > 1 && i.every((x) => x.complete && x.naturalWidth) && v.length === 2 && v.every((x) => x.readyState >= 2) && document.querySelectorAll('.ln-sound canvas.there').length === 2", 100000); await pause(800); await p.shot('your-agents'); }
   assert.deepEqual(p.errors, []);
@@ -114,7 +114,7 @@ test('all of them kept in one press; and a first film says nothing of rules', { 
   assert.equal(s.out, false);
   const n = s.rows.length;
   await p.key('k', 600);
-  s = await until(p, (x) => x.rows.length === n && x.rows.every((r) => r[1] === 'This film' || r[1] === 'All my work'), 'kept');
+  s = await until(p, (x) => x.rows.length === n && x.rows.every((r) => r[1] === 'This Film' || r[1] === 'All Films'), 'kept');
   assert.equal(s.keep, null);
   await p.close();
   assert.equal(way.v.length, 9);
@@ -183,7 +183,7 @@ test('a version that kept it in what was read of it stands among the kept, with 
   };
   let p = await open(FILM);
   const said = await p.ev("const el = document.querySelector('.ln-lesson[data-who=agents]'); return { rows: [...el.querySelectorAll('dl > div')].map((x) => [x.querySelector('dt').textContent, x.querySelector('dd').textContent]), at: [...el.querySelectorAll('.ln-versions title')].map((x) => x.textContent), broke: el.querySelectorAll('.ln-versions path.broke').length, unknown: el.querySelectorAll('.ln-versions path.unknown').length, wide: el.scrollWidth <= el.clientWidth };");
-  assert.deepEqual(said.rows.slice(-2), [['Kept since', 'Opening 6'], ['Opening 10', 'Kept in 2 of 3 cuts, 1 not read']]);
+  assert.deepEqual(said.rows.slice(-2), [['Kept Since', 'Opening 6'], ['Opening 10', 'Kept in 2 of 3 cuts, 1 not read']]);
   assert.deepEqual([said.at, said.broke, said.unknown, said.wide], [['Opening 10: kept in 2 of 3 cuts, 1 not read'], 4, 0, true]);
   assert.deepEqual(p.errors, []);
   await p.close();

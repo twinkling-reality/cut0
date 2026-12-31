@@ -46,12 +46,12 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
   const p = await openPage(chrome, d.bootstrap, { width: 1440, height: 900, hash: '', pictures: false, shots });
   count.pages++;
   await p.wait("return document.querySelector('.only-action')");
-  assert.deepEqual(await p.ev(words), ['Connect Claude to cut0', 'One press, for every chat and every film from now on.', 'Connect Claude', 'Add footage without Claude']);
+  assert.deepEqual(await p.ev(words), ['Connect Claude to cut0', 'One press, for every chat and every film from now on.', 'Connect Claude', 'Add Footage Without Claude']);
   await p.shot('once 1 the first page');
   await p.press('.only-action');
   count.presses++;
   await p.wait("return document.querySelector('.only-title')?.textContent === 'Claude is connected'");
-  assert.deepEqual(await p.ev(words), ['Claude is connected', 'Say "use cut0" in a chat of Claude Code. Its film opens here by itself.', 'Add footage without Claude']);
+  assert.deepEqual(await p.ev(words), ['Claude is connected', 'Say "use cut0" in a chat of Claude Code. Its film opens here by itself.', 'Add Footage Without Claude']);
   await p.shot('once 2 connected');
 
   // In the chat: the agent runs the one command its skill names.
@@ -111,7 +111,7 @@ test('with films there the one press stands among the chats', { skip, timeout: 1
   d.store.createProject(DAEMON, { id: 'older', title: 'Older film' });
   const p = await openPage(chrome, d.bootstrap, { width: 1440, height: 900, hash: '', pictures: false, shots });
   await p.ev("const { createApi } = await import('/api.js'); await createApi().act([{ op: 'connect_claude', on: false }]); location.reload();").catch(() => {});
-  await p.wait("return document.querySelector('.place-button')?.textContent === 'Connect your chat'", 30000);
+  await p.wait("return document.querySelector('.place-button')?.textContent === 'Connect Chat'", 30000);
   assert.equal(await p.ev("return document.querySelector('.once')"), null);
   await p.press('.place-button');
   await p.wait("return document.querySelector('[data-card=chats] .place-once button')");

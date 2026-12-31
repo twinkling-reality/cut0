@@ -289,7 +289,7 @@ export function createStoryLines({ api, project, premise, film, changed, rested,
     el.holds = value;
     return el;
   };
-  const out = (what, it) => h('button', { class: 'line-out', type: 'button', 'aria-label': `Take out ${it.name ?? (nameOf(it) || 'this song')}`, title: 'Take out', onmousedown: (ev) => ev.preventDefault(), onclick: () => takeOut(what, it.k) }, icon('remove'));
+  const out = (what, it) => h('button', { class: 'line-out', type: 'button', 'aria-label': `Take out ${it.name ?? (nameOf(it) || 'this song')}`, title: 'Take Out', onmousedown: (ev) => ev.preventDefault(), onclick: () => takeOut(what, it.k) }, icon('remove'));
   const backRow = () => h('div', { class: 'story-part line-back' }, h('button', { class: 'story-head', type: 'button', onclick: putBack }, h('span', { class: 'story-name', text: `Put back ${tidy(S.out.it.name ?? nameOf(S.out.it))}` })));
   const withBack = (what, rows) => { if (S.out?.what === what) rows.splice(S.out.i, 0, backRow()); return rows; };
   const part = (p) => h('div', { class: 'story-part', 'data-part': p.k },
@@ -312,7 +312,7 @@ export function createStoryLines({ api, project, premise, film, changed, rested,
   function songsFound() {
     const list = S.finding ? found() : [];
     const on = picked(list);
-    return list.length ? h('div', { class: 'line-found', role: 'listbox', 'aria-label': 'Songs in the footage' }, ...list.map((s) => h('button', { class: `cut-comment${s === on ? ' now' : ''}`, type: 'button', role: 'option', 'aria-selected': String(s === on), 'data-add-song': s.asset, tabindex: '-1', onmousedown: (ev) => ev.preventDefault(), onclick: () => addSong(s.asset) },
+    return list.length ? h('div', { class: 'line-found', role: 'listbox', 'aria-label': 'Songs in the Footage' }, ...list.map((s) => h('button', { class: `cut-comment${s === on ? ' now' : ''}`, type: 'button', role: 'option', 'aria-selected': String(s === on), 'data-add-song': s.asset, tabindex: '-1', onmousedown: (ev) => ev.preventDefault(), onclick: () => addSong(s.asset) },
       h('span', { class: 'cut-words', text: nameOf({ asset: s.asset }) || 'Untitled' }), h('span', { class: 'story-role', text: facts({ asset: s.asset }) })))) : null;
   }
 
@@ -367,9 +367,9 @@ export function createStoryLines({ api, project, premise, film, changed, rested,
     node: () => h('div', { class: 'story whole lines', onkeydown: onKey },
       h('p', { class: 'story-premise' }, line('premise', S.premise, '', 'What is it about?')),
       h('div', { class: 'line-parts' }, ...withBack('part', S.parts.map(part)),
-        h('div', { class: 'story-part line-new' }, h('i', { class: 'story-dot' }), h('div', { class: 'line-head' }, line('new:part', S.typed.part, '', 'Add a part')))),
+        h('div', { class: 'story-part line-new' }, h('i', { class: 'story-dot' }), h('div', { class: 'line-head' }, line('new:part', S.typed.part, '', 'Add Part')))),
       h('div', { class: 'line-songs' }, ...withBack('song', S.songs.map(song)),
-        h('div', { class: 'line-song line-new' }, icon('song'), h('div', { class: 'line-head' }, line('new:song', S.typed.song, '', 'Add a song')), songsFound()))),
+        h('div', { class: 'line-song line-new' }, icon('song'), h('div', { class: 'line-head' }, line('new:song', S.typed.song, '', 'Add Song')), songsFound()))),
     // What each line holds, once they are drawn.
     put(el) {
       for (const f of el.querySelectorAll('.line-field, .line-of')) if (f.value !== f.holds) f.value = f.holds;

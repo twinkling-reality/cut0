@@ -245,7 +245,7 @@ test('Story & Songs First workflow: advisory -> propose -> owner confirm -> brie
     assert.match(await desk.ev('return document.querySelector(".before-by").textContent'), /^Proposed by /);
     assert.match(await desk.ev('return document.querySelector(".line-facts").textContent'), /124 BPM/);
     // It is his once he takes it.
-    assert.equal(await desk.ev('return document.querySelector(".before-go").textContent'), 'Use this story');
+    assert.equal(await desk.ev('return document.querySelector(".before-go").textContent'), 'Use This Story');
     await desk.ev('document.querySelector(".before-go").click()');
     await desk.wait('return !document.querySelector(".before-by")');
     await waitFor(() => store.db.prepare("SELECT 1 FROM story_plans WHERE status = 'confirmed'").get());

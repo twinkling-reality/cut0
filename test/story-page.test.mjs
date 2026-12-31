@@ -56,7 +56,7 @@ test('what a person can do with a story, by hand and by keys', doing, () => onSt
   // One from among everything that happened: it is shown, and put in after the one that was in hand.
   await press('.sp-cell[data-happening="hp5"]');
   assert.equal((await story()).hand, 'hp5');
-  assert.deepEqual(await words('.sp-foot .sp-act'), ['Put it in']);
+  assert.deepEqual(await words('.sp-foot .sp-act'), ['Put In']);
   await press('[data-act="put"]');
   await still();
   s = await story();
@@ -118,7 +118,7 @@ test('what a person can do with a story, by hand and by keys', doing, () => onSt
   const clips = await ev('return [...document.querySelectorAll(".sp-cell[data-clip]")].map((x) => x.dataset.clip)');
   assert.ok(clips.length > 3);
   await key('ArrowRight');
-  assert.deepEqual(await words('.sp-foot .sp-act'), ['Use this one']);
+  assert.deepEqual(await words('.sp-foot .sp-act'), ['Use This One']);
   await shot('its-clips');
   await key('Enter');
   await pause(100);
@@ -136,7 +136,7 @@ test('what a person can do with a story, by hand and by keys', doing, () => onSt
   await ev('document.activeElement.blur()');
 
   // Chosen: what it does is said on it, and it can be taken back.
-  assert.match((await words('.sp-head .sp-act'))[0], /^Make this one your agent cuts it in this order$/);
+  assert.match((await words('.sp-head .sp-act'))[0], /^Make This One your agent cuts it in this order$/);
   await press('[data-act="choose"]');
   await wait('document.querySelector(".sp-chosen")');
   await last(made, { op: 'story_choose', project: 'made', story: made.stories[1].id });
@@ -254,7 +254,10 @@ test('a clip that cannot be had at first is asked for again, and one that never 
   const turns = async () => { await ev('window.turns = []; window.over = false; (function look() { const v = document.querySelector(".sp-screen > video.front"); const now = v && !v.paused && v.currentTime > 0.3 ? document.querySelector(".sp-moment.on")?.dataset.happening : null; if (now && window.turns.at(-1) !== now) window.turns.push(now); if (!window.over) requestAnimationFrame(look); })(); return true;'); await key('ArrowRight'); await key('ArrowRight'); await key(' '); await wait('document.querySelector(".sp-player")'); await wait('!document.querySelector(".sp-player")', 40000); return ev('window.over = true; return window.turns'); };
   let left = 1; made.fails = (path) => path.includes(best('hp9')) && path.endsWith('/file') && left-- > 0;
   assert.deepEqual([await turns(), left < 1], [['hp7', 'hp9', 'hp12'], true]);
-  made.fails = null; await be({}); made.fails = (path) => path.includes(best('hp9')) && path.endsWith('/file');
+  // One that takes longer to make than two tries is waited for, never passed over.
+  made.fails = null; await be({}); const from = Date.now(); made.fails = (path) => path.includes(best('hp7')) && path.endsWith('/file') && Date.now() - from < 5000;
+  assert.deepEqual(await turns(), ['hp7', 'hp9', 'hp12']);
+  made.fails = null; await be({}); made.fails = (path) => (path.includes(best('hp9')) && path.endsWith('/file') ? 404 : false);
   assert.deepEqual(await turns(), ['hp7', 'hp12']); made.fails = null;
 }));
 
@@ -429,18 +432,18 @@ test('a story that was made says which cut it is, and a place of their own says 
   const says = async (id) => { await press(`.sp-moment[data-happening="${id}"]`); return (await words('.sp-place'))[0] ?? null; };
   assert.match(await says('hp2'), /^Opening What is seen first/);
   assert.equal(await says('hp4'), null, 'on the way');
-  assert.match(await says('hp1'), /^Turning point /);
-  assert.match(await says('hp12'), /^Last image /);
-  assert.match(await says('hp7'), /^Low point The worst it gets/);
+  assert.match(await says('hp1'), /^Turning Point /);
+  assert.match(await says('hp12'), /^Last Image /);
+  assert.match(await says('hp7'), /^Low Point The worst it gets/);
   // Where they name it, the word is there as a help; one press takes it.
   await press('.sp-moment.on .sp-job');
   await wait('document.activeElement?.matches(".sp-job-field")');
-  assert.equal(await ev('return document.activeElement.placeholder'), 'Low point?');
+  assert.equal(await ev('return document.activeElement.placeholder'), 'Low Point?');
   await shot('what-a-low-point-does');
   await key('Escape');
   await press('[data-act="word"]');
-  await lastChange(made, { do: 'set', happening: 'hp7', job: 'Low point' });
-  await wait('document.querySelector(".sp-moment.on .sp-job").innerText === "Low point"');
+  await lastChange(made, { do: 'set', happening: 'hp7', job: 'Low Point' });
+  await wait('document.querySelector(".sp-moment.on .sp-job").innerText === "Low Point"');
   assert.deepEqual([(await words('.sp-place')).length, await ev('return !!document.querySelector(\'[data-act="word"]\')')], [1, false], 'it still says what it does, and is not named again');
   assert.deepEqual(await names(), ['The boat', 'From the end', 'Day by day', 'Yours made: Cut 3'], 'a word is no other story');
   // Another order is another story: it is to be made again, and the cut stands beside it.
@@ -531,7 +534,7 @@ test('every state says what there is and what can be done, and nothing lies over
 
   // Looked at, and no story: they begin one by pressing what happened in the order they want.
   await be({ stories: [] });
-  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Your agent has not offered a story.'], ['Connect Chat', 'Begin one yourself']]);
+  assert.deepEqual([await words('.sp-empty > p'), await buttons()], [['Your agent has not offered a story.'], ['Connect Chat', 'Start Story']]);
   await everywhere('no story');
   await press('.sp-empty [data-act="begin"]');
   for (const id of ['hp7', 'hp2', 'hp5']) { await press(`.sp-cell[data-happening="${id}"]`); await pause(200); }

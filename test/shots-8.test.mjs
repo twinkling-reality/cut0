@@ -25,9 +25,9 @@ test('B opens the panel on a gone shot: what is sent, who gets it, his words; on
     const s = await stage(chrome, movie, size, 'b14', { with: other });
     await s.p.key('left', 200);
     const gone = await s.says();
-    assert.deepEqual([gone.gone, gone.inHand, gone.name, gone.commands], [['Gone, liked', 'Gone', 'Gone'], 'gone 1', 'The wake behind the boat', ['←→ Shots', 'Space Play', 'B Ask for it back', 'Esc Film']]);
+    assert.deepEqual([gone.gone, gone.inHand, gone.name, gone.commands], [['Gone, liked', 'Gone', 'Gone'], 'gone 1', 'The wake behind the boat', ['←→ Shots', 'Space Play', 'B Ask for It Back', 'Esc Film']]);
     await s.p.key('b', 350);
-    const open = await s.until('who gets it', (x) => x.panel && x.panel.hint !== 'Add words');
+    const open = await s.until('who gets it', (x) => x.panel && x.panel.hint !== 'Add Words');
     assert.deepEqual(open.panel, { about: 'The wake behind the boat', sends: SENTENCE, line: '', hint: 'Add words for the next chat that asks cut0', text: '', typing: true });
     assert.deepEqual(open.commands, ['Return Send', 'Esc Close'], 'as the film says it while its panel is open');
     // One ink block, on the sheet's one arrangement: the heading, the sentence, the field.
@@ -50,7 +50,7 @@ test('B opens the panel on a gone shot: what is sent, who gets it, his words; on
     const sent = await s.until('asked back', (x) => !x.panel && x.gone[0] === 'Gone, asked back');
     assert.deepEqual(s.d.acts, [{ ...WAKE, text: `${SENTENCE} keep it big` }], 'the sentence as it stood, then his words');
     assert.match(sent.facts['Asked back'], /^\d\d:\d\d$/);
-    assert.deepEqual([sent.facts['Waits for'], sent.commands.at(-2), sent.inHand], ['The next chat that asks cut0', 'B Take it back', 'gone 1']);
+    assert.deepEqual([sent.facts['Waits For'], sent.commands.at(-2), sent.inHand], ['The next chat that asks cut0', 'B Take Back', 'gone 1']);
     assert.deepEqual(await s.p.ev(CUT_OFF), []);
     await s.picture('g-asked-back');
     // What the file says of the shot, and why it was there, never left this side.
@@ -59,8 +59,8 @@ test('B opens the panel on a gone shot: what is sent, who gets it, his words; on
     await s.reload();
     assert.deepEqual((await s.says()).gone, ['Gone, asked back', 'Gone', 'Gone']);
     await s.p.key('left', 250);
-    const back = await s.until('who it waits for', (x) => x.facts['Waits for']);
-    assert.deepEqual([back.facts['Asked back'], back.facts['Waits for']], [sent.facts['Asked back'], 'The next chat that asks cut0']);
+    const back = await s.until('who it waits for', (x) => x.facts['Waits For']);
+    assert.deepEqual([back.facts['Asked back'], back.facts['Waits For']], [sent.facts['Asked back'], 'The next chat that asks cut0']);
     // An agent's answer stands with it and closes nothing.
     s.keeper.answer('It is in the next cut, after the gull.');
     await s.reload();
@@ -70,7 +70,7 @@ test('B opens the panel on a gone shot: what is sent, who gets it, his words; on
     // One press takes it back.
     const id = s.keeper.asked[0].id;
     await s.p.key('b', 60);
-    assert.deepEqual([(await s.says()).gone[0], (await s.says()).commands.at(-2)], ['Gone, liked', 'B Ask for it back']);
+    assert.deepEqual([(await s.says()).gone[0], (await s.says()).commands.at(-2)], ['Gone, liked', 'B Ask for It Back']);
     await s.until('taken back', () => s.keeper.asked[0].status === 'taken_back');
     assert.deepEqual(s.d.acts.at(-1), { op: 'ask_agent', project: 'film', take_back: id });
     await s.close();
@@ -97,12 +97,12 @@ test('who it waits for is what the reads say: the agent that made it, the one on
     await s.p.key('left', 200);
     await s.p.key('b', 250);
     const hint = name ? `Add words for ${name === 'Story agent' ? name : name[0].toLowerCase() + name.slice(1)}` : 'No chat is connected to this film';
-    const open = await s.until(`${what}: the field says who`, (x) => x.panel && x.panel.hint !== 'Add words');
+    const open = await s.until(`${what}: the field says who`, (x) => x.panel && x.panel.hint !== 'Add Words');
     assert.equal(open.panel.hint, hint, what);
     assert.deepEqual(await s.p.ev(CUT_OFF), [], what);
     await s.p.key('enter', 200);
-    const sent = await s.until(`${what}: it waits`, (x) => x.facts['Waits for']);
-    assert.equal(sent.facts['Waits for'], name ?? 'No chat is connected', what);
+    const sent = await s.until(`${what}: it waits`, (x) => x.facts['Waits For']);
+    assert.equal(sent.facts['Waits For'], name ?? 'No chat is connected', what);
     assert.equal(s.keeper.asked.length, 1, `${what}: it is asked all the same, and waits`);
     if (version === 'b8') assert.deepEqual(s.d.acts[0].shot_back, { version: 'b8', check: s.keeper.checks[0].id }, 'a kept shot is asked for by its keep');
     // A lane's own name is the machine's word and never on the page.
@@ -145,7 +145,7 @@ test('a later version plays the shot again: its page shows it as any shot, and n
   await s.p.ev('await window.storyAgain(); return 1;');
   // What was in hand still is; the shot is gone from this version as before, and no longer waited for.
   const here = await s.until('nothing waits', (x) => x.gone[0] === 'Gone, liked');
-  assert.deepEqual([here.inHand, here.facts['Waits for'], here.facts['Asked back'], here.rows.length], ['gone 1', undefined, undefined, 4]);
+  assert.deepEqual([here.inHand, here.facts['Waits For'], here.facts['Asked back'], here.rows.length], ['gone 1', undefined, undefined, 4]);
   await s.p.key('up', 300);
   const back = await s.until('the version with it back', (x) => x.name === 'Wake again');
   assert.deepEqual([back.gone, back.topFault, Object.values(back.film).some((x) => /Gone|Kept|asked/.test(x))], [[], [], false]);

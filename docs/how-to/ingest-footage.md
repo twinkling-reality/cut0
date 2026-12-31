@@ -7,7 +7,7 @@ the lead adds as added by the lead.
 
 ## Add a folder from the board
 
-With no film yet, or a film with no footage, press `J` (Add footage) on the film and choose the folder in
+With no film yet, or a film with no footage, press `J` (Add Footage) on the film and choose the folder in
 the Mac's own window. Choosing it adds it. The first folder makes the film, which takes the folder's
 name; change it in Settings, under General. The pictures arrive by themselves as the clips are read in. A
 folder cut0 cannot use stands there by its name with why, and `J` chooses another. If it was the wrong
@@ -318,7 +318,7 @@ These are options of `cut0 serve`:
 ## Hold a clip back
 
 Press `H` on a clip in Footage. No agent is told about it from then on: not its name, its pictures, nor
-what is said in it. Its card says "Held back" in place of its picture, and `H` on it stops holding it back. cut0 shows
+what is said in it. Its card says "Held Back" in place of its picture, and `H` on it stops holding it back. cut0 shows
 a held clip to nobody, not even you: `O` points at its file in Finder, where you can look at it. It says only
 which clip it is: its name, file, folder, length and size, and when it was taken. Its name is how you find it,
 and no list or count at the left has it for what is in it, until you let it go. A part of

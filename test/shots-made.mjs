@@ -603,7 +603,7 @@ export function madeLostShots() {
 // Who made a version (story.mjs byOf: the lane, and its role's name when it has a role). Notes
 // only was made by a lane with no role; Plan on paper names no lane at all.
 // Why a version is not placed, in the engine's own sentence (follower.mjs story.unplaced `line`).
-// Three wait under "Not placed": Harbour at dusk Blue hour (no part of the film has that name),
+// Three wait under "Not Placed": Harbour at dusk Blue hour (no part of the film has that name),
 // Market morning Second look (as the engine says it where more than one part has the name) and
 // Boat ride First try, as a read that gives no sentence lists it.
 // A version only compared with the one before. Market morning gets two from the folder: Early

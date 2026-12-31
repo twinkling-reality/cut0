@@ -111,7 +111,7 @@ test('the part\'s name is said once: a version is written by its own name after 
       assert.ok(ntop.startsWith(`${loose}, `) || !ntop.includes('v2'), `${size}: a version not placed keeps its whole name in the top line (${ntop})`);
       if (w === 1380) assert.ok(ntop.startsWith(`${loose}, `), `${size}: with room it is there (${ntop})`);
       const nl = await n.ev(listJs);
-      assert.deepEqual([nl.open, nl.chosen, (await n.ev(wordsJs)).name], ['Not placed', loose, loose], `${size}: and in the left list and on the right`);
+      assert.deepEqual([nl.open, nl.chosen, (await n.ev(wordsJs)).name], ['Not Placed', loose, loose], `${size}: and in the left list and on the right`);
       assert.deepEqual(n.errors, []);
       await n.close();
 
@@ -442,7 +442,7 @@ test('the left list\'s order: versions newest first by the time every version ha
       l = await rows(servers[1].url, 'ferry-slow');
       assert.deepEqual(l.rows, ['As it plays', 'Rebuilt', 'Recut', 'First crossing', 'Quick pass', 'One more look', 'Slower crossing', 'Plan on paper'], `${size}: two versions of one time stand in the read's order backwards`);
       l = await rows(servers[2].url, FOLDER_ID);
-      assert.deepEqual([l.open, l.rows], ['Not placed', [`${FOLDER_PART} v2`, 'Boat ride v1']], `${size}: the versions not placed, newest first`);
+      assert.deepEqual([l.open, l.rows], ['Not Placed', [`${FOLDER_PART} v2`, 'Boat ride v1']], `${size}: the versions not placed, newest first`);
       l = await rows(servers[3].url, FOLDER_ID);
       assert.deepEqual(l.rows, [`${FOLDER_PART} v2`, 'Boat ride v1'], `${size}: whatever order the read lists them in`);
     }
@@ -512,7 +512,7 @@ test('why a version is not placed: the engine\'s own sentence when the read give
       assert.deepEqual([words.name, words.sentence, words.ink, words.why], [`${FOLDER_PART} Blue hour`, BLUE, INK, 'said'], `${size}: a version not placed says why in the engine's own sentence`);
       assert.deepEqual(words.facts.map((f) => f.slice(0, 2)), [['Saved', '18 Dec'], ['From', 'Folder']], `${size}: its facts; no By row, the read names only a lane for a version not placed`);
       const l = await p.ev(listJs);
-      assert.deepEqual([l.open, l.rows, l.chosen], ['Not placed', ['Market morning Second look', `${FOLDER_PART} Blue hour`, 'Boat ride First try'], `${FOLDER_PART} Blue hour`], `${size}: under "Not placed", each by its whole name, newest first`);
+      assert.deepEqual([l.open, l.rows, l.chosen], ['Not Placed', ['Market morning Second look', `${FOLDER_PART} Blue hour`, 'Boat ride First try'], `${FOLDER_PART} Blue hour`], `${size}: under "Not Placed", each by its whole name, newest first`);
       const fits = await p.ev("const w = document.querySelector('.sv-words'); const c = document.querySelector('.sv-commands').getBoundingClientRect(); return { cut: w.scrollHeight > w.clientHeight + 1, lines: Math.round(document.querySelector('.sv-sentence').getBoundingClientRect().height / 18), clear: w.getBoundingClientRect().bottom <= c.top };");
       assert.deepEqual([fits.cut, fits.clear], [false, true], `${size}: the sentence is whole, clear of the commands (${fits.lines} lines)`);
       if (w === 1380) await p.shot('1380x800-07-not-placed');

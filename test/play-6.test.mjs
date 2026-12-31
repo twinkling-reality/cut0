@@ -136,7 +136,7 @@ test('pressing and dragging the player\'s line', { skip, timeout: 300000 }, asyn
       } finally { await p.close(); }
     });
 
-    await t.test('Play film: a drag from Dawn into Ferry puts Ferry in at that place, the shot beside follows, and the film plays on there', async () => {
+    await t.test('Play Film: a drag from Dawn into Ferry puts Ferry in at that place, the shot beside follows, and the film plays on there', async () => {
       const { p, line, mouse, seen } = await open();
       try {
         await p.press('.chapter-fixed .frame-line .play-button', 300);

@@ -55,7 +55,7 @@ test('who somebody is: asked at their picture, of the few seen most, until there
     await wait(`return document.querySelector('.bd-words')?.dataset.id === '${a.id}'`);
     assert.deepEqual([await ev(title), await ev(who)], [numbered(a), 'Who is this?'], 'asked where the picture is, under the number, and nowhere else');
     assert.equal(await ev("return document.querySelector('.pg-groups, .bd-grid').textContent.includes('Who is this');"), false, 'never a list to work through');
-    assert.ok((await ev(commands)).includes('later:Not now'));
+    assert.ok((await ev(commands)).includes('later:Not Now'));
     assert.equal(await ev("return document.querySelector('.bd-rows dd[data-row=said]')?.textContent ?? null;"), '6 times in the film', 'how often they are spoken of');
     await shot('1-asked');
 
@@ -73,7 +73,7 @@ test('who somebody is: asked at their picture, of the few seen most, until there
     await key('enter');
     assert.deepEqual(last(), { op: 'name_person', project: 'film', person: a.id, face: a.face, name: 'Mia' });
     await wait("return document.querySelector('.bd-words .bd-name')?.textContent === 'Mia'");
-    assert.deepEqual([await ev(who), (await ev(commands)).includes('later:Not now')], [null, false], 'a name given is not asked for');
+    assert.deepEqual([await ev(who), (await ev(commands)).includes('later:Not Now')], [null, false], 'a name given is not asked for');
 
     // Not now: one press, and they are not asked for again.
     await key('right');

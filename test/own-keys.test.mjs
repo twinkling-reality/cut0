@@ -21,7 +21,7 @@ before(async () => {
   dir = tempDir('own-keys');
   d = await startTestDaemon('own-keys', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'no-chats'), workFolders: false, workFoldersSettleMs: 0 });
   fs.mkdirSync(path.join(dir, 'footage'));
-  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'film', folder: path.join(dir, 'footage'), title: 'The film' })).status, 200);
+  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'film', folder: path.join(dir, 'footage'), title: 'Film' })).status, 200);
   tok = await mint(d, 'lane-a');
   // A chat is connected, and its line copied.
   const c = await ownerPost(d, 'connect', { project: 'film', title: 'The cutter' });

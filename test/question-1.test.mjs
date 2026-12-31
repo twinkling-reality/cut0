@@ -26,8 +26,8 @@ test('a suggested rule in the words of every question: the rule, then the words 
   assert.equal(w.who, 'Suggested by Pacing, 5 Jan');
   assert.deepEqual([w.question, w.said, w.notes, w.more], ['Shots 5 s or shorter', 'You said \u201cit is pretty but nothing happens\u201d', ['Will be checked on every version', 'Clashes with \u201cNo shot longer than 7 s\u201d'], 'Two lake shots were cut back']);
   assert.deepEqual(w.answers.map((a) => [a.label, a.send]), [
-    ['Keep for this film', { op: 'rule', project: 'film', suggestion: 'y7', level: 'work' }],
-    ['Keep for all my work', { op: 'rule', project: 'film', suggestion: 'y7', level: 'person' }],
+    ['Keep for This Film', { op: 'rule', project: 'film', suggestion: 'y7', level: 'work' }],
+    ['Keep for All Films', { op: 'rule', project: 'film', suggestion: 'y7', level: 'person' }],
     ['Drop', { op: 'rule', project: 'film', suggestion: 'y7', drop: true }]]);
 });
 

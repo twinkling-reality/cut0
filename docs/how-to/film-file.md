@@ -9,13 +9,13 @@ This is the file for watching. The file for the editor is the
 
 ## On the board
 
-On any page press the film's name at the top left. What opens has a row "Movie file". Press "Make the
+On any page press the film's name at the top left. What opens has a row "Movie File". Press "Make the
 movie file". The row says how far it is and "Stop" beside it stops it. Then it gives the file by its
 name: a press downloads it.
 
 When something stands in the way, nothing is made, and the row names each part with why and what you can
 do about it, such as "Make it from the clips" or "Without them". When the film changes after its file
-was made, the row says so and offers "Make it again".
+was made, the row says so and offers "Make Again".
 
 Everything below is the same thing for a script or an agent, and what the board does not ask about.
 

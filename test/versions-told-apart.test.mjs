@@ -114,22 +114,22 @@ test('versions told apart: each its own name, its words, its picture, and the ro
       await p.shot('1-versions');
       const film = await p.ev(KNOWN);
       // 1. The one in the film on the card, each other by its maker's words, or by what is measured.
-      assert.deepEqual([film.name, film.small], ['v1', 'In the film now'], `${size}: ${film.small}`);
+      assert.deepEqual([film.name, film.small], ['v1', 'In the Film Now'], `${size}: ${film.small}`);
       assert.deepEqual(row.map((r) => r.name).sort(), ['v2', 'v3', 'v4'], `${size}: each version's own number`);
       const does = Object.fromEntries(row.map((r) => [r.name, r.does]));
       assert.deepEqual(does, { v2: WORDS, v3: '4 shots fewer, 12 s shorter, music from the start', v4: 'Same shots, other sound' }, `${size}: its maker's words, or what is measured`);
       assert.ok(row.every((r) => r.lines <= 2), `${size}: two lines at most (${row.map((r) => r.lines)})`);
-      assert.equal(await p.ev("return /Not in the film|Not given|None yet|No reason given/.test([...document.querySelectorAll('.card.version, .film-known')].map((e) => e.innerText).join(' '));"), false, `${size}: nothing is said to be missing`);
+      assert.equal(await p.ev("return /Not in the Film|Not given|None yet|No reason given/.test([...document.querySelectorAll('.card.version, .film-known')].map((e) => e.innerText).join(' '));"), false, `${size}: nothing is said to be missing`);
       // 2. The first shot where each differs.
       assert.deepEqual(Object.fromEntries(row.map((r) => [r.name, r.pic])), { v2: 'clean-2.png', v3: 'clean-1.png', v4: 'clean-6.png' }, `${size}: each its own shot, the finished movie its first`);
       const across = [...row].sort((a, b) => a.x - b.x);
       assert.ok(across.every((r, i) => r.r <= (across[i + 1]?.x ?? w) && r.b <= film.cmd), `${size}: none runs into the next or out of the window`);
       // 3. What he said of the part, at the one in the film; at another version only what is that one's.
-      assert.match(film.rows['You said'], /^Less of the gulls\./, size);
+      assert.match(film.rows['You Said'], /^Less of the gulls\./, size);
       await p.ev("[...document.querySelectorAll('.card.version')].find((e) => /v2/.test(e.textContent)).click();");
       await pause(400);
       const slower = await p.ev(KNOWN);
-      assert.deepEqual([slower.name, slower.rows.Why, slower.rows['You said']], [WORDS, 'The crossing needs its weight before anybody speaks.', undefined], size);
+      assert.deepEqual([slower.name, slower.rows.Why, slower.rows['You Said']], [WORDS, 'The crossing needs its weight before anybody speaks.', undefined], size);
       assert.ok(slower.b <= slower.cmd - 8, `${size}: over the commands`);
       assert.deepEqual(p.errors, [], `${size}: no page errors`);
       await p.close();
@@ -190,7 +190,7 @@ test('in Shots Space plays a version with no movie yet: Being made, then the mov
     await p.key('R', 100);
     await p.key('R', 100);
     await p.key('S', 100);
-    await p.wait("return document.querySelector('.shots-view [data-said=movie]')?.textContent === 'Being made'");
+    await p.wait("return document.querySelector('.shots-view [data-said=movie]')?.textContent === 'Being Made'");
     await p.shot('5-shots-being-made');
     await p.wait("const v = document.querySelector('.sv-large video'); return v && !v.paused && v.currentTime > 0");
     assert.equal(await p.ev("return document.querySelector('.shots-view [data-said=movie]');"), null, 'the words go once it plays');

@@ -39,13 +39,13 @@ zsh scripts/dev.zsh start
 
 It prints the link that opens your board, which works once. The browser then stays signed in for as
 long as you use it, up to 30 days between two visits, through restarts and updates. In another browser
-open `http://localhost:4756` and press Sign in: your Mac asks whether you allow it.
+open `http://localhost:4756` and press Sign In: your Mac asks whether you allow it.
 
 cut0 runs on `http://localhost:4756` until `zsh scripts/dev.zsh stop`, and keeps its data in
 `../cut0-data`, next to the clone. If something else is on that port, start it on another one, with
 `CUT0_PORT=4757` before the command; the commands below find it by themselves.
 
-Where Claude Code is on this Mac, the first page has one button, **Connect Claude**, and under it "Add footage
+Where Claude Code is on this Mac, the first page has one button, **Connect Claude**, and under it "Add Footage
 without Claude". Elsewhere it has one empty place, "Your footage". Until there is a film on it, the page names the
 next act bottom right, and `J` does it: each step below is one of them.
 
@@ -65,7 +65,7 @@ Steps 4 and 5 are done either way. Go on with step 6, or do the two by hand:
 
 ## 4. Add your footage
 
-Press "Add footage without Claude", or `J` where the page names it, and choose the folder your footage is in, in the
+Press "Add Footage Without Claude", or `J` where the page names it, and choose the folder your footage is in, in the
 Mac's own window. Choosing it adds it. The first folder makes the film and gives it its name; Settings, "Title"
 changes it. The wrong folder? `Z` takes it out again right after, and Settings, Folders at any time.
 
@@ -76,7 +76,7 @@ The files stay where they are. cut0 makes a copy of each clip that a browser can
 what is seen, said and heard in it. The board says how far it is and shows the clips as they come. The
 first folder may take a little longer: soon after its first start cut0 builds its footage reader.
 
-Press `L` to see the clips in Footage. To add more folders, go to Settings, Folders, "Add footage", and choose the
+Press `L` to see the clips in Footage. To add more folders, go to Settings, Folders, "Add Footage", and choose the
 folder there.
 
 From a terminal, the same is:
@@ -124,7 +124,7 @@ for one run until you set another limit ([What a run costs](how-to/runs.md#what-
 The page shows your clips until the film has a part with a version in it. A version comes in one of
 two ways.
 
-**From the chat.** Ask it for one, for example:
+**From the chat.** Ask for one, for example:
 
 > Look through my footage in cut0 and propose a first version of an opening scene, with the clips in
 > order and why you chose them.
@@ -151,10 +151,10 @@ you connected:
 ## 7. Get the file
 
 A version counts once it is in the film. In the Film view press a part: its other versions open under it.
-Press the one you want, then "Use this version".
+Press the one you want, then "Use This Version".
 
-To get the whole film as a movie, press the film's name at the top left. What opens has a row "Movie file":
-press "Make the movie file". cut0 makes it from your clips, with their own sound, and the row says how
+To get the whole film as a movie, press the film's name at the top left. What opens has a row "Movie File":
+press "Make Movie File". cut0 makes it from your clips, with their own sound, and the row says how
 far it is. When it is done the row gives the file by its name: press it to download it. If a part is not
 ready, the row names it, says why, and offers what can be done. What the file holds and what it leaves
 out is in [Make the film file](how-to/film-file.md).

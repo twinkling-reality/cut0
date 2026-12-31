@@ -82,14 +82,14 @@ test('the story is written where it stands, and nothing typed is lost', { skip, 
   await p.press('.story-premise .line-field');
   await p.type('Two friends and the rain.');
   await p.key('Enter');
-  assert.equal(await p.hand(), 'Add a part');
+  assert.equal(await p.hand(), 'Add Part');
   for (const [name, role] of [['The ferry', 'We meet them.'], ['Rain', 'It goes wrong.']]) {
     await p.type(name);
     await p.key('Enter');
     assert.equal(await p.hand(), 'What is it for?');
     await p.type(role);
     await p.key('Enter');
-    assert.equal(await p.hand(), 'Add a part');
+    assert.equal(await p.hand(), 'Add Part');
   }
   await waitFor(async () => (await plan()).plan?.parts[1]?.role);
   assert.deepEqual([said((await plan()).plan), (await plan()).status], [{ premise: 'Two friends and the rain.', parts: [['The ferry', 'We meet them.'], ['Rain', 'It goes wrong.']], songs: [] }, 'confirmed']);
@@ -101,7 +101,7 @@ test('the story is written where it stands, and nothing typed is lost', { skip, 
   assert.ok(await p.ev("return [...document.querySelectorAll('[data-part] .line-out')].every((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.offsetWidth >= 22)"));
   // One of the songs in the footage, by the letters of its name, and the part it is for.
   await p.key('Enter');
-  assert.equal(await p.hand(), 'Add a song');
+  assert.equal(await p.hand(), 'Add Song');
   assert.deepEqual(await p.ev("return [...document.querySelectorAll('.line-found button')].map((e) => e.innerText.replace(/\\s+/g, ' '))"), ['Harbour Lights 1:05, 96 BPM']);
   await p.type('harb');
   await p.key('Enter');
@@ -176,7 +176,7 @@ test('the clips play where the film will be, and what comes next stands at the f
   const token = await chat();
   assert.equal((await tool(d, token, 'propose', { project: 'made', story_plan: { premise: 'A week by the sea.', parts: [{ name: 'Arriving', role: 'Quiet' }] } })).status, 201);
   await p.open();
-  await p.wait("document.querySelector('.before-go')?.innerText === 'Use this story'");
+  await p.wait("document.querySelector('.before-go')?.innerText === 'Use This Story'");
   assert.deepEqual([await p.ev("return document.querySelector('.before-by').innerText"), await p.lines()], ['Proposed by Chat 1', ['A week by the sea.', 'Arriving', 'Quiet']]);
   await p.key('j', { text: 'j' });
   await waitFor(async () => (await plan()).status === 'confirmed');
@@ -193,12 +193,12 @@ test('the clips play where the film will be, and what comes next stands at the f
   assert.deepEqual(await p.ev("return [document.querySelector('.cut-field').value, document.querySelector('.before-ask .cut-under').innerText]"), ['', 'To Chat 1, just now']);
   // A question an agent asks before anything is cut stands in the place of the story, and is answered there.
   assert.equal((await tool(d, token, 'board_post', { project: 'made', kind: 'decision', title: 'Where it opens', made: { how: 'written', basis: 'judged' }, detail: { type: 'taste', question: 'Does it open on the boat or on the road?', answer: 'pick', options: [{ id: 'a', label: 'On the boat' }, { id: 'b', label: 'On the road' }] } })).status, 201);
-  await p.wait("document.querySelector('.before-go')?.innerText === 'Answer a question'");
+  await p.wait("document.querySelector('.before-go')?.innerText === 'Answer'");
   await p.press('.before-go');
   await p.wait("document.querySelector('.before-asked')?.innerText.includes('Does it open on the boat or on the road?')");
   // In his own words, or with a press on one of the answers.
   await p.press('.reading-choice[data-answer="/"]');
-  assert.equal(await p.hand(), 'In your own words');
+  assert.equal(await p.hand(), 'Your Own Words');
   await p.type('On the');
   await p.key('Escape');
   assert.equal(await p.ev("return document.querySelector('.before .cut-field')"), null);

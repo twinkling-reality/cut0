@@ -17,8 +17,8 @@ versions, and what ends a turn.
 - It says it cannot tell which program you run in: run it again with `--for codex`, `gemini`, `cursor`, `zed`,
   `antigravity` or `claude-desktop`. Then the tools are in your own list from your next start, and what the person
   decides reaches you by itself or as `from_cut0` in the answers of the tools: read that first.
-- The page asks the person to sign in: they press Sign in there, then Allow in the window their Mac shows when
-  it has the number the page shows. Never press Sign in for them, never ask them to allow a window they did not
+- The page asks the person to sign in: they press Sign In there, then Allow in the window their Mac shows when
+  it has the number the page shows. Never press Sign In for them, never ask them to allow a window they did not
   open, and never run `board-link`: each of these signs in as the owner.
 - You use clips from a folder cut0 has not read in: `cut0 use --footage <that folder>` asks, once. What you
   render, export or save as frames is never asked for, so name the folder when it says it found no footage.

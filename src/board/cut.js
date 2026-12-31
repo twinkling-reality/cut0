@@ -432,7 +432,7 @@ function commands() {
   const list = [{ id: 'shots', keys: ['\u2190', '\u2192'], label: 'Shots' }, go];
   if (othersHere().length) list.push(waysOpen() ? ways : { ...ways, keys: ['\u2193'] });
   if (me.parts()) list.push({ id: 'parts', keys: ['P'], label: 'Parts' });
-  if (me.read.cut.name !== me.read.newest) list.push({ id: 'back', keys: ['Esc'], label: 'Newest cut' });
+  if (me.read.cut.name !== me.read.newest) list.push({ id: 'back', keys: ['Esc'], label: 'Newest Cut' });
   return list;
 }
 function run(id) {
@@ -498,7 +498,7 @@ export function draw() {
   const why = s && !storyOn() && me.story.whyOf(s.index);
   // Before it begins what this cut is, stopped on a shot why that one is there. On a phone what it is, on a line of its own
   // that stays, so that the picture does.
-  const baseTold = o ? me.other.wrong ?? (!me.other.url ? me.other.waits ?? 'Being made' : me.other.note ?? (waysOpen() || phone() ? '' : o.why)) : why && !phone() ? `Shot ${s.index}: ${why}` : phone() || (me.at < 0.05 && me.video.paused) ? cut.told ?? broughtIn(me.read.cuts.find((c) => c.name === cut.name)) : '';
+  const baseTold = o ? me.other.wrong ?? (!me.other.url ? me.other.waits ?? 'Being Made' : me.other.note ?? (waysOpen() || phone() ? '' : o.why)) : why && !phone() ? `Shot ${s.index}: ${why}` : phone() || (me.at < 0.05 && me.video.paused) ? cut.told ?? broughtIn(me.read.cuts.find((c) => c.name === cut.name)) : '';
   const cutUnlooked = !o && !why && cut.unlooked?.shots > 0 ? `${cut.unlooked.shots} of ${cut.unlooked.of} ${cut.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : '';
   fill(me.player.firstChild, [
     o ? h('button', { class: 'cut-name', type: 'button', 'data-act': 'back', title: `Back to ${low(cutName(cut.name))} (Esc)`, onclick: () => run('back') }, icon('back'), h('span', { text: `${me.other.part}, ${inWords(o)}` }))

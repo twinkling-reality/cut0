@@ -126,7 +126,7 @@ export function techniquesRoom(page, { api, project, title, half = 'techniques',
     pages: (row) => T.rules.page(row), take, load, ready: rules ? () => { if (onLearned() && !me.learned.there()) standOn(null); } : () => { load(); settle(); }, draw, commands, command, key: onKey, back, count, said: () => T.said, hand: () => `${T.open} ${chosenConcept()?.id} ${T.rules.panel?.mode}`,
     typing: (ev) => T.rules.typing() || (!!ev && T.ask.on && ev.target instanceof HTMLInputElement), passes: (ev) => T.ask.on && ev.target instanceof HTMLInputElement,
     beside: () => onRule() && !!T.shots?.length, solo: onRule,
-    field: rules ? null : { words: 'Search techniques', look, enter: () => { page.draw(); }, done: { id: 'search', keys: ['Return'], label: 'Techniques' } },
+    field: rules ? null : { words: 'Search Techniques', look, enter: () => { page.draw(); }, done: { id: 'search', keys: ['Return'], label: 'Techniques' } },
     // To a rule, a suggestion, an entry of Learned ("learned:<id>") or a technique, by its name.
     go(ref) {
       const [own, entry] = String(ref ?? '').split(':');
@@ -325,16 +325,16 @@ function listsOf() {
     return { key, title, pictures, blocks, items: pictures ? items : blocks.flatMap((b) => b.items) };
   };
   const { film, other } = placed();
-  const groups = [film.length && group('film', 'In your film', film), other.length && group('other', 'In other versions', other)].filter(Boolean);
+  const groups = [film.length && group('film', 'In Your Film', film), other.length && group('other', 'In Other Versions', other)].filter(Boolean);
   if (groups.length) return groups;
   const found = techniquesOf().filter((c) => countOf(c) > 0).sort((a, b) => countOf(b) - countOf(a) || byName(a, b));
-  return found.length ? [group('found', 'In your footage', found)] : [];
+  return found.length ? [group('found', 'In Your Footage', found)] : [];
 }
 function sections() {
   T.lists = listsOf();
   const rows = T.lists.map((l) => ({ key: l.key, text: l.title, count: l.items.length }));
   const all = T.lists.reduce((n, l) => n + l.items.length, 0);
-  return [{ key: 'techniques', heading: 'Techniques', count: all || null, rows, empty: T.concepts && !T.said && !rows.length ? 'Not analysed yet' : null }];
+  return [{ key: 'techniques', heading: 'Techniques', count: all || null, rows, empty: T.concepts && !T.said && !rows.length ? 'Not Analysed Yet' : null }];
 }
 // The rules' headings, as drawn with no more of a long one than its window, and Learned where there is something.
 function ruleSections(whole = false) {
@@ -369,7 +369,7 @@ function shotsNow() {
   const key = (s) => (s.changed_since ? `${s.version}:now` : s.version ?? s.clip);
   const shot = (s, id, under) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id, version: key(s), of: s.version ? versionName(s) : (nameOf(T.clips.get(s.clip)) || 'One clip'), under, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot });
   const breaks = would ? 'Shots that would break this rule' : 'Shots that break this rule';
-  return [...acted.map((s, i) => shot(s, `${s.act}:${key(s)}:${s.shot ?? i}`, s.under)), ...shots.map((s) => shot(s, `${key(s)}:${s.shot}`, s.in_film ? breaks : 'In other versions'))];
+  return [...acted.map((s, i) => shot(s, `${s.act}:${key(s)}:${s.shot ?? i}`, s.under)), ...shots.map((s) => shot(s, `${key(s)}:${s.shot}`, s.in_film ? breaks : 'In Other Versions'))];
 }
 const sayShot = (s) => (s.shot ? `Shot ${s.shot} of ${s.of}` : s.of);
 // Where a place is: its shot or shots, and the version or, in a part that plays its own cut, the part.
@@ -883,7 +883,7 @@ function drawRight(lay, H) {
       if (line) kids.push(h('p', { class: 'tq-def tq-here', 'data-measured': p ? String(p.measured) : null, text: String(line) }));
       if (c.scopeNote) kids.push(h('p', { class: 'tq-def tq-does', text: String(c.scopeNote) }));
     }
-    const made = ex && T.want === ex.key ? 'Being made' : ex && T.made.get(ex.key)?.status === 'failed' && !T.clips.get(ex.asset)?.url ? 'It could not be made' : null;
+    const made = ex && T.want === ex.key ? 'Being Made' : ex && T.made.get(ex.key)?.status === 'failed' && !T.clips.get(ex.asset)?.url ? 'It could not be made' : null;
     if (made) kids.push(h('p', { class: 'tq-def tq-made', text: made }));
     if (exs.length > 1 && !opened) {
       const from = T.cell - (T.cell % STRIP_SHOWN);
@@ -893,18 +893,18 @@ function drawRight(lay, H) {
     // A place is counted among those of its group: the film's, or the other versions'.
     const { where } = exs[T.cell] ?? {};
     const alike = exs.filter((x) => x.where === where);
-    if (p) put(where === 'film' ? 'In your film' : 'Other version', sayPlace(p), 'where', true);
+    if (p) put(where === 'film' ? 'In Your Film' : 'Other Version', sayPlace(p), 'where', true);
     if (alike.length > 1) put(p ? 'Place' : 'Moment', `${num(alike.indexOf(exs[T.cell]) + 1)} of ${num(alike.length)}`, 'place');
     if (exs.length && !told) put('Clip', nameOf(T.clips.get(exs[T.cell].asset)), 'clip');
-    if (!p && countOf(c)) put('In your footage', standsIn(c), 'footage');
+    if (!p && countOf(c)) put('In Your Footage', standsIn(c), 'footage');
     const also = (Array.isArray(c.altLabel) ? c.altLabel : []).filter(Boolean);
-    if (!told) put('Also called', also.slice(0, 3).join(', '), 'also');
+    if (!told) put('Other Names', also.slice(0, 3).join(', '), 'also');
     const asked = askedOf(c);
     if (asked) {
       readLanes();
-      put('Asked for', clockOf(asked.time), 'asked');
+      put('Asked For', clockOf(asked.time), 'asked');
       const answer = words(asked.answers?.at(-1)?.text);
-      if (answer) put('Answer', answer, 'answer'); else if (T.lanes?.list) put('Waits for', waitsWords(hearer(asked)), 'waits');
+      if (answer) put('Answer', answer, 'answer'); else if (T.lanes?.list) put('Waits For', waitsWords(hearer(asked)), 'waits');
     }
     if (dl.childElementCount && !opened) kids.push(dl);
   }
@@ -1067,7 +1067,7 @@ function drawAsk(lay) {
   if (x > lay.right.x && parseFloat(panel.style.top) < foot + GAP) panel = at(x, w);
   panel.setAttribute('aria-label', 'Ask for this technique');
   const field = panel.querySelector('.chapter-ask-field');
-  field.placeholder = T.lanes?.list ? fieldWords(makerHears()) : 'Add words';
+  field.placeholder = T.lanes?.list ? fieldWords(makerHears()) : 'Add Words';
   field.setAttribute('aria-label', field.placeholder);
   const room = parseFloat(panel.style.top) - GAP - y;
   const told = T.parts.words;
@@ -1267,9 +1267,9 @@ function ruleCommands() {
   const typed = (label) => ({ id: 'words', keys: ['/'], label });
   if (panel && !standing(panel)) return [shots, playing, typed(panel.mode === 'new' ? 'Words' : 'Other words'), { id: 'back', keys: ['Esc'], label: 'Back' }];
   const rules = { id: 'groups', keys: ['↑', '↓'], label: 'Rules' };
-  if (panel?.mode === 'take') return [rules, shots, playing, typed('In your words')];
-  if (panel) return [rules, playing, { id: 'new', keys: ['N'], label: 'New rule' }];
-  return [rules, shots, x && { id: 'change', keys: ['Return'], label: x.item.can_check ? 'Keep or Drop' : 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
+  if (panel?.mode === 'take') return [rules, shots, playing, typed('Your Words')];
+  if (panel) return [rules, playing, { id: 'new', keys: ['N'], label: 'New Rule' }];
+  return [rules, shots, x && { id: 'change', keys: ['Return'], label: x.item.can_check ? 'Keep or Drop' : 'Change or Drop Rule' }, playing || { id: 'new', keys: ['N'], label: 'New Rule' }];
 }
 function commands() {
   if (T.ask.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'back', keys: ['Esc'], label: 'Close' }];
@@ -1281,7 +1281,7 @@ function commands() {
   if (onRule()) return ruleCommands();
   const c = chosenConcept();
   const playing = (playable() || T.craft?.on) && !T.page.small && { id: 'play', keys: ['Space'], label: T.play || T.craft?.runs ? 'Stop' : 'Play' };
-  const ask = c && { id: 'ask', keys: ['A'], label: 'Ask for it' };
+  const ask = c && { id: 'ask', keys: ['A'], label: 'Ask' };
   const back = (T.play || T.craft?.on || T.craft?.page || T.q || T.focus === 'strip') && { id: 'back', keys: ['Esc'], label: 'Back' };
   if (T.focus === 'strip') return [{ id: 'step', keys: ['←', '→'], label: 'Places' }, playing, ask, back];
   return [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }, T.list?.items.length > 1 && { id: 'step', keys: ['←', '→'], label: 'Techniques' },

@@ -51,7 +51,7 @@ test('a plan that does not say its cost counts as all it was given: the change n
   const no = await owner('run/go', { run });
   assert.deepEqual([no.status, no.json.problems?.[0]?.field], [409, 'cost_max_usd'], no.text);
   assert.match(no.json.problems[0].fix, /did not say what it cost, so it counts as \$5, all it was given/);
-  // "Go ahead, at most $10 in all": the plan may have cost 5, so the change gets 5.
+  // "Go Ahead · Up to $10": the plan may have cost 5, so the change gets 5.
   assert.equal((await owner('run/go', { run, cost_max_usd: p.plan.paid.go_usd })).status, 202);
   const v = await ended(run);
   assert.deepEqual([given('quiet-plan'), v.limit_usd, v.cost_usd, v.cost_known], ['5', 10, null, false]);

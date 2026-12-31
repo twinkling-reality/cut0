@@ -4,11 +4,11 @@ export const REFUSED = 'Key refused, connect again';
 // The same of the chats together, in the left list.
 export const REFUSED_SHORT = 'Refused';
 export const ENDED = 'The chat still calls, but its key no longer works.';
-export const OLD_REFUSED = 'Old key refused';
-export const NOT_YET = 'Not heard from yet';
+export const OLD_REFUSED = 'Old Key Refused';
+export const NOT_YET = 'Not Heard From Yet';
 export const DISCONNECTED = 'Disconnected';
-export const NOT_CONNECTED = 'Not connected';
-export const UNTITLED = 'Untitled chat';
+export const NOT_CONNECTED = 'Not Connected';
+export const UNTITLED = 'Untitled Chat';
 export const ADD = 'Connect Chat';
 export const numbered = (n) => `Chat ${n}`;
 // What the film's chats are called by their program, as the story read gives it ({ lane: name }).
@@ -27,7 +27,7 @@ export const calledBy = (name, lane = null) => nameOfLane(lane) ?? (/^chat-\d+$/
 export const onlyNumber = (name) => /^Chat \d+$/.test(name ?? '') || [...programs.values()].includes(name);
 export const heardWhen = (when) => `Heard ${when}`;
 
-export const SAID = [REFUSED, REFUSED_SHORT, ENDED, OLD_REFUSED, NOT_YET, DISCONNECTED, NOT_CONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];
+export const SAID = [REFUSED, REFUSED_SHORT, ENDED, OLD_REFUSED, NOT_YET, DISCONNECTED, NOT_CONNECTED, UNTITLED, ADD, 'Connected', 'Reconnect', 'Disconnect'];
 const key = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 const WHOLE = new Set(SAID.map(key));
 // With anything after them these still read as the state of a chat.

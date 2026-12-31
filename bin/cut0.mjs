@@ -329,8 +329,8 @@ async function connect(a) {
     if (read.code) return read.code;
     const films = read.out.projects ?? [];
     if (films.length === 1) a.project = films[0].id;
-    hears = films.length === 1 ? `Hears of: ${films[0].title ?? films[0].id}, the one film there is.`
-      : 'Hears of: All films. For one alone, pick This film for it in cut0 (Settings, Connections), or connect it with --project <id>.';
+    hears = films.length === 1 ? `Hears Of: ${films[0].title ?? films[0].id}, the one film there is.`
+      : 'Hears Of: All Films. For one alone, pick This Film for it in cut0 (Settings, Chats), or connect it with --project <id>.';
   }
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;

@@ -195,7 +195,7 @@ const ACTS = {
 // Acts that keep nothing private. With a body the server has to refuse the mark for itself; where it takes
 // more than that to make one, the reason stands here.
 const OPEN_ACTS = {
-  setting: () => ({ name: 'presence.say', value: true }), project_title: () => ({ title: 'The film' }),
+  setting: () => ({ name: 'presence.say', value: true }), project_title: () => ({ title: 'Film' }),
   identity: () => ({ project: undefined, id: 'second', title: 'Second' }), outlet: () => ({ project: undefined, id: 'web', identity: 'harbour', platform: 'web', title: 'Web' }), place: () => ({ identity: 'harbour' }),
   arc: () => ({ project: undefined, identity: 'harbour', destination: 'somewhere' }), series: () => ({ project: undefined, identity: 'harbour', title: 'A series' }),
   reference: () => ({ level: 'work', url: 'https://example.com/', reason: 'calm', ai_made: false }), tag: (f) => ({ asset: f.a, tag: 'calm' }), untag: (f) => ({ asset: f.a, tag: 'calm' }),

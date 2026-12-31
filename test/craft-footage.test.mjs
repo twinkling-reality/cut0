@@ -47,7 +47,7 @@ test('a technique chosen under Footage plays with it and without it, and says ho
   await open();
 
   // Chosen, it says what it is; nothing plays and nothing is made before it is asked for.
-  assert.deepEqual([await words('.story-is > .on'), await words('.craft-here'), await words('.craft-more')], [[WHAT], [`${HERE} “${WHY}” your agent`], ['How to do it', 'Where to try it']]);
+  assert.deepEqual([await words('.story-is > .on'), await words('.craft-here'), await words('.craft-more')], [[WHAT], [`${HERE} “${WHY}” your agent`], ['How To', 'Where to Try']]);
   assert.deepEqual(await words('.tq-rows dd'), ['Shot 2 of Morning v1']);
   assert.equal(await ev('return document.querySelectorAll(".tq-over video").length'), 0);
   assert.equal(fs.readdirSync(f.d.dataDir).includes('without') && fs.readdirSync(`${f.d.dataDir}/without`).some((x) => x.endsWith('.mp4')), false);

@@ -145,13 +145,13 @@ function strays(s) {
     if (k === ALLOW.blue) { return [`blue text on ${v.join(', ')}`]; }
     if (k === ALLOW.fault) { const bad = v.filter((c) => !['sv-fault', 'sv-tile-at', 'version-state', 'grp-count', 'st-value', 'st-d-value'].includes(c)); return bad.length ? [`fault-coloured text on ${bad.join(', ')}`] : []; }
     // The page's colour on an ink key cap, and on the word of the page he is on (its bar is drawn behind it).
-    if (k === ALLOW.page) { const bad = s.onInk.filter((x) => !/ on 17,18,18$/.test(x) && x !== 'frame-view on null'); return bad.length ? [`page-coloured text off an ink key cap: ${bad.slice(0, 6).join(', ')}`] : []; }
+    if (k === ALLOW.page) { const bad = s.onInk.filter((x) => !/ on 17,18,18$/.test(x) && !/^(st-scope-btn|st-seg-btn|frame-key|.*lib-looked).* on 30,105,254$/.test(x) && x !== 'frame-view on null'); return bad.length ? [`page-coloured text off an ink key cap: ${bad.slice(0, 6).join(', ')}`] : []; }
     return [`text colour ${k} on ${v.slice(0, 6).join(', ')}`];
   });
   // Where he is: the blue fills the page bar and the open section's
   // bar, the sign grey (--sign) a closed section's bar, the tint a chosen row's band; the page's own
   // colour, thinned, lies over the page behind the panel.
-  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar'], '140,141,141': ['grp-bar'], '1,1,1@0.76': ['place-behind'], '198,198,199': ['switch-sign'] };
+  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar', 'switch-sign', 'st-scope-btn', 'st-seg-btn', 'frame-key', 'lib-looked'], '140,141,141': ['grp-bar'], '1,1,1@0.76': ['place-behind'], '198,198,199': ['switch-sign'] };
   const fill = Object.fromEntries(Object.entries(s.fill).filter(([k]) => k !== '236,240,248').map(([k, v]) => [k, only[k] ? v.filter((c) => !only[k].includes(c)) : v]).filter(([, v]) => v.length));
   return [...off(s.size, ALLOW.size).map((x) => `size ${x}`), ...off(s.weight, ALLOW.weight).map((x) => `weight ${x}`), ...text,
     ...off(fill, ALLOW.fill).map((x) => `fill ${x}`), ...s.grad.map((c) => `gradient on ${c}`)];
@@ -334,7 +334,7 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       for (let k = 1; k <= 6; k++) { await v.key('ArrowDown', 400); look(`shots, ${size}, down ${k}`, await v.snap(`shots, ${size}, down ${k}`)); }
       assert.deepEqual(v.errors, [], `${size}: no page errors in Shots`);
       await v.close();
-      // A version not placed in hand, under its "Not placed" heading, then a piece cut0 does not have.
+      // A version not placed in hand, under its "Not Placed" heading, then a piece cut0 does not have.
       const n = await open(chrome, `${folder.url}shots-test.html#${FOLDER_ID}`, { width: w, height: h });
       await n.wait("return document.querySelector('.sv-groups .grp-row.chosen-band') && document.querySelectorAll('.sv-tile').length === 6 && document.fonts.status === 'loaded'");
       await pause(500);

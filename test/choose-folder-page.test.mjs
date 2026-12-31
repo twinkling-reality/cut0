@@ -58,7 +58,7 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         const shows = (what) => p.wait(`const f = await (async () => { ${FIRST} })(); return ${what};`);
         await p.wait("return document.querySelector('#board')?.dataset.first === 'nothing'");
         const rest = await first();
-        assert.deepEqual([rest.name, rest.here, rest.corner], ['Your footage', ['J Add footage'], []]);
+        assert.deepEqual([rest.name, rest.here, rest.corner], ['Your Footage', ['J Add Footage'], []]);
         // None chosen: as it was, and nothing said.
         m.says({ error: -128 });
         await p.key('j', 700);
@@ -69,11 +69,11 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         await p.key('j');
         await shows('!!f.no');
         const no = await first();
-        assert.deepEqual([no.name, no.no, no.here, no.fits], [path.basename(os.homedir()), 'That is a whole disk or your home folder: choose the folder in it that the footage is in.', ['J Add footage'], true], at);
+        assert.deepEqual([no.name, no.no, no.here, no.fits], [path.basename(os.homedir()), 'That is a whole disk or your home folder: choose the folder in it that the footage is in.', ['J Add Footage'], true], at);
         m.says({ folder: papers });
         await p.key('j');
         await shows("f.name === 'Papers' && !!f.under");
-        assert.deepEqual([(await first()).under, (await first()).here], ['No clips cut0 can read', ['J Add footage']], at);
+        assert.deepEqual([(await first()).under, (await first()).here], ['No clips cut0 can read', ['J Add Footage']], at);
         // Back from it, the screen is as it was.
         await p.key('Esc');
         assert.deepEqual(await first(), rest, `${at}: back`);
@@ -84,16 +84,16 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Wrong trip']], ['Wrong trip']], at);
         assert.ok(!(await p.ev('return document.documentElement.outerHTML')).includes(m.dir), `${at}: no path on the page`);
         // The wrong one: one key takes it out again, with no question, and the next one gives the film its name.
-        assert.deepEqual([(await first()).next, (await first()).corner], ['Connect Chat', ['Z Take out']], at);
+        assert.deepEqual([(await first()).next, (await first()).corner], ['Connect Chat', ['Z Take Out']], at);
         await p.key('z');
         await p.wait("return document.querySelector('#board').dataset.first === 'nothing'", 20000);
-        assert.deepEqual([(await first()).name, (await first()).here, (await first()).corner, await m.folders('wrong-trip')], ['Your footage', ['J Add footage'], [], []], at);
+        assert.deepEqual([(await first()).name, (await first()).here, (await first()).corner, await m.folders('wrong-trip')], ['Your Footage', ['J Add Footage'], [], []], at);
         assert.equal(fs.readdirSync(wrong).length, 1, 'the files are where they were');
         m.says({ folder: trip });
         await p.key('j');
         await p.wait("return document.querySelector('#board').dataset.first === 'ready'", 60000);
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Made-up trip']], ['Made-up trip']], at);
-        assert.deepEqual([await p.ev("return document.querySelector('.before .frame-title').textContent"), (await first()).next, (await first()).corner], ['Made-up trip', 'Connect Chat', ['Z Take out']], at);
+        assert.deepEqual([await p.ev("return document.querySelector('.before .frame-title').textContent"), (await first()).next, (await first()).corner], ['Made-up trip', 'Connect Chat', ['Z Take Out']], at);
         // Anything else he does, and it is gone: the folder is taken out in Settings from then on.
         await p.key('w', 400);
         assert.deepEqual((await first()).corner, [], at);
@@ -127,9 +127,9 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     await p.ev("document.querySelector('.frame-view[data-view=settings]').click(); return true;");
     await open('footage', 'folder-add');
     m.says({ error: -128 });
-    if ((await st()).row !== 'Add footage') await p.ev("document.querySelector('.st-row[data-row=folder-add]').click(); return true;"); else await p.key('Return');
+    if ((await st()).row !== 'Add Footage') await p.ev("document.querySelector('.st-row[data-row=folder-add]').click(); return true;"); else await p.key('Return');
     await askedFor(m, 1);
-    await p.wait("return document.querySelector('.st-row.chosen .st-name')?.textContent === 'Add footage'");
+    await p.wait("return document.querySelector('.st-row.chosen .st-name')?.textContent === 'Add Footage'");
     const rest = await st();
     assert.deepEqual([rest.value, rest.said, rest.field], [null, null, false], 'cancelled: nothing said');
     m.says({ folder: two });
@@ -140,7 +140,7 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     // The same folder again: at once, with its name, and it is not added.
     await p.ev("document.querySelector('.st-row[data-row=folder-add]').click(); return true;");
     await p.wait("return !!document.querySelector('.st-detail .st-d-said')");
-    assert.deepEqual(await st(), { row: 'Add footage', value: 'Second day', said: 'In the film already.', fault: true, field: false, cmds: ['Return Choose another', 'Esc Back'] });
+    assert.deepEqual(await st(), { row: 'Add Footage', value: 'Second day', said: 'In the film already.', fault: true, field: false, cmds: ['Return Choose Another', 'Esc Back'] });
     // Taken out again, asked first, with what leaves and what stays.
     const clip = m.d.store.listAssets('made-film')[0].id;
     m.d.store.addBranch(agentActor('cutter'), 'made-film', { scene: 'film', label: 'First cut', rationale: 'made up', ranges: [{ asset: clip, in: 0, out: 1 }] });
@@ -150,12 +150,12 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     // Its clips are counted by now: what it says is compared with what it says later.
     await waitFor(async () => (await st()).value === '1 clip', { timeoutMs: 20000 });
     const row = await st();
-    assert.ok(row.cmds.includes('Z Take out') && row.cmds.length <= 4, JSON.stringify(row.cmds));
+    assert.ok(row.cmds.includes('Z Take Out') && row.cmds.length <= 4, JSON.stringify(row.cmds));
     const ask = "return document.querySelector('.st-detail [data-ask=out]')?.textContent ?? null";
     await p.key('z');
     await p.wait(ask);
     assert.equal(await p.ev(ask), 'Take Second day out? Its clip is used in a version and stays. The files stay where they are.');
-    assert.deepEqual((await st()).cmds, ['Return Take out', 'Esc Back']);
+    assert.deepEqual((await st()).cmds, ['Return Take Out', 'Esc Back']);
     await p.key('Esc');
     assert.deepEqual([await st(), await m.folders('made-film')], [row, ['Second day']], 'asked and left: nothing is changed');
     await p.key('z');
@@ -202,7 +202,7 @@ test('where no window can open the path is typed, its keys beside the field; in 
     const n = m.asked().length;
     await p.ev(`window.asked = []; window.picks = [null, ${JSON.stringify(trip)}]; window.webkit = { messageHandlers: { folder: { postMessage: async (x) => { asked.push(x); return picks.shift(); } } } }; return true;`);
     await p.key('j', 500);
-    assert.deepEqual([(await first()).name, (await first()).here], ['Your footage', ['J Add footage']], 'cancelled there');
+    assert.deepEqual([(await first()).name, (await first()).here], ['Your Footage', ['J Add Footage']], 'cancelled there');
     await p.key('j');
     await p.wait("return document.querySelector('#board').dataset.first === 'ready'", 60000);
     assert.deepEqual([await p.ev('return asked'), m.asked().length, await m.projects()], [['footage', 'footage'], n, [['made-up-trip', 'Made-up trip']]]);
@@ -222,7 +222,7 @@ test('a folder cut0 could not take does not hold back a first film made elsewher
     await p.wait("return !!document.querySelector('.first-no')");
     m.d.store.createProject(DAEMON, { id: 'other', title: 'Made elsewhere' });
     await p.wait("return document.querySelector('.frame-title')?.textContent === 'Made elsewhere'");
-    assert.deepEqual([(await p.ev(FIRST)).name, (await p.ev(FIRST)).no], ['Your footage', null]);
+    assert.deepEqual([(await p.ev(FIRST)).name, (await p.ev(FIRST)).no], ['Your Footage', null]);
     assert.deepEqual(p.errors, []);
     await p.close();
   } finally { await chrome.close(); await m.d.stop(); fs.rmSync(m.dir, { recursive: true, force: true }); }

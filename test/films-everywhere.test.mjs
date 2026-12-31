@@ -45,7 +45,7 @@ test('his films open behind the name on every page, and Esc goes back to the pag
     const at = (id) => until(id, (s) => s.here === id && !s.films.length);
     await p.wait("return document.querySelector('.card.part .item img')");
     const film = await see();
-    const FILMS = ['Canal days', 'Harbour days', 'New film'];
+    const FILMS = ['Canal days', 'Harbour days', 'New Film'];
     // The name in front: where it is pressed, and where the keys are put on it.
     const name = "[...document.querySelectorAll('.film-name')].filter((e) => getComputedStyle(e).visibility !== 'hidden').at(-1)";
     const press = () => p.pressOn(name, 100);

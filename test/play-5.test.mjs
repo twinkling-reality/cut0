@@ -147,7 +147,7 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
       } finally { await p.close(); await d.close(); }
     });
 
-    await t.test('Play film: the place follows across the switch to the next part', async () => {
+    await t.test('Play Film: the place follows across the switch to the next part', async () => {
       const f = film();
       const d = await serveReal(f.story, { answers: f.answers, clip: movie });
       const p = await page(d, f);

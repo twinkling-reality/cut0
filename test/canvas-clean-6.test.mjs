@@ -223,7 +223,7 @@ test('one frame for every view: the top line and the command row never move', { 
       const out = await r.ev("return ['.only-name', '.only-title', '.only-action', '.only-more'].map((s) => document.querySelector(s).getBoundingClientRect().left);");
       assert.ok(out.every((x) => near(x, sideAt(w))), `${size}: all of it on the left margin (${out})`);
       // With a passkey enrolled that is the first way in.
-      assert.deepEqual(await r.ev("return ['.only-title', '.only-action', '.only-more'].map((s) => document.querySelector(s).textContent);"), ['Sign in to cut0', 'Use passkey', 'Another way'], size);
+      assert.deepEqual(await r.ev("return ['.only-title', '.only-action', '.only-more'].map((s) => document.querySelector(s).textContent);"), ['Sign in to cut0', 'Use Passkey', 'Another way'], size);
       await r.close();
 
       // Every view: the same top line box, and the same command row y, height and right edge.

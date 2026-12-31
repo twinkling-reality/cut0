@@ -109,12 +109,12 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       await p.close();
     });
 
-    await t.test('Play film: in order, the next loaded, named where nothing plays, waits where one is being made, and the keys', async () => {
+    await t.test('Play Film: in order, the next loaded, named where nothing plays, waits where one is being made, and the keys', async () => {
       const p = await page();
       const seen = () => p.ev(SEEN);
       const until = (js, ms = 20000) => p.wait(`const s = (() => { ${SEEN} })(); return (${js}) && s;`, ms);
       let s = await seen();
-      assert.deepEqual(s.film, ['Play film']);
+      assert.deepEqual(s.film, ['Play Film']);
       await p.press('.chapter-fixed .frame-line .play-button', 300);
       s = await until('s.player?.plays === "pv-p1" && s.player.t > 0.1', 8000);
       assert.ok(s.asked.some(([m, id]) => m === 'POST' && id === P4), `the one to be made is asked for at once: ${JSON.stringify(s.asked)}`);

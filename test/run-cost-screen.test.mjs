@@ -94,14 +94,14 @@ test('at a plan that waits: what it cost and what is left, and a higher limit on
       const at = size.join(' by ');
       const a = await film(chrome, [4], size, plan({ spent_usd: 0.42 }));
       await a.p.key('j', 500);
-      assert.deepEqual([await a.p.ev(LINES), (await a.p.seen()).answers], [['Cut the second shower', 'End on the dry road', 'It usually takes about 4 min.', 'The plan cost $0.42, at most $4.58 more'], ['1 Go ahead', '2 No']], at);
+      assert.deepEqual([await a.p.ev(LINES), (await a.p.seen()).answers], [['Cut the second shower', 'End on the dry road', 'It usually takes about 4 min.', 'The plan cost $0.42, at most $4.58 more'], ['1 Go Ahead', '2 No']], at);
       await a.shot('cost-3-plan');
       await a.p.key('1', 500);
       assert.deepEqual(a.d.acts.at(-1), { op: 'run_go', run: 'run-9' });
       await a.close();
       const b = await film(chrome, [4], size, plan({ spent_usd: 5.2 }));
       await b.p.key('j', 500);
-      assert.deepEqual([(await b.p.ev(LINES)).at(-1), (await b.p.seen()).answers], ['The plan cost $5.20, nothing is left', ['1 Go ahead, at most $11 in all', '2 No']], at);
+      assert.deepEqual([(await b.p.ev(LINES)).at(-1), (await b.p.seen()).answers], ['The plan cost $5.20, nothing is left', ['1 Go Ahead · Up to $11', '2 No']], at);
       await b.shot('cost-4-plan-used-up');
       await b.p.key('1', 500);
       assert.deepEqual(b.d.acts.at(-1), { op: 'run_go', run: 'run-9', cost_max_usd: 11 });

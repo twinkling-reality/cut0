@@ -15,7 +15,7 @@ const hap = (id, title, n, more = {}) => ({
 });
 export const HAPPENINGS = [
   hap('hp1', 'The boat is bailed out', 'boat'), hap('hp2', 'A gull takes the bread', 'gull'), hap('hp3', 'The net comes up empty', 'net'), hap('hp4', 'The lamp is lit', 'lamp'),
-  hap('hp5', 'The rope snaps', 'rope'), hap('hp10', null, 'rope', { clips: [], best: null }), hap('hp6', 'They eat on the quay', 'boat'), hap('hp7', 'Nobody talks on the way home', 'gull'), hap('hp8', 'A full net', 'net'), hap('hp9', 'Held back', 'lamp', { held: 'held', clips: [{ ...clip('lamp'), asset: 'a0000000000007799' }] }),
+  hap('hp5', 'The rope snaps', 'rope'), hap('hp10', null, 'rope', { clips: [], best: null }), hap('hp6', 'They eat on the quay', 'boat'), hap('hp7', 'Nobody talks on the way home', 'gull'), hap('hp8', 'A full net', 'net'), hap('hp9', 'Held Back', 'lamp', { held: 'held', clips: [{ ...clip('lamp'), asset: 'a0000000000007799' }] }),
 ];
 const at = (happening, job, feel, more = {}) => ({ happening, job, feel, why: `${job}, as it is seen there.`, ...more });
 const EMPTY = { name: 'The empty net', does: 'We want them to catch something, and wait with them.', costs: 'The evening on the quay is short.', moments: [
@@ -153,7 +153,7 @@ test('an agent reads what a person sees, short, and nothing of what is held back
   const uri = `cut0://stories/${P}`;
   const r = ok(await tool(f.d, chat.token, 'read', { uri }));
   assert.equal(r.stories.length, (await read()).stories.length);
-  assert.doesNotMatch(JSON.stringify(r), /Held back/);
+  assert.doesNotMatch(JSON.stringify(r), /Held Back/);
   const one = ok(await tool(f.d, chat.token, 'read', { uri: `${uri}/${b}` })).story;
   assert.deepEqual(one.moments.map((m) => m.happening), HOME.moments.map((m) => m.happening));
   assert.equal(r.stories.find((s) => s.id === b).state, 'chosen');

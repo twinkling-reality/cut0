@@ -378,7 +378,7 @@ nothing. A rule he put to all his films counts in each of them, here too: it is 
 What holds for one part of the film is kept by the part and not by its name. Where he keeps that name to himself, the rule
 as agents read it names the part by its id; on his own page it has its name.
 
-In Settings the owner sees these as one thing, his rules: My rules for all his work, Film rules for
+In Settings the owner sees these as one thing, his rules: My Rules for all his work, Film Rules for
 this film, and Suggested while one waits, which come into the open page as agents make them. A
 suggestion shows his words it rests on, word for word, only when they are on record as his; then who
 suggested it and when. He takes it for this film or for all his work, puts it in his own words, or

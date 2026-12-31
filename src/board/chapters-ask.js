@@ -135,7 +135,7 @@ export const ASK_WIDE = 400;
 export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null, cost = null, commands = [] }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
-    const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
+    const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your Words' });
     field.addEventListener('input', () => {
       st.ask.text = field.value;
       fitModel(panel);
@@ -177,7 +177,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   }
   const mode = st.ask.mode ?? 'ask';
   panel.dataset.mode = mode;
-  panel.setAttribute('aria-label', { verdict: 'Verdict on this version', version: 'A new version', answer: 'Your answer', comment: 'Your comment' }[mode] ?? 'Ask');
+  panel.setAttribute('aria-label', { verdict: 'Verdict on this version', version: 'A new version', answer: 'Your Answer', comment: 'Your Comment' }[mode] ?? 'Ask');
   // The exchange shown: newest first, Up for earlier ones.
   const n = exchanges.length;
   const at = Math.max(0, Math.min(n - 1, st.ask.at ?? 0));
@@ -213,7 +213,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   // Who answers, on whose account and up to how much, before he sends it (run-cost.mjs).
   set(paid, mode === 'ask' ? cost : null);
   // 6. The field: who gets it, a chat by the name it has in quotes, and the model that will answer at its right end.
-  field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.none ? 'No chat is connected to this film' : to?.next ? `Leave it for ${to.name}` : to?.name ? `Ask ${to.kind === 'cut0' ? to.name : `\u201c${to.name}\u201d`}` : 'Ask the agents');
+  field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your Answer', comment: 'Your Comment' }[mode] ?? (to?.none ? 'No chat is connected to this film' : to?.next ? `Leave it for ${to.name}` : to?.name ? `Ask ${to.kind === 'cut0' ? to.name : `\u201c${to.name}\u201d`}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : mode === 'version' ? makesIt(to) : '';
   const own = panel.querySelector('.ask-commands');

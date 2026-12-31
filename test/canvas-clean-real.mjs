@@ -105,7 +105,7 @@ export function realFilm({ agent = true, six = false, ending = false } = {}) {
   const planned = (n) => versions(`p${n}`, [version(`v${n}-1`, { label: 'Planned', direction: 'Not built yet', state: 'not built', dur: 30 })]);
   parts.push(part(7, { plays: { from: 'nothing' }, film_in_s: t, film_out_s: t, duration_s: 0,
     choices: [planned(7), question('q7-1', 'Should the market come before the rain, or should the rain break into the market?', ['Market first, then the rain comes', 'Rain first'], ctx(1600)),
-      question('q7-2', 'Keep the long market shot?', ['Keep it', 'Cut it in half', 'Cut it'], ctx(300))],
+      question('q7-2', 'Keep the long market shot?', ['Keep', 'Cut it in half', 'Cut it'], ctx(300))],
     notes: [
       { id: 'n7-1', text: 'Less of the stalls, more faces', time: '2025-06-12T06:02:00Z', by: { relayed: true, lane: 'lane-story' } },
       { id: 'n7-2', text: 'The smoke shot is the best picture of the day; keep it whole if it fits the songs at all.', time: '2025-06-12T06:10:00Z', by: { relayed: true, lane: 'lane-story' } },

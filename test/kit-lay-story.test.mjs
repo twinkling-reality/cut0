@@ -75,7 +75,7 @@ test('a part whose happening takes a whole line to say is called by what it is f
 });
 
 test('two places that are one happening since two were joined are laid once, and it is said', (t) => {
-  const f = told(t, [...ORDER, { ...at('hp2', 'Once more', -0.5, 'It tears again.'), sets_up: 'hp2' }]); const { places, without, text } = linesOfStory(f.store, P, f.dir, { story: f.ref, reader });
+  const f = told(t, [...ORDER, { ...at('hp2', 'Once More', -0.5, 'It tears again.'), sets_up: 'hp2' }]); const { places, without, text } = linesOfStory(f.store, P, f.dir, { story: f.ref, reader });
   assert.deepEqual([places.length, without], [4, ['The sail tears: badly (place 5: its seconds are in The sail tears: badly already)']]); assert.doesNotMatch(text, /sets up/);
 });
 

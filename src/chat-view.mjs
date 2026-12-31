@@ -352,7 +352,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, ope
     return [
       `${film}: ${count}`, ...(lines.length ? ['', lines.join('  \n')] : []), '',
       ...(more ? [`${more} more in cut0.`] : []),
-      ...(rec.missing.length ? [`To bring ${rec.missing.length === 1 ? 'the missing clip' : 'the missing clips'} in: cut0, Settings, Add footage.`] : []),
+      ...(rec.missing.length ? [`To bring ${rec.missing.length === 1 ? 'the missing clip' : 'the missing clips'} in: cut0, Settings, Add Footage.`] : []),
       ...(rec.items.length ? [`Play them, with sound and what is said: ${open}`] : []),
     ].join('\n').trimEnd();
   }

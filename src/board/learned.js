@@ -94,7 +94,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
   const shortWords = (e, v) => { const [name, part] = [versionWords(v), v?.part ?? (e.wrong ?? e.right)?.version?.part]; const own = part && name.startsWith(`${part} `) ? name.slice(part.length + 1) : ''; return /^v\d/i.test(own) ? own : name; };
   // Under the line they stand by their number alone: "Opening 3" of the part Opening is v3 there.
   const lineWords = (v) => { const own = v.part && versionWords(v).startsWith(`${v.part} `) ? versionWords(v).slice(v.part.length + 1) : versionWords(v); return /^\d+$/.test(own) ? `v${own}` : own; };
-  const nameOf = (e) => (asking(e) ? (e.note?.version ? `Your note on ${shortWords(e, e.note.version)}` : e.found && e.wrong ? `Found in ${shortWords(e, e.wrong.version)}` : 'Your note') : e.name);
+  const nameOf = (e) => (asking(e) ? (e.note?.version ? `Your note on ${shortWords(e, e.note.version)}` : e.found && e.wrong ? `Found in ${shortWords(e, e.wrong.version)}` : 'Your Note') : e.name);
 
   // What cut0 heard decides it, not what it saw.
   const heardIn = (e) => e.see === 'sound';
@@ -423,7 +423,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
     const called = L.called && heardHere ? two.map(soundOf).find((x) => x?.called)?.called : null;
     const said = ask ? h('p', { class: 'ln-question' }, `${heardIn(e) ? 'Listen to' : 'Watch'} both. Which one would you keep?`, earlier(e) ? h('span', { class: 'ln-small', text: `From ${e.from_film.title}` }) : null)
       : h('div', { class: 'ln-said' }, h('h2', { class: 'ln-name', text: (called ?? e).name }), (called ?? e).line ? h('p', { class: 'ln-line', text: (called ?? e).line }) : null);
-    const answers = ask ? sides.map((_, i) => button({ class: 'ln-keep', 'data-side': i, onclick: () => keep(i) }, 'Keep this one')) : [lessons(e)];
+    const answers = ask ? sides.map((_, i) => button({ class: 'ln-keep', 'data-side': i, onclick: () => keep(i) }, 'Keep This One')) : [lessons(e)];
     fill(opened, [said, ...sides.map((x) => x.el), ...answers, L.line ? h('p', { class: 'ln-fault', text: L.line }) : null], `${e.id} ${ask}`);
     const over = place(opened.querySelector('.ln-question, .ln-said'), 0, 0, wide);
     const from = over.offsetHeight + 12;
@@ -436,7 +436,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
       x.el.classList.toggle('on', i === L.side);
       const mine = L.kept.has(e.id) ? L.kept.get(e.id) === i : !!last && last.right === (s.is === 'right');
       const strip = ask ? [h('b', { text: String(i + 1) })]
-        : [s.version ? h('b', { text: versionWords(s.version) }) : null, s.is === 'right' && e.wrong ? h('i', { class: 'ln-tick' }) : null, mine && two.length > 1 ? h('span', { class: 'ln-end', text: 'Your pick' }) : null];
+        : [s.version ? h('b', { text: versionWords(s.version) }) : null, s.is === 'right' && e.wrong ? h('i', { class: 'ln-tick' }) : null, mine && two.length > 1 ? h('span', { class: 'ln-end', text: 'Your Pick' }) : null];
       drawSide(x, i, e, s, { cw, ph, strip, soundH, says: ask ? `Play ${i + 1}` : `Play ${versionWords(s.version)}`, word: heardHere ? cutWord(e) : null });
     });
     for (const b of opened.querySelectorAll('.ln-keep')) place(b, Number(b.dataset.side) * (cw + PAIR.gap), from + ch + 12, 132, 32);
@@ -497,7 +497,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
 
   const row = (dt, ...dd) => h('div', {}, h('dt', { text: dt }), h('dd', {}, ...dd));
   const small = (text) => h('span', { class: 'ln-small', text });
-  const DID = { asked: 'Asked', 'told-apart': 'You picked', found: 'Found', used: 'Used', 'used-later': 'You picked' };
+  const DID = { asked: 'Asked', 'told-apart': 'You Picked', found: 'Found', used: 'Used', 'used-later': 'You Picked' };
   const whereWords = (e, y) => [y.where?.shot ? `Shot ${y.where.shot}` : null, y.where?.version ? shortWords(e, y.where.version) : null].filter(Boolean).join(' of ');
   function lessons(e) {
     const n = e.note;
@@ -516,7 +516,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
       !said && !list(e.you).length && !next ? null : h('section', { class: 'ln-lesson', 'data-who': 'you' }, h('h3', { text: 'You' }), h('dl', {}, said, ...list(e.you).map(done)),
         next ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'find', onclick: find }, `Look for it in ${shortWords(e, next.version)}`)) : null,
         e.kept ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'drop', onclick: () => drop(e) }, 'Remove')) : null),
-      a ? h('section', { class: 'ln-lesson', 'data-who': 'agents' }, h('h3', { text: 'Your agents' }),
+      a ? h('section', { class: 'ln-lesson', 'data-who': 'agents' }, h('h3', { text: 'Your Agents' }),
         // Its words, where they are not the entry's name already.
         a.rule?.text && bare(a.rule.text) !== bare(e.name) ? h('p', { class: 'ln-rule', text: a.rule.text }) : null,
         list(a.versions).length > 1 ? [past ? h('p', { class: 'ln-film', text: past }) : null, versionLine(a.versions, a.held_since, LESSONS - 32)] : null,
@@ -524,12 +524,12 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
         a.unsaid ? h('p', { class: 'ln-film ln-unsaid', text: a.unsaid }) : null,
         h('dl', {}, a.said > 1 ? row('You said it', h('span', { text: `At least ${a.said === 2 ? 'twice' : `${a.said} times`}` })) : null,
           // Before it is a rule nothing is broken or kept: it is where cut0 found it.
-          broke.length ? row(e.found ? 'Found in' : 'Broken in', h('span', { text: and(broke.map(versionWords)) })) : null,
-          a.held_since && !e.found ? row('Kept since', h('span', { text: versionWords(a.held_since) })) : null,
+          broke.length ? row(e.found ? 'Found In' : 'Broken In', h('span', { text: and(broke.map(versionWords)) })) : null,
+          a.held_since && !e.found ? row('Kept Since', h('span', { text: versionWords(a.held_since) })) : null,
           ...partRows(a.versions),
           a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: a.can_check ? `Not yet \u00b7 ${a.can_check}` : 'Not by cut0: it cannot measure this one' }))),
         a.can_check && a.rule ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'check', onclick: () => check(e) }, 'Add Check')) : null,
-        e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make it a rule')) : null,
+        e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make Rule')) : null,
         hereLine(e, a, past)) : null);
   }
   // Those that kept it in what was read of them, where that is not all: each with how much, the newest first, and
@@ -549,7 +549,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
     const words = broke.length ? `Broken in ${and(broke.map(versionWords))}` : !n ? null : n === all.length ? (n === 1 ? `Kept in ${versionWords(all[0])}` : `Kept in all ${n} versions`) : `Kept in ${n} ${n === 1 ? 'version' : 'versions'}`;
     // Of those that kept it together.
     const read = words && !broke.length && a.here.read ? `: ${a.here.read}` : '';
-    return h('div', { class: 'ln-here' }, h('p', { class: 'ln-film', text: title ?? 'This film' }), words ? h('p', { text: `${words}${read}` }) : null, versionLine(all.map((v) => ({ ...v, when: 'after' })), null, LESSONS - 32, { goes_on: true }));
+    return h('div', { class: 'ln-here' }, h('p', { class: 'ln-film', text: title ?? 'This Film' }), words ? h('p', { text: `${words}${read}` }) : null, versionLine(all.map((v) => ({ ...v, when: 'after' })), null, LESSONS - 32, { goes_on: true }));
   }
   // The versions his agents made, one line through them in the order they were made: pale until his note, then
   // the film's colour; broken where the version broke the rule.
@@ -577,7 +577,7 @@ export function createLearned({ api, project, title = null, changed: drawn, tech
     const all = versions.slice(-MOST);
     const broke = versions.filter((v) => v.broke);
     const at = (i) => Math.round(8 + (goes_on ? ((i + 1) * (w - 16)) / all.length : (i * (w - 16)) / (all.length - 1)));
-    const el = svg('svg', { class: 'ln-versions', width: w, height: 40, viewBox: `0 0 ${w} 40`, role: 'img', 'aria-label': `${broke.length ? `Broken in ${and(broke.map(versionWords))}` : 'Never broken'}${held ? `, kept since ${versionWords(held)}` : ''}` });
+    const el = svg('svg', { class: 'ln-versions', width: w, height: 40, viewBox: `0 0 ${w} 40`, role: 'img', 'aria-label': `${broke.length ? `Broken in ${and(broke.map(versionWords))}` : 'Never Broken'}${held ? `, kept since ${versionWords(held)}` : ''}` });
     all.forEach((v, i) => {
       const was = all[i - 1];
       if (was || goes_on) el.append(svg('path', { d: `M${was ? at(i - 1) + (was.broke ? GAP : 0) : 0} 12H${at(i) - (v.broke ? GAP : 0)}`, class: v.unsaid ? 'before' : `${v.when === 'after' ? 'since' : 'before'}${v.broke == null ? ' unknown' : ''}` }));

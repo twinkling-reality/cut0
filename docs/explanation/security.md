@@ -30,7 +30,7 @@ cookie out of that one browser only.
 
 ### Signing in on this Mac
 
-The page's Sign in asks cut0, and cut0 opens a window of macOS: which browser asks, a number, Cancel and Allow.
+The page's Sign In asks cut0, and cut0 opens a window of macOS: which browser asks, a number, Cancel and Allow.
 The page shows the same number, and Allow signs that one browser in.
 
 - Only the board's own page on this Mac may ask: the exact origin, as for every owner route. A script can send a
@@ -39,13 +39,13 @@ The page shows the same number, and Allow signs that one browser in.
   window.
 - The answer comes from the window alone. No route, tool or key of cut0's gives it. Return and Esc are Cancel.
 - The number is for your eyes: press Allow only when the page in front of you shows it. The browser's name says
-  which app asks, not which page or who pressed Sign in there.
+  which app asks, not which page or who pressed Sign In there.
 - One window at a time, which no other ask takes the place of. It ends after a minute, and with its page. Five
   asks in ten minutes.
 - The session goes once, to the page that asked. Who was let in and when is in `signed-in.jsonl` in the key folder,
   and in cut0's own log file.
 
-An agent that works in your own browser can press Sign in there, and a program you gave control of this Mac
+An agent that works in your own browser can press Sign In there, and a program you gave control of this Mac
 (Accessibility) can press Allow. So allow only what you asked for yourself.
 
 Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action

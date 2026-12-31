@@ -147,8 +147,9 @@ export function standBefore(Server, made) {
   Server.prototype.emit = function emit(event, req, res, ...more) {
     if (event !== 'request') return real.call(this, event, req, res, ...more);
     const path = req.url.split('?')[0];
-    // A clip that cannot be had for a moment, or never: `made.fails(path)` says so.
-    if (made.fails?.(path)) { send(res, 503, {}); return true; }
+    // A clip cut0 is still making (true), or one that cannot be had (its status): `made.fails(path)` says so.
+    const fails = made.fails?.(path);
+    if (fails) { send(res, fails === true ? 503 : fails, {}); return true; }
     const read = req.method === 'GET' ? made.route(path, new URL(req.url, 'http://x').searchParams) : undefined;
     if (read !== undefined) { send(res, 200, read); return true; }
     // What was met of a technique.

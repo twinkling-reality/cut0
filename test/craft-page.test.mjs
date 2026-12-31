@@ -60,7 +60,7 @@ test('a technique pressed plays its place with it and without it at one moment, 
   assert.deepEqual([await stands(), await sound()], [0, alone]);
   assert.deepEqual(await words('.story-is > .on'), [WHAT]);
   assert.deepEqual(await words('.craft-here'), [`${HERE} “${WHY}” your agent`], 'and why it is there, each with whose word it is');
-  assert.deepEqual([await words('.story-place'), await words('.craft-more')], [[], ['How to do it', 'Where to try it']]);
+  assert.deepEqual([await words('.story-place'), await words('.craft-more')], [[], ['How To', 'Where to Try']]);
 
   // Without it: the clip lies over the picture, heard, and the other goes along silent at the same moment.
   await press('[data-side="without"]');
@@ -100,7 +100,7 @@ test('a technique pressed plays its place with it and without it at one moment, 
   assert.deepEqual([await words('.craft-how'), await words('.craft-why')], [[], ['Somebody is still speaking when this shot ends: “and here it comes again” Let them finish over the next one.']]);
   assert.equal(await ev('return document.querySelectorAll(".craft-stage video").length'), 0, 'it is the film again');
   await wait('!document.querySelector(".cut-picture > video").paused && document.querySelector(".craft-switch").hidden');
-  assert.deepEqual(await words('[data-act="try"]'), ['Make a version']);
+  assert.deepEqual(await words('[data-act="try"]'), ['Make Version']);
   const before = f.d.store.db.prepare("SELECT count(*) AS n FROM precedents").get().n;
   await press('[data-act="try"]');
   await wait('!document.querySelector("[data-act=try]") && !!document.querySelector(".craft-next .craft-asked")');

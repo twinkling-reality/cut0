@@ -52,7 +52,7 @@ function words() {
   if (K.down === 'stopped') return [fault('cut0 stopped.'), 'This page goes on when it runs again.'];
   if (K.down === 'starting') return ['cut0 is still starting.', 'Trying again.'];
   if (K.down) return [fault('cut0 is not answering.'), 'Trying again.'];
-  if (K.closed) return (K.way ?? [SIGNED_OUT, { text: 'Sign in', run: () => signs(K.says) }]).filter(Boolean);
+  if (K.closed) return (K.way ?? [SIGNED_OUT, { text: 'Sign In', run: () => signs(K.says) }]).filter(Boolean);
   if (K.other) return ['cut0 was updated.', 'Reload this page.'];
   if (K.asleep) return ['This Mac was asleep.', 'Catching up.'];
   return K.notice;

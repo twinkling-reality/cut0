@@ -28,7 +28,7 @@ const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '
 const tidy = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const versionOf = (v) => (v.part && !plain(v.label).includes(plain(v.part)) ? `${v.part}, ${v.label ?? ''}` : v.label ?? '');
-const REACH = { work: 'This film', person: 'All my work' };
+const REACH = { work: 'This Film', person: 'All Films' };
 
 // The rows, in order: what waits, then what stands; one dropped here keeps its place. { key, kind, e }.
 export function rowsOf({ entries = [], offered = [], project }, dropped = new Map()) {
@@ -42,14 +42,14 @@ export function answersFor({ kind, key, e }, project) {
   const op = { op: 'rule', project };
   const level = e.agents?.rule?.level ?? 'work';
   if (kind === 'offer') {
-    return [{ id: 'work', label: 'Keep for this film', send: { ...op, suggestion: key, level: 'work' } }, { id: 'person', label: 'Keep for all my work', send: { ...op, suggestion: key, level: 'person' } },
+    return [{ id: 'work', label: 'Keep for This Film', send: { ...op, suggestion: key, level: 'work' } }, { id: 'person', label: 'Keep for All Films', send: { ...op, suggestion: key, level: 'person' } },
       { id: 'change', label: 'Change' }, { id: 'drop', label: 'Drop', send: { ...op, suggestion: key, drop: true } }];
   }
-  if (kind === 'dropped') return [{ id: 'back', label: 'Take back', send: { ...op, take_back: key } }];
+  if (kind === 'dropped') return [{ id: 'back', label: 'Take Back', send: { ...op, take_back: key } }];
   // One passed on from a chat is checked once he has pressed it himself.
   return [...(e.agents?.can_check ? [{ id: 'check', label: 'Add Check', send: { ...op, rule: key, level } }] : []),
-    ...(level === 'work' ? [{ id: 'person', label: 'Keep for all my work', send: { ...op, rule: key, level: 'person' } }] : []), { id: 'change', label: 'Change' },
-    { id: 'drop', label: level === 'work' ? 'Drop' : 'Drop for all my work', send: { ...op, rule: key, drop: true } }];
+    ...(level === 'work' ? [{ id: 'person', label: 'Keep for All Films', send: { ...op, rule: key, level: 'person' } }] : []), { id: 'change', label: 'Change' },
+    { id: 'drop', label: level === 'work' ? 'Drop' : 'Drop for All Films', send: { ...op, rule: key, drop: true } }];
 }
 // What became of it in the film it came from, as counted there; nothing of one that nothing checks.
 export function becameOf(a) {

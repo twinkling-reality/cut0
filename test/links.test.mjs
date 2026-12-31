@@ -74,7 +74,7 @@ const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null;
     rows: Object.fromEntries([...document.querySelectorAll('.film-known .facts-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])),
     // The others under the part, by their own short names; the one in hand, by its card or by what is known of it.
     versions: [...document.querySelectorAll('.card.version')].map(named), small: t('.facts-small'), does: t('.facts-name'), use: !!document.querySelector('.film-known [data-command="use"]'),
-    chosen: marked ? named(marked) : t('.facts-small')?.replace(/^(In the film now|Newest|Was in the film|Not in the film), /, '').split(', ')[0] ?? null,
+    chosen: marked ? named(marked) : t('.facts-small')?.replace(/^(In the Film Now|Newest|Was in the Film|Not in the Film), /, '').split(', ')[0] ?? null,
     question: t('.reading-question'), who: t('.reading-who'), corner: t('.chapter-fixed .frame-command[data-command="next"] .frame-label'), hash: location.hash, views: document.querySelectorAll('[data-view]').length };`;
 
 test('the page opens on what the address names, the newer one a press away, gone or not', { skip, timeout: 240000 }, async () => {
@@ -148,7 +148,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     await key('u', 'KeyU');
     await waitFor(() => f.d.store.listPrecedents({ project: P }).some((p) => p.kind === 'pick' && JSON.stringify(p).includes(`"${two}"`)), { timeoutMs: 15000 });
     await go();
-    await until('the film as it was before, read', (s) => !/^In the film now/.test(s.small));
+    await until('the film as it was before, read', (s) => !/^In the Film Now/.test(s.small));
     assert.equal((await ev(SEEN)).chosen, 'Two', 'still the one in his hand');
     await key('v', 'KeyV');
     await waitFor(() => ev('return document.querySelector(".chapter-ask-field")?.offsetParent != null'), { timeoutMs: 15000 });
@@ -157,7 +157,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     await key('Enter');
     await waitFor(() => f.d.store.getBranch(two).verdict, { timeoutMs: 15000 });
     await tab.send('Fetch.disable');
-    const used = await until('it is the one in the film', (s) => /^In the film now, Two/.test(s.small));
+    const used = await until('it is the one in the film', (s) => /^In the Film Now, Two/.test(s.small));
     assert.equal(used.chosen, 'Two');
 
     // The first the address names is in hand, also when another stands before it in the row.
@@ -173,7 +173,7 @@ test('the page opens on what the address names, the newer one a press away, gone
       await waitFor(async () => { await f.look(); return f.d.store.getBranch(f.branch(n)).state === 'done'; }, { timeoutMs: 20000 });
     }
     await open([f.branch('evening-v1'), f.branch('evening-v2')]);
-    assert.doesNotMatch((await until('the two', (s) => s.chosen)).small, /^In the film/);
+    assert.doesNotMatch((await until('the two', (s) => s.chosen)).small, /^In the Film/);
     // An arrow while one plays plays the next at once.
     const plays = () => ev("const e = document.querySelector('.film-player video'); return e && !e.paused ? e.dataset.preview : null");
     await key(' ', 'Space');
@@ -190,7 +190,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     await until('his pick', (s) => !s.use);
     f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: 'a0000000000008810', path: '/made/late/tide.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: true } });
     f.d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, '/made/late', 'scan', 'done', '[]', '{}', ?)").run(P, new Date().toISOString());
-    await until('in the film', (s) => /^In the film now, /.test(s.small));
+    await until('in the film', (s) => /^In the Film Now, /.test(s.small));
 
     // Made after the page has read the film and before its stream is open: it is there all the same.
     await tab.navigate('about:blank');

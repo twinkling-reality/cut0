@@ -58,7 +58,7 @@ export function firstOf(f) {
   if (!f.count) return live ? { state: 'finding', ...said, act: null } : bad ? { state: 'wrong', ...said, act: again ?? 'add' } : { state: 'nothing', ...said, act: 'add' };
   return { state: live ? 'reading' : 'ready', ...said, act: again ? again : !f.chats.length ? 'connect' : !f.premise ? 'premise' : !f.ask ? 'ask' : null };
 }
-export const ACTS = { add: 'Add footage', again: 'Try again', connect: 'Connect Chat', premise: 'Say what the film is', ask: 'Ask for a first cut' };
+export const ACTS = { add: 'Add Footage', again: 'Try Again', connect: 'Connect Chat', premise: 'Describe Film', ask: 'Request First Cut' };
 // What is typed for each act in the one panel: its field's words, and Return's. A first cut is asked
 // of one chat, named there: the one last heard from (an ask that names nobody reaches no inbox).
 export const FIELDS = { add: ["The folder's full path", 'Add'], premise: ['What the film is, in one sentence', 'Save'], ask: ['What NAME should cut first', 'Send'] };
@@ -71,7 +71,7 @@ export function pathOf(text) {
 }
 // A film made from a folder takes the folder's name, and an id made from that name which no film has:
 // small letters, digits and dashes, as the engine asks of one (refusal.mjs checkProjectId).
-export const PLAIN_TITLE = 'New film';
+export const PLAIN_TITLE = 'New Film';
 export function filmFrom(folder, taken = []) {
   const name = String(folder ?? '').split('/').filter(Boolean).at(-1)?.replace(/\s+/g, ' ').trim() ?? '';
   const title = name.slice(0, 200) || PLAIN_TITLE;

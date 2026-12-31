@@ -45,7 +45,7 @@ test('Play film stays in the top line; the length and then the name give way', {
               if (title === SHORT) assert.deepEqual([s.whole, s.count], [true, true], 'a short name stands whole, with the length');
               if (title === LONG && w < 1280) assert.equal(s.count, false, 'a long one: the length gives way first');
               if (!s.whole) assert.equal(s.dots, 'ellipsis', 'a name cut ends in its dots');
-              t.diagnostic(`${w} ${title.length}: name ${s.whole ? 'whole' : 'cut'} ${Math.round(s.name.left)} to ${Math.round(s.name.right)}, length ${s.count ? 'shown' : 'gone'}, Play film ${Math.round(s.play.left)} to ${Math.round(s.play.right)} top ${Math.round(s.play.top)}, views from ${Math.round(s.views.left)}`);
+              t.diagnostic(`${w} ${title.length}: name ${s.whole ? 'whole' : 'cut'} ${Math.round(s.name.left)} to ${Math.round(s.name.right)}, length ${s.count ? 'shown' : 'gone'}, Play Film ${Math.round(s.play.left)} to ${Math.round(s.play.right)} top ${Math.round(s.play.top)}, views from ${Math.round(s.views.left)}`);
               // Another view's line has no Play film and is as it was.
               await p.ev("[...document.querySelectorAll('.frame-view')].find((v) => v.dataset.view === 'footage').click();");
               await p.wait("return !!document.querySelector('body > .page .frame-line .frame-title')");

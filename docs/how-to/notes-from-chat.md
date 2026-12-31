@@ -46,13 +46,13 @@ the first note's id in `supersedes`. A no moves with it and stays a no. Only the
 do that, with the same words of the same cut, and only until another cut was sent: from then on the no stays where it is, and
 you lift it on the board. A stretch you said not to touch is never moved so.
 
-"Keep it" and "don't touch it" are two things. A shot you keep may stand anywhere in the film, next to anything. For
+"Keep" and "don't touch it" are two things. A shot you keep may stand anywhere in the film, next to anything. For
 "0:20 to 0:27 is perfect, don't touch it" the verdict is `"lock"`: that stretch stays as it is there, the same shots in
 the same order, each as long and shown as it was, right after one another, with the same sound, the song at the same
 place of itself. It may start earlier or later when something before it changes. A yes in such plain words ("don't touch
 it", "leave it as it is") is taken as a lock too, and `say_back` says which of the two it was.
 
-A no to a shot you keep ("4:05 a bit long") is a note about it, and it stays kept. "Stop keeping 4:05" stops that: a
+A no to a shot you keep ("4:05 a bit long") is a note about it, and it stays kept. "Stop Keeping 4:05" stops that: a
 verdict `"reversal"` with its time. "You can change 0:22" ends a lock the same way, for the whole stretch, and of its sound alone
 [at that place](#when-a-cut-changes-what-you-said-not-to-touch). An agent can take back what you said in the chat, never a shot you kept by
 liking it on the Film page.
@@ -86,7 +86,7 @@ pressed. Where you pressed Not Sure, a yes or a no you say in the chat later set
 
 "No shot longer than 4 seconds" and "never the same moment twice" are rules. The agent passes them on with the verdict
 `"rule"`, and every chat of this film is told them at once, in your words. cut0 checks one from the moment you keep it
-yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Add Check under Learned.
+yourself: in Settings under Film Rules, with Keep for This Film or Keep for All Films, or with Add Check under Learned.
 Until then it says that nothing checks it yet, and what it would catch. An agent makes no check in your name.
 
 ## When you say how you always want it
@@ -96,7 +96,7 @@ know it. So the agent that passes it on is told to ask you, once: "You said 'nev
 that hold for this film, or for every film?"
 
 - **This film**, or a plain yes: it is a rule of this film from then on, in your words.
-- **Every film**: the same, and it waits under Suggested in Settings for one press of yours, Keep for all my work. No agent
+- **Every film**: the same, and it waits under Suggested in Settings for one press of yours, Keep for All Films. No agent
   can do that part for you.
 - **Neither**: it stays a note, and no agent asks again.
 

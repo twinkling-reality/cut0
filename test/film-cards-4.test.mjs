@@ -45,8 +45,8 @@ test('where Final Cut still plays an older cut, a part is the version in the fil
     // By the mouse. Open: that version, what it plays, and what is asked while it plays is about it.
     await p.press('.card.part[data-key$="' + f.S.Opening + '"]', 900);
     s = await see();
-    assert.match(s.small, /^In the film now, v2, .*5 shots$/);
-    assert.deepEqual([s.cards[0][1], pictures(s)], ['In the film now, v2', ['net', 'boat', 'rope']]);
+    assert.match(s.small, /^In the Film Now, v2, .*5 shots$/);
+    assert.deepEqual([s.cards[0][1], pictures(s)], ['In the Film Now, v2', ['net', 'boat', 'rope']]);
     // The technique cut0 found in it, not one of the older cut.
     s = await until('its technique', (x) => x.rows.some(([k]) => k === 'Technique'), 15000);
     assert.match(s.rows.find(([k]) => k === 'Technique')[1], /\bHold\b/i);
@@ -72,7 +72,7 @@ test('where Final Cut still plays an older cut, a part is the version in the fil
     await p.key('Right');
     await p.key('Return', 900);
     s = await see();
-    assert.match(s.small, /^In the film now, v2, /);
+    assert.match(s.small, /^In the Film Now, v2, /);
     await p.key('Space');
     assert.deepEqual((await until('the next plays', (y) => y.plays)).plays, ['boat', 8]);
     await p.key('Esc', 500);
@@ -93,7 +93,7 @@ test('where Final Cut still plays an older cut, a part is the version in the fil
     await p.press(`.card.part[data-key="part:${f.S.Market}"]`, 900);
     await p.press(`.card.version[data-key="vrow:${f.option(await f.story(), 'Market', 'v1').id}"]`, 700);
     await p.press('.film-known .act[data-command="use"]', 900);
-    s = await until('his pick', (y) => y.cards[1][2] === 'gull' && /^In the film now, v1, /.test(y.small));
+    s = await until('his pick', (y) => y.cards[1][2] === 'gull' && /^In the Film Now, v1, /.test(y.small));
     await p.key('Esc', 700);
     await p.key('Esc', 700);
     s = await see();
@@ -167,7 +167,7 @@ test('a part whose version came after its old cut, one that is being made, a pic
     assert.deepEqual([s.cards, s.long], [[['Dawn', '0:38'], ['Ferry', '2:19'], ['Valley', '0:49'], ['The long drive north', '1:12'], ['Harbour', '0:46'], ['Low tide', '1:32']].map((c, i) => [...c, pictures[i]]), '7 min 16 s']);
     const plays = async (what, is) => { await p.wait("return document.querySelector('video.chapter-play')"); s = await look(); assert.deepEqual([s.plays, s.cards.map((c) => c[2])], [is, pictures], what); await p.key('Esc', 400); };
     // By the mouse: open, Play, Shots; the older cut stands last among the versions there.
-    for (const [id, small, is] of [['p1', /^In the film now, v3, /, 'pv-p1-v3'], ['p4', /^In the film now, v2, /, 'pv-p4-v2'], ['p5', /^In the film now, v1, /, 'pv-p5'], ['p6', /^In the film now, v2, /, 'pv-p6-v2']]) {
+    for (const [id, small, is] of [['p1', /^In the Film Now, v3, /, 'pv-p1-v3'], ['p4', /^In the Film Now, v2, /, 'pv-p4-v2'], ['p5', /^In the Film Now, v1, /, 'pv-p5'], ['p6', /^In the Film Now, v2, /, 'pv-p6-v2']]) {
       await p.press(`.card.part[data-key="part:${id}"]`, 800);
       s = await look();
       assert.match(s.small, small);

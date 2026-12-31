@@ -267,7 +267,7 @@ test('who, what and where is in the film, and how much', { skip, timeout: 900000
       // The top line: the film's name, then its length. The lists: the read's counts.
       assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top .frame-line-left > span')].map((e) => e.textContent);"), [TITLE, '10 min 58 s'], `${size}: the top line`);
       const lists = await p.ev("return [...document.querySelector('.pg-groups .grp-list').children].filter((e) => !e.matches('.grp-pale')).map((e) => (e.classList.contains('grp-strip') ? e.querySelector('.grp-heading').textContent : [e.dataset.row, e.querySelector('.grp-text').textContent, e.querySelector('.grp-count').textContent]));");
-      assert.deepEqual(lists, ['Clips', 'People', ['film:people', 'In the film', String(COUNTS.people)], ['unused:people', 'Not used', String(COUNTS.unusedPeople)], 'Things', 'Places', 'Said', 'Sound', 'Taken', 'Techniques'], `${size}: the people's two lists and their counts, the other headings closed`);
+      assert.deepEqual(lists, ['Clips', 'People', ['film:people', 'In the Film', String(COUNTS.people)], ['unused:people', 'Not Used', String(COUNTS.unusedPeople)], 'Things', 'Places', 'Said', 'Sound', 'Taken', 'Techniques'], `${size}: the people's two lists and their counts, the other headings closed`);
       // One on both sides is one person: the heading counts it once.
       const together = (kind) => String(presence.film[kind].length + presence.unused[kind].filter((x) => !presence.film[kind].some((y) => y.id === x.id)).length);
       assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip')].slice(1, 4).map((e) => [e.dataset.section, e.querySelector('.grp-count').textContent, e.classList.contains('open'), getComputedStyle(e.querySelector('.grp-bar')).backgroundColor]);"),
@@ -741,7 +741,7 @@ test("a person's best moments, eight at a time", { skip, timeout: 600000 }, asyn
       for (const m of list.slice(0, 8)) assert.ok(d.stillAsks.includes(`${m.asset}@${m.peak_s}`), `${size}: the still at the moment's peak is asked (${name(m)})`);
       // Every fact has its unit: a time, or how many clips. No count that says of what only to who made it.
       const facts = await p.ev("return [...document.querySelectorAll('.bd-rows dd')].map((e) => e.textContent);");
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent);"), ['In the film', 'Seen in', 'Not used'], `${size}: the facts in order`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent);"), ['In the Film', 'Seen In', 'Not Used'], `${size}: the facts in order`);
       assert.ok(facts.every((x) => /(\d (s|min|h|clips?|percent)|under 1 s)$/.test(x)), `${size}: each with its unit (${facts.join(' | ')})`);
       const { mark } = await p.ev(FACE);
       assert.ok(mark, `${size}: at rest the mark is round the face`);
@@ -842,7 +842,7 @@ test("a person's best moments, eight at a time", { skip, timeout: 600000 }, asyn
       await p.wait(READY);
       await pause(500);
       assert.equal(await p.ev(STRIP), null, 'no row of moments');
-      assert.deepEqual(await p.ev("return [[...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent), document.querySelectorAll('.pg-said:not([hidden])').length];"), [['In the film', 'Seen in', 'Not used'], 0], 'the facts as before, nothing said');
+      assert.deepEqual(await p.ev("return [[...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent), document.querySelectorAll('.pg-said:not([hidden])').length];"), [['In the Film', 'Seen In', 'Not Used'], 0], 'the facts as before, nothing said');
       await faceMarked(p, presence.film.people[0].sample_box, 'a read refused');
       await clean(p, 'a newer read refused');
       assert.deepEqual(p.errors.filter((e) => !/500|404/.test(e)), []);
@@ -900,7 +900,7 @@ test('a place by the places read', { skip, timeout: 600000 }, async () => {
         assert.deepEqual([es.length ? String(es.length) : String(x.assets), from(es)], want[x.label], `the made-up read puts ${want[x.label][0]} clips at ${x.label}`);
         assert.deepEqual([await p.ev(ddOf('clips')), await p.ev(ddOf('from'))], [inClips(want[x.label][0]), want[x.label][1]], `${size}: ${x.label}: its clips, and where from`);
         const notUsed = presence.unused.places.some((y) => y.id === x.id);
-        assert.deepEqual(await p.ev(labels), ['In the film', 'Seen in', want[x.label][1] && 'From', notUsed && 'Not used'].filter(Boolean), `${size}: ${x.label}: a fact only when it has something to say`);
+        assert.deepEqual(await p.ev(labels), ['In the Film', 'Seen In', want[x.label][1] && 'From', notUsed && 'Not Used'].filter(Boolean), `${size}: ${x.label}: a fact only when it has something to say`);
         if (x.label === HARBOUR.label) await p.shot('40-place-gps-and-nearby');
         await clean(p, `${size} ${x.label}`);
       }
@@ -1003,7 +1003,7 @@ test('the songs the film plays', { skip, timeout: 600000 }, async () => {
       assert.equal(await p.ev(openList), 'film:people', `${size}: PEOPLE still open`);
       await p.ev(openHeading('sound'));
       await p.wait(opens('film:songs'));
-      assert.deepEqual(await p.ev(SOUND), ['Songs in the film 5'], `${size}: the list`);
+      assert.deepEqual(await p.ev(SOUND), ['Songs in the Film 5'], `${size}: the list`);
       await pause(300);
 
       // The songs in film order, no pictures: lines under the name of the part each first plays in.
@@ -1022,10 +1022,10 @@ test('the songs the film plays', { skip, timeout: 600000 }, async () => {
       for (const x of mid) { run = x.head ? 0 : run + 1; assert.ok(run <= 10, `${size}: no more than ten lines under one heading`); }
       // The first is chosen: its heading open, no picture, its facts from the top of the right box.
       const facts = [
-        [['Length', '3 min 32 s'], ['Tempo', '96 bpm'], ['Next song', 'Low Tide'], ['Joins at', '4:54']],
-        [['Length', '3 min 4 s'], ['Tempo', '120 bpm'], ['Next song', 'Long Way Round'], ['Joins at', '6:51']],
+        [['Length', '3 min 32 s'], ['Tempo', '96 bpm'], ['Next Song', 'Low Tide'], ['Joins At', '4:54']],
+        [['Length', '3 min 4 s'], ['Tempo', '120 bpm'], ['Next Song', 'Long Way Round'], ['Joins At', '6:51']],
         [['Length', '4 min 12 s']],
-        [['Length', '2 min 24 s'], ['Tempo', '128 bpm'], ['Next song', 'Evening Song'], ['Joins at', '8:29']],
+        [['Length', '2 min 24 s'], ['Tempo', '128 bpm'], ['Next Song', 'Evening Song'], ['Joins At', '8:29']],
         [['Length', '3 min 18 s'], ['Tempo', '85 bpm']],
       ];
       const names = want.filter((x) => x.length === 2).map((x) => x[0]);
@@ -1072,7 +1072,7 @@ test('the songs the film plays', { skip, timeout: 600000 }, async () => {
       await p.ev(pickList('film:songs'));
       await pause(300);
       assert.deepEqual((await p.ev(MIDDLE)).filter((x) => !x.head).map((x) => x.text), ['Song 1', 'Song 2', 'Song 3', 'Song 4', 'Song 5']);
-      assert.deepEqual((await p.ev(FACTS))[2], ['Next song', 'Song 2']);
+      assert.deepEqual((await p.ev(FACTS))[2], ['Next Song', 'Song 2']);
       await clean(p, 'songs by their numbers');
       await p.close();
     }

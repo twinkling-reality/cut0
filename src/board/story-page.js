@@ -92,10 +92,10 @@ export async function openStory({ api, project, title, connect = () => {}, film 
   me.posters = new Map();
   me.top = h('div', {});
   me.names = h('div', { class: 'sp-stories', role: 'group', 'aria-label': 'Stories' });
-  me.own = h('button', { class: 'sp-act sp-own', type: 'button', 'data-act': 'begin', text: 'Begin one yourself', onmousedown: quiet, onclick: () => startOwn() });
+  me.own = h('button', { class: 'sp-act sp-own', type: 'button', 'data-act': 'begin', text: 'Start Story', onmousedown: quiet, onclick: () => startOwn() });
   me.head = h('div', { class: 'sp-head' });
   me.path = createPath({ picture: (id, el, w, hh) => put(el, me.byId.get(happeningOf(id)), `line:${id}`, takeHere(id)), press: (id) => pressed(id), grab, from: comesFrom, mark: markOf, write: (id, job) => changeAt(id, { do: 'set', job }), word: (id) => doesHere(id)?.word ?? null });
-  me.card = h('section', { class: 'sp-card', 'aria-label': 'The story' }, me.head, me.path.el, h('div', { class: 'sp-empty' }));
+  me.card = h('section', { class: 'sp-card', 'aria-label': 'Story' }, me.head, me.path.el, h('div', { class: 'sp-empty' }));
   me.days = createDays({ picture: (key, el, w, hh, x) => put(el, x.clips ? x : { best: takeOfClip(x), clips: [x] }, x.clips ? `day:${key}` : `clip:${key}`), press: (id) => pressed(id, true), grab, over: (id) => { if (me.over === id) return; me.over = id; drawPoolHead(); } });
   me.poolHead = h('div', { class: 'sp-pool-head' });
   me.search = h('input', { class: 'field in-row sp-find', type: 'text', placeholder: 'Search', 'aria-label': 'Search what happened', spellcheck: 'false', autocomplete: 'off', enterkeyhint: 'search', oninput: () => { me.find = me.search.value; look(); } });
@@ -709,13 +709,13 @@ const heldNow = () => P.byId.get(P.hand)?.held === 'held';
 function commands() {
   const me = P;
   const back = (label = 'Back') => ({ id: 'back', keys: ['Esc'], label });
-  if (me.plays) return [me.plays.list.length > 1 && !me.plays.list[0].url && { id: 'along', keys: ['\u2190', '\u2192'], label: 'Moments' }, { id: 'play', keys: ['Space'], label: me.player.going ? 'Pause' : 'Play' }, { id: 'full', keys: ['F'], label: 'Full screen' }, back()].filter(Boolean);
-  if (me.clips) return [{ id: 'along', keys: ['\u2190', '\u2192'], label: 'Clips' }, canUse() && { id: 'use', keys: ['\u21b5'], label: 'Use this one' }, { id: 'play', keys: ['Space'], label: 'Play' }, back()].filter(Boolean);
+  if (me.plays) return [me.plays.list.length > 1 && !me.plays.list[0].url && { id: 'along', keys: ['\u2190', '\u2192'], label: 'Moments' }, { id: 'play', keys: ['Space'], label: me.player.going ? 'Pause' : 'Play' }, { id: 'full', keys: ['F'], label: 'Full Screen' }, back()].filter(Boolean);
+  if (me.clips) return [{ id: 'along', keys: ['\u2190', '\u2192'], label: 'Clips' }, canUse() && { id: 'use', keys: ['\u21b5'], label: 'Use This One' }, { id: 'play', keys: ['Space'], label: 'Play' }, back()].filter(Boolean);
   const undoes = canUndo() && { id: 'undo', keys: ['Z'], label: 'Undo' };
   if (me.begins) return [undoes, back('Done')].filter(Boolean);
   const plays = me.hand && !heldNow() && { id: 'play', keys: ['Space'], label: 'Play' };
-  if (momentNow()) return [!undoes && { id: 'along', keys: ['\u2190', '\u2192'], label: 'Moments' }, { id: 'move', keys: ['\u21e7', '\u2190', '\u2192'], label: 'Move' }, plays, { id: 'out', keys: ['\u232b'], label: 'Take out' }, undoes].filter(Boolean);
-  return [me.happenings.length > 1 && { id: 'time', keys: ['\u2191', '\u2193'], label: 'In time' }, storyNow() && !heldNow() && { id: 'put', keys: ['\u21b5'], label: 'Put it in' }, plays, undoes, me.find ? back() : null].filter(Boolean);
+  if (momentNow()) return [!undoes && { id: 'along', keys: ['\u2190', '\u2192'], label: 'Moments' }, { id: 'move', keys: ['\u21e7', '\u2190', '\u2192'], label: 'Move' }, plays, { id: 'out', keys: ['\u232b'], label: 'Take Out' }, undoes].filter(Boolean);
+  return [me.happenings.length > 1 && { id: 'time', keys: ['\u2191', '\u2193'], label: 'By Time' }, storyNow() && !heldNow() && { id: 'put', keys: ['\u21b5'], label: 'Put In' }, plays, undoes, me.find ? back() : null].filter(Boolean);
 }
 function run(id) {
   const me = P;
@@ -902,7 +902,7 @@ function drawHead() {
     h('p', { class: 'sp-cost', title: cost ? `But ${cost}` : null }, ...(cost ? [h('b', { text: 'But' }), ` ${cost}`] : [])),
     its ? h('button', { class: 'sp-act first', type: 'button', 'data-act': 'watch', onmousedown: quiet, onclick: () => me.film(), text: `Watch ${cutName(its.name)}` }) : null,
     made && isChosen(s) ? h('span', { class: 'sp-chosen', text: me.there === false ? 'To be made, once a chat is connected' : 'Your agent is to make this one' }) : null,
-    made ? h('button', { class: `sp-act${isChosen(s) ? '' : ' first'}`, type: 'button', 'data-act': 'choose', onmousedown: quiet, onclick: () => choose() }, h('b', { text: isChosen(s) ? 'Not this one' : 'Make this one' }), isChosen(s) || small() || innerWidth < 1200 ? null : h('span', { text: 'your agent cuts it in this order' })) : null,
+    made ? h('button', { class: `sp-act${isChosen(s) ? '' : ' first'}`, type: 'button', 'data-act': 'choose', onmousedown: quiet, onclick: () => choose() }, h('b', { text: isChosen(s) ? 'Not this one' : 'Make This One' }), isChosen(s) || small() || innerWidth < 1200 ? null : h('span', { text: 'your agent cuts it in this order' })) : null,
   ], me.story ?? '');
   me.head.hidden = !s;
   drawEmpty();
@@ -922,18 +922,18 @@ function drawEmpty() {
   let line;
   let acts = [];
   if (me.begins || s) line = small() ? 'Press what happened, in the order you want.' : 'Press what happened below, in the order you want.';
-  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; if (!me.wrong) acts = [act('film', 'Add footage', true, () => me.film())]; }
+  else if (!me.happenings.length) { line = me.wrong ?? 'There is no footage yet.'; if (!me.wrong) acts = [act('film', 'Add Footage', true, () => me.film())]; }
   else if (working) line = working;
   else if (sent) line = me.there === false ? 'Your agent hears it once a chat is connected.' : 'Your agent has been asked.';
   else if (!told) {
     line = 'Nobody has looked at what was filmed yet.';
-    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Ask your agent to look through it', true, () => say('Look through what was filmed, and write down what happens in each part of it.', false))];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Request Review', true, () => say('Look through what was filmed, and write down what happens in each part of it.', false))];
   } else if (me.happenings.some((x) => !x.title)) {
     line = 'Not all of it has been looked at yet.';
-    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Ask your agent to look through the rest', true, () => say('Look through what is left of what was filmed, and write down what happens in each part of it.', false)), act('begin', 'Begin a story yourself', false, () => { me.begins = true; draw(); })];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('look', 'Review the Rest', true, () => say('Look through what is left of what was filmed, and write down what happens in each part of it.', false)), act('begin', 'Start Story', false, () => { me.begins = true; draw(); })];
   } else {
     line = 'Your agent has not offered a story.';
-    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('offer', 'Ask for two or three', true, () => say('Offer me two or three ways to tell this film.', false)), act('begin', 'Begin one yourself', false, () => { me.begins = true; draw(); })];
+    acts = [me.there === false ? act('connect', 'Connect Chat', true, () => me.connect()) : act('offer', 'Request Stories', true, () => say('Offer me two or three ways to tell this film.', false)), act('begin', 'Start Story', false, () => { me.begins = true; draw(); })];
   }
   fill(box, [h('p', { text: line }), acts.length ? h('div', { class: 'sp-acts' }, ...acts) : null], line);
 }
@@ -1067,15 +1067,15 @@ function drawSide() {
       m?.technique ? h('button', { class: 'sp-tech', type: 'button', 'data-act': 'technique', title: 'Play it with this and without (T)', 'aria-busy': me.making ? 'true' : null, onmousedown: quiet, onclick: () => playTwo() }, h('b', { text: m.technique.name }), ` ${m.technique.what ?? ''}`) : null,
       m?.technique && had ? h('p', { class: 'sp-what' }, h('button', { class: 'sp-had', type: 'button', 'data-act': 'before', title: 'Play this one, then that one', onmousedown: quiet, onclick: () => playBefore(m, had) }, `You had it in \u201c${had.film}\u201d too`)) : words('sp-what', tech?.line),
       mark && !me.plays ? words('sp-what', [`${mark.words}${mine ? `: \u201c${mine}\u201d` : '.'}`, gains && `Your agent: ${gains}`].filter(Boolean).join(' ')) : null,
-      line('what', x, 'What happens', 'sp-what'),
+      line('what', x, 'What Happens', 'sp-what'),
       m ? null : words('sp-why', upper(x.good_for)),
       whoRow(x),
     ];
   // What can be done with it stands at one place whatever is in hand: beside the field.
-  const does = me.plays ? null : clip ? (m && !now ? act('use', 'Use this one', true, () => useClip()) : null) : m ? act('out', 'Take it out', false, () => takeOut()) : (s || me.begins) && x.held !== 'held' ? act('put', me.begins ? 'Put it at the end' : 'Put it in', true, () => (me.begins ? begin(x.id) : putIn())) : null;
+  const does = me.plays ? null : clip ? (m && !now ? act('use', 'Use This One', true, () => useClip()) : null) : m ? act('out', 'Take Out', false, () => takeOut()) : (s || me.begins) && x.held !== 'held' ? act('put', me.begins ? 'Put it at the end' : 'Put In', true, () => (me.begins ? begin(x.id) : putIn())) : null;
   // Nothing typed for one stays for another.
   fill(me.right, [
-    h('h2', { class: 'sp-title' }, there ? me.plays.list[me.player.i]?.title ?? there.film : line('title', x, 'What it is called', '') ?? (whenOf(x) || titleOf(x.id))),
+    h('h2', { class: 'sp-title' }, there ? me.plays.list[me.player.i]?.title ?? there.film : line('title', x, 'Title', '') ?? (whenOf(x) || titleOf(x.id))),
     there ? h('p', { class: 'sp-when', text: there.film }) : h('p', { class: 'sp-when' }, x.title ? h('span', { text: whenOf(x) }) : null, x.clips.length > 1 && !clip ? h('button', { class: 'sp-clips-open', type: 'button', 'data-act': 'clips', title: 'All its clips (C)', onmousedown: quiet, onclick: () => openClips(), text: several(x.clips.length, 'clip') }) : null),
     h('div', { class: 'sp-words scroll-fade' }, ...text)], `${keyNow()}|${me.story}|${clip?.asset ?? ''}`);
   fill(me.side, [me.plays && phone ? me.player.el : null, me.body, ...tellRow(x, does)]);
@@ -1113,7 +1113,7 @@ function whoRow(x) {
     onkeydown: (ev) => { const el = ev.currentTarget; if (ev.isComposing || !['Enter', 'Escape'].includes(ev.key)) return; ev.preventDefault(); ev.stopImmediatePropagation(); if (ev.key === 'Escape') el.value = w.name ?? ''; el.blur(); },
     onblur: (ev) => { if (P?.naming === w.key) nameThem(w.key, ev.currentTarget.value); } });
   return h('p', { class: 'sp-who' }, 'In it: ', ...who.flatMap((w, i) => [i && me.naming !== who[i - 1].key ? ', ' : null,
-    h('button', { class: 'sp-person', type: 'button', 'data-who': w.key, title: w.name ? w.looks : 'Give a name', text: w.name ?? w.looks, onmousedown: quiet, onclick: () => { me.naming = w.key; drawSide(); } }), me.naming === w.key ? field(w) : null]));
+    h('button', { class: 'sp-person', type: 'button', 'data-who': w.key, title: w.name ? w.looks : 'Name', text: w.name ?? w.looks, onmousedown: quiet, onclick: () => { me.naming = w.key; drawSide(); } }), me.naming === w.key ? field(w) : null]));
 }
 // What is remembered of a technique: where they asked for it or met it before. One they looked at long enough was met.
 function techniqueOf(id) {

@@ -425,7 +425,7 @@ function settingRow(name, facts = [], { scope = 'film', key = name, sentence = n
         // A number as it is typed; anything that is not a whole number goes as typed and the daemon says why not.
         : { kind: 'number', text: String(v), max: 6, op: (t) => op(/^\d+$/.test(t) ? Number(t) : t), again, undo, scope, settingName: name };
   const own = scope === 'film' && hasOwnSetting(name)
-    ? { name, film: projectOf()?.title ?? S.title ?? 'This film', allValue: m.value(allFilmsValue(name)) }
+    ? { name, film: projectOf()?.title ?? S.title ?? 'This Film', allValue: m.value(allFilmsValue(name)) }
     : null;
   const allImpact = scope === 'all' && kind === 'boolean' && v === true ? filmsOpenedLine(name) : null;
   return {
@@ -460,7 +460,7 @@ const sizeWords = (n) => (n >= 1e10 ? `${Math.round(n / 1e9)} GB` : n >= 1e9 ? `
 const TAKES = [['copies', 'Playback copies'], ['backups', 'Backups'], ['models', 'Models'], ['record', 'Record of your films'], ['old_records', 'Older records'], ['rest', 'Everything else']];
 function spaceRow() {
   const s = S.d.space;
-  const row = { key: 'space', name: 'Space cut0 uses' };
+  const row = { key: 'space', name: 'Storage Used' };
   if (!s?.bytes) return { ...row, value: unread('space') ?? '' };
   const free = s.can_free.bytes >= 1e6 ? sizeWords(s.can_free.bytes) : null;
   return {
@@ -475,7 +475,7 @@ function claudeRow() {
   const c = S.d.claude;
   if (!c?.there || !c.can) return [];
   return [{
-    key: 'claude', name: 'Claude', value: c.on ? 'Connected' : c.gone ? 'Disconnected in Claude Code' : c.folders ? `Connected in ${plural(c.folders, 'folder')}` : 'Not connected', absent: !c.on && !c.folders, fault: !!c.gone,
+    key: 'claude', name: 'Claude', value: c.on ? 'Connected' : c.gone ? 'Disconnected in Claude Code' : c.folders ? `Connected in ${plural(c.folders, 'folder')}` : 'Not Connected', absent: !c.on && !c.folders, fault: !!c.gone,
     sentence: 'Every chat of Claude Code on this Mac can use cut0, in any folder. Connecting adds lines to your Claude Code settings; disconnecting removes them.',
     change: { kind: 'choice', options: ON_OFF, now: c.on, op: (on) => ({ op: 'connect_claude', on }), again: ['claude'] },
   }];
@@ -499,10 +499,10 @@ async function copyOf(r) {
 // This browser, which stays signed in for as long as it is used. In the Mac app the window signs itself in
 // automatically, so there is no Sign out button to leave it stuck.
 const browserRow = () => (canChoose()
-  ? { key: 'browser', name: 'This app', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}` }
+  ? { key: 'browser', name: 'This App', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed In', short: signedSince() && `Since ${dayOf(signedSince())}` }
   : {
-    key: 'browser', name: 'This browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}`,
-    change: { kind: 'do', label: 'Sign out', run: async (r) => {
+    key: 'browser', name: 'This Browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed In', short: signedSince() && `Since ${dayOf(signedSince())}`,
+    change: { kind: 'do', label: 'Sign Out', run: async (r) => {
       const me = S;
       me.going.add(r.key);
       draw();
@@ -718,7 +718,7 @@ function folderFacts(x, moving) {
 const tryAgain = (x) => (shut(x.ingest?.problems)
   ? { kind: 'do', label: ALLOW, run: () => allow() }
   : {
-    kind: 'act', label: 'Try again', again: ['folders'], post: ['/api/owner/try-again', { project: S.project, folder: x.path }],
+    kind: 'act', label: 'Try Again', again: ['folders'], post: ['/api/owner/try-again', { project: S.project, folder: x.path }],
     took: (a, r) => S.said.set(r.key, { line: a?.line ?? '' }),
     refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
   });
@@ -785,7 +785,7 @@ function groupsOf() {
     // A folder that was added can be taken out again; one its clips only sit in goes with that.
     out: x.ingest ? x.path : null,
   }));
-  const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders'], aFolder('footage'));
+  const addFootage = addRow('folder-add', 'Add Footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders'], aFolder('footage'));
   const inv = S.d.analyzers?.analyzers ?? [];
   const layers = [];
   for (const [layer, word, types] of LAYERS) {
@@ -960,7 +960,7 @@ function groupsOf() {
   };
   const chats = chatsPart(S, { when: (t) => whenOf(t, now), none: noneOf('chats', ''), connect: () => S.connect(), folderOf, of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), work: l.work?.scene_name } : {}; } });
   const chatSpeech = S.d.state
-    ? settingRow('share.speech', [['Film', projectOf()?.title ?? S.title ?? 'This film']], { scope: 'film', key: 'chats:share.speech', sentence: SPEECH_LINE })
+    ? settingRow('share.speech', [['Film', projectOf()?.title ?? S.title ?? 'This Film']], { scope: 'film', key: 'chats:share.speech', sentence: SPEECH_LINE })
     : null;
   if (chatSpeech) chats.rows = [{ ...chatSpeech, group: SHARED }, ...chats.rows.map((r) => ({ ...r, group: 'Connected Chats' }))];
   // The folders of no chat of the film stand with the footage.
@@ -1380,10 +1380,10 @@ function commandsOf(r) {
     const n = picksOf(r.change).length;
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
-  if (e?.kind === 'folder') return e.busy ? [] : [{ id: 'save', keys: ['Return'], label: 'Choose another' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  if (e?.kind === 'folder') return e.busy ? [] : [{ id: 'save', keys: ['Return'], label: 'Choose Another' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   if (e?.kind === 'all') return [{ id: 'cancel', keys: ['Esc'], label: 'Back' }];
   // On a phone the buttons beside its facts are the ones.
-  if (e?.kind === 'out') return S.page.small ? [] : [{ id: 'save', keys: ['Return'], label: 'Take out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  if (e?.kind === 'out') return S.page.small ? [] : [{ id: 'save', keys: ['Return'], label: 'Take Out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
@@ -1391,7 +1391,7 @@ function commandsOf(r) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse Again' });
     else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
     else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
-    if (r.out && !S.page.small) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
+    if (r.out && !S.page.small) cmds.push({ id: 'out', keys: ['Z'], label: 'Take Out' });
     // Four at most: the row that adds one is in sight, and A still goes to it.
     if (S.last && r !== S.last && cmds.length < 4) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
   }

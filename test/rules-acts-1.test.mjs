@@ -1,6 +1,6 @@
 // A suggestion that rests on what the owner did, on the Techniques page (src/board/rules.js), in
 // headless Chrome, on a real test daemon holding a made-up film (test/rules-made.mjs):
-//   - one line says what it rests on, where "You said" stands for one that rests on his words, and
+//   - one line says what it rests on, where "You Said" stands for one that rests on his words, and
 //     both when it rests on both; counts and plain words, nothing new on the page
 //   - the shots he acted on stand first, under what he did with them, then those it would catch
 //   - taken, the rule says what it rests on, and once three versions of a part were measured, how many
@@ -38,7 +38,7 @@ test('what he did is what it rests on: one line, his shots first, and then and n
       assert.equal(panel.mine, 'You kept 4 shots like this, 4 to 5.9\u00a0s');
       assert.match(panel.by, /^Suggested by Pacing, \d+ \w{3}$/);
       assert.equal(panel.why, '2.8 leaves room for a quick cut under the shortest one kept');
-      assert.deepEqual(panel.choices, ['1 Keep for this film', '2 Keep for all my work', '3 Drop']);
+      assert.deepEqual(panel.choices, ['1 Keep for This Film', '2 Keep for All Films', '3 Drop']);
       const middle = await p.ev(MIDDLE);
       assert.deepEqual(middle.slice(0, 8), ['# Shots you kept', '- Night, held', 'Shot 3 of Night, held', '- The lake, long', 'Shot 5 of The lake, long', 'Shot 10 of The lake, long', '- Opening, first light', 'Shot 1 of Opening, first light']);
       assert.equal(middle[8], '# Shots that would break this rule');
@@ -76,8 +76,8 @@ test('what he did is what it rests on: one line, his shots first, and then and n
     for (const size of SIZES) {
       const q = await open(chrome, `${s.url}?rule=${rule.id}`, size);
       const facts = await factsOf(q, 'Shots 2.8 s or longer');
-      if (size === SIZES[0]) assert.deepEqual([facts['Rests on'], facts['Then and now'], facts['You said']], ['4 shots you kept, 4 to 5.9\u00a0s', 'Too early to say: no part has 3 versions checked', undefined]);
-      else assert.equal(facts['Then and now'], 'Opening: 2 shots in the first version, 1 in the newest');
+      if (size === SIZES[0]) assert.deepEqual([facts['Rests on'], facts['Then and Now'], facts['You Said']], ['4 shots you kept, 4 to 5.9\u00a0s', 'Too early to say: no part has 3 versions checked', undefined]);
+      else assert.equal(facts['Then and Now'], 'Opening: 2 shots in the first version, 1 in the newest');
       await fine(q, `taken ${size.join('x')}`);
       await q.shot(`${size === SIZES[0] ? '4-taken-too-few-versions' : '6-then-and-now'}-${size.join('x')}`);
       if (size === SIZES[0]) {
@@ -86,7 +86,7 @@ test('what he did is what it rests on: one line, his shots first, and then and n
         await q.close();
         const r = await open(chrome, `${s.url}?rule=${rule.id}`, size);
         await factsOf(r, 'Shots 2.8 s or longer');
-        assert.equal((await r.ev(FACTS))['Then and now'], 'Opening: 2 shots in the first version, 1 in the newest');
+        assert.equal((await r.ev(FACTS))['Then and Now'], 'Opening: 2 shots in the first version, 1 in the newest');
         await fine(r, 'then and now');
         await r.shot(`5-then-and-now-${size.join('x')}`);
         assert.deepEqual(r.errors, []);

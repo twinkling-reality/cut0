@@ -15,7 +15,7 @@ const high = (w) => Math.round(w * 0.72);
 // A day as it is said: "Sun 20 Sep", with its year in place of the weekday where there is more than one.
 export function dayWords(day, years = false) {
   const t = day ? Date.parse(`${day}T12:00:00Z`) : NaN;
-  if (!Number.isFinite(t)) return 'No date';
+  if (!Number.isFinite(t)) return 'No Date';
   const d = new Date(t);
   const at = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
   return years ? `${at} ${String(d.getUTCFullYear()).slice(2)}` : `${WEEK[d.getUTCDay()]} ${at}`;

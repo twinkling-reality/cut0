@@ -74,7 +74,7 @@ test('passed on, it stands and nothing measures it: the page says that it can be
   assert.deepEqual([x.id, !!x.passed_on, x.checked, x.can_check, x.broken], [at.long, true, [], [FOUR], []]);
   const { facts, choices } = await page(A, at.long);
   assert.equal(facts.Checked, 'Not yet \u00b7 Shots 4 s or shorter');
-  assert.deepEqual(choices.map((c) => [c.label, !!c.on]), [['Keep for this film', false], ['Keep for all my work', false], ['Drop', false]], 'his press at the reach it has does something');
+  assert.deepEqual(choices.map((c) => [c.label, !!c.on]), [['Keep for This Film', false], ['Keep for All Films', false], ['Drop', false]], 'his press at the reach it has does something');
   const seen = (await boardGet(d, `/api/board/rules/reading?${new URLSearchParams({ project: A, text: x.text, rule: at.long })}`)).json;
   assert.deepEqual([seen.checked, seen.would.map((y) => [y.version, y.shots])], [[FOUR], [[v.o1, 2]]], 'and what it would catch now');
 });

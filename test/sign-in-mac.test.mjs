@@ -222,17 +222,17 @@ test('on the page: one press, the number of the window, and on to the address it
   t.after(() => chrome.close());
   const p = await openPage(chrome, `${f.d.origin}/?view=library`, { hash: '', pictures: false });
   const is = async (want) => { let at; await waitFor(async () => { at = await p.ev(PAGE).catch(() => null); return at?.title === want.title; }, { timeoutMs: 20000 }).catch(() => {}); assert.deepEqual(at, { line: null, button: null, more: null, copy: null, ...want }); };
-  const FIRST = { title: 'Sign in to cut0', line: 'Your Mac asks you to allow this browser.', button: 'Sign in', more: 'Another way' };
+  const FIRST = { title: 'Sign in to cut0', line: 'Your Mac asks you to allow this browser.', button: 'Sign In', more: 'Another way' };
   await is(FIRST);
   // Not allowed, and then late: each says so, and the button asks again.
   await p.press('.only-action');
   await waitFor(() => mac.started().length === 1);
   await is({ title: 'Press Allow on your Mac', line: `The window shows ${/\d{3} \d{3}/.exec(mac.words()[1])[0]}.`, more: 'Another way' });
   mac.answer('cancel');
-  await is({ title: 'Not allowed', button: 'Try again', more: 'Another way' });
+  await is({ title: 'Not allowed', button: 'Try Again', more: 'Another way' });
   mac.answer('late');
   await p.key('Return');
-  await is({ title: 'That took too long', button: 'Try again', more: 'Another way' });
+  await is({ title: 'That took too long', button: 'Try Again', more: 'Another way' });
   // The link from Terminal, as the whole line.
   await p.press('.only-more');
   const link = await p.ev(PAGE);
@@ -272,7 +272,7 @@ test('on the page: one press, the number of the window, and on to the address it
   await p.key('/', 600);
   await p.type('Keep the quiet one');
   await p.key('Return', 600);
-  await waitFor(async () => (await top()) === 'You are signed out. Sign in', { timeoutMs: 20000 }).catch(async () => assert.fail(`the top line: ${await top()}`));
+  await waitFor(async () => (await top()) === 'You are signed out. Sign In', { timeoutMs: 20000 }).catch(async () => assert.fail(`the top line: ${await top()}`));
   await p.press('.frame-act');
   await waitFor(() => mac.started().length === 5);
   const number = /\d{3} \d{3}/.exec(mac.words()[1])[0];

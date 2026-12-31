@@ -29,11 +29,11 @@ addEventListener('resize', drawBar);
 // up to four digits.
 const row = (key, text, count) => ({ key, text, count });
 const LIST = {
-  loose: [row('all', 'All clips', 1284), row('used', 'Used in the film', 212)],
+  loose: [row('all', 'All Clips', 1284), row('used', 'Used in the film', 212)],
   sections: [
     { key: 'people', heading: 'People', count: 9, rows: [row('mara', 'Mara', 412), row('theo', 'Theo', 388), row('ines', 'Ines', 240), row('kofi', 'Kofi', 133), row('ana', 'Ana', 97), row('ravi', 'Ravi', 61), row('june', 'June', 40), row('sol', 'Sol', 12), row('bea', 'Bea', 3)] },
     { key: 'places', heading: 'Places', count: 4, rows: [row('harbour', 'Harbour', 310), row('ridge', 'Ridge path', 144), row('market', 'Night market', 96), row('ferry', 'Ferry', 48)] },
-    { key: 'moments', heading: 'Moments', count: 1042, rows: [row('to-camera', 'To camera', 618), row('speech', 'Background speech', 301), row('quiet', 'Quiet', 123)] },
+    { key: 'moments', heading: 'Moments', count: 1042, rows: [row('to-camera', 'To Camera', 618), row('speech', 'Background Speech', 301), row('quiet', 'Quiet', 123)] },
     { key: 'road', heading: 'Seen from the road between the two towns on the second and the third day', count: 3, rows: [row('pass', 'The pass', 28), row('lake', 'Lake shore', 19), row('bridge', 'Old bridge', 7)] },
     { key: 'light', heading: 'Light', count: 4, rows: [row('morning', 'Morning', 220), row('midday', 'Midday', 180), row('golden', 'Golden hour', 140), row('night', 'Night', 66)] },
     { key: 'shots', heading: 'Kind of shot', count: 3, rows: [row('wide', 'Wide', 480), row('close', 'Close', 350), row('detail', 'Detail', 90)] },

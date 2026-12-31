@@ -76,14 +76,14 @@ const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
 const shaped = (x) => x?.[0] > 0 && x?.[1] > 0;
 const shapeOf = (x) => (shaped(x) ? x[0] / x[1] : 16 / 9);
 // The headings, and the rows of each: the two sides of the film, as the read names its lists.
-const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not used' }];
+const SIDES = [{ side: 'film', title: 'In the Film' }, { side: 'unused', title: 'Not Used' }];
 const KINDS = [
   { key: 'people', kind: 'people', title: 'People', many: 'people' },
   { key: 'things', kind: 'objects', title: 'Things', many: 'things' },
   { key: 'places', kind: 'places', title: 'Places', many: 'places' },
 ];
 // Who is seen, and does not come back (people.mjs): rows of their own under the people, where there is anybody.
-const PASSING = 'Seen in passing';
+const PASSING = 'Seen in Passing';
 const ONE = { people: 'Person', objects: 'Thing', places: 'Place' };
 
 // `openClips` shows the clips of one of them, { key, text, ids }.
@@ -257,7 +257,7 @@ function sections() {
     return { key, heading: title, count: n && key === 'people' && sum.named ? `${sum.named} of ${n} named` : n, rows };
   });
   const songs = B.lists.find((x) => x.kind === 'songs');
-  return [...out, { key: 'sound', heading: 'Sound', rows: songs ? [{ key: songs.key, text: 'Songs in the film', count: songs.count }] : [] }];
+  return [...out, { key: 'sound', heading: 'Sound', rows: songs ? [{ key: songs.key, text: 'Songs in the Film', count: songs.count }] : [] }];
 }
 // One's time as its picture or its line says it: none when it is not known (a place only the
 // places read names, whose clips' lengths could not be read; a song with no length in its map).
@@ -572,7 +572,7 @@ function drawChosen(lay, H) {
   // Asked under what they are called until then; there the name is typed too.
   if (asks) kids.push(typing ? B.renaming.el : h('button', { class: 'field in-row bd-who', type: 'button', text: WHO, onclick: startName }));
   // Names he gave that are on nobody yet (people.mjs openNames): one press says it is them.
-  if (asks && !B.renaming?.alike && B.sum.names_open?.length) kids.push(h('div', { class: 'bd-offers', 'aria-label': 'Names you gave before' }, ...B.sum.names_open.slice(0, OFFERED).map((x) => h('button', { type: 'button', text: x, onclick: () => { startName(); B.renaming.typed = x; saveName(x); } }))));
+  if (asks && !B.renaming?.alike && B.sum.names_open?.length) kids.push(h('div', { class: 'bd-offers', 'aria-label': 'Earlier Names' }, ...B.sum.names_open.slice(0, OFFERED).map((x) => h('button', { type: 'button', text: x, onclick: () => { startName(); B.renaming.typed = x; saveName(x); } }))));
   if (n) {
     // Eight at a time, the eight that hold the one in hand; each at its clip's shape, as high as
     // the Library's moments (40, or 56 when all are upright), less when they would not fit across.
@@ -600,18 +600,18 @@ function drawChosen(lay, H) {
     // A song: its length, its tempo when the read has it, and where it gives way to the next song.
     if (item.seconds) row('length', 'Length', span(item.seconds));
     if (item.bpm) row('tempo', 'Tempo', `${Math.round(item.bpm)} bpm`);
-    if (item.next) { row('next', 'Next song', item.next.song.label); row('joins', 'Joins at', clock(item.next.at)); }
+    if (item.next) { row('next', 'Next Song', item.next.song.label); row('joins', 'Joins At', clock(item.next.at)); }
   } else {
     // How much is in the film; one not in the film says nothing here (the list it stands in says it).
-    if (inFilm) row('film', 'In the film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
+    if (inFilm) row('film', 'In the Film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
     // A place's clips are those the places read puts there, when it has any.
     // Of a person only the clips that are surely theirs, unless there is none.
     const many = item.clips || !item.likely_clips ? plural(item.clips, 'clip') : `${plural(item.likely_clips, 'clip')}, likely`;
-    row('clips', 'Seen in', press(many, showClips));
+    row('clips', 'Seen In', press(many, showClips));
     if (fromOf(item.placed)) row('from', 'From', fromOf(item.placed));
-    if (item.unused) row('unused', 'Not used', span(item.unused));
+    if (item.unused) row('unused', 'Not Used', span(item.unused));
     // How often they are spoken of in what the film plays.
-    if (item.said) row('said', kind === 'people' ? 'Spoken of' : 'Said', `${item.said === 1 ? 'once' : `${item.said} times`} in the film`);
+    if (item.said) row('said', kind === 'people' ? 'Spoken Of' : 'Said', `${item.said === 1 ? 'once' : `${item.said} times`} in the film`);
   }
   if (B.moment >= 0) row('moments', 'Moment', `${B.moment + 1} of ${n}`);
   kids.push(dl);
@@ -800,8 +800,8 @@ function commands() {
     B.list?.items.length && { id: 'step', keys: ['←', '→'], label: B.list.heading === 'sound' ? 'Songs' : KINDS.find((k) => k.key === B.list.heading).title },
     item && ONE[B.list.kind] && { id: 'clips', keys: ['Return'], label: 'Clips' },
     p && { id: 'name', keys: ['R'], label: 'Name' },
-    p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not now' },
-    p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody else' },
+    p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not Now' },
+    p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody Else' },
   ];
 }
 function command(id) {

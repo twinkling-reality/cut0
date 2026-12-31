@@ -48,7 +48,7 @@ test('a chat that draws no views is handed the whole of it in plain lines, with 
     assert.match(s.open, new RegExp(`^${d.origin}/\\?shown=show-[0-9a-f]{16}$`));
     assert.ok(s.open.length <= 60, 'it stays on one line of a terminal');
     const lines = s.for_person.split('\n');
-    assert.deepEqual([lines.slice(0, 2), lines.slice(-3)], [[`${TITLE}: 2 clips, 1 not in cut0`, ''], ['', 'To bring the missing clip in: cut0, Settings, Add footage.', `Play them, with sound and what is said: ${s.open}`]]);
+    assert.deepEqual([lines.slice(0, 2), lines.slice(-3)], [[`${TITLE}: 2 clips, 1 not in cut0`, ''], ['', 'To bring the missing clip in: cut0, Settings, Add Footage.', `Play them, with sound and what is said: ${s.open}`]]);
     // The reason first, then which clip and where: two spaces at the end keep the lines apart in Markdown.
     assert.equal(lines[2], '1. The dive, right before it catches.  ');
     assert.match(lines[3], new RegExp(`^   ${CLIPS.kite.name}, 0:01\\.0 to 0:05\\.0, loud at 0:0[1-5]\\.\\d`));
@@ -318,7 +318,7 @@ test('a clip cut0 does not have keeps its place, its times and its reason, and t
     await p.until('return document.querySelectorAll(".pic img").length === 2', 'two pictures');
     assert.deepEqual((await p.view(ROWS))[1], ['2', '0:03.0 to 0:08.0', 'The wide of the bay you asked for.']);
     assert.deepEqual(await p.view('const r = document.querySelectorAll(".row")[1]; return [r.querySelector(".pic").disabled, r.querySelector(".facts").textContent]'), [true, 'ClipNot in cut0']);
-    assert.deepEqual(await p.view(LINES), ['To bring the missing clip in: cut0, Settings, Add footage.']);
+    assert.deepEqual(await p.view(LINES), ['To bring the missing clip in: cut0, Settings, Add Footage.']);
     assert.equal(await p.view('return document.querySelector(".top .small").textContent'), '2 clips, 1 not in cut0');
   });
 });

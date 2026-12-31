@@ -61,7 +61,7 @@ export const linkLine = (keyDir) => line('board-link', ...keys(keyDir));
 export const doctorLine = (data) => line('doctor', ...(realOf(data) === USUAL ? [] : ['--data', data]));
 // The one thing a person does in a browser that is not signed in. An agent says it and never does it: it
 // signs in as the owner. Where this Mac can show no window, the page itself has the other way.
-export const SIGN_IN_LINE = 'If the page asks you to sign in: press Sign in there, then Allow in the window your Mac shows.';
+export const SIGN_IN_LINE = 'If the page asks you to sign in: press Sign In there, then Allow in the window your Mac shows.';
 // What starts the cut0 of a key folder, on the port and the data folder it last ran with: into a pipe it
 // prints no link, so an agent may run it.
 export function startLine(keyDir, { port = lastPort(keyDir ?? ''), data = readRecord(keyDir ?? '')?.data ?? null } = {}) {

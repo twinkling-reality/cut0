@@ -31,7 +31,7 @@ test('what comes back stands under Suggested with their own words, and one press
   await p.wait(`return !!document.querySelector('${strip}');`);
   await p.ev(`const e = document.querySelector('${strip}'); (e.querySelector('button') ?? e).click();`);
   const said = await p.wait("return document.querySelector('.tq-asked .reading-his')?.textContent;");
-  assert.equal(said, 'You said \u201cstay on this longer\u201d, \u201cthis goes by too fast, longer\u201d and \u201clonger please\u201d');
+  assert.equal(said, 'You Said \u201cstay on this longer\u201d, \u201cthis goes by too fast, longer\u201d and \u201clonger please\u201d');
   assert.match(await p.ev("return document.querySelector('.tq-asked').innerText;"), /^You asked five times for longer shots with a face in them: in Lake, in Car and in Evening\s+Hold shots with a face in them longer/);
   await p.key('1');
   await p.wait(`return !document.querySelector('${strip}');`);
@@ -46,7 +46,7 @@ test('what comes back stands under Suggested with their own words, and one press
   await p.ev("const e = document.querySelector('.grp-strip[data-section=work]'); if (!e.classList.contains('open')) (e.querySelector('button') ?? e).click();");
   await p.wait("return !!document.querySelector('.grp-row');");
   await p.ev("const e = [...document.querySelectorAll('.grp-row')].find((x) => /Hold shots/.test(x.textContent)); (e.querySelector('button') ?? e).click();");
-  assert.match(await p.wait("return [...document.querySelectorAll('.tq-words dt')].find((x) => x.textContent === 'Since then')?.nextElementSibling.textContent;"), /^You asked twice for the opposite: .too long. at 0:04 of v5, .this drags. at 0:14 of v5\.$/);
+  assert.match(await p.wait("return [...document.querySelectorAll('.tq-words dt')].find((x) => x.textContent === 'Since Then')?.nextElementSibling.textContent;"), /^You asked twice for the opposite: .too long. at 0:04 of v5, .this drags. at 0:14 of v5\.$/);
   await p.shot('since-then');
   assert.deepEqual(p.errors, []);
 });

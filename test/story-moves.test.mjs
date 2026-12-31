@@ -168,9 +168,9 @@ test('a cut that went on is that story as long as most of it is, and says what i
 
 test('what a place does for a story by where it stands has a word, and one on the way has none', () => {
   const words = (...feels) => feels.map((feel, i, all) => doesAt(all.map((f, k) => m(`h${k}`, { feel: f })), i)?.word ?? null);
-  assert.deepEqual(words(0.2, 0.5, -0.3, -0.8, 0.1, 0.9, 0.2), ['Opening', null, 'Turning point', 'Low point', null, 'Climax', 'Last image']);
-  assert.deepEqual(words(null, null, null), ['Opening', null, 'Last image'], 'nobody said how it goes');
-  assert.deepEqual([words(0.3), words(0.3, -0.3), words(0, -0.4, 0), words(0, 0.4, 0)], [['Opening'], ['Opening', 'Last image'], ['Opening', 'Low point', 'Last image'], ['Opening', 'Climax', 'Last image']]);
+  assert.deepEqual(words(0.2, 0.5, -0.3, -0.8, 0.1, 0.9, 0.2), ['Opening', null, 'Turning Point', 'Low Point', null, 'Climax', 'Last Image']);
+  assert.deepEqual(words(null, null, null), ['Opening', null, 'Last Image'], 'nobody said how it goes');
+  assert.deepEqual([words(0.3), words(0.3, -0.3), words(0, -0.4, 0), words(0, 0.4, 0)], [['Opening'], ['Opening', 'Last Image'], ['Opening', 'Low Point', 'Last Image'], ['Opening', 'Climax', 'Last Image']]);
   // Short enough for the field, and one sentence or two.
   for (let i = 0; i < 7; i++) { const d = doesAt([0.2, 0.5, -0.3, -0.8, 0.1, 0.9, 0.2].map((f, k) => m(`h${k}`, { feel: f })), i); if (d) assert.ok(d.word.length <= 16 && d.line.length <= 80, d.line); }
 });
@@ -202,7 +202,7 @@ test('a job that would lie over another or over a picture is left out, never tha
 test('the days in their order, what has no date last, and of a day that does not fit the strongest in their own order', () => {
   const days = byDay([{ id: '3', day: '2026-06-02', from: '2026-06-02T09:00' }, { id: 'n', day: null }, { id: '2', day: '2026-06-01', from: '2026-06-01T12:00' }, { id: '1', day: '2026-06-01', from: '2026-06-01T08:00' }]);
   assert.deepEqual(days.map((d) => [d.day, d.list.map((x) => x.id).join()]), [['2026-06-01', '1,2'], ['2026-06-02', '3'], ['', 'n']]);
-  assert.deepEqual([dayWords('2026-06-01'), dayWords('2026-06-01', true), dayWords(null)], ['Mon 1 Jun', '1 Jun 26', 'No date']);
+  assert.deepEqual([dayWords('2026-06-01'), dayWords('2026-06-01', true), dayWords(null)], ['Mon 1 Jun', '1 Jun 26', 'No Date']);
   assert.deepEqual(strongest([5, 1, 9, 7], 2, (x) => x), [9, 7]);
 });
 

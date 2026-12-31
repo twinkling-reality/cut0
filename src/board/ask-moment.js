@@ -16,7 +16,7 @@ import { shortName } from './version-words.js';
 
 const r3 = (x) => Math.round(Number(x) * 1000) / 1000;
 const WHERE = 'Where in the film could this go?';
-const PUT = 'Put it there';
+const PUT = 'Put There';
 const firstWords = (s, n = 200) => { const x = String(s).replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n).replace(/\s+\S*$/, '')}…` : x; };
 const OWN = FIELD.own.replace(/^to /, '');
 const ends = (s) => (/[.?!…]$/.test(s) ? s : `${s}.`);

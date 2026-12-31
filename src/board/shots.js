@@ -202,7 +202,7 @@ const filmed = (node, v) => inFilm(node) && (v === currentOf(node) || v.plays ==
 // part matched no part of the film (the story read's unplaced, kind followed), one row each by the
 // name the file gave, newest first as under a part, so nothing an agent made is out of sight. Such
 // a version stands under no part's name and keeps its whole name, the part its file names in front.
-const NOT_PLACED = 'Not placed';
+const NOT_PLACED = 'Not Placed';
 function partsOf(film, read) {
   const parts = (film?.root?.children ?? []).map((node) => ({
     node,
@@ -743,14 +743,14 @@ function actHere() {
   const g = R.goneAt >= 0 ? read.gone[R.goneAt] : null;
   if (g) {
     const ask = askedBack(row, g);
-    if (ask) return { id: 'unask', key: 'B', label: 'Take it back', run: () => act(`ask ${ask.id}`, {}, () => [{ op: 'ask_agent', project: R.project, take_back: ask.id }]) };
-    return backOf(row, g) ? { id: 'askback', key: 'B', label: 'Ask for it back', run: openPanel } : null;
+    if (ask) return { id: 'unask', key: 'B', label: 'Take Back', run: () => act(`ask ${ask.id}`, {}, () => [{ op: 'ask_agent', project: R.project, take_back: ask.id }]) };
+    return backOf(row, g) ? { id: 'askback', key: 'B', label: 'Ask for It Back', run: openPanel } : null;
   }
   const s = R.chosen >= 0 ? read.list[R.chosen] : null;
   if (s) {
     const kept = keptHere(row, read, s);
     const on = shotKey(row, s);
-    if (kept) return { id: 'letgo', key: 'K', label: 'Stop keeping', run: () => act(on, { on: false }, () => kept.ids.map((id) => ({ op: 'keep', project: R.project, let_go: id }))) };
+    if (kept) return { id: 'letgo', key: 'K', label: 'Stop Keeping', run: () => act(on, { on: false }, () => kept.ids.map((id) => ({ op: 'keep', project: R.project, let_go: id }))) };
     if (num(s.index) == null || typeof s.clip !== 'string' || num(s.source_in_s) == null || num(s.source_out_s) == null) return null;
     return { id: 'keep', key: 'K', label: 'Keep', run: () => act(on, { on: true }, () => [{ op: 'keep', project: R.project, version, shot: s.index }]) };
   }
@@ -860,10 +860,10 @@ function drawPanel(lay) {
   // Where it opened it stays: why it was refused may grow it a little over the picture's foot.
   if (!R.ask.line) R.ask.beside = x > lay.right.x && parseFloat(panel.style.top) < foot + GAP;
   if (R.ask.beside) panel = at(x, w);
-  panel.setAttribute('aria-label', 'Ask for it back');
+  panel.setAttribute('aria-label', 'Ask for It Back');
   const field = panel.querySelector('.chapter-ask-field');
   const row = here();
-  field.placeholder = R.lanes?.list ? fieldWords(hearer({ lane: (R.extras.get(row.v.id) ?? R.extras.get(row.v.branch))?.lane, scene: row.node.id, shot_back: true })) : 'Add words';
+  field.placeholder = R.lanes?.list ? fieldWords(hearer({ lane: (R.extras.get(row.v.id) ?? R.extras.get(row.v.branch))?.lane, scene: row.node.id, shot_back: true })) : 'Add Words';
   field.setAttribute('aria-label', field.placeholder);
   const room = parseFloat(panel.style.top) - GAP - y;
   const words = R.parts_.words;
@@ -1242,8 +1242,8 @@ function wordsOf(row) {
     const ask = askedBack(row, g);
     if (ask) readLanes();
     facts.push(['Kept', g.kept ? keptWords(row, g.kept.check) : null, 'kept'],
-      ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits for', ask && R.lanes?.list ? waitsWords(hearer(ask)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
-      ['You said', yoursOf(g), 'said'], ['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
+      ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits For', ask && R.lanes?.list ? waitsWords(hearer(ask)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
+      ['You Said', yoursOf(g), 'said'], ['Was At', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
       ['Liked', liked?.by, 'liked'], ['Clip', lost && (why || kept) ? NOT_HELD_FACT : null, 'clip']);
   } else if (s) {
     kids.push(h('p', { class: 'sv-name sv-what', text: said(s.what) ?? `Shot ${R.chosen + 1}` }), h('p', { class: 'sv-sub', text: `${R.chosen + 1} of ${read.total}` }));
@@ -1264,7 +1264,7 @@ function wordsOf(row) {
     const lose = his?.short ?? null;
     facts.push(lose ? ['Lost', [...lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `, since ${nameOfBranch(lose.stood.version)}`].filter(Boolean), 'lost'] : ['Change', changeOf(s, read.frame), 'change'],
       ...techniquesOf(read, s),
-      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['You said', yoursOf(s), 'said'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'],
+      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['You Said', yoursOf(s), 'said'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'],
       ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
@@ -1315,7 +1315,7 @@ function wordsOf(row) {
   if (R.refusal) kids.push(h('p', { class: 'sv-sentence', 'data-said': 'refused', text: R.refusal }));
   // The movie he asked for with Space, in the Film screen's words.
   const movie = row.v.preview?.id;
-  if (movie && (R.want === movie || R.made.get(movie)?.status === 'failed')) kids.push(h('p', { class: 'sv-sentence pale', 'data-said': 'movie', text: R.want === movie ? 'Being made' : 'It could not be made' }));
+  if (movie && (R.want === movie || R.made.get(movie)?.status === 'failed')) kids.push(h('p', { class: 'sv-sentence pale', 'data-said': 'movie', text: R.want === movie ? 'Being Made' : 'It could not be made' }));
   kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
   if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });

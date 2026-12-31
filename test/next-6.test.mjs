@@ -46,7 +46,7 @@ test('a pick is changed where it stands, by the keys and by the pointer', { skip
       assert.deepEqual([asked.question, asked.answers, await p.ev(ON)], ['Which way into the market?', ['1 Through the fish stalls', '2 From above, then down'], []], `${at}: nothing is marked before he answers`);
       await p.key('1', 700);
       const given = await p.seen();
-      assert.deepEqual([given.who, given.question, given.asked, given.answers], ['You, now', 'Through the fish stalls', 'Which way into the market?', ['C Change your answer']], at);
+      assert.deepEqual([given.who, given.question, given.asked, given.answers], ['You, now', 'Through the fish stalls', 'Which way into the market?', ['C Change Answer']], at);
       inside(given, size, at);
       await shot('change-1-given');
       // The numbers do nothing while his answer stands.
@@ -64,10 +64,10 @@ test('a pick is changed where it stands, by the keys and by the pointer', { skip
       for (const key of ['Esc', '1']) {
         await p.key(key, 400);
         const s = await p.seen();
-        assert.deepEqual([s.his, s.answers, d.acts.length], ['You: Through the fish stalls', ['C Change your answer'], 1], `${at}, ${key}`);
+        assert.deepEqual([s.his, s.answers, d.acts.length], ['You: Through the fish stalls', ['C Change Answer'], 1], `${at}, ${key}`);
         await p.key('c', 400);
       }
-      f.no = 'The board is busy. Try again.';
+      f.no = 'The board is busy. Try Again.';
       await p.key('2', 700);
       const refused = await p.seen();
       assert.deepEqual([refused.said, refused.question, (await p.ev(ON)).map(([k]) => k)], [f.no, asked.question, ['1']], `${at}: refused, the first answer still counts`);
@@ -75,7 +75,7 @@ test('a pick is changed where it stands, by the keys and by the pointer', { skip
       // By the pointer: one act, and it stands in the place of the first.
       await p.press('[data-answer="2"]', 700);
       const changed = await p.seen();
-      assert.deepEqual([changed.who, changed.question, changed.answers], ['You, now', 'From above, then down', ['C Change your answer']], at);
+      assert.deepEqual([changed.who, changed.question, changed.answers], ['You, now', 'From above, then down', ['C Change Answer']], at);
       assert.deepEqual(d.acts.filter((a) => a.op === 'answer').map((a) => a.option), ['a', 'b', 'b'], `${at}: the first, the one refused, the one taken`);
       await p.press('[data-answer="C"]', 400);
       assert.deepEqual((await p.ev(ON)).map(([k]) => k), ['2'], `${at}: the newest is the one marked`);
@@ -102,7 +102,7 @@ test('an answer passed on, then changed; one in his own words; a story decision 
     await words.p.key('/');
     await words.p.type('The weather, and then a song');
     await words.p.key('Return', 700);
-    assert.deepEqual((await words.p.seen()).answers, ['C Change your answer']);
+    assert.deepEqual((await words.p.seen()).answers, ['C Change Answer']);
     await words.p.key('c', 400);
     const open = await words.p.seen();
     assert.deepEqual([open.panel?.mode, open.his], ['answer', '“The weather, and then a song”'], 'straight to his own words, with those he gave above');

@@ -54,7 +54,7 @@ test('use cut0: one line for the person, all of it on one page, and nothing on b
   const [say, line, next] = r.out.trim().split('\n');
   assert.equal(say, 'Say this to the person, in the language you speak with them, the address as it stands:');
   assert.equal(line.trim(), `cut0 can work with us here. One page shows all it would do, and one press turns it on: http://localhost:${d.port}/#/see/s1`);
-  assert.match(r.out, /If the page asks you to sign in: press Sign in there, then Allow in the window your Mac shows\./, 'nobody has opened it yet');
+  assert.match(r.out, /If the page asks you to sign in: press Sign In there, then Allow in the window your Mac shows\./, 'nobody has opened it yet');
   assert.match(r.out, new RegExp(`^It found ${clips} clips? and 1 sound file in Clips\\.$`, 'm'), 'so the agent can tell whether it is the right footage');
   assert.match(r.out, /^Then run this, in the same turn\. [^\n]+:\n[^\n]*cut0\.mjs kit begin \. [^\n]*--asked - <<'THEIRS'\n<their message, as they wrote it>\nTHEIRS$/m, 'one command is next, and it takes their message');
   assert.ok(next);
@@ -447,11 +447,11 @@ test('the panel: read it, leave one out, one press, and the film is there; disco
     await until('return document.querySelector(".page .st-detail")?.dataset.row?.startsWith("chat:") && /cannot stop this chat/.test(document.querySelector(".st-detail").textContent)');
     await until('return [...document.querySelectorAll(".st-detail button")].some((e) => e.textContent.trim() === "Disconnect")');
     await ev('[...document.querySelectorAll(".st-detail button")].find((e) => e.textContent.trim() === "Disconnect").click()');
-    await until('return document.querySelector(".st-row.chosen .st-value")?.textContent === "Not connected"');
+    await until('return document.querySelector(".st-row.chosen .st-value")?.textContent === "Not Connected"');
     await shot('disconnected in settings');
     // Its Reconnect there opens his chats, whatever else waits.
     await key('Enter');
-    await until('return /Not connected/.test(document.querySelector(".place-chat .place-doing")?.textContent ?? "")');
+    await until('return /Not Connected/.test(document.querySelector(".place-chat .place-doing")?.textContent ?? "")');
     assert.notEqual((await call(['lane_resume'], { cwd: fourth })).code, 0);
     // Its own row is the first; a chat he said Not now to stands after it with Connect.
     assert.equal(await ev('return document.querySelector(".place-chat.deaf > .place-act").textContent'), 'Reconnect');

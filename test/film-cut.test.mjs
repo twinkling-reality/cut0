@@ -198,7 +198,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   assert.deepEqual(await words('.cut-part-head'), ['Morning 2 versions', 'The lake 2 versions', 'Evening']);
   await ev('[...document.querySelectorAll(".cut-part-name")].find((x) => x.innerText.startsWith("The lake")).click()');
   await wait('!!document.querySelector(".vers [data-version=\'cut:cut-2\']")');
-  assert.deepEqual(await ways(), ['The second one, In the film | A shorter lake. | 1 shot fewer and 2 s shorter than in the first one. | 1 of 1 shot from clips nobody looked at', 'The first one | 1 shot more and 2 s longer than in the film. | 2 of 2 shots from clips nobody looked at']);
+  assert.deepEqual(await ways(), ['The second one, In the Film | A shorter lake. | 1 shot fewer and 2 s shorter than in the first one. | 1 of 1 shot from clips nobody looked at', 'The first one | 1 shot more and 2 s longer than in the film. | 2 of 2 shots from clips nobody looked at']);
   assert.equal(await ev('return document.querySelector(".cut-branch").hidden'), true);
 
   // One pressed plays at once in the place of its part, and no further than its own end.
@@ -237,11 +237,11 @@ test('the film page plays the newest cut, with what was said of it, what is like
   const rounds = () => ev('return [...document.querySelectorAll(".cut-choose")].map((x) => x.getAttribute("aria-pressed"))');
   const states = () => words('.ver-head');
   const nobody = ['No chat is connected to this film, so nobody takes the first one yet.'];
-  assert.deepEqual([await rounds(), await states()], [['false'], ['The second one In the film', 'The first one Was in cuts 1 and 2']]);
+  assert.deepEqual([await rounds(), await states()], [['false'], ['The second one In the Film', 'The first one Was in cuts 1 and 2']]);
   await ev('document.querySelector(".cut-choose").click()');
   await wait('document.querySelectorAll(".cut-choose")[1]?.getAttribute("aria-pressed") === "true"');
   await wait('!!document.querySelector(".cut-chose")');
-  assert.deepEqual([await rounds(), await words('.cut-chose'), await states()], [['false', 'true'], nobody, ['The second one In the film', 'The first one In the next cut']]);
+  assert.deepEqual([await rounds(), await words('.cut-chose'), await states()], [['false', 'true'], nobody, ['The second one In the Film', 'The first one In the Next Cut']]);
   assert.deepEqual(wishes(), [['owner', 'Use The lake from cut-2.', 'watch:cut-2:1.00']]);
   assert.match(JSON.stringify((await tool(d, d.leadToken, 'brief', { project: 'made' })).json), /Use The lake from cut-2\./);
   await panel('comments');
@@ -340,7 +340,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await press('speed][data-speed="1.5"');
   await waitFor(async () => (await seen()) === 4);
   await key('m');
-  assert.deepEqual([(await film0()).speed, (await film0()).off, await signs()], [1.5, true, ['Play', 'Sound on', 'Speed 1.5x', 'Full screen']]);
+  assert.deepEqual([(await film0()).speed, (await film0()).off, await signs()], [1.5, true, ['Play', 'Unmute', 'Speed 1.5x', 'Full Screen']]);
   await key('m');
   await ev('const x = document.querySelector(".cut-slide.loud"); x.value = "300"; x.dispatchEvent(new Event("input", { bubbles: true }))');
   await open();

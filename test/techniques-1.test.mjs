@@ -254,30 +254,30 @@ test('where the techniques of his film stand: groups left, the shots they stand 
 
       // Left: where they stand, never what does not.
       const groups = await left(p);
-      assert.deepEqual(groups, [['In your film', String(STAND.film.length), true], ['In other versions', '2', false]], size);
+      assert.deepEqual(groups, [['In Your Film', String(STAND.film.length), true], ['In Other Versions', '2', false]], size);
       // Middle: each by the shot it stands on, what was measured as it comes; the J-cut of another version is the film's already.
       assert.deepEqual(await tiles(p), STAND.film.map(([id, n], i) => [id, LABEL(data, id), places(n), i === 0]), size);
       const [j] = data.places.film;
       assert.equal(await large(p), j.places[0].clip);
       // Right: measured there, what it does, and where.
       assert.deepEqual(await told(p), ['J-cut', STOOD.line('j-cut', 0), DOES(data, 'j-cut')]);
-      assert.deepEqual(await rows(p), { where: 'In your film: Shot 1 of Ferry, Third try', place: 'Place: 1 of 10', clip: `Clip: ${NAME(data, j.places[0].clip)}`, also: 'Also called: audio lead, split edit (sound first), pre-lap' });
+      assert.deepEqual(await rows(p), { where: 'In Your Film: Shot 1 of Ferry, Third try', place: 'Place: 1 of 10', clip: `Clip: ${NAME(data, j.places[0].clip)}`, also: 'Other Names: audio lead, split edit (sound first), pre-lap' });
       assert.deepEqual((await strip(p)).map(([i, , on]) => [i, on]), Array.from({ length: 8 }, (_, i) => [i, i === 0]));
-      assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Play', 'Ask for it']);
+      assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Play', 'Ask']);
       await clean(p, W, H, size);
       await p.shot(`film-${W}`);
 
       // Through its places: the film's, then those of the other versions.
       await p.key('enter');
-      assert.deepEqual(await labels(p), ['Places', 'Play', 'Ask for it', 'Back']);
+      assert.deepEqual(await labels(p), ['Places', 'Play', 'Ask', 'Back']);
       for (let i = 0; i < 10; i++) await p.key('right', { settle: 40 });
       const other = data.places.other[0].places;
-      assert.deepEqual([(await rows(p)).where, (await rows(p)).place], [`Other version: Shot 1 of ${other[0].part}, First try`, 'Place: 1 of 4']);
+      assert.deepEqual([(await rows(p)).where, (await rows(p)).place], [`Other Version: Shot 1 of ${other[0].part}, First try`, 'Place: 1 of 4']);
       assert.deepEqual((await strip(p)).map(([i]) => i), [8, 9, 10, 11, 12, 13]);
       await filled(p);
       await clean(p, W, H, `${size} in the strip`);
       await p.key('esc');
-      assert.equal((await labels(p)).at(-1), 'Ask for it');
+      assert.equal((await labels(p)).at(-1), 'Ask');
 
       // What only its agent says is said to be that, in the agent's words, or once where they are the same.
       for (const _ of [1, 2, 3, 4]) await p.key('right', { settle: 60 });
@@ -294,7 +294,7 @@ test('where the techniques of his film stand: groups left, the shots they stand 
       await p.key('down');
       await filled(p);
       assert.deepEqual((await tiles(p)).map(([id, , n]) => [id, n]), [['smash-cut', '2 places'], ['push-in', '1 place']]);
-      assert.match((await rows(p)).where, /^Other version: Shot 1 of /);
+      assert.match((await rows(p)).where, /^Other Version: Shot 1 of /);
       await clean(p, W, H, `${size} other versions`);
       await p.shot(`other-${W}`);
       await p.key('esc');
@@ -317,17 +317,17 @@ test('Space plays the shot in its version with the sound that comes in early, as
     await p.key('space');
     await p.wait("return document.querySelector('.tq-video')?.currentTime > 1.1");
     assert.equal(d.pieces.length, 0);
-    assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Stop', 'Ask for it', 'Back']);
+    assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Stop', 'Ask', 'Back']);
     await p.key('esc');
     assert.equal(await video(p), null);
     // The second place's was not: cut0 makes the piece, from where its sound is heard.
     await p.key('enter');
     await p.key('right');
     await p.key('space', { settle: 60 });
-    assert.equal((await told(p)).at(-1), 'Being made');
+    assert.equal((await told(p)).at(-1), 'Being Made');
     await p.wait("return document.querySelector('.tq-video')?.currentTime > 0.1", 8000);
     assert.deepEqual(d.pieces, [{ project: 'film', recipe: 'range', of: { branch: second.version, in: second.play_from_s, out: second.to_s } }]);
-    assert.equal((await told(p)).includes('Being made'), false);
+    assert.equal((await told(p)).includes('Being Made'), false);
     // Another place stops it; the same again is not made again.
     await p.key('left');
     assert.equal(await video(p), null);
@@ -368,7 +368,7 @@ test('A asks an agent for it somewhere else, and the page says that it was asked
       // Nothing is sent by opening and closing it.
       await p.key('esc');
       assert.deepEqual(d.acts, []);
-      assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Play', 'Ask for it']);
+      assert.deepEqual(await labels(p), ['Techniques', 'Places', 'Play', 'Ask']);
       await p.key('a');
       await p.wait("return document.activeElement?.matches('.chapter-ask-field')");
       await type(p, 'Where she gets on the boat.');
@@ -376,7 +376,7 @@ test('A asks an agent for it somewhere else, and the page says that it was asked
       await p.wait("return !!document.querySelector('.tq-rows dd[data-row=asked]')");
       assert.deepEqual(d.acts, [{ op: 'ask_agent', project: 'film', text: 'Use this technique in another place too: J-cut. Where she gets on the boat.', ...(there ? { lane: 'lane-maker' } : {}) }]);
       await p.wait("return !!document.querySelector('.tq-rows dd[data-row=waits]')");
-      assert.equal((await rows(p)).waits, there ? 'Waits for: The agent it was sent to' : 'Waits for: No chat is connected');
+      assert.equal((await rows(p)).waits, there ? 'Waits For: The agent it was sent to' : 'Waits For: No chat is connected');
       await p.key('right');
       assert.equal('asked' in await rows(p), false, 'only the technique he asked for');
       await quiet(p, d);
@@ -409,7 +409,7 @@ test('what stands nowhere is never listed: the field finds it, says what it is a
       assert.deepEqual(await told(p), [LABEL(data, 'fade'), data.concepts.find((c) => c.id === 'fade').definition, DOES(data, 'fade')]);
       assert.equal(await large(p), null);
       assert.deepEqual(Object.keys(await rows(p)), ['also'], 'nothing is said of a place it has not');
-      assert.deepEqual(await labels(p), ['Groups', 'Ask for it', 'Back'], 'the arrows have nowhere to go from the only one');
+      assert.deepEqual(await labels(p), ['Groups', 'Ask', 'Back'], 'the arrows have nowhere to go from the only one');
       await p.key('a');
       assert.equal(await p.ev("return document.querySelector('.tq-ask .ask-answer').textContent;"), 'Use this technique in the film: Fade in and fade out.');
       await p.key('esc');
@@ -451,7 +451,7 @@ test('with no version made yet: what was measured in the footage; before it was 
     await ready(p);
     await filled(p);
     const found = data.concepts.filter((c) => c.measured_count).sort((a, b) => b.measured_count - a.measured_count);
-    assert.deepEqual((await left(p))[0], ['In your footage', String(found.length), true]);
+    assert.deepEqual((await left(p))[0], ['In Your Footage', String(found.length), true]);
     assert.deepEqual((await tiles(p)).slice(0, 2).map((x) => [x[0], x[2]]), found.slice(0, 2).map((c) => [c.id, `${c.measured_count.toLocaleString('en-US')} moments`]));
     const first = found[0];
     assert.deepEqual((await told(p)).slice(0, 2), [first.prefLabel, first.definition]);
@@ -463,7 +463,7 @@ test('with no version made yet: what was measured in the footage; before it was 
   });
   await served(t, { stands: false, measured: false }, {}, async ({ d, chrome }) => {
     const p = await open(chrome, d.url, { width: 1380, height: 800 });
-    await p.wait("return document.querySelector('.pg-groups .grp-strip.open[data-section=techniques]')?.nextElementSibling?.textContent === 'Not analysed yet'");
+    await p.wait("return document.querySelector('.pg-groups .grp-strip.open[data-section=techniques]')?.nextElementSibling?.textContent === 'Not Analysed Yet'");
     assert.deepEqual([await left(p), await tiles(p), await told(p)], [[], [], []], 'and nothing else');
     await quiet(p, d);
   });

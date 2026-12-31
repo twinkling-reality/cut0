@@ -27,10 +27,11 @@ test('the rules of his earlier films step away for his films, and stay with the 
     await p.press('.film-name', 500);
     // The newest worked on stands first; this one is there for he is in it.
     let s = await until('his films', (x) => x.films.length === 4 && x.rules === '0');
-    assert.ok(s.films.includes('The harbour wall') && s.films.includes('The lantern boat') && s.films.at(-1) === 'New film', s.films.join());
+    assert.ok(s.films.includes('The harbour wall') && s.films.includes('The lantern boat') && s.films.at(-1) === 'New Film', s.films.join());
     assert.equal(s.held, 'film:harbour');
     const at = s.films.indexOf('The lantern boat') - s.films.indexOf('The harbour wall');
-    await p.key('Down', 100);
+    // Down goes to the row below, where a new film is, and up again; the rules under them stay as they are.
+    await p.key('Down', 100); await p.key('Up', 100);
     s = await p.key(at > 0 ? 'Right' : 'Left', 100).then(see);
     assert.deepEqual([s.held, s.open], [`film:${FILM}`, was.open], 'the arrows are the cards\' while they are open');
     await p.key('Return', 0);

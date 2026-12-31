@@ -26,7 +26,7 @@ export function createControls({ box, video, play, seek, share, time }) {
   const el = {
     play: button('play', play),
     sound: button('sound', () => sound()),
-    loud: slide('loud', 'How loud', (v) => { set.volume = v; set.muted = v === 0; put(); }),
+    loud: slide('loud', 'Volume', (v) => { set.volume = v; set.muted = v === 0; put(); }),
     time: h('span', { class: 'cut-glass cut-time' }),
     speeds: SPEEDS.map((x) => button('speed', () => pace(x), { 'data-speed': String(x) })),
     full: button('full', () => full()),
@@ -51,7 +51,7 @@ export function createControls({ box, video, play, seek, share, time }) {
     video.volume = set.volume;
     video.muted = set.muted;
     video.defaultPlaybackRate = video.playbackRate = set.speed;
-    sign(el.sound, set.muted ? 'soundOff' : set.volume < 0.5 ? 'soundLow' : 'sound', set.muted ? 'Sound on' : 'Sound off', 'M');
+    sign(el.sound, set.muted ? 'soundOff' : set.volume < 0.5 ? 'soundLow' : 'sound', set.muted ? 'Unmute' : 'Mute', 'M');
     filled(el.loud, set.muted ? 0 : set.volume);
     for (const b of el.speeds) {
       const on = Number(b.dataset.speed) === set.speed;
@@ -70,7 +70,7 @@ export function createControls({ box, video, play, seek, share, time }) {
     else video.webkitEnterFullscreen?.();
   }
   el.full.hidden = !box.requestFullscreen && !video.webkitEnterFullscreen;
-  const onFull = () => { open(false); const on = document.fullscreenElement === box; box.classList.toggle('full', on); sign(el.full, on ? 'fullOff' : 'full', on ? 'Leave full screen' : 'Full screen', 'F'); };
+  const onFull = () => { open(false); const on = document.fullscreenElement === box; box.classList.toggle('full', on); sign(el.full, on ? 'fullOff' : 'full', on ? 'Exit Full Screen' : 'Full Screen', 'F'); };
   document.addEventListener('fullscreenchange', onFull);
 
   let rest = 0;

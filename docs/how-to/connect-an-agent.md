@@ -20,7 +20,7 @@ the folder of your film, say to it:
 
 The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The link opens
 the film with the question over it, and the same question stands behind the button at the top right of every
-page, which then says "Connect your chat". It says what a yes means, and has a switch for each thing you can leave out:
+page, which then says "Connect Chat". It says what a yes means, and has a switch for each thing you can leave out:
 
 - **It sees your comments and choices**: the chat gets a key of its own, and the program it runs in gets the
   lines that let it [hear cut0 by itself](agents-hear-by-themselves.md): Claude Code, or [another one](#in-another-program).
@@ -51,7 +51,7 @@ does not follow, it gives you a link to the same question with only that in it, 
 If the agent does not know where cut0 is, say it once: "Use cut0 for this film, it is in <the folder you
 cloned it into>", or give it the address of the repository.
 
-Two things stay yours. A browser that has never been signed in asks you to sign in once: press Sign in on the
+Two things stay yours. A browser that has never been signed in asks you to sign in once: press Sign In on the
 page, then Allow in the window your Mac shows. The agent never does that for you. And cut0 has to run: the agent can
 start it, or gives you the one line that does.
 
@@ -175,7 +175,7 @@ does now in its own words, and since when. Those at work stand first. Press a ro
 see that in the film, or to ask the chat something. Settings for this chat opens its switches, and Disconnect,
 which ends its token and those of the lanes it minted.
 
-One that does not hear you says Not connected, and carries a button:
+One that does not hear you says Not Connected, and carries a button:
 
 - **Reconnect.** It was disconnected, or its key ended, and cut0 keeps its key for the folder it works in: the press makes it
   a new key there, and it hears you from its next step. There is nothing to paste.
@@ -187,8 +187,8 @@ One that does not hear you says Not connected, and carries a button:
 A chat goes on calling with a token that was revoked or has expired when its folder still holds the
 old line. Every such call gets 401 with the same words as a token cut0 never made, so the chat cannot
 tell which it is. cut0 counts them for the owner: per chat how many and when the last one came,
-without the token or any part of it. The row then says Not connected and since when, and the button at the
-top right says Reconnect your chat. Reconnect ends the token it had, if one still worked, and makes a new one for
+without the token or any part of it. The row then says Not Connected and since when, and the button at the
+top right says Reconnect Chat. Reconnect ends the token it had, if one still worked, and makes a new one for
 the same lane with the same scopes, budget, scene, role and title.
 
 A chat that was connected with a line you pasted, and whose hooks were never added, keeps its key in Claude
@@ -196,7 +196,7 @@ Code's own settings, where cut0 does not write. `cut0 connect --lane <name>` pri
 
 ### What a chat hears of
 
-In Settings, under Chats, each chat says at Hears of which films it is told of: the film's name, or All films.
+In Settings, under Chats, each chat says at Hears Of which films it is told of: the film's name, or All Films.
 
 A chat connected to a film hears of that film alone. Whatever it reads, lists, searches or asks, no title, count, clip,
 person, folder or record of another film is in the answer, and it is not told that there are others: a film it names
@@ -207,7 +207,7 @@ the film it was first made in.
 A chat made for no film, by `cut0 connect` with no `--project`, hears of all of them, and the command says so. Where
 there is one film alone, the command connects it to that one.
 
-To change it, choose the chat there, press Return, and at Hears of pick This film or All films. Whether your
+To change it, choose the chat there, press Return, and at Hears Of pick This film or All Films. Whether your
 answers start its next turn, whether its versions are shown, and whether cut0 reads the chat and keeps what you
 type there are switches of the same row. The chat keeps its key, so there
 is nothing to paste again. With This film, the agents it connected itself are kept to the film too. What it read before stays in the chat.

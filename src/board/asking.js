@@ -40,7 +40,7 @@ function whoOf(x) {
 // Whether an answer he gave to a question on the board can be given again: the engine takes another at
 // any time and the newest counts (posts.mjs validateAnswer), but for a question that was asked anew.
 export const canChange = (post) => !!(post?.asks && post.mine && !post.replaced);
-export const CHANGE = 'Change your answer';
+export const CHANGE = 'Change Answer';
 
 export function wordsOf(x, { project = null, film = null, plans = null, projects = null } = {}) {
   const of = x.of;
@@ -58,7 +58,7 @@ export function wordsOf(x, { project = null, film = null, plans = null, projects
   } else if (x.kind === 'hold') {
     out.question = of.waits;
     for (const o of of.waitsOptions) answer(o.label, { op: 'hold_answer', project, branch: x.version, option: o.id });
-    out.other = { lift: { send: { op: 'hold_lift', project, branch: x.version }, done: 'Go ahead without an answer' }, decline: { send: { op: 'hold_decline', project, branch: x.version }, done: 'Drop this version' } };
+    out.other = { lift: { send: { op: 'hold_lift', project, branch: x.version }, done: 'Go Ahead Without an Answer' }, decline: { send: { op: 'hold_decline', project, branch: x.version }, done: 'Drop Version' } };
     out.words = 'answer';
     out.write = (text) => ({ op: 'hold_answer', project, branch: x.version, text });
   } else if (x.kind === 'plan') {
@@ -67,7 +67,7 @@ export function wordsOf(x, { project = null, film = null, plans = null, projects
     out.lines = [...(plan?.lines ?? []), ...(plan?.estimate ? [plan.estimate] : []), ...(plan?.paid?.short ? [plan.paid.short] : [])];
     // A plan that used up its run's limit goes on only with a higher one, which the engine names.
     const most = plan?.paid?.go_usd ?? null;
-    answer(most ? `Go ahead, at most $${most} in all` : 'Go ahead', { op: 'run_go', run: of.run, ...(most ? { cost_max_usd: most } : {}) });
+    answer(most ? `Go Ahead · Up to $${most}` : 'Go Ahead', { op: 'run_go', run: of.run, ...(most ? { cost_max_usd: most } : {}) });
     answer('No', { op: 'run_decline', run: of.run });
   } else if (x.kind === 'pick') {
     out.question = of.question ?? 'Versions to choose from';
@@ -130,17 +130,17 @@ export function wordsOf(x, { project = null, film = null, plans = null, projects
     out.question = [head, (many ? names.slice(0, NAMED).join('; ') + (names.length > NAMED ? '; and more' : '') : names[0]) || null].filter(Boolean).join(': ');
     out.pictures = of.items.filter((k) => typeof k.clip === 'string' && k.in_s < k.out_s).map((k) => clipAsk(project, k.clip, k.in_s, k.out_s));
     if (!many && of.items[0].text) out.said = quoted(of.items[0].text);
-    answer(many ? 'Ask for them back' : 'Ask for it back', of.items.map((k) => ({ op: 'ask_agent', project, shot_back: { version: x.version, check: k.id }, ...backText(k, x.version, film) })));
+    answer(many ? 'Ask for Them Back' : 'Ask for It Back', of.items.map((k) => ({ op: 'ask_agent', project, shot_back: { version: x.version, check: k.id }, ...backText(k, x.version, film) })));
     if (of.locks.length) out.more = `${labelOf(film, x.version) ?? 'This version'} also changes ${lockedAs(of.locks[0])}.`;
-    answer(many ? 'Stop keeping them' : 'Stop keeping it', of.items.map((k) => ({ op: 'keep', project, let_go: k.id })));
+    answer(many ? 'Stop Keeping Them' : 'Stop Keeping It', of.items.map((k) => ({ op: 'keep', project, let_go: k.id })));
   } else if (x.kind === 'lock') {
     const l = of.items[0];
     out.question = `This changes ${lockedAs(l)}${l.changes > 0 ? `: ${lockWords(l)}` : ''}`;
     if (l.text) out.said = quoted(l.text);
     // A lock on a larger part stays as it is when one part inside it is locked.
-    if (of.items.length === 1 && l.scene === x.scene) answer('Lock this version instead', { op: 'lock', project, version: x.version });
-    answer('Unlock the part', of.items.map((i) => ({ op: 'lock', project, unlock: i.id })));
-    answer('Drop this version', { op: 'verdict', target: x.version, verdict: 'cut' });
+    if (of.items.length === 1 && l.scene === x.scene) answer('Lock This Version', { op: 'lock', project, version: x.version });
+    answer('Unlock Part', of.items.map((i) => ({ op: 'lock', project, unlock: i.id })));
+    answer('Drop Version', { op: 'verdict', target: x.version, verdict: 'cut' });
   } else if (x.kind === 'rule') {
     // What it would change is shown in Techniques, which says it in the same words.
     Object.assign(out, ruleWords({ time: x.time, ...of }, { project }));

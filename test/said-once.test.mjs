@@ -116,7 +116,7 @@ test('every film: a rule of this film at once, and one press of theirs away from
   const words = ruleWords(s, { project: P });
   assert.match(words.who, /^Wanted for All Films \u00b7 \d+ \w+$/);
   assert.equal(words.said, 'You said \u201cevery film please\u201d');
-  assert.deepEqual(words.answers.map((a) => [a.label, a.send.level]), [['Keep for this film', 'work'], ['Keep for all my work', 'person']]);
+  assert.deepEqual(words.answers.map((a) => [a.label, a.send.level]), [['Keep for This Film', 'work'], ['Keep for All Films', 'person']]);
   await own('rule', { suggestion: s.id, level: 'person' });
   assert.deepEqual([(await rules()).suggested.length, (await rules()).rules[0].reach.level], [0, 'person']);
   d.store.createProject(DAEMON, { id: 'later', title: 'Later' });

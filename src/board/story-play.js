@@ -6,6 +6,9 @@ import { createControls } from './cut-controls.js';
 
 const clipUrl = (x) => x.url ?? `/media/asset/${encodeURIComponent(x.asset)}/file`;
 
+// How long a clip cut0 is still making is waited for.
+const WAIT_MOST = 60000;
+
 // `list`: [{ key, asset, in_s, out_s }], or `url` in place of the asset, and `out_s` null for all of it. `at({ i, share })` as it goes, `turned()` where it is another one or it began or
 // stood still, `ended()` after the last.
 export function createPlayer({ at, turned, ended }) {
@@ -98,13 +101,18 @@ export function createPlayer({ at, turned, ended }) {
     if (done) ended();
   }
   for (const v of two) for (const type of ['seeked', 'playing']) v.addEventListener(type, () => { if (v.piece && v.readyState >= 2 && Math.abs(v.currentTime - v.piece.in_s) < v.piece.out_s - v.piece.in_s + 1) v.classList.add('has'); });
-  // A clip that cannot be had is asked for twice more, the second time after a moment, and then passed over.
-  for (const v of two) v.addEventListener('error', () => {
+  // A clip that cannot be had is asked for twice more, the second time after a moment, and then passed over. One cut0 is still
+  // making is waited for, with its still in front: passed over, the film would begin with its second clip.
+  const being = async (x) => { const r = await fetch(clipUrl(x), { headers: { range: 'bytes=0-0' } }).catch(() => null); r?.body?.cancel().catch(() => {}); return r?.status === 503; };
+  for (const v of two) v.addEventListener('error', async () => {
     const x = v.piece;
-    if (!x || v !== now() || x !== list[i] || !v.getAttribute('src')) return;
-    const tried = v.again?.x === x ? v.again.tried : 0;
-    v.again = { x, tried: tried + 1 };
-    if (tried < 2) { setTimeout(() => { if (v.piece !== x || v !== now()) return; anew(v, x); if (going) v.play().catch(() => {}); }, tried * 400); return; }
+    const here = () => v.piece === x && v === now() && x === list[i];
+    if (!x || !here() || !v.getAttribute('src')) return;
+    const was = v.again?.x === x ? v.again : { x, tried: 0, since: Date.now() };
+    v.again = { ...was, tried: was.tried + 1 };
+    const waits = was.tried > 0 && Date.now() - was.since < WAIT_MOST && await being(x);
+    if (!here()) return;
+    if (waits || was.tried < 2) { setTimeout(() => { if (!here()) return; anew(v, x); if (going) v.play().catch(() => {}); }, waits ? 1000 : was.tried * 400); return; }
     if (i + 1 < list.length) go(i + 1); else stop(true);
   });
   return {

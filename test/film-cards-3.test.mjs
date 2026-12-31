@@ -112,7 +112,7 @@ test('what waits for him at the film\'s parts, and what he says of a version', {
       await p.press('.card.version[data-key="vrow:v5-2"]', 700);
       let s = await p.seen();
       assert.equal(s.question, 'Keep the engine sound under the boats, or the music?');
-      assert.deepEqual(s.answers, ['1 Engine sound', '2 Music', 'G Go ahead without an answer', 'X Drop this version']);
+      assert.deepEqual(s.answers, ['1 Engine sound', '2 Music', 'G Go Ahead Without an Answer', 'X Drop Version']);
       assert.match(s.who, /^Sound, stopped for this .+ ago$/);
       await clear('a held version');
       const n = d.acts.length;
@@ -184,7 +184,7 @@ test('a version plays large over the film, and goes back; what moves, and nothin
       await p.wait("return document.querySelector('.film-player video')?.currentTime > 0.1");
       const at = await p.ev("const r = document.querySelector('.film-player').getBoundingClientRect(); return { w: r.width, inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= document.querySelector('.chapter-fixed .frame-commands').getBoundingClientRect().top, part: document.querySelector('.player-part').textContent, end: document.querySelector('.film-player .card-end').textContent };");
       assert.ok(at.w > 900 && at.inside, JSON.stringify(at));
-      assert.deepEqual([at.part, at.end], ['Valley', 'In the film now, v3']);
+      assert.deepEqual([at.part, at.end], ['Valley', 'In the Film Now, v3']);
       await p.key('Space');
       assert.equal(await p.ev("return document.querySelector('.film-player video').paused;"), true);
       await p.press('.player-line', 400);

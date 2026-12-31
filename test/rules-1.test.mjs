@@ -53,11 +53,11 @@ test('his rules at every count and size: by reach, in a window when many, calm a
           const all = m.data && (await rulesOf(m.d));
           const person = all.rules.filter((r) => r.reach.level === 'person').length;
           const work = all.rules.length - person;
-          assert.deepEqual(strips, [...(suggested ? [['#suggested', 'Suggested', String(suggested)]] : []), ...(person ? [['#person', 'My rules', rules > 2 ? '1 shot' : String(person)]] : []), ['#work', 'Film rules', rules > 3 ? '31 shots' : work ? String(work) : '']].map((x, i) => [...x, i === 0]), `${at}: the sections that hold something, by reach, with how many shots break its rules, the first of them open`);
+          assert.deepEqual(strips, [...(suggested ? [['#suggested', 'Suggested', String(suggested)]] : []), ...(person ? [['#person', 'My Rules', rules > 2 ? '1 shot' : String(person)]] : []), ['#work', 'Film Rules', rules > 3 ? '31 shots' : work ? String(work) : '']].map((x, i) => [...x, i === 0]), `${at}: the sections that hold something, by reach, with how many shots break its rules, the first of them open`);
           if (!rules) {
-            assert.deepEqual((await p.ev(LIST)).at(-1), ['new', 'New rule', '', false], `${at}: the row that writes one`);
+            assert.deepEqual((await p.ev(LIST)).at(-1), ['new', 'New Rule', '', false], `${at}: the row that writes one`);
             await p.press('.grp-row[data-row=new]');
-            await panelIs(p, 'New rule');
+            await panelIs(p, 'New Rule');
             await p.shot(`${sz}-2-new`);
             await fine(p, `${at}: writing the first`);
             assert.deepEqual((await p.ev(PANEL)).choices, [], 'no answer before there are words');
@@ -70,12 +70,12 @@ test('his rules at every count and size: by reach, in a window when many, calm a
             await p.waiting();
             await pictured(p, 1);
             const panel = await p.ev(PANEL);
-            assert.deepEqual([panel.name, panel.by, panel.rule, panel.checked, panel.choices], ['Suggested rule', panel.by, 'Shots 5 s or shorter', 'Will be checked on every version. Nothing is cut.', ['1 Keep for this film', '2 Keep for all my work', '3 Drop']], at);
+            assert.deepEqual([panel.name, panel.by, panel.rule, panel.checked, panel.choices], ['Suggested rule', panel.by, 'Shots 5 s or shorter', 'Will be checked on every version. Nothing is cut.', ['1 Keep for This Film', '2 Keep for All Films', '3 Drop']], at);
             assert.equal(panel.stood, true, `${at}: the answers stand one under another, as the answers of any question`);
             assert.equal(panel.clash, rules > 3 ? 'Clashes with \u201cNo shot longer than 7 s\u201d and \u201cNo shot longer than 4 s\u201d' : 'Clashes with \u201cNo shot longer than 7 s\u201d', `${at}: what it clashes with, before he takes it`);
             assert.match(panel.by, /^Suggested by Pacing, \d+ \w{3}$/);
             assert.equal(panel.why, 'Three lake shots were cut back this week', `${at}: the reason its agent gave stands last`);
-            const whole = `You said \u201c${rules > 3 ? LONG_QUOTE : 'it is pretty but nothing happens, I get it after a few seconds'}\u201d`;
+            const whole = `You Said \u201c${rules > 3 ? LONG_QUOTE : 'it is pretty but nothing happens, I get it after a few seconds'}\u201d`;
             if (rules > 3) assert.ok(/\u2026\u201d$/.test(panel.mine) && whole.startsWith(panel.mine.slice(0, -2)), `${at}: his line is cut after whole words: ${panel.mine}`);
             else assert.equal(panel.mine, whole);
             const shots = await p.ev(SHOT);
@@ -98,15 +98,15 @@ test('his rules at every count and size: by reach, in a window when many, calm a
           const rows = opened.filter((r) => /^(r:|on:|up:|new)/.test(r[0]));
           assert.equal(opened.find((r) => r[0] === '#work')[2], String(work), `${at}: open, how many rules it holds`);
           const label = opened.findIndex((r) => r[0] === '-');
-          assert.deepEqual([opened[label]?.[1], opened.filter((r) => r[0] === '-').length, opened[label - 1]?.[1]], ['Not checked', 1, rules > 3 ? 'No shot longer than 4 s' : 'Film rules'], `${at}: the rules nothing checks last, under one label`);
-          assert.deepEqual([rows.filter((r) => r[0].startsWith('r:')).length, rows.filter((r) => r[0].startsWith('on:')).map((r) => r[1]), rows.at(-1)[1]], work > 8 ? [6, [`and ${work - 6} more`], 'New rule'] : [work, [], 'New rule'], at);
+          assert.deepEqual([opened[label]?.[1], opened.filter((r) => r[0] === '-').length, opened[label - 1]?.[1]], ['Not checked', 1, rules > 3 ? 'No shot longer than 4 s' : 'Film Rules'], `${at}: the rules nothing checks last, under one label`);
+          assert.deepEqual([rows.filter((r) => r[0].startsWith('r:')).length, rows.filter((r) => r[0].startsWith('on:')).map((r) => r[1]), rows.at(-1)[1]], work > 8 ? [6, [`and ${work - 6} more`], 'New Rule'] : [work, [], 'New Rule'], at);
           await p.press('.grp-row[data-row^="r:"]');
           await pause(150);
           if (rules > 3) {
             assert.deepEqual(rows[0].slice(1, 3), ['No shot longer than 4 s', '31 shots'], `${at}: how many break it as the film stands`);
             await pictured(p, 30);
             const f = await p.ev(FACTS);
-            assert.deepEqual([f.Reaches, f.Checked, f['Clashes with'], f['Broken by'], f['Not broken in']], ['This film', 'On every version: shots 4 s or shorter', 'No shot longer than 7 s, in My rules', '31 shots in 3 versions', '1 version'], at);
+            assert.deepEqual([f.Reaches, f.Checked, f['Clashes With'], f['Broken By'], f['Not broken in']], ['This Film', 'On every version: shots 4 s or shorter', 'No shot longer than 7 s, in My Rules', '31 shots in 3 versions', '1 version'], at);
             const shots = await p.ev(SHOT);
             assert.deepEqual([shots.head, shots.apart, shots.chosen, shots.under], ['Shots that break this rule', null, 'Shot 3 of Night, held', 'Shot 3 of Night, held, 5.9 s'], at);
             assert.deepEqual([shots.of[0], shots.tiles[0], shots.tiles.every((t) => /^[\d.]+ s$/.test(t))], ['Night, held', '5.9 s', true], `${at}: the length alone under each`);
@@ -149,13 +149,13 @@ test('his rules at every count and size: by reach, in a window when many, calm a
             await p.press('.grp-strip[data-section=person]');
             await p.press('.grp-row[data-row^="r:"]');
             const f = await factsOf(p, 'No shot longer than 7 s');
-            assert.deepEqual([f.Reaches, f['Broken by'], f['Not broken in']], ['All my work', '1 shot in Opening, on the ferry', '3 versions'], at);
+            assert.deepEqual([f.Reaches, f['Broken By'], f['Not broken in']], ['All Films', '1 shot in Opening, on the ferry', '3 versions'], at);
             await pictured(p, 1);
             const alone = await p.ev(SHOT);
             assert.deepEqual([alone.of, alone.tiles, (await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 7 s')[2]], [['Opening, on the ferry'], ['8 s'], '1 shot'], `${at}: broken by one`);
             await p.key('enter');
-            await panelIs(p, 'Change rule');
-            assert.deepEqual((await p.ev(PANEL)).choices, ['1 Keep for this film', '2 Keep for all my work *', '3 Drop'], `${at}: where it reaches now is marked`);
+            await panelIs(p, 'Change Rule');
+            assert.deepEqual((await p.ev(PANEL)).choices, ['1 Keep for This Film', '2 Keep for All Films *', '3 Drop'], `${at}: where it reaches now is marked`);
             await p.shot(`${sz}-8-change`);
             await fine(p, `${at}: changing a broken one`);
           }
@@ -189,13 +189,13 @@ for (const by of ['keys', 'pointer']) {
       if (!keys) await p.waiting();
       await panelIs(p, 'Suggested rule', 'Shots 5 s or shorter');
       await pictured(p, 1);
-      assert.deepEqual(await p.ev(COMMANDS), ['\u2191\u2193 Rules', '\u2190\u2192 Shots', '/ In your words']);
+      assert.deepEqual(await p.ev(COMMANDS), ['\u2191\u2193 Rules', '\u2190\u2192 Shots', '/ Your Words']);
       await choose(1);
       await panelIs(p, 'Suggested rule', 'Shots 0.8 s or longer');
       assert.deepEqual(acts(), [{ suggestion: m.y[0], level: 'work' }], 'one press, one action');
       await pause(200);
       assert.equal((await p.ev(PANEL)).checked, 'Will be checked on every version', 'nothing is said of cutting where no shot would break it');
-      assert.deepEqual((await p.ev(LIST)).filter((r) => /^#(suggested|person|work)/.test(r[0])).map((r) => [r[1], r[2]]), [['Suggested', '3'], ['My rules', '1 shot'], ['Film rules', '13 shots']]);
+      assert.deepEqual((await p.ev(LIST)).filter((r) => /^#(suggested|person|work)/.test(r[0])).map((r) => [r[1], r[2]]), [['Suggested', '3'], ['My Rules', '1 shot'], ['Film Rules', '13 shots']]);
       // For all his work.
       await choose(2);
       await panelIs(p, 'Suggested rule', 'No held frames');
@@ -206,7 +206,7 @@ for (const by of ['keys', 'pointer']) {
       await words('No shot longer than 6 seconds');
       await checkedIs(p, /^Will be checked/);
       let panel = await p.ev(PANEL);
-      assert.deepEqual([panel.by, panel.rule, panel.checked, panel.typing], ['In your own words', 'No shot longer than 6 seconds', 'Will be checked on every version: shots 6 s or shorter. Nothing is cut.', !keys]);
+      assert.deepEqual([panel.by, panel.rule, panel.checked, panel.typing], ['Your Own Words', 'No shot longer than 6 seconds', 'Will be checked on every version: shots 6 s or shorter. Nothing is cut.', !keys]);
       await words('No frozen faces, they look like a fault');
       await checkedIs(p, /^Agents will be told/);
       panel = await p.ev(PANEL);
@@ -223,8 +223,8 @@ for (const by of ['keys', 'pointer']) {
       await panelIs(p, 'Dropped rule', loud);
       assert.deepEqual(acts().at(-1), { suggestion: m.y[3], drop: true });
       panel = await p.ev(PANEL);
-      assert.deepEqual([panel.choices, panel.by, panel.mine, panel.checked, panel.field], [['3 Take it back'], 'You dropped it', null, null, null]);
-      assert.deepEqual([await rowsOf('suggested'), await p.ev(COMMANDS)], [[`${loud} | Dropped`], ['\u2191\u2193 Rules', 'N New rule']]);
+      assert.deepEqual([panel.choices, panel.by, panel.mine, panel.checked, panel.field], [['3 Take Back'], 'You dropped it', null, null, null]);
+      assert.deepEqual([await rowsOf('suggested'), await p.ev(COMMANDS)], [[`${loud} | Dropped`], ['\u2191\u2193 Rules', 'N New Rule']]);
       assert.deepEqual((await rulesOf(m.d)).suggested, []);
       await p.shot(`walk-${by}-1b-dropped`);
       await fine(p, 'a suggestion dropped');
@@ -239,11 +239,11 @@ for (const by of ['keys', 'pointer']) {
 
       // He writes one: no answer until there are words, then the reach is the answer.
       if (keys) await p.key('n'); else { await p.press('.grp-strip[data-section=work]'); await p.press('.grp-row[data-row=new]'); }
-      await panelIs(p, 'New rule');
+      await panelIs(p, 'New Rule');
       assert.equal((await p.ev(PANEL)).typing, true, 'the field has the keys');
       await (keys ? p.spell : p.type)('Every shot at least 2 seconds');
       await checkedIs(p, /^Will be checked/);
-      assert.deepEqual((await p.ev(PANEL)).choices, ['1 Keep for this film', '2 Keep for all my work']);
+      assert.deepEqual((await p.ev(PANEL)).choices, ['1 Keep for This Film', '2 Keep for All Films']);
       assert.deepEqual([(await p.ev(SHOT)).head, (await p.ev(SHOT)).tiles.length], ['Shots that would break this rule', 3], 'what it would catch as the film stands');
       await p.shot(`walk-${by}-2-new-rule`);
       await fine(p, 'writing a rule');
@@ -251,30 +251,30 @@ for (const by of ['keys', 'pointer']) {
       await choose(1);
       let f = await factsOf(p, 'Every shot at least 2 seconds');
       assert.deepEqual(acts().at(-1), { text: 'Every shot at least 2 seconds', level: 'work' });
-      assert.deepEqual([f.Reaches, f.Checked, f['Broken by']], ['This film', 'On every version: shots 2 s or longer', '3 shots in 2 versions'], 'measured at once on the versions that are there');
-      assert.deepEqual((await p.ev(COMMANDS)), ['\u2191\u2193 Rules', '\u2190\u2192 Shots', 'Return Change or drop rule', 'Space Play']);
+      assert.deepEqual([f.Reaches, f.Checked, f['Broken By']], ['This Film', 'On every version: shots 2 s or longer', '3 shots in 2 versions'], 'measured at once on the versions that are there');
+      assert.deepEqual((await p.ev(COMMANDS)), ['\u2191\u2193 Rules', '\u2190\u2192 Shots', 'Return Change or Drop Rule', 'Space Play']);
 
       // In other words, then for all his work, with what was before kept.
       if (keys) await p.key('enter'); else await p.press('.frame-command[data-command=change]');
-      await panelIs(p, 'Change rule');
+      await panelIs(p, 'Change Rule');
       await words('Every shot at least 1.2 seconds');
       await p.wait("return /1\\.2 s/.test(document.querySelector('.tq-panel-checked').textContent);");
       await choose(1);
       f = await factsOf(p, 'Every shot at least 1.2 seconds');
       assert.match(f.Before, /^Every shot at least 2 seconds, until \d+ \w{3}$/);
       if (keys) await p.key('enter'); else await p.press('.frame-command[data-command=change]');
-      await panelIs(p, 'Change rule');
+      await panelIs(p, 'Change Rule');
       await choose(2);
-      await p.wait("return document.querySelector('.tq-words [data-row=reach]')?.textContent === 'All my work';");
+      await p.wait("return document.querySelector('.tq-words [data-row=reach]')?.textContent === 'All Films';");
       f = await p.ev(FACTS);
-      assert.deepEqual([f.Before.replace(/ until.*/, ''), f.Earlier.replace(/ until.*/, '')], ['This film,', 'Every shot at least 2 seconds,']);
-      assert.deepEqual((await p.ev(LIST)).filter((r) => r[0].startsWith('#') && r[3]).map((r) => r[1]), ['My rules'], 'its section opens where it went');
+      assert.deepEqual([f.Before.replace(/ until.*/, ''), f.Earlier.replace(/ until.*/, '')], ['This Film,', 'Every shot at least 2 seconds,']);
+      assert.deepEqual((await p.ev(LIST)).filter((r) => r[0].startsWith('#') && r[3]).map((r) => r[1]), ['My Rules'], 'its section opens where it went');
       assert.ok((await texts(OTHER)).includes('person: Every shot at least 1.2 seconds'));
       await p.shot(`walk-${by}-3-lifted`);
       await fine(p, 'a rule lifted');
       // Dropped: gone from both films.
       if (keys) await p.key('enter'); else await p.press('.frame-command[data-command=change]');
-      await panelIs(p, 'Change rule');
+      await panelIs(p, 'Change Rule');
       const was = { facts: f, list: await listed(p) };
       const shots = (await p.ev(SHOT)).tiles;
       await choose(3);
@@ -327,7 +327,7 @@ test('a suggestion from three of his own choices, one to lift, one answered else
     await panelIs(p, 'Suggested rule', 'drop the brass track');
     let panel = await p.ev(PANEL);
     assert.match(panel.by, /^You said it 3 times, last on \d+ \w{3}$/);
-    assert.deepEqual([panel.mine, panel.checked, panel.choices], ['You said \u201cno brass songs here\u201d', 'Agents will be told it. Nothing checks it.', ['1 Keep for this film', '2 Keep for all my work', '3 Drop']]);
+    assert.deepEqual([panel.mine, panel.checked, panel.choices], ['You Said \u201cno brass songs here\u201d', 'Agents will be told it. Nothing checks it.', ['1 Keep for This Film', '2 Keep for All Films', '3 Drop']]);
     assert.deepEqual([(await p.ev(SHOT)).head, (await p.ev(SHOT)).tiles], [null, []], 'nothing is said to break what nothing measures');
     await p.shot('kinds-1-said-three-times');
     await fine(p, 'said three times');
@@ -336,7 +336,7 @@ test('a suggestion from three of his own choices, one to lift, one answered else
     panel = await p.ev(PANEL);
     assert.match(panel.by, /^Pacing asks for it in all your work, \d+ \w{3}$/);
     assert.equal(panel.why, 'The same note came up in the orchard');
-    assert.deepEqual([panel.mine, panel.checked, panel.choices], [null, 'Agents are told it. Nothing checks it.', ['1 Keep for this film', '2 Keep for all my work']], 'it stands already: it stays here or goes further');
+    assert.deepEqual([panel.mine, panel.checked, panel.choices], [null, 'Agents are told it. Nothing checks it.', ['1 Keep for This Film', '2 Keep for All Films']], 'it stands already: it stays here or goes further');
     await p.shot('kinds-2-asked-to-lift');
     await fine(p, 'asked to lift');
     await pause(QUIET);
@@ -359,7 +359,7 @@ test('a suggestion from three of his own choices, one to lift, one answered else
     // Opened on one by its name, as the film screen will.
     const q = await open(chrome, `${s.url}?rule=${laugh}`, [1380, 800]).catch(() => null) ?? null;
     assert.ok(q, 'it opens');
-    assert.equal((await factsOf(q, 'Leave room after a laugh')).Reaches, 'All my work');
+    assert.equal((await factsOf(q, 'Leave room after a laugh')).Reaches, 'All Films');
     assert.deepEqual(q.errors, []);
     await q.close();
   } finally { await chrome.close(); await s.close(); await m.close(); }
@@ -372,24 +372,24 @@ test('the film he picked is what a row counts, the others stand under it, and a 
   try {
     const p = await open(chrome, s.url, [1380, 800]);
     // Only a version that is not in the film has a shot over 7 s.
-    assert.deepEqual((await p.ev(LIST)).filter((r) => /^#(suggested|person|work)/.test(r[0])).map((r) => r.slice(1, 3)), [['Suggested', '3'], ['My rules', '6'], ['Film rules', '30 shots']], 'nothing in the film breaks one of MY RULES');
+    assert.deepEqual((await p.ev(LIST)).filter((r) => /^#(suggested|person|work)/.test(r[0])).map((r) => r.slice(1, 3)), [['Suggested', '3'], ['My Rules', '6'], ['Film Rules', '30 shots']], 'nothing in the film breaks one of MY RULES');
     await p.press('.grp-strip[data-section=person]');
     await p.press('.grp-row[data-row^="r:"]');
     const seven = await factsOf(p, 'No shot longer than 7 s');
-    assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 7 s')[2], seven['Broken by'], seven['Clashes with']], ['', '1 shot in 1 other version', 'No shot longer than 4 s, in Film rules']);
+    assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 7 s')[2], seven['Broken By'], seven['Clashes With']], ['', '1 shot in 1 other version', 'No shot longer than 4 s, in Film Rules']);
     await pictured(p, 1);
     let shots = await p.ev(SHOT);
-    assert.deepEqual([shots.head, shots.apart, shots.of, shots.tiles], ['Shots that break this rule', 'In other versions', ['Opening, on the ferry'], ['8 s']]);
+    assert.deepEqual([shots.head, shots.apart, shots.of, shots.tiles], ['Shots that break this rule', 'In Other Versions', ['Opening, on the ferry'], ['8 s']]);
     await p.shot('picked-1-only-another-version');
     await fine(p, 'broken in another version alone');
     await p.press('.grp-strip[data-section=work]');
     await p.press('.grp-row[data-row^="r:"]');
     const four = await factsOf(p, 'No shot longer than 4 s');
-    assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 4 s')[2], four['Broken by']], ['30 shots', '30 shots in 2 versions, and 1 shot in 1 other version']);
+    assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 4 s')[2], four['Broken By']], ['30 shots', '30 shots in 2 versions, and 1 shot in 1 other version']);
     await pictured(p, 30);
     for (let i = 0; i < 31; i++) await p.key('right');
     shots = await p.ev(SHOT);
-    assert.deepEqual([shots.apart, shots.of.at(-1), shots.chosen], ['In other versions', 'Opening, on the ferry', 'Shot 2 of Opening, on the ferry'], 'the film first, the others under it');
+    assert.deepEqual([shots.apart, shots.of.at(-1), shots.chosen], ['In Other Versions', 'Opening, on the ferry', 'Shot 2 of Opening, on the ferry'], 'the film first, the others under it');
     await p.shot('picked-2-the-others-under-the-film');
     await fine(p, 'the others under the film');
 
@@ -442,10 +442,10 @@ test('a picked version saved again: the film is the shots he picked, the file as
       await p.press('.grp-strip[data-section=person]');
       await p.press('.grp-row[data-row^="r:"]');
       const said = await factsOf(p, 'No shot longer than 7 s');
-      assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 7 s')[2], said['Broken by'], said['Not broken in']], ['2 shots', '2 shots in Market v7, and 2 shots in 2 other versions', '4 versions']);
+      assert.deepEqual([(await p.ev(LIST)).find((r) => r[1] === 'No shot longer than 7 s')[2], said['Broken By'], said['Not broken in']], ['2 shots', '2 shots in Market v7, and 2 shots in 2 other versions', '4 versions']);
       await pictured(p, 4);
       const shots = await p.ev(SHOT);
-      assert.deepEqual([shots.apart, shots.of, shots.tiles], ['In other versions', ['Market v7', NOW, 'Opening, on the ferry'], ['8 s', '9 s', '10 s', '8 s']]);
+      assert.deepEqual([shots.apart, shots.of, shots.tiles], ['In Other Versions', ['Market v7', NOW, 'Opening, on the ferry'], ['8 s', '9 s', '10 s', '8 s']]);
       assert.equal(await p.ev("return [...document.querySelectorAll('.tq-of')].every((e) => e.scrollWidth <= e.clientWidth)"), true, 'its whole name is on the page');
       // Each in hand in its turn: the same version twice, and no picture stands for another.
       const seen = [];
@@ -483,7 +483,7 @@ test('the open page follows the log: a suggestion comes in by itself, and what h
     const strips = () => ev("return [...document.querySelectorAll('.pg-groups .grp-strip:is([data-section=suggested], [data-section=person], [data-section=work])')].map((e) => e.querySelector('.grp-heading').textContent + ' ' + (e.querySelector('.grp-count')?.textContent.replace(/\\u00a0/g, ' ') ?? ''));");
     const all = (await rulesOf(m.d)).rules;
     const [mine, here] = [all.filter((r) => r.reach.level === 'person').length, all.filter((r) => r.reach.level === 'work').length];
-    assert.deepEqual(await strips(), ['My rules 1 shot', 'Film rules 31 shots']);
+    assert.deepEqual(await strips(), ['My Rules 1 shot', 'Film Rules 31 shots']);
     assert.ok(mine > 1);
     // Reading the shots that break a rule, some way down.
     if (!(await ev("return !!document.querySelector('.grp-strip[data-section=work].open');"))) await press('.grp-strip[data-section=work]');
@@ -494,7 +494,7 @@ test('the open page follows the log: a suggestion comes in by itself, and what h
     let was = await places();
     const y1 = await m.offer('shot.length', { min: 0.8 }, 'those tiny cuts make me dizzy', 'the last opening was sent back');
     await wait("return !!document.querySelector('.grp-strip[data-section=suggested]');");
-    assert.deepEqual(await strips(), ['My rules 1 shot', `Film rules ${here}`, 'Suggested 1'], 'the first to come stands under his rules, so none of them moves');
+    assert.deepEqual(await strips(), ['My Rules 1 shot', `Film Rules ${here}`, 'Suggested 1'], 'the first to come stands under his rules, so none of them moves');
     same(was, await places(), 'reading a rule');
     if (SHOTS) { const { data } = await tab.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, 'follow-1-came-in.png'), Buffer.from(data, 'base64')); }
     // Typing a rule of his own: the words, the caret and what stands round them stay.

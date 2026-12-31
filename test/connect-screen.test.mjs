@@ -16,7 +16,7 @@ import { DAEMON } from '../src/store.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SIZES = [[1380, 800], [1180, 700]];
 const WAKE = 'Your answers start its next turn';
-const [HEARS, VERSIONS, READS, TYPED] = ['Hears of', 'Shows its versions here', 'cut0 reads this chat', 'Keeps what you type there'];
+const [HEARS, VERSIONS, READS, TYPED] = ['Hears Of', 'Show Versions Here', 'cut0 reads this chat', 'Keeps what you type there'];
 
 // The chats, in the middle box: each row's key, name and value, and the count of the rest.
 const chats = async (p) => { assert.equal(await openPart(p), 'chats'); return (await lines(p)).map((l) => (l.row ? [l.row, l.name, l.value] : l.rest ?? l.none)); };
@@ -52,33 +52,33 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       served.push(d);
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
-      assert.deepEqual((await groups(p)).map((g) => g[1]), ['General', 'Permissions', 'Runs', 'Folders', 'Analysed', 'Chats', 'This Mac', 'Film rules'], size);
+      assert.deepEqual((await groups(p)).map((g) => g[1]), ['General', 'Permissions', 'Runs', 'Folders', 'Analysed', 'Chats', 'This Mac', 'Film Rules'], size);
       await toPart(p, 'chats');
       const rows = await chats(p);
       assert.deepEqual([rows.length, rows[0], rows[1], rows.at(-2), rows.at(-1)], [9, ['chats:share.speech', 'Spoken Words', 'Off'], ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '8 more', ['chat-add', 'Connect Chat', '']], size);
       await toRow(p, 'chat:chat-14');
       assert.deepEqual(await switches(p), [
         [WAKE, 'On', 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.'],
-        ['At most', 'Change', null],
-        [HEARS, 'This film *, All films', 'With This film, cut0 tells it nothing of your other films, not even that there are any.'],
+        ['At Most', 'Change', null],
+        [HEARS, 'This Film *, All Films', 'With This Film, cut0 tells it nothing of your other films, not even that there are any.'],
         [VERSIONS, 'On', 'Reads the version files agents save in this folder. cut0 never writes there.'],
         [READS, 'On', null],
         [TYPED, 'On', "Keeps the words you type in this folder's chats, as your own words. Nothing is sent anywhere."],
         ['Connected', 'Disconnect', 'Once disconnected, it cannot reach cut0 until you connect it again.'],
       ], size);
-      assert.deepEqual((await right(p)).facts[0], ['At most', '5 turns a day'], size);
+      assert.deepEqual((await right(p)).facts[0], ['At Most', '5 turns a day'], size);
       assert.equal((await right(p)).sentence, 'cut0 cannot stop this chat. Stop it where it runs.', size);
       assert.ok((await commands(p)).length <= 4);
       await look(p, 'chats-first');
       const before = d.acts.length;
-      await p.ev("document.querySelector('[data-sub-opt=\"Hears of:This film\"]').click()");
+      await p.ev("document.querySelector('[data-sub-opt=\"Hears Of:This Film\"]').click()");
       await pause(150);
       assert.deepEqual(d.acts.slice(before), [], `${size}: the one it is on already sends nothing`);
-      await p.ev("document.querySelector('[data-sub-opt=\"Hears of:All films\"]').click()");
+      await p.ev("document.querySelector('[data-sub-opt=\"Hears Of:All Films\"]').click()");
       await pause(400);
       assert.deepEqual(d.acts.slice(before), [{ op: 'chat_hears', project: m.project ?? 'film', lane: 'chat-14', all: true }], size);
       // One that does not hear him, and the row that adds one: both go to the panel.
-      const deaf = rows.find((r) => r[2] === 'Not connected');
+      const deaf = rows.find((r) => r[2] === 'Not Connected');
       assert.ok(deaf, JSON.stringify(rows));
       await toRow(p, deaf[0]);
       assert.deepEqual((await commands(p)).filter((c) => /^Return/.test(c)), ['Return Reconnect']);

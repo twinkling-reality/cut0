@@ -13,7 +13,7 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 On every page a press on the film's name shows what is known of the whole film, and under that all
 films as cards, the one worked on last first: what its newest version looks like, its length or how
 many chats work on it now, and a blue dot where something waits for the owner. The arrows go from card
-to card, and `Return` or a press opens that film in place of this one. "New film" after them begins one:
+to card, and `Return` or a press opens that film in place of this one. "New Film" after them begins one:
 nothing is made until footage is added, and `Esc` goes back. From the films `Esc` goes back to the page
 they were opened on, and a film chosen there opens on Film, or on Story where nothing is cut yet and there is a story to
 tell. A film with no footage and no version has
@@ -56,7 +56,7 @@ no clip has is named, or that it can be heard and not seen, as rain is. A piece 
 With a clip that was found in hand, `A` or "Tell your agent" opens a card with one question, where in the film this moment
 could go; `Return` sends it, and what you type is sent instead of it. The moment goes with it (`ask_agent`, with its
 `cut0://range` address in the text). What came of it stands under the clip: who hears it, then the answer with the button
-"Put it there", which goes to the agent that answered, with the moment and the address of that answer. The answer stays,
+"Put There", which goes to the agent that answered, with the moment and the address of that answer. The answer stays,
 with the wait under it, and once the agent has made a version with the clip (`propose` with `answers_asks`) one line says
 which, of which part, and whether the film plays it, and opens it on the film. A version alone leaves the clip not used:
 it is used once you choose that version. With Techniques open the field searches those.
@@ -67,7 +67,7 @@ it is used once you choose that version. With Techniques open the field searches
 | Folders | The folders of footage, those followed for versions, and those of Claude Code |
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
-| Suggested, My rules, Film rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
+| Suggested, My Rules, Film Rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
 | Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
@@ -93,15 +93,15 @@ it out; below right the one in hand, with why it stands there.
 | Say what it is for | Press the words under it, or `Return` |
 | Put one in, take one out | Drag it onto the line or off it, or the button beside the field; `Return`, `Backspace` |
 | Put another in its place | One of the pictures under "Instead" |
-| Take other seconds of it | "17 clips", or `C`: every clip of it, and "Use this one" |
+| Take other seconds of it | "17 clips", or `C`: every clip of it, and "Use This One" |
 | Take a step back | `Z` |
 | Hear theirs and yours at a place | "Play yours, then ...", or `B` |
 | Hear a technique with and without | Press its sentence, or `T`. Where they had it in another film of theirs, both play one after the other |
-| Begin one from nothing | "Begin one yourself", then press what happened in the order you want |
+| Begin one from nothing | "Start Story", then press what happened in the order you want |
 | Put a title, a line or a name right | Press the words, type, `Return`; emptied, what was there before stands again. A name is given once and stands in the whole film |
 | Find one | `/` and a word: what was not found goes pale |
 | Say something to your agent about it | The field at the right |
-| Have it cut | "Make this one" |
+| Have it cut | "Make This One" |
 | See it once it was cut | "Watch Cut 3", in the place of that button |
 
 The first change makes a story called "Yours" beside the agent's, and the agent's stays. A place where nobody said how well
@@ -199,7 +199,7 @@ Beside each part's name stands how many versions of it there are; a press there,
 those of the part you are at, the newest first, whatever became of each since. The dots on one line down the left are what
 the film had; what your agents made of a version is joined to that version. Each has its name, which is what you call it when
 you talk to your agent: the one its maker gave it, else which one the film had, "The first one". Beside the name stands what
-it is just now: "In the film", "In the next cut", or "Being made" from when your agent has begun with it. Under it is why it
+it is just now: "In the film", "In the Next Cut", or "Being Made" from when your agent has begun with it. Under it is why it
 was made, in its maker's words. One is open, the one that plays: with what you asked for, all of why, and what differs from the one it
 came from. Where nobody said why, what differs stands there. Of many versions the newest are shown, and a press shows ten
 older ones; the one in the film stays in view.
@@ -244,7 +244,7 @@ beside those it has. `Esc` goes back to the film.
 
 They stand in Footage, under Techniques. `Space` plays the shot a technique stands on, in its version and with its
 sound; a J-cut starts where the sound of it comes in. Where the newest cut has it on that shot, one switch plays it with
-the technique and without it. "How to do it" and "Where to try it" each open on a press; see
+the technique and without it. "How To" and "Where to Try" each open on a press; see
 [Techniques](techniques.md#with-it-and-without-it). `Return` goes through its places, the film's first, and `A` asks
 your agents for it in another place.
 
@@ -255,7 +255,7 @@ has, or by what it is.
 
 | File | Where it stands |
 | --- | --- |
-| The whole film as one movie | Behind the film's name at the top left, "Movie file". "Make the movie file" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
+| The whole film as one movie | Behind the film's name at the top left, "Movie File". "Make Movie File" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
 | A version for Final Cut Pro | On the version, "Download": the file a chat wrote for it. |
 
 ## Addresses
@@ -298,7 +298,7 @@ A browser that is not signed in offers "Open In App" first where the app is ther
 | Say no to one, or that he is not sure, or take that back | `N` or `U` on the clip, or on several | `precedent` |
 | Lock a version, or unlock it | `K` in the shots with no shot chosen | `lock` |
 | Ask for a lost shot back | `B` on the lost shot | `ask_agent` with `shot_back` |
-| Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
+| Make the film's movie file | "Make Movie File" on the film | `POST /api/owner/deliver/make` |
 | Name a person or a clip | `R` in Footage | `name_person`, `asset_label` |
 | Give a person the letter agents call them by | `R` on the person, then the letter | `name_person` with `letter` |
 | Check whether strangers are strangers | "Strangers" in Settings, Analysed | `face_precision` |
@@ -351,13 +351,13 @@ button. It goes on by itself to the address it was opened with.
 | This question is gone, This is no longer here | What a link of an agent's named is not in cut0 any more. |
 
 A browser stays signed in for 30 days from the last time it opened cut0, through restarts and updates. Settings,
-This Mac, This browser: Sign out.
+This Mac, This Browser: Sign Out.
 
 ## The versions of a part
 
 The versions of the open part hang under it on lines. The newest four stand first, then one card with how many
 older ones there are; a press on it opens them all in the same place. Only the others stand there: the part's own
-card is the version in the film, and says so at its end ("In the film now, v3").
+card is the version in the film, and says so at its end ("In the Film Now, v3").
 
 - **Its name** is what it does: the `line` of its file, else its `direction`, else the words of its own name
   without the part's ("Harbour v2 slower" is "Slower"), else what cut0 measures against
@@ -365,7 +365,7 @@ card is the version in the film, and says so at its end ("In the film now, v3").
   (`/api/board/shots/against` in the [HTTP API](http-api.md)). Its number stands small at the end. Of two in a
   row with the same words the later one says under them what changed since the one before.
 - **At its end** stands what is news about it, and only then: what waits there, what it lost of what the owner
-  keeps, "Working now", or "New" since the owner last looked.
+  keeps, "Working Now", or "New" since the owner last looked.
 - **Their order and day** go by when each was made. One read from a work folder is of the time its file was saved, as
   the clock of the Mac in front of the owner has it, not of the day cut0 read it.
 - **Under it** go a version's name in words ("Boats first" where others are "v3"), and what is news about it, where
@@ -381,8 +381,8 @@ there; under Shots that cut stands last, "In Final Cut Pro", where it is no vers
 The card beside them is about the version in hand, the one in the film until another is pressed: what it does,
 whether it is in the film, its number, day and shots, then why it was made, what the owner said of it, what it
 changes (of the one in the film, "Kept shot gone" where it lost one the owner keeps) and its techniques. Under that
-is what can be done: "Use this version", "Play", "Shots", "Download". The blue line goes to the version in the film
-and moves with "Use this version".
+is what can be done: "Use This Version", "Play", "Shots", "Download". The blue line goes to the version in the film
+and moves with "Use This Version".
 
 "Play" or `Space` plays the version large; the name, the place and the length stand over it. While it plays, the
 question that is open on it stays beside it. Left and Right play the version beside it. A version with no movie yet is
@@ -411,7 +411,7 @@ itself. `J`, or a press on it, goes there from any view: the part opens, and the
 the version it is about. Who asks and when stand over it, the answers under it on 1, 2, 3, the last "In your own
 words". After an
 answer nothing moves: the answer stands where the question was, and the corner names the next thing.
-Under an answer to a question an agent posted stands `C`, "Change your answer": the question comes back
+Under an answer to a question an agent posted stands `C`, "Change Answer": the question comes back
 with the answer given marked, and another one counts from then on. A decision in the story has no such key: it is reversed first.
 
 A question about a song or a shot is heard and seen there. The shot it is about and each answer with
@@ -431,7 +431,7 @@ reason, two lines of it until `W` opens the rest. A kept shot that is gone is sh
 suggested rule is the rule, then the words it rests on. Wherever `Space` plays, the command row offers it.
 
 A part's card says at its end what waits there ("Question"). All of it stands behind
-[the button at the top right](#the-button-at-the-top-right), one at a time. The same place says "Not in the film" of a part that plays nothing, while other parts are in the film.
+[the button at the top right](#the-button-at-the-top-right), one at a time. The same place says "Not in the Film" of a part that plays nothing, while other parts are in the film.
 
 | What waits | The read that gives it | What an answer sends |
 | --- | --- | --- |
@@ -483,8 +483,8 @@ The panel holds one thing at a time:
 - **Who works now**, with the field, when nothing waits.
 - **Your chats**, from Settings, Chats, Connect Chat, and by itself while no chat hears you. One row each, those
   at work first: the part it works on as a picture, its name, what it does in its own words, and since when. A
-  press opens the row: its last steps, then Show it in the film and Ask it, with Stop for what cut0 started
-  itself, and Settings for this chat, where its switches and Disconnect are. One that does not hear you says Not
+  press opens the row: its last steps, then Show it in the film and Ask, with Stop for what cut0 started
+  itself, and Chat Settings, where its switches and Disconnect are. One that does not hear you says Not
   connected and carries Reconnect, or Connect when it never was.
   Under them Done today, one line of counts; a press opens what was made, newest first.
 - **The field.** `/` goes to it from any page. It asks or says what to change, about the part that is open on
@@ -577,7 +577,7 @@ connected for all: then the page does not offer the one press, and it stands in 
 
 Where Claude Code is on this Mac and not connected yet, the page with no film has one button, Connect Claude,
 and a quiet second way that adds footage by hand. With films there, the same press stands among the chats in
-the panel of the button at the top right, which says "Connect your chat" while none is connected.
+the panel of the button at the top right, which says "Connect Chat" while none is connected.
 
 With no film, or one with no footage, the film has one place, "Your footage". The empty place names
 the act that fills it, and a press anywhere on it does it; the corner names the one after that. Until
@@ -586,7 +586,7 @@ there is a film, the top line says what cut0 is where the film's name will stand
 | What the reads say | What stands there | The act |
 | --- | --- | --- |
 | No film, or a film with no footage | One empty place | Add footage: a folder chosen in the Mac's own window (`POST /api/owner/choose-folder`; in the Mac app, the app's) |
-| A folder chosen | Its name and its clips counted (`POST /api/owner/count-folder`), or why cut0 does not read it | None: choosing is the yes, and it is sent as `ingest` at once. One cut0 does not take: Add footage again. The first folder makes the film, named after the folder |
+| A folder chosen | Its name and its clips counted (`POST /api/owner/count-folder`), or why cut0 does not read it | None: choosing is the yes, and it is sent as `ingest` at once. One cut0 does not take: Add Footage again. The first folder makes the film, named after the folder |
 | A folder added a moment ago | What the states below say | Beside theirs, `Z` Take out: the `take_out` action, with no question, until he does anything else |
 | A folder being looked through | How far it is | None |
 | A folder that gave nothing | What went wrong, in cut0's words | Add footage |

@@ -63,7 +63,7 @@ const shown = (rows, add = null) => [...rows.slice(0, rows.length > 8 ? 7 : rows
 const plainLines = (ls) => ls.map((l) => (l.row ? { row: l.row, name: l.name, value: l.value } : l));
 
 // A folder of footage can be taken out of the film again.
-const OUT = 'Z Take out';
+const OUT = 'Z Take Out';
 
 // What a folder that was read brought, in one line (clip-numbers.mjs filesSaid).
 const BROUGHT = /^\d+ files? · \d+ new/;
@@ -154,7 +154,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top .frame-line-left > *')].map((e) => e.textContent).filter(Boolean);"), [TITLE], `${size}: the top line holds the film's name`);
       assert.equal(await p.ev("return document.querySelector('.pg-top .frame-view.here').textContent;"), 'Settings');
       // The groups: a heading each with its count, the first open; it has one part, so nothing is set in.
-      const HEADS = (open) => [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', 'Fault'], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film rules', null]].map((x) => [...x, x[0] === open]);
+      const HEADS = (open) => [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', 'Fault'], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film Rules', null]].map((x) => [...x, x[0] === open]);
       assert.deepEqual([await groups(p), await parts(p)], [HEADS('film'), []], `${size}: the groups, none with a number`);
       // The film's three rows, the first chosen: its name in ink 600, the others not.
       assert.deepEqual(await lines(p), [{ row: 'title', name: 'Title', value: TITLE, absent: false, chosen: true }, { row: 'fcp', name: 'Final Cut projects', value: `${COUNTS.chosen} of ${COUNTS.fcp} in the film`, absent: false, chosen: false }, { row: 'clips', name: 'Clips', value: `${COUNTS.clips}, ${COUNTS.songs} sounds`, absent: false, chosen: false }]);
@@ -226,9 +226,9 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await toPart(p, 'folders');
       assert.deepEqual([await groups(p), await parts(p)], [HEADS('footage'), [['folders', 'Footage Folders', '4', true], ['versions', 'Version Folders', 'Gone', false], ['claude-code', 'Claude Code Folders', '12', false]]]);
       const folderRows = m.folders.map((x) => [`folder:${x.id}`, x.name, `${x.count} clips`]);
-      assert.deepEqual(plainLines(await lines(p)), shown(folderRows, ['folder-add', 'Add footage', '']), `${size}: the folders alone`);
+      assert.deepEqual(plainLines(await lines(p)), shown(folderRows, ['folder-add', 'Add Footage', '']), `${size}: the folders alone`);
       assert.deepEqual(await right(p), { row: 'folder:f1', name: 'Phone', value: '600 clips', absent: false, said: null, refused: false, sentence: null, facts: [['Path', m.folders[0].path]], choices: [], field: null });
-      assert.deepEqual(await commands(p), withAdd([...FIXED, OUT], 'Add footage'));
+      assert.deepEqual(await commands(p), withAdd([...FIXED, OUT], 'Add Footage'));
       await look(p, '06-footage');
       // Right walks the part's rows in order, the one that adds one last, and stays in the part.
       const walk = async (n, each = async () => {}) => {
@@ -442,7 +442,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.ok(!(await p.ev("return document.querySelector('.settings-page').innerText;")).includes('claude-code:'), `${size}: no lane ids`);
       await toPart(p, 'claude-code');
       const first = (await toRow(p, con['claude-code'][0][0]), await right(p));
-      assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']]]);
+      assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`], ['Versions', '3']]]);
       assert.deepEqual(await commands(p), FIXED);
       // A folder cut0 never reads: the read's own sentence, nothing to change.
       await toRow(p, 'cc:-Users-someone-dev-agent-runs');
@@ -543,7 +543,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
         const p = await open(chrome, e.url, { width: w, height: h });
         await p.wait("return document.querySelector('.st-row[data-row=fcp] .st-value')?.textContent === 'None found'");
         await pause(300);
-        assert.deepEqual(await groups(p), [['film', 'General', null, true], ['permissions', 'Permissions', null, false], ['runs', 'Runs', null, false], ['footage', 'Folders', null, false], ['analysed', 'Analysed', null, false], ['chats', 'Chats', null, false], ['this-mac', 'This Mac', null, false], ['work', 'Film rules', null, false]]);
+        assert.deepEqual(await groups(p), [['film', 'General', null, true], ['permissions', 'Permissions', null, false], ['runs', 'Runs', null, false], ['footage', 'Folders', null, false], ['analysed', 'Analysed', null, false], ['chats', 'Chats', null, false], ['this-mac', 'This Mac', null, false], ['work', 'Film Rules', null, false]]);
         assert.deepEqual((await lines(p)).map((l) => [l.value, l.absent]), [[TITLE, false], ['None found', true], ['900', false]]);
         assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-value.absent')].map((x) => getComputedStyle(x).color);"), ['rgb(106, 107, 107)'], `${size}: what is not there is pale`);
         await p.key('right');
@@ -551,7 +551,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
         await look(p, '33-empty-film');
         await toPart(p, 'folders');
         assert.deepEqual(await parts(p), [['folders', 'Footage Folders', '0', true], ['versions', 'Version Folders', '0', false], ['claude-code', 'Claude Code Folders', '0', false]]);
-        assert.deepEqual(await lines(p), [{ row: 'folder-add', name: 'Add footage', value: '', absent: false, chosen: true }], `${size}: no folder: the row that adds one, chosen`);
+        assert.deepEqual(await lines(p), [{ row: 'folder-add', name: 'Add Footage', value: '', absent: false, chosen: true }], `${size}: no folder: the row that adds one, chosen`);
         await look(p, '34-empty-footage');
         // A part with nothing in it and nothing to add is pale, the keys pass over it, and pressed it says so.
         const pale = "return [...document.querySelectorAll('.pg-groups .grp-row.pale')].map((e) => [e.dataset.row, getComputedStyle(e.querySelector('.grp-text')).color]);";
@@ -702,7 +702,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toPart(p, 'claude-code');
 
         // ---- All three on, with versions found: always-live switches right over the facts ----
-        const FACTS = [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']];
+        const FACTS = [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`], ['Versions', '3']];
         assert.deepEqual(await right(p), { row: `cc:${TRIP}`, name: 'dev-ferry-film', value: 'Followed', absent: false, said: null, refused: false, sentence: null, facts: FACTS, choices: [], field: null });
         assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]], [VERSIONS[0], 'On', VERSIONS[1]]], `${size}: three live switches shown immediately`);
         assert.deepEqual(await commands(p), FIXED);
@@ -739,7 +739,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await placed(p, size);
         await look(p, 'switches-03-typed-words-off-in-hand');
         await flipSub(p, TYPED[0]);
-        await fact(p, 'Typed words', `Kept since ${today}`);
+        await fact(p, 'Typed words', `Kept Since ${today}`);
         assert.deepEqual(d.acts[4], { op: 'connector', source: 'claude-code', folder: BUILD, heard: true });
         await flipSub(p, VERSIONS[0]);
         await fact(p, 'Versions', 'None yet');
@@ -892,7 +892,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toPart(p, 'versions');
         assert.deepEqual([await lines(p), (await groups(p))[3], (await parts(p))[1]], [[{ none: 'Could not be read' }], ['footage', 'Folders', null, true], ['versions', 'Version Folders', null, true]], 'and neither it nor its group has a count');
         await toPart(p, 'claude-code');
-        assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`]]);
+        assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept Since ${dayOf(day(17))}`]]);
         assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]]]);
         await look(p, 'switches-16-no-work-folders-read');
         assert.deepEqual([d.acts, d.refused, p.errors], [[], [], []]);
@@ -937,7 +937,7 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
         const FOUR = m.folders.map((f) => [`folder:${f.id}`, `${f.count} clips`]);
         assert.deepEqual(await under(p), [...FOUR, ['folder-add', '']]);
         await toRow(p, 'folder-add');
-        assert.deepEqual(await right(p), { row: 'folder-add', name: 'Add footage', value: null, absent: false, said: null, refused: false, sentence: null, facts: [], choices: [], field: null });
+        assert.deepEqual(await right(p), { row: 'folder-add', name: 'Add Footage', value: null, absent: false, said: null, refused: false, sentence: null, facts: [], choices: [], field: null });
         assert.deepEqual(await commands(p), ADD);
         await seen(p, '01-add-footage');
         await p.key('enter');
@@ -1001,7 +1001,7 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
         await says(p, 'Finding clips, 14 percent');
         await toRow(p, NEW);
         assert.deepEqual([(await right(p)).name, (await right(p)).value, (await right(p)).absent, (await right(p)).sentence, (await right(p)).facts], ['Second day', 'Finding clips, 14 percent', false, null, [['Files', '14 of 96'], ['Path', FOOTAGE.day]]]);
-        assert.deepEqual(await commands(p), withAdd([...FIXED, OUT], 'Add footage'), `${size}: a folder can be taken out, and has nothing to change`);
+        assert.deepEqual(await commands(p), withAdd([...FIXED, OUT], 'Add Footage'), `${size}: a folder can be taken out, and has nothing to change`);
         await seen(p, '08-finding-clips');
         // Its clips are in the film once the scan is done, so the film's count is read again with it.
         Object.assign(added(), { count: 96, made: scanned(96, { done: 140, queued: 820 }, { wait: 'waiting on memory pressure' }) });
@@ -1126,7 +1126,7 @@ test('Settings: a folder with new files says how many, stands first of those tha
 test('Settings: a folder of footage where something failed says why, what fixes it, and Return tries it again', { skip, timeout: 600000 }, async () => {
   const chrome = await launchChrome();
   // Four commands at most: the row that adds one stays in sight.
-  const TRY = [...FIXED, 'Return Try again', OUT];
+  const TRY = [...FIXED, 'Return Try Again', OUT];
   const FIRST = "return [...document.querySelectorAll('.st-row[data-row^=\"folder:\"]')].map((e) => [e.dataset.row, e.querySelector('.st-value').textContent, e.querySelector('.st-value').classList.contains('fault')]);";
   try {
     for (const [w, h] of [[1380, 800], [1180, 700]]) {
@@ -1189,7 +1189,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
         await said('288 tasks queued again.');
         assert.deepEqual([d.tried.length, f.made.jobs, f.made.steps.length], [2, { done: 672, failed: 0, queued: 288 }, 0], `${size}: what failed for it is queued, and nothing that finished`);
         r = await seen('04-tried-again');
-        assert.deepEqual([!!r.fault, r.facts, await commands(p)], [false, [['Tasks', '672 of 960'], ['Also', '2 files damaged: clip 12.mov, card 2/clip 40.mov'], ['Also', '1 file not read: clip 90.braw'], ['Path', FOOTAGE.day]], withAdd([...FIXED, OUT], 'Add footage')], `${size}: nothing to try while it runs`);
+        assert.deepEqual([!!r.fault, r.facts, await commands(p)], [false, [['Tasks', '672 of 960'], ['Also', '2 files damaged: clip 12.mov, card 2/clip 40.mov'], ['Also', '1 file not read: clip 90.braw'], ['Path', FOOTAGE.day]], withAdd([...FIXED, OUT], 'Add Footage')], `${size}: nothing to try while it runs`);
         // It runs: what is still wrong is said next, by itself.
         f.made.jobs = { done: 960 };
         await says('2 files damaged');
@@ -1220,7 +1220,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
         const all = { steps: [...stepsOf(1120, 'extractor', { clips: 1243 }), ...stepsOf(40, 'other', { error: 'Conversion failed!' })], left: [...left, { name: 'card 2', why: 'closed', folder: true }], kinds: Array.from({ length: 12 }, (_, i) => `clip ${900 + i}.braw`), shut: { 'card 2': 'closed' } };
         assert.deepEqual(await now(scanned(1243, { done: 6000, queued: 5270 }, all), { tools: { extractor: 'broken' }, count: 1243 }), [NEW, 'Reading in, 48 percent', false]);
         r = await seen('09-wrong-while-it-is-read-in');
-        assert.deepEqual([r.facts.slice(0, 4), await commands(p)], [[['Tasks', '6000 of 12430'], ['Failed', '1120 tasks'], ['Reason', 'cut0\'s footage reader is not built'], ['Fix', 'Update Xcode or the Command Line Tools: System Settings > General > Software Update']], withAdd([...FIXED, OUT], 'Add footage')]);
+        assert.deepEqual([r.facts.slice(0, 4), await commands(p)], [[['Tasks', '6000 of 12430'], ['Failed', '1120 tasks'], ['Reason', 'cut0\'s footage reader is not built'], ['Fix', 'Update Xcode or the Command Line Tools: System Settings > General > Software Update']], withAdd([...FIXED, OUT], 'Add Footage')]);
         f.made.jobs = { done: 11270, failed: 1160 };
         await says('Footage reader not built');
         r = await seen('10-everything-at-once');

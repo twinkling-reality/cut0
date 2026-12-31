@@ -46,7 +46,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
 
     // New film, his folder, and back before it is read in.
     await p.press('.film-name', 100);
-    assert.deepEqual((await until('his films', (s) => s.films.length > 1)).films, ['First days', 'New film']);
+    assert.deepEqual((await until('his films', (s) => s.films.length > 1)).films, ['First days', 'New Film']);
     await p.press('.film-new', 100);
     await until('the screen of a new film', (s) => s.first === 'nothing' && s.where === '?new=1');
     assert.equal(ok(await boardGet(d, '/api/board/state')).projects.length, 1, 'nothing is made yet');

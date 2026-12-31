@@ -26,7 +26,7 @@ const STOPPED = 'cut0 stopped. This page goes on when it runs again.';
 const SILENT = 'cut0 is not answering. Trying again.';
 const STARTING = 'cut0 is still starting. Trying again.';
 const OTHER = 'cut0 was updated. Reload this page.';
-const CLOSED = 'You are signed out. Sign in';
+const CLOSED = 'You are signed out. Sign In';
 const SAVES = 'cut0 cannot save. Why';
 const SLEPT = 'This Mac was asleep. Catching up.';
 
@@ -128,7 +128,7 @@ test('cut0 stops and starts again: said once beside the name, nothing typed is l
       if (!asks) await shot(p, '2-cut0-is-not-running');
       // Sent while nothing is there: it says it was not, and the words are his again.
       await enter(p);
-      await p.wait("return /Not sentcut0 could not be reached/.test(document.querySelector('.chapter-ask')?.textContent ?? '');");
+      await p.wait("return /Not Sentcut0 could not be reached/.test(document.querySelector('.chapter-ask')?.textContent ?? '');");
       assert.equal((await field(p)).text, words);
       assert.ok(await p.ev("return !document.querySelector('.ask-mine').textContent;"), 'and stand once');
       assert.equal(await p.ev("return getComputedStyle(document.querySelector('.ask-model')).visibility;"), 'hidden', 'how many work now is not known');
@@ -345,7 +345,7 @@ test('a log that does not hold together is said before anything else, until it i
     db.exec(`INSERT INTO events (id, prev, hash, ${cols}) SELECT id + 3, '${'b'.repeat(64)}', '${'c'.repeat(64)}', ${cols} FROM events ORDER BY id DESC LIMIT 1`);
     const at = db.prepare('SELECT max(id) AS id FROM events').get().id;
     await enter(p);
-    await p.wait("return document.querySelector('.ask-by')?.textContent === 'Not saved';");
+    await p.wait("return document.querySelector('.ask-by')?.textContent === 'Not Saved';");
     assert.equal(await p.ev("return document.querySelector('.ask-answer').textContent;"), `The event log does not hold together at event ${at}, so cut0 writes nothing more to it. Stop cut0: cut0 doctor then says how to put it right.`);
     assert.equal((await field(p)).text, words, 'the words are his again');
     await tell(p, SAVES);
@@ -398,7 +398,7 @@ test('an act refused for a full disk says why, and what he typed is in its field
     const refused = async ([op, what]) => (await ownerPost(f.d, op, { project: PROJECT, ...what })).status === 507;
     await until(async () => { for (const x of tries) if (!await refused(x)) return false; return true; }, 'the disk never filled');
     await enter(p);
-    await p.wait(`return document.querySelector('.ask-by')?.textContent === 'Not saved' && ${FULL}.test(document.querySelector('.ask-answer').textContent);`);
+    await p.wait(`return document.querySelector('.ask-by')?.textContent === 'Not Saved' && ${FULL}.test(document.querySelector('.ask-answer').textContent);`);
     assert.deepEqual(await field(p), { text: words, focused: true });
     assert.equal(await said(p), null, 'cut0 is there: the top line says nothing');
     await shot(p, '10-the-disk-is-full');

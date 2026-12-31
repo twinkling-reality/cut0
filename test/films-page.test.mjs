@@ -41,7 +41,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
     await t.test('one card each, the newest worked on first, then a new one; who works, how long, and what waits', async () => {
       await onFilms(chrome, three, async ({ p, open, until }) => {
         const s = await open();
-        assert.deepEqual(s.films, ['The north coast', 'Harbour in winter', 'Ten years of the bakery', 'New film']);
+        assert.deepEqual(s.films, ['The north coast', 'Harbour in winter', 'Ten years of the bakery', 'New Film']);
         assert.match(s.ends[0], /^\d+:\d\d$/);
         assert.deepEqual([s.ends[1], s.ends[3], s.asks], ['3 working', '', ['film:f3']]);
         assert.deepEqual([s.held, s.now, s.cmds], ['film:f1', 'film:f1', ['ReturnOpen', 'EscClose']]);
@@ -95,7 +95,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
           await open();
           await p.press('[data-key="film:new"]', 100);
           const s = await until('a new film', (x) => x.first);
-          assert.deepEqual([s.where, s.title, s.parts, s.cmds], ['/?new=1', 'cut0', [], ['JAdd footage', 'EscBack'].filter((x) => s.cmds.includes(x))]);
+          assert.deepEqual([s.where, s.title, s.parts, s.cmds], ['/?new=1', 'cut0', [], ['JAdd Footage', 'EscBack'].filter((x) => s.cmds.includes(x))]);
           assert.ok(s.cmds.includes('EscBack'));
           // Another film's work opens nothing here.
           d.say('event', { id: 900, kind: 'version', project: 'f2' });
@@ -200,7 +200,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
     });
 
     await t.test('one film, and forty: two rows, the others scroll in their place; a long name ends in dots; one with nothing in it has no card', async () => {
-      await onFilms(chrome, { n: 1 }, async ({ open }) => assert.deepEqual((await open()).films, ['The north coast', 'New film']));
+      await onFilms(chrome, { n: 1 }, async ({ open }) => assert.deepEqual((await open()).films, ['The north coast', 'New Film']));
       await onFilms(chrome, { n: 40, more: (i) => ({ holds: i !== 4 }) }, async ({ p, open, seen }) => {
         const s = await open();
         assert.deepEqual([s.films.length, s.scrolls, s.at], [40, true, 0]);

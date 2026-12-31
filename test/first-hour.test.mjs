@@ -72,7 +72,7 @@ test('ingest finds cut0 and the key from the data folder alone, and says what it
   const c = await cut0(['connect', '--lane', 'lane-port', ...mine()]);
   assert.ok(c.stdout.includes(`http://127.0.0.1:${d.port}/mcp`));
   // There is one film, so the chat is connected to that one, and that is said.
-  assert.match(c.stdout, /^Hears of: My film, the one film there is\.$/m);
+  assert.match(c.stdout, /^Hears Of: My film, the one film there is\.$/m);
   const chats = (await boardGet(d, '/api/board/chats?project=my-film')).json;
   assert.deepEqual([chats.chats.map((x) => [x.lane, x.hears]), chats.everywhere.some((x) => x.lane === 'lane-port')], [[['lane-port', ['My film']]], false]);
 });

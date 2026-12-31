@@ -274,7 +274,7 @@ test('a version held for him is answered four ways, all under its question; a su
       await p.key('j');
       const s = await p.seen();
       assert.deepEqual(s.answers.map((a) => a.split(' ')[0]), ['1', '2', 'G', 'X'], 'every answer stands under the question, by its key');
-      assert.deepEqual(s.answers.slice(2), ['G Go ahead without an answer', 'X Drop this version']);
+      assert.deepEqual(s.answers.slice(2), ['G Go Ahead Without an Answer', 'X Drop Version']);
       assert.ok(!s.ids.includes('lift') && !s.ids.includes('decline'), 'and none of them in the row of commands');
       assert.equal(await p.ev(weight), '400', 'with a question in hand the corner is as quiet as its row');
       for (const k of keys) await p.key(k, 700);

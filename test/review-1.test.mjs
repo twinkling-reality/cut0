@@ -503,7 +503,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       { const n = Math.abs(offs[0].offset_frames); const early = offs[0].offset_frames < 0;
         assert.equal(c.sentence, `This cut comes ${n} frames ${early ? 'before' : 'after'} the beat.`, `${size}: what was found, in one sentence`);
         assert.equal(await p.ev("return document.querySelector('.rv-can').textContent;"), `Move the cut ${n} frames ${early ? 'later' : 'earlier'}.`, `${size}: and what can be done`); }
-      assert.deepEqual(c.rows, { Where: time(offs[0].film_at_s), Part: offs[0].scene_name, 'In the film': `${expected.beat_sync.aligned} of ${COUNTS.cuts} cuts on the beat` });
+      assert.deepEqual(c.rows, { Where: time(offs[0].film_at_s), Part: offs[0].scene_name, 'In the Film': `${expected.beat_sync.aligned} of ${COUNTS.cuts} cuts on the beat` });
       await commands(['groups', 'play', 'goto', 'fine'], 'a finding');
       assert.deepEqual(await p.ev("return [...document.querySelectorAll('.page .frame-command')].map((e) => e.textContent);"), ['↑↓Groups', 'SpacePlay', 'ReturnGo to', 'FFine as it is'], `${size}: the commands in the order of every view: the groups, the chosen one's own`);
       await p.shot(`${sz}-04-off-beat`);
@@ -932,9 +932,9 @@ test('Review: a note on seconds of a clip says the clip and its seconds, not the
     await p.wait("return document.querySelector('.rv-rows [data-row=clip]')");
     assert.deepEqual((await p.ev(chosenJs)).rows, { Clip: labelOf(clip), Stretch: '0:02 to 0:05', State: 'Open' });
     const heads = await p.ev("return [...document.querySelectorAll('.rv-part')].map((e) => e.textContent);");
-    assert.deepEqual(heads.slice(-2), ['Whole film', 'Footage'], 'each once, the footage last');
+    assert.deepEqual(heads.slice(-2), ['Whole Film', 'Footage'], 'each once, the footage last');
     await said('It could be shorter.');
-    assert.deepEqual((await p.ev(chosenJs)).rows, { Part: 'Whole film', State: 'Open' }, 'what he said of the whole film says so');
+    assert.deepEqual((await p.ev(chosenJs)).rows, { Part: 'Whole Film', State: 'Open' }, 'what he said of the whole film says so');
     assert.deepEqual(p.errors, []);
     await p.close();
   } finally { await chrome.close(); await d.close(); }
@@ -1066,7 +1066,7 @@ test('Review: the places of a finding play one after the other, and what is fine
     const eight = await p.ev(`${rectJs} return { places: [...document.querySelectorAll('.rv-place')].map(rect), lines: [...document.querySelectorAll('.rv-place-line')].map((e) => [e.textContent, e.scrollWidth <= e.clientWidth]), words: rect('.rv-words'), bar: rect('.page .frame-commands'), rows: Object.fromEntries([...document.querySelectorAll('.rv-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])) };`);
     assert.equal(eight.places.length, 6);
     assert.ok(eight.lines.every((x) => x[1]), JSON.stringify(eight.lines));
-    assert.match(eight.rows['Also at'], /^16:30 in .+ and 16:40 in .+$/);
+    assert.match(eight.rows['Also At'], /^16:30 in .+ and 16:40 in .+$/);
     for (const r of eight.places) assert.ok(r.x >= eight.words.x - 0.6 && r.x + r.w <= eight.words.x + eight.words.w + 0.6 && r.y + r.h <= eight.words.y, JSON.stringify(eight));
     assert.ok(eight.words.y + eight.words.h <= eight.bar.y, 'the words end above the commands');
     assert.equal((await p.ev(chosenJs)).sentence, 'The same stretch of one clip is in the film 8 times.');
@@ -1084,7 +1084,7 @@ test('Review: the places of a finding play one after the other, and what is fine
     assert.equal(Number(now.Checks), Number(was.Checks) - 1);
     await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=fine]').click();");
     await p.wait("const r = document.querySelector('.pg-groups .grp-row[data-row=\"fine:duplicate_footage\"]'); r?.click(); return r;");
-    await p.wait("return document.querySelector('.page .frame-command[data-command=fine]')?.textContent === 'FBring back'");
+    await p.wait("return document.querySelector('.page .frame-command[data-command=fine]')?.textContent === 'FBring Back'");
     assert.equal((await p.ev(chosenJs)).name, 'Footage used twice');
     await p.key('f', 0);
     await p.wait("return !document.querySelector('.pg-groups .grp-strip[data-section=fine]')");
@@ -1512,10 +1512,10 @@ test("Review: what the reads about the cut and the footage found, each under its
         assert.deepEqual(await q.ev(UNCUT), [], `${size}: nothing cut (final cut differs, ${kind})`);
       }
       assert.deepEqual(told.frame_drifts, { texts: ['Shot 12 starts 1 frame late in Final Cut.', 'Shot 58 starts 2 frames early in Final Cut.', 'Shot 101 is 3 frames longer in Final Cut.'], rows: { Starts: '1 frame late' }, where: time(shots[11].film_in_s) }, `${size}: frame drifts, in the order of the film; the chosen one's numbers as facts, and where its shot starts`);
-      assert.deepEqual(told.level_mismatches, { texts: ['Shot 30 plays at -3 dB in Final Cut, not -6 dB.', 'Shot 131 plays at -12.5 dB in Final Cut, not 0 dB.'], rows: { 'In the cut': '-6 dB', 'In Final Cut': '-3 dB' }, where: time(shots[29].film_in_s) });
+      assert.deepEqual(told.level_mismatches, { texts: ['Shot 30 plays at -3 dB in Final Cut, not -6 dB.', 'Shot 131 plays at -12.5 dB in Final Cut, not 0 dB.'], rows: { 'In the Cut': '-6 dB', 'In Final Cut': '-3 dB' }, where: time(shots[29].film_in_s) });
       assert.deepEqual(told.faults.texts, ['Shot 45 leaves a hole before it that is not written as a gap.', 'The piece here overlaps the piece before it.'], `${size}: each fault names its shot, or no piece where it is no shot; footage used twice stands under CHECKS alone`);
       assert.deepEqual(told.missing_in_fcp, { texts: ['Shot 150 is in the cut and not in Final Cut.'], rows: {}, where: time(shots[149].film_in_s) });
-      assert.deepEqual(told.speed_mismatches, { texts: ['Shot 77 runs at 50 percent of its speed in Final Cut, not 100 percent.'], rows: { 'In the cut': '100 percent', 'In Final Cut': '50 percent' }, where: time(shots[76].film_in_s) });
+      assert.deepEqual(told.speed_mismatches, { texts: ['Shot 77 runs at 50 percent of its speed in Final Cut, not 100 percent.'], rows: { 'In the Cut': '100 percent', 'In Final Cut': '50 percent' }, where: time(shots[76].film_in_s) });
       // What is only in Final Cut is no shot of the cut: no place in the film, no picture made
       // up, nowhere to go to.
       assert.deepEqual(told.extra_in_fcp, { texts: ['Shot 151 is in Final Cut and not in the cut.'], rows: {}, where: null });

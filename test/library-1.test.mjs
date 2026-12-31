@@ -158,7 +158,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       assert.equal(firstRow, 4, `${size}: four clips across`);
       // CLIPS is open at rest, all of them in the middle; no file names under the pictures.
       assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip, .pg-groups .grp-row')].map((e) => [e.querySelector('.grp-heading, .grp-text').textContent, e.querySelector('.grp-count')?.textContent || null, e.classList.contains('chosen-band')]);"), [
-        ['Clips', '900', false], ['All', '900', true], ['In the film', '400', false], ['Not used', '500', false], ['Best unused', '40', false], ['People', '40', false], ['Things', '20', false], ['Places', null, false],
+        ['Clips', '900', false], ['All', '900', true], ['In the Film', '400', false], ['Not Used', '500', false], ['Best Unused', '40', false], ['People', '40', false], ['Things', '20', false], ['Places', null, false],
         ['Said', null, false], ['Sound', null, false], ['Taken', null, false], ['Techniques', '9', false]], `${size}: the list at rest`);
       assert.equal(await p.ev("return [...document.querySelectorAll('.lib-cell-name')].filter((e) => e.textContent).length;"), 0, `${size}: no file names in the grid`);
       assert.equal(await p.ev("return document.querySelectorAll('.pg-groups .grp-strip[data-section=motion]').length;"), 0, `${size}: MOTION is not a way to narrow`);
@@ -183,7 +183,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
         const rows = await p.ev("return document.querySelectorAll('.pg-groups .grp-row:not(.grp-more)').length;");
         assert.ok(rows <= 6, `${size}: ${g} shows ${rows} rows`);
       }
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-more')].map((e) => e.textContent);"), ['and 5 more'], `${size}: ten days and No date, six of them`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-more')].map((e) => e.textContent);"), ['and 5 more'], `${size}: ten days and No Date, six of them`);
       await p.shot(`${sz}-2-group-open`);
       if (w === 1380) {
         // Narrowing: Used shows the used clips, each with the film's colour at its left.
@@ -397,7 +397,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       // Four commands at most: with a clip in hand the groups' arrows give way to its own, and still work.
       // Space plays the clip with the groups in hand too, and the corner says so.
       const corner = () => p.ev("return [...document.querySelectorAll('.page .frame-command')].map((e) => e.textContent);");
-      assert.deepEqual(await corner(), ['←→Clips', 'SpacePlay', 'RRename', 'HHold back'], `${w} by ${h}: Play stands in the corner as Footage opens`);
+      assert.deepEqual(await corner(), ['←→Clips', 'SpacePlay', 'RRename', 'HHold Back'], `${w} by ${h}: Play stands in the corner as Footage opens`);
       await p.key('up');
       assert.deepEqual(await corner(), ['↑↓Groups', '←→Clips', 'SpacePlay', 'ReturnChoose'], `${w} by ${h}: the groups in hand`);
       await p.key('space');
@@ -406,7 +406,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       await p.key('esc');
       assert.equal(await p.ev("return document.querySelector('.lib-large video');"), null, `${w} by ${h}: Escape ends it`);
       await p.key('right');
-      assert.equal((await corner()).at(-1), 'HHold back', `${w} by ${h}: the clip in hand again`);
+      assert.equal((await corner()).at(-1), 'HHold Back', `${w} by ${h}: the clip in hand again`);
       await pause(300);
       noOverlap(await p.ev(TEXTS), w, h, `${w} by ${h}`);
       // The words of the chosen clip end above the commands.
@@ -436,7 +436,7 @@ test('Footage tells the clips that were not listened to yet, and those that coul
     await p.wait("return !!document.querySelector('.pg-groups .grp-strip[data-section=said]')"); await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=said]').click();");
     await p.wait("return !!document.querySelector('.pg-groups .grp-row[data-row=\"said:unread\"]')");
     const rows = Object.fromEntries(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"said:\"]')].map((r) => [r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent]);"));
-    assert.deepEqual([rows['Not read yet'], rows['Could not be read']], ['2', '1'], JSON.stringify(rows)); assert.equal(Number(rows['Without speech']) + 3 + Number(rows['With speech']), lib.clips.filter((c) => c.held !== 'held').length, JSON.stringify(rows));
+    assert.deepEqual([rows['Not Read Yet'], rows['Could not be read']], ['2', '1'], JSON.stringify(rows)); assert.equal(Number(rows['Without Speech']) + 3 + Number(rows['With Speech']), lib.clips.filter((c) => c.held !== 'held').length, JSON.stringify(rows));
     await p.shot('words-not-read'); assert.deepEqual(p.errors, []); await p.close();
   } finally { await chrome.close?.(); await d.close?.(); }
 });
@@ -470,7 +470,7 @@ test('Footage with the reads of what is unused and what is said: best unused, to
       await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=said]').click();");
       await pause(200);
       const said = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"said:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent]);");
-      assert.deepEqual(said.slice(2), [['camera', 'To camera', `${clipsSaying('to_camera')}`], ['background', 'Background', `${clipsSaying('background')}`]], `${size}: SAID gains To camera and Background`);
+      assert.deepEqual(said.slice(2), [['camera', 'To Camera', `${clipsSaying('to_camera')}`], ['background', 'Background', `${clipsSaying('background')}`]], `${size}: SAID gains To camera and Background`);
       await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"said:camera\"]').click();");
       await p.wait(`return document.querySelectorAll('.lib-cell').length && document.querySelector('.pg-top').textContent.includes('${clipsSaying('to_camera')} of')`);
       await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"said:camera\"]').click();");
@@ -479,9 +479,9 @@ test('Footage with the reads of what is unused and what is said: best unused, to
       await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=clips]').click();");
       await pause(200);
       const rows = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"film:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent]);");
-      assert.deepEqual(rows.map((x) => x[1]), ['In the film', 'Not used', 'Best unused'], `${size}: Best unused is the last row of CLIPS`);
+      assert.deepEqual(rows.map((x) => x[1]), ['In the Film', 'Not Used', 'Best Unused'], `${size}: Best unused is the last row of CLIPS`);
       const row = await p.ev("const r = document.querySelector('.pg-groups .grp-row[data-row=\"film:best\"]'); return [r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent];");
-      assert.deepEqual(row, ['Best unused', `${bestIds.length}`], `${size}: one row, the clips of the best unused moments`);
+      assert.deepEqual(row, ['Best Unused', `${bestIds.length}`], `${size}: one row, the clips of the best unused moments`);
       const asked0 = d.asked.size;
       await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"film:best\"]').click();");
       await p.wait(`return document.querySelector('.pg-top').textContent.includes('${bestIds.length} of')`);
@@ -576,10 +576,10 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         };
         const rowsNow = () => p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => [e.dataset.row, e.textContent]);");
         // What is held says so; what only looks like it says what.
-        assert.match(await card(held), /^Held back \/ \S/, `${size}: the card of a held clip`);
-        assert.match(await card(like), /^Held back \/ Looks like \/ IMG_4103(\.MOV)?$/, `${size}: the card of one that looks like it`);
+        assert.match(await card(held), /^Held Back \/ \S/, `${size}: the card of a held clip`);
+        assert.match(await card(like), /^Held Back \/ Looks like \/ IMG_4103(\.MOV)?$/, `${size}: the card of one that looks like it`);
         await choose(like);
-        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], size);
+        assert.deepEqual([await word(), await fact()], ['HStop Holding Back', 'No agent is told about it'], size);
         assert.deepEqual(await p.ev("const e = document.querySelector('.lib-facts [data-row=like]'); return e.textContent;"), `Looks like ${held.file_name}`, size);
         // Its words are where its picture would be, and say what tells its file apart; O in the place of Space.
         assert.deepEqual([await pictures(like), await pictures(held), await play()], [[false, false, false], [false, false, false], ['finder']], `${size}: no picture of a held clip`);
@@ -595,7 +595,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         // A clip nothing holds: H, and all three say it before cut0 has answered.
         await choose(free);
         await shown(free);
-        assert.deepEqual([await word(), await fact(), /Held back/.test(await card(free)), await play()], ['HHold back', null, false, ['play']], size);
+        assert.deepEqual([await word(), await fact(), /Held Back/.test(await card(free)), await play()], ['HHold Back', null, false, ['play']], size);
         await p.key('o', { settle: 200 });
         assert.equal(d.found.length, 1, `${size}: O is for a held clip only`);
         // Four commands at most, H always among them.
@@ -606,16 +606,16 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-2-free`);
         const was = d.acts.length;
         await p.key('h', { settle: 60 });
-        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], `${size}: held`);
-        assert.match(await card(free), /^Held back/, `${size}: at once on its card`);
+        assert.deepEqual([await word(), await fact()], ['HStop Holding Back', 'No agent is told about it'], `${size}: held`);
+        assert.match(await card(free), /^Held Back/, `${size}: at once on its card`);
         assert.deepEqual([await pictures(free), await play()], [[false, false, false], ['finder']], `${size}: its pictures go with it`);
         await pause(500);
         assert.deepEqual(d.acts.slice(was), [{ op: 'hold', project: 'film', asset: free.id, hold: true }], `${size}: one act of his own`);
-        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], `${size}: and so when it is read again`);
+        assert.deepEqual([await word(), await fact()], ['HStop Holding Back', 'No agent is told about it'], `${size}: and so when it is read again`);
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-3-held`);
         noOverlap(await p.ev(TEXTS), w, h, size);
         await p.key('h', { settle: 500 });
-        assert.deepEqual([d.acts.slice(was + 1), await word(), await fact(), /Held back/.test(await card(free))], [[{ op: 'release', project: 'film', asset: free.id }], 'HHold back', null, false], `${size}: the same key undoes it`);
+        assert.deepEqual([d.acts.slice(was + 1), await word(), await fact(), /Held Back/.test(await card(free))], [[{ op: 'release', project: 'film', asset: free.id }], 'HHold Back', null, false], `${size}: the same key undoes it`);
         await shown(free);
         // A clip with words in it, held: its name is its file's, its facts say which it is and no more, and no group
         // and no search by what is in it has it. Let go, all of it is there again.
@@ -650,7 +650,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         // Letting the held clip go lets go what was held for looking like it.
         await choose(held);
         await p.key('h', { settle: 600 });
-        assert.deepEqual([/Held back/.test(await card(held)), /Held back|Looks like/.test(await card(like)), await fact()], [false, false, null], `${size}: both are free`);
+        assert.deepEqual([/Held Back/.test(await card(held)), /Held Back|Looks like/.test(await card(like)), await fact()], [false, false, null], `${size}: both are free`);
         // In the groups the key is nobody's, as R is there for a person.
         await p.key('up');
         const now = d.acts.length;
@@ -687,7 +687,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
     const p = await open(chrome, `${d.url}#code=made-up`, { width: 1380, height: 800 });
     await p.library();
     await p.key('h', { settle: 500 });
-    assert.deepEqual(await p.ev("return [document.querySelector('.page .frame-command[data-command=hold]').textContent, document.querySelector('.lib-facts [data-row=held]'), document.querySelector('.pg-said').textContent];"), ['HHold back', null, 'Nothing was changed. made up: not now.']);
+    assert.deepEqual(await p.ev("return [document.querySelector('.page .frame-command[data-command=hold]').textContent, document.querySelector('.lib-facts [data-row=held]'), document.querySelector('.pg-said').textContent];"), ['HHold Back', null, 'Nothing was changed. made up: not now.']);
     await p.close();
   } finally {
     await chrome.close();

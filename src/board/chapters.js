@@ -324,11 +324,11 @@ export function shotsAsk(st, ch) {
 // What can be done where he is, and the two of it the corner shows. Everything here keeps its key; what
 // acts on the version in hand stands as buttons in its card (factsOf), and the corner has the next thing
 // that waits for him (next.js), the ask, and the way out.
-const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it', answer: 'Send', comment: 'Send' };
+const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan', answer: 'Send', comment: 'Send' };
 export function actsOf(st, ch) {
   const making = !!ch?.preview?.id && st.chap.want === ch.preview.id;
   return [
-    ch?.canUse && { id: 'use', label: 'Use this version' },
+    ch?.canUse && { id: 'use', label: 'Use This Version' },
     ch?.playable && { id: 'play', label: making ? 'Plays once it is made' : 'Play' },
     (ch?.part && inFilm(ch.part.node) && (!ch.down || ch.inRow) ? st.project : (ch?.down || ch?.version?.state !== 'not built') && shotsAsk(st, ch)) && { id: 'shots', label: 'Shots' },
   ].filter(Boolean);
@@ -415,14 +415,14 @@ function stripOf(st, part, w, open = false) {
   const room = w - 2 * PAD;
   const name = textWidth(node.name, 500);
   const waits = (st.waiting ?? []).find((x) => x.part === node.id && !x.stale && !stillPlays(x));
-  const end = waits ? WAITS[waitsAs(waits)] : outOf(st, node) ? 'Not in the film' : part.length > 0 ? clockWords(part.length) : null;
+  const end = waits ? WAITS[waitsAs(waits)] : outOf(st, node) ? 'Not in the Film' : part.length > 0 ? clockWords(part.length) : null;
   const word = waits || outOf(st, node);
   const fits = end && (word ? room - smallWidth(end) - 12 > 48 : name + 12 + smallWidth(end) <= room);
   // Open, which of its versions is the one in the film, whichever he looks at: as much of it as the name leaves room
   // for, a long name of words cut at its end.
   const row = open && inFilm(node) ? currentOf(node) : null;
   const number = row && !row.now ? numberOf(row, node.name) : null;
-  const before = ['In the film now, ', 'In the film, '];
+  const before = ['In the Film Now, ', 'In the Film, '];
   const is = number && (before.map((t) => t + number).concat(isNumber(number) ? number : []).find((t) => name + 12 + smallWidth(t) <= room)
     ?? before.filter((t) => !isNumber(number) && name + 12 + smallWidth(t) + 40 <= room).map((t) => t + number)[0]);
   return is ? cardWords(node.name, is, { film: true }) : cardWords(node.name, fits ? end : null, { waits: !!waits });
@@ -480,7 +480,7 @@ function newsOf(st, ch, v) {
   if (waits) return WAITS[waitsAs(waits)];
   if (v.waits) return WAITS.question;
   if (v.broke) return v.broke[1];
-  if (v.lane && (st.agents?.view()?.working ?? []).some((x) => x.lane === v.lane && x.part === ch.part.node.name)) return 'Working now';
+  if (v.lane && (st.agents?.view()?.working ?? []).some((x) => x.lane === v.lane && x.part === ch.part.node.name)) return 'Working Now';
   return st.seen && Date.parse(v.time ?? v.saved ?? '') > st.seen ? 'New' : null;
 }
 // The lines of the open part, from a dot in the middle of its card's foot down, along, and onto the top of what
@@ -608,7 +608,7 @@ export function renderChapters(root, st, on) {
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
   const length = st.film ? filmLength(st.film) : 0;
   const about = aboutRows(st, placedIn(st), on);
-  const whole = filmPlays(st).some((x) => x.preview) ? h('button', { class: 'play-button', type: 'button', text: 'Play film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() }) : null;
+  const whole = filmPlays(st).some((x) => x.preview) ? h('button', { class: 'play-button', type: 'button', text: 'Play Film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() }) : null;
   frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(on.over?.() ?? 'film'), whole);
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
@@ -686,7 +686,7 @@ function playerOf(top, st, ch, on, r, aside = false) {
   // In the film: where this part stands in it, and the film's own clock.
   const film = st.chap.film && ch?.part ? filmPlays(st) : null;
   const k = film ? film.findIndex((x) => x.id === ch.part.id) : -1;
-  const end = k < 0 ? [own && inFilm(ch.part.node) ? 'In the film now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ')
+  const end = k < 0 ? [own && inFilm(ch.part.node) ? 'In the Film Now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ')
     : st.chap.play?.waits ? 'Plays once it is made' : `${k + 1} of ${film.length}`;
   return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : aside ? nowWide() + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
     words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
@@ -846,7 +846,7 @@ function factsOf(st, ch, on) {
   const { node } = ch.part ?? {};
   if (!node) return [];
   // A part that plays without any version of it: that, and what can be done.
-  if (!v) return [h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: 'No versions yet' }), inFilm(node) ? h('p', { class: 'facts-small', text: 'In the film now' }) : null), actsRow(st, ch, on)];
+  if (!v) return [h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: 'No versions yet' }), inFilm(node) ? h('p', { class: 'facts-small', text: 'In the Film Now' }) : null), actsRow(st, ch, on)];
   const own = ch.inRow || v === ch.row;
   const said = saidHere(st, ch, v, own);
   if (st.chap.said && said.length) return allSaid(ch, said);
@@ -864,7 +864,7 @@ function factsOf(st, ch, on) {
   const once = (t) => (t === does ? null : t);
   const rows = [
     ['Why', once(v.reason) || (arc?.reason_status === 'hidden' && own ? WHY_HIDDEN : null)],
-    ['You said', noteOn(st, ch, v, said, on)],
+    ['You Said', noteOn(st, ch, v, said, on)],
     // Of the one in the film, what it lost of his: where he picked it himself it waits nowhere, and is said here.
     ['Changed', own ? v.broke?.[1] : once(measuredWords(againstOf(st, ch, v)))],
     ['Footage', v.unlooked?.shots > 0 ? `${v.unlooked.shots} of ${v.unlooked.of} ${v.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : null],
@@ -872,7 +872,7 @@ function factsOf(st, ch, on) {
   ].filter(([, t]) => t);
   return [
     st.said ? h('p', { class: 'facts-said', text: st.said }) : null,
-    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: does }), h('p', { class: 'facts-small', text: [own ? (inFilm(node) ? 'In the film now' : node.told === 'newest' ? 'Newest' : null) : v.run && v.status === 'picked' ? 'Picked, for Final Cut Pro' : v.films?.length ? 'Was in the film' : inFilm(node) ? 'Not in the film' : null, number, day, shots > 0 ? `${shots} ${shots === 1 ? 'shot' : 'shots'}` : null].filter(Boolean).join(', ') })),
+    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: does }), h('p', { class: 'facts-small', text: [own ? (inFilm(node) ? 'In the Film Now' : node.told === 'newest' ? 'Newest' : null) : v.run && v.status === 'picked' ? 'Picked, for Final Cut Pro' : v.films?.length ? 'Was in the Film' : inFilm(node) ? 'Not in the Film' : null, number, day, shots > 0 ? `${shots} ${shots === 1 ? 'shot' : 'shots'}` : null].filter(Boolean).join(', ') })),
     rows.length ? h('dl', { class: 'facts-rows' }, ...rows.map(([k, t]) => h('div', { 'data-row': k }, h('dt', { text: k }), h('dd', typeof t === 'string' ? { text: t } : {}, ...(typeof t === 'string' ? [] : [t].flat()))))) : null,
     actsRow(st, ch, on, v.file),
   ];
@@ -908,7 +908,7 @@ export function readingOf(st, ch, on = null) {
   const w = ch.thing && !ch.done ? wordsHere(st, ch.thing) : null;
   if (ch.done) lines.push(answeredBlock({ who: `You, ${agoOf(ch.done.time)}`, question: ch.done.question, label: ch.done.label, change: ch.done.change ? CHANGE : null }, { press }));
   // `inHand`: the answer whose picture he is on.
-  else if (ch.thing) lines.push(questionBlock(w, { own: w.words ? (w.words === 'comment' ? 'Comment' : 'In your own words') : null, quiet: st.ask.on, press, still: (ask, place) => askedStill(st, ask, place), inHand: ch.down && ch.version?.asked && !ch.version.shot ? ch.version.label : null, open: st.chap.why, read: ch.thing.act === 'read' }));
+  else if (ch.thing) lines.push(questionBlock(w, { own: w.words ? (w.words === 'comment' ? 'Comment' : 'Your Own Words') : null, quiet: st.ask.on, press, still: (ask, place) => askedStill(st, ask, place), inHand: ch.down && ch.version?.asked && !ch.version.shot ? ch.version.label : null, open: st.chap.why, read: ch.thing.act === 'read' }));
   return lines.length ? h('div', { class: 'chapter-reading' }, ...lines) : null;
 }
 // Who answered an ask, when, and who one still waits for (chapters-ask.js).

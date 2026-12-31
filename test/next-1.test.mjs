@@ -192,7 +192,7 @@ test('what a new version broke of his comes after everything an agent asks and b
   const of = (change) => waitingOf({ ...r, ...change }).filter((y) => y.kind === 'kept' || y.kind === 'lock');
   const [lock] = of({ keeps: { ...f.keeps, kept_shots: [] } });
   assert.equal(wordsOf(lock, { project: 'film', film: r.film }).question, `This changes the part you locked as ${first}: 3 changed: 1 gone, 2 new`);
-  assert.deepEqual(wordsOf(lock, { project: 'film', film: r.film }).answers.map((a) => [a.label, [a.send].flat()[0].op]), [['Lock this version instead', 'lock'], ['Unlock the part', 'lock'], ['Drop this version', 'verdict']]);
+  assert.deepEqual(wordsOf(lock, { project: 'film', film: r.film }).answers.map((a) => [a.label, [a.send].flat()[0].op]), [['Lock This Version', 'lock'], ['Unlock Part', 'lock'], ['Drop Version', 'verdict']]);
   assert.deepEqual(of({ asks: [{ id: 'k1', status: 'open', scene: 'p7', shot_back: { clip: 'a7', in_s: 2, out_s: 5 } }] }), []);
   assert.deepEqual([of({ keeps: null }), of({ keeps: { kept_shots: [{ ...f.keeps.kept_shots[0], broken_in: [] }], locked_parts: [] } })], [[], []], 'an older cut0, and a version that is not the newest');
   const raw = f.part('p7').choices[0].options.find((o) => o.branch === 'b401').keeps.broken[0];

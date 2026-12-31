@@ -80,9 +80,9 @@ test('he is asked before anything is told; at his pick the moment plays once in 
     assert.deepEqual(await ev("return [...document.querySelectorAll('.snd-name')].map((e) => e.textContent);"), ['Cut']);
     assert.deepEqual(await ev("return [...document.querySelectorAll('.snd-heard')].map((e) => e.textContent);"), ['Music']);
     const you = await ev(YOU);
-    assert.equal(you[1][0], 'You picked');
+    assert.equal(you[1][0], 'You Picked');
     assert.ok(you[1][1].startsWith(act.right ? 'v6, the one without the cut' : 'v3, the one with the cut'), you[1][1]);
-    assert.equal(strips.filter((s) => s.includes('Your pick')).length, 1);
+    assert.equal(strips.filter((s) => s.includes('Your Pick')).length, 1);
     assert.ok(!/\b(right|wrong|correct|mistake|missed|score|streak|%)\b/i.test(said), said);
     assert.match(said, /At least twice/);
     assert.deepEqual(await ev(NAMES), ['A cut inside a word', 'Your note on v2', 'Hold', 'J-cut'], 'nothing moved from under him');
@@ -131,7 +131,7 @@ test('a place in the film as it is now: he says, then it is shown; a word a chat
     await shot('found');
     await key('esc');
     const you = await ev(YOU);
-    assert.deepEqual(you.map((x) => x[0]), ['Said', 'You picked', 'Found']);
+    assert.deepEqual(you.map((x) => x[0]), ['Said', 'You Picked', 'Found']);
     assert.ok(you[2][1].startsWith('Shot 4 of v8'), you[2][1]);
     await press('.ln-card[data-id=p7]');
     await wait(READY);
@@ -156,10 +156,10 @@ test('a film he has said nothing of opens on what cut0 found: the two, the quest
     assert.ok(!said.includes('A cut inside a word'));
     await shot('found-by-cut0');
     await press('.ln-keep');
-    await wait("return document.querySelector('[data-act=rule]')?.textContent === 'Make it a rule';");
+    await wait("return document.querySelector('[data-act=rule]')?.textContent === 'Make Rule';");
     assert.match(await words(), /A cut inside a word/);
-    assert.deepEqual((await ev(YOU)).map((x) => x[0]), ['You picked']);
-    assert.deepEqual(await ev("return [...document.querySelectorAll('.ln-lesson[data-who=agents] dl > div')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim());"), ['Found in v3 and v5'], 'nothing is broken or kept before it is a rule');
+    assert.deepEqual((await ev(YOU)).map((x) => x[0]), ['You Picked']);
+    assert.deepEqual(await ev("return [...document.querySelectorAll('.ln-lesson[data-who=agents] dl > div')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim());"), ['Found In v3 and v5'], 'nothing is broken or kept before it is a rule');
     await press('[data-act=rule]');
     await wait("return document.querySelector('.ln-card.on')?.dataset.id === 't77';");
     assert.deepEqual(d.acts.filter((o) => o.op === 'rule'), [{ op: 'rule', project: 'film', text: 'Never cut inside a word.', level: 'work' }]);
@@ -217,7 +217,7 @@ test('a rule of an earlier film says what this film made of it under what that o
     assert.equal(await ev("return document.querySelectorAll('.ln-versions').length;"), 2);
     assert.equal(await ev("return document.querySelectorAll('.ln-here .broke').length;"), 0);
     const you = await ev(YOU);
-    assert.equal(you.filter(([k]) => k === 'You picked').length, 1, JSON.stringify(you));
+    assert.equal(you.filter(([k]) => k === 'You Picked').length, 1, JSON.stringify(you));
     assert.match(you[1][1], /The film before, \d+ Jan/);
     await shot('later-film');
     d.refused.length = 0; // The earlier film's own shots: the stand-in has one film.
@@ -239,7 +239,7 @@ test('where the files do not say where the sound is cut the line stays grey and 
     await wait(READY);
     assert.deepEqual(await ev("return [...new Set([...document.querySelectorAll('.ln-versions path')].map((p) => p.getAttribute('class')))];"), ['before']);
     assert.equal((await words()).split('The file does not say where the sound is cut.').length, 2);
-    assert.ok(!/Broken in|Kept since/.test(await words()));
+    assert.ok(!/Broken In|Kept Since/.test(await words()));
   });
 });
 

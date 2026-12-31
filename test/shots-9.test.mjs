@@ -167,14 +167,14 @@ async function walk(chrome, how, size, t) {
     // Put that back.
     await act('ask back', async () => {
       if (keys) { await s.key('left'); await s.key('b', 500); } else { await s.click("document.querySelector('.sv-tile[data-gone=\"0\"]')"); await s.click(cmd('askback')); }
-      const panel = (await s.until('the panel', (x) => x.panel && x.panel.hint !== 'Add words')).panel;
+      const panel = (await s.until('the panel', (x) => x.panel && x.panel.hint !== 'Add Words')).panel;
       assert.deepEqual([panel.about, panel.sends, panel.hint], [GULL.what, GULL.says, 'Add words for the next chat that asks cut0'], 'a lane has called cut0 and is on no part: whoever asks next');
       assert.equal((await f.read(`/api/board/asks?project=${P}&status=open`)).asks.length, 0, 'nothing is sent by opening it');
       if (keys) await s.key('enter'); else await s.click(cmd('send'));
     });
-    const asked = await s.until('asked back', (x) => x.gone[0] === 'Gone, asked back' && x.facts['Waits for']);
+    const asked = await s.until('asked back', (x) => x.gone[0] === 'Gone, asked back' && x.facts['Waits For']);
     assert.match(asked.facts['Asked back'], /^\d\d:\d\d$/);
-    assert.equal(asked.facts['Waits for'], 'The next chat that asks cut0');
+    assert.equal(asked.facts['Waits For'], 'The next chat that asks cut0');
     const ask = (await f.read(`/api/board/asks?project=${P}&status=open`)).asks[0];
     assert.deepEqual([ask.text, ask.shot_back.clip, ask.shot_back.in_s, ask.shot_back.out_s], [GULL.says, f.ids.gull, 0.5, 2]);
     const sent = JSON.parse(proof('agent_ask').payload);
@@ -244,14 +244,14 @@ async function walk(chrome, how, size, t) {
       await s.until('back on it', (x) => x.name === 'Tighter crossing' && x.gone.length === 1);
       await s.key('left');
       const gone = await s.until('the kept one that went', (x) => x.inHand === 'gone 1');
-      assert.deepEqual([gone.name, gone.sub, gone.commands.at(-2)], ['Child at the rail', 'Gone since Slower crossing', 'B Ask for it back']);
+      assert.deepEqual([gone.name, gone.sub, gone.commands.at(-2)], ['Child at the rail', 'Gone since Slower crossing', 'B Ask for It Back']);
       assert.match(gone.facts.Kept, CLOCK);
       // Asked for too, by its keep; taken back by the same key.
       await s.key('b', 400); await s.key('enter');
       await s.until('waits', (x) => x.gone[0] === 'Gone, asked back');
       assert.deepEqual((await f.read(`/api/board/asks?project=${P}&status=open`)).asks.length, 2);
       await s.key('b');
-      await s.until('taken back', (x) => x.gone[0] === 'Gone, kept' && x.commands.at(-2) === 'B Ask for it back');
+      await s.until('taken back', (x) => x.gone[0] === 'Gone, kept' && x.commands.at(-2) === 'B Ask for It Back');
       // The gull comes back in the newest cut: the page shows it as any shot and nothing waits.
       const back = await f.save('Wider crossing', 'Slower crossing', 'The gull again.', FIRST);
       await s.until('the next one', (x) => x.rows[0]?.startsWith('Wider crossing'));
@@ -290,7 +290,7 @@ async function walk(chrome, how, size, t) {
       await s.p.shot(`${size.join('x')}-real-saved-again`);
       await s.key('left');
       const spray = await s.until('the spray that went', (x) => x.inHand === 'gone 1');
-      assert.deepEqual([spray.name, spray.sub, spray.facts['Was at'], spray.faults], ['Spray over the bow', 'Gone', undefined, []]);
+      assert.deepEqual([spray.name, spray.sub, spray.facts['Was At'], spray.faults], ['Spray over the bow', 'Gone', undefined, []]);
       assert.match(spray.facts.Kept, SINCE);
       await s.key('b', 400);
       assert.equal((await s.until('what will be sent', (x) => x.panel)).panel.sends, 'Put back shot 9 of Tighter crossing, which it lost since I kept it.');

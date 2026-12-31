@@ -112,7 +112,7 @@ test('connect --json prints the .mcp.json entry; options are those of token mint
   assert.equal(res.json.result.structuredContent.lane, 'other');
   assert.equal(res.json.result.structuredContent.work.role, 'Sound');
   // With more than one film and no --project it hears of all of them, and that is said.
-  assert.match(r.stderr, /^Hears of: All films\. /);
+  assert.match(r.stderr, /^Hears Of: All Films\. /);
   // A lane with a live token is refused as token mint refuses it, with the fix and exit 2.
   const again = await cli(['connect', '--lane', 'other', '--data', d.dataDir]);
   assert.equal(again.code, 2);
@@ -177,7 +177,7 @@ test('initialize tells a new chat what to call first, how to work and what a ref
   d.store.createProject(DAEMON, { id: 'elsewhere', title: 'Elsewhere' });
   const c = await cli(['connect', '--lane', 'fresh', '--data', d.dataDir]);
   const token = ADD.exec(c.stdout.split('\n')[0])[2];
-  assert.match(c.stdout.split('\n')[1], /^Hears of: All films\. /);
+  assert.match(c.stdout.split('\n')[1], /^Hears Of: All Films\. /);
   const r = await initialize(token);
   const text = r.json.result.instructions;
   assert.match(text, /^First call lane_resume/);

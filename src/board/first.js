@@ -43,7 +43,7 @@ export function cornerOf(st, first, waiting, undo = null) {
   // A new film, not begun yet: the way back to the one he came from.
   if (st.from && !st.first.project) next.push({ id: 'escape', keys: ['Esc'], label: 'Back' });
   // The folder he added a moment ago, taken out again.
-  return undo && !waiting ? [...next, { id: 'undo', keys: ['Z'], label: 'Take out' }] : next;
+  return undo && !waiting ? [...next, { id: 'undo', keys: ['Z'], label: 'Take Out' }] : next;
 }
 
 export function renderFirst(root, st, on, waiting = null) {
@@ -52,7 +52,7 @@ export function renderFirst(root, st, on, waiting = null) {
   const f = st.first;
   const first = firstOf(f);
   const { chosen } = st;
-  const part = { id: 'first', node: { id: 'first', name: chosen?.name ?? 'Your footage', versions: [], children: [], choices: [] }, pic: null };
+  const part = { id: 'first', node: { id: 'first', name: chosen?.name ?? 'Your Footage', versions: [], children: [], choices: [] }, pic: null };
   const band = bandOf(W, H);
   const r = { x: band.left, y: band.top, h: Math.min(PLACE.tall * H, (PLACE.wide * W * 9) / 16) };
   root.classList.add('chapters');

@@ -61,7 +61,7 @@ test('Settings: one group open, its parts set in, the chosen part alone in the m
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
       // A heading has no number: how many settings are under it tells nobody anything.
-      const COUNTED = [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', null], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film rules', null]];
+      const COUNTED = [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', null], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film Rules', null]];
       const heads = (at) => COUNTED.map((x) => [...x, x[0] === at]);
       const PARTS = { footage: [['folders', 'Footage Folders', '4'], ['versions', 'Version Folders', '2'], ['claude-code', 'Claude Code Folders', '12']] };
       // A group of one part: its heading open and its bar blue, nothing set in, and pressing it changes nothing.
@@ -291,7 +291,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'this-mac');
-        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['space', 'Space cut0 uses', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This browser', 'Signed in']], size);
+        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['space', 'Storage Used', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This Browser', 'Signed In']], size);
         const of = ['This Mac', '12 cores, 32 GB'];
         assert.deepEqual((await right(p)).facts, [['Covers', 'Analysis, previews, exports and cut0 run'], ['Default', '10'], of]);
         await look(p, 'mac-1-jobs');
@@ -618,7 +618,7 @@ test('Settings: the keys walk the parts and come round, and Settings opens where
       assert.deepEqual([await openPart(q), await chosen(q)], ['chats', 'chat-add'], `${size}: no chat yet: on Connect Chat`);
       await look(q, 'opened-at-chats-with-nothing');
       await reopen(q, 'footage');
-      assert.deepEqual([await openPart(q), await chosen(q)], ['folders', 'folder-add'], `${size}: no footage yet: on Add footage`);
+      assert.deepEqual([await openPart(q), await chosen(q)], ['folders', 'folder-add'], `${size}: no footage yet: on Add Footage`);
       await q.key('enter');
       assert.equal((await right(q)).field, '', `${size}: and Return opens its field`);
       assert.deepEqual([e.acts, q.errors], [[], []]);

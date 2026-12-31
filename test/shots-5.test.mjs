@@ -207,7 +207,7 @@ test('what changed against the version before: the counts, the gone shots first 
       assert.deepEqual([await p.ev(markJs), (await p.ev(wordsJs)).name, await p.ev(largeJs)], [null, 'Slower crossing', 'movie'], `${size}: Left from the film's first shot puts no shot in hand; it does not enter the gone shots`);
       // Left with no shot in hand takes the first gone shot.
       await p.key('left');
-      await p.wait("return document.querySelector('.sv-tile.gone.chosen') && document.querySelector('.sv-large img')?.complete && [...document.querySelectorAll('.sv-rows dt')].some((e) => e.textContent === 'Was at')");
+      await p.wait("return document.querySelector('.sv-tile.gone.chosen') && document.querySelector('.sv-large img')?.complete && [...document.querySelectorAll('.sv-rows dt')].some((e) => e.textContent === 'Was At')");
       tiles = await p.ev(tilesJs);
       assert.deepEqual(tiles.filter((t) => t.chosen).map((t) => t.gone), ['0'], `${size}: Left with no shot in hand takes the first gone shot`);
       assert.equal(await p.ev(markJs), 'gone 0', `${size}: the chosen mark stands on it`);
@@ -217,7 +217,7 @@ test('what changed against the version before: the counts, the gone shots first 
       assert.deepEqual([words.name, words.sub, words.subInk, words.subSize], ['The wake behind the boat', 'Gone since First crossing', FAULT, '11px'], `${size}: a gone shot in hand says so at once: under what it was, the small line, in the fault colour`);
       assert.deepEqual([words.sentence, words.ink, words.why], ['Shows how far we have come without a map.', INK, 'said'], `${size}: why it was there`);
       assert.deepEqual(words.liked, [`"${LIKED_WAKE}"`, INK2, 'his words', true, '13px'], `${size}: under the why, his own words in quotation marks, in the second ink`);
-      assert.deepEqual(words.facts, [['Was at', was(v1, 4), INK], ['Length', '1.5 s', INK], ['Liked', 'Noted by an agent', INK]], `${size}: where it stood, how long, and who noted that he liked it; no "Gone since" row and no "You liked"`);
+      assert.deepEqual(words.facts, [['Was At', was(v1, 4), INK], ['Length', '1.5 s', INK], ['Liked', 'Noted by an agent', INK]], `${size}: where it stood, how long, and who noted that he liked it; no "Gone since" row and no "You liked"`);
       assert.deepEqual((await p.ev(faultsJs)).sort(), [red2, 'Gone', 'Gone', 'Gone, liked', 'Gone since First crossing'].sort(), `${size}: the fault colour on the words for what is gone and no other`);
       assert.equal((await p.ev(topJs)).text, top.text, `${size}: the top line stays the version's`);
       assert.equal(await p.ev(cutJs), false, `${size}: nothing cut on the right`);
@@ -227,11 +227,11 @@ test('what changed against the version before: the counts, the gone shots first 
       await p.shot(`${sz}-04-gone-liked-in-hand`);
       await p.key('right');
       words = await p.ev(wordsJs);
-      assert.deepEqual([await p.ev(markJs), words.name, words.sub, words.sentence, words.liked, words.facts.map((f) => f[0])], ['gone 1', 'Lifebuoy on the wall', 'Gone since First crossing', 'Colour against the grey, and a held breath.', null, ['Was at', 'Length']], `${size}: the next gone shot; nothing about liking where he said nothing`);
+      assert.deepEqual([await p.ev(markJs), words.name, words.sub, words.sentence, words.liked, words.facts.map((f) => f[0])], ['gone 1', 'Lifebuoy on the wall', 'Gone since First crossing', 'Colour against the grey, and a held breath.', null, ['Was At', 'Length']], `${size}: the next gone shot; nothing about liking where he said nothing`);
       await p.key('right');
       await p.wait("return document.querySelector('.sv-tile.gone.chosen')?.dataset.gone === '2' && document.querySelector('.sv-sentence')?.dataset.why === 'not held'");
       words = await p.ev(wordsJs);
-      assert.deepEqual([await p.ev(markJs), await p.ev(largeJs), words.name, words.sub, words.sentence, words.ink, words.facts.map((f) => f.slice(0, 2))], ['gone 2', 'empty', 'Rope thrown to the quay', 'Gone since First crossing', NOT_HELD, INK3, [['Was at', was(v1, 12)], ['Length', '1.5 s']]],
+      assert.deepEqual([await p.ev(markJs), await p.ev(largeJs), words.name, words.sub, words.sentence, words.ink, words.facts.map((f) => f.slice(0, 2))], ['gone 2', 'empty', 'Rope thrown to the quay', 'Gone since First crossing', NOT_HELD, INK3, [['Was At', was(v1, 12)], ['Length', '1.5 s']]],
         `${size}: a gone shot on a clip cut0 does not hold: the empty picture large, and that said where the reason stands, pale`);
       await good('a gone shot not held');
       await p.key('right');
@@ -373,7 +373,7 @@ test('what changed against the version before: the counts, the gone shots first 
         liked.push(x.liked ? x.liked.slice(0, 3) : null);
         noted.push(x.facts.find((f) => f[0] === 'Liked')?.[1] ?? null);
         assert.equal(x.sub, 'Gone since Slower crossing', `${size}: gone shot ${k + 1} says since which version`);
-        if (k === 10) assert.deepEqual([await q.ev(largeJs), x.sentence, x.facts.map((f) => f[0])], ['empty', 'Names the island before we see it.', ['Was at', 'Length']], `${size}: a gone piece with no clip: the empty picture large, its reason, and nothing said of a clip`);
+        if (k === 10) assert.deepEqual([await q.ev(largeJs), x.sentence, x.facts.map((f) => f[0])], ['empty', 'Names the island before we see it.', ['Was At', 'Length']], `${size}: a gone piece with no clip: the empty picture large, its reason, and nothing said of a clip`);
       }
       assert.deepEqual(names, gone3.map((x) => x.what), `${size}: the keys walk the gone shots in the grid's order`);
       assert.deepEqual(liked, [[`"${LIKED_GULL}"`, INK2, 'his words'], [LIKED_SAID, INK2, 'reported'], ...Array(10).fill(null)], `${size}: his own words in quotation marks; the reporter's sentence as it is, without them`);
@@ -468,9 +468,9 @@ test('what changed against the version before: the counts, the gone shots first 
       top = await n.ev(topJs);
       assert.ok(tops('Night along the shore', 'Later still', ['3 shots'], '3 s', ['1 gone', '1 new']).includes(top.text), `${size}: one gone, one new (${top.text})`);
       await n.key('left');
-      await n.wait("return document.querySelector('.sv-tile.gone.chosen') && [...document.querySelectorAll('.sv-rows dt')].some((e) => e.textContent === 'Was at')");
+      await n.wait("return document.querySelector('.sv-tile.gone.chosen') && [...document.querySelectorAll('.sv-rows dt')].some((e) => e.textContent === 'Was At')");
       words = await n.ev(wordsJs);
-      assert.deepEqual([words.name, words.sub, words.sentence, words.ink, words.why, words.facts.map((f) => f.slice(0, 2))], ['First lit window', 'Gone since Late light', 'Hidden until picked', INK3, 'hidden', [['Was at', '0:01'], ['Length', '1 s']]],
+      assert.deepEqual([words.name, words.sub, words.sentence, words.ink, words.why, words.facts.map((f) => f.slice(0, 2))], ['First lit window', 'Gone since Late light', 'Hidden until picked', INK3, 'hidden', [['Was At', '0:01'], ['Length', '1 s']]],
         `${size}: a reason kept back says so, pale, as the version's own line does`);
       assert.deepEqual(await n.ev(badJs), [], `${size}: the engine's hidden value is not printed`);
       assert.deepEqual(n.errors, []);
@@ -613,7 +613,7 @@ test('never more than eight facts at rest, on any made-up version; who noted a l
     await p.key('left');
     await p.wait("return document.querySelector('.sv-tile.gone.chosen') && document.querySelector('.sv-liked')");
     let words = await p.ev(wordsJs);
-    assert.deepEqual([words.liked.slice(0, 3), words.facts.map((f) => f[0])], [[`"${LIKED_WAKE}"`, INK2, 'his words'], ['Was at', 'Length']], 'a gone shot whose liking the read says another recorded: his words, and no row that says who noted it');
+    assert.deepEqual([words.liked.slice(0, 3), words.facts.map((f) => f[0])], [[`"${LIKED_WAKE}"`, INK2, 'his words'], ['Was At', 'Length']], 'a gone shot whose liking the read says another recorded: his words, and no row that says who noted it');
     await p.ev("document.querySelector('.sv-tile[data-i=\"1\"]').click();");
     await p.wait("return document.querySelector('.sv-tile.chosen')?.dataset.i === '1' && document.querySelector('.sv-liked')");
     words = await p.ev(wordsJs);

@@ -5,7 +5,7 @@
 //   the version already in hand the same; FILM is the current page while it is open; Esc comes back
 //   with the same part and version in hand;
 // - the versions the daemon picks up from a work folder (its work-folders reads, made up here): a
-//   "Not placed" heading at the end of the left list, one row each by the name the file gave, in hand
+//   "Not Placed" heading at the end of the left list, one row each by the name the file gave, in hand
 //   the engine's sentence on why it is not placed; a piece cut0 does not have is the empty picture with the daemon's sentence;
 //   "From Folder" on a version picked up from a folder, and on no other;
 // - what the story read gives of such a version, under its `followed` and never on the version
@@ -13,7 +13,7 @@
 //   when the film has it, else by the name its file gave it), when its file last changed; a line
 //   kept back until the owner picks is not shown as the version's words: the page says "Hidden
 //   until picked";
-// - a daemon that follows no folder: no "Not placed", no After, no From; a version says which way
+// - a daemon that follows no folder: no "Not Placed", no After, no From; a version says which way
 //   it takes the part and why it was made.
 // Set CUT0_SHOTS_SHOTS to a folder for the shots. Nothing here reaches a model or the network.
 import { test } from 'node:test';
@@ -160,7 +160,7 @@ test('versions picked up from a work folder: Not placed, a missing piece, From F
       const p = await open(chrome, `${d.url}shots-test.html#${FOLDER_ID}`, { width: w, height: hgt });
       await p.wait("return document.querySelector('.sv-groups .grp-row.chosen-band') && document.querySelectorAll('.sv-tile').length === 6");
       const heads = await p.ev(headsJs);
-      assert.deepEqual(heads.at(-1), ['Not placed', '2'], `${size}: "Not placed" last, with its two versions`);
+      assert.deepEqual(heads.at(-1), ['Not Placed', '2'], `${size}: "Not Placed" last, with its two versions`);
       assert.deepEqual(await p.ev(rowsJs), [[`${FOLDER_PART} v2`, '6'], ['Boat ride v1', '0']], `${size}: one row each, by the name the file gave`);
       let words = await p.ev(wordsJs);
       assert.deepEqual(words, { name: `${FOLDER_PART} v2`, sentence: `${FOLDER_PART} v2 was found in a followed folder, and no part of this film is named "${FOLDER_PART}": it is not placed in any part.`, pale: false, facts: { Saved: '18 Dec', From: 'Folder' } }, `${size}: the version not placed in hand; the read names only a lane for it, so no By row`);
@@ -224,7 +224,7 @@ test('versions picked up from a work folder: Not placed, a missing piece, From F
       // the part and why it was made; no After, no From.
       const r = await open(chrome, `${old.url}shots-test.html#ferry-slow`, { width: w, height: hgt });
       await r.wait("return document.querySelector('.sv-groups .grp-row.chosen-band')");
-      assert.ok(!(await r.ev(headsJs)).some((x) => x[0] === 'Not placed'), `${size}: no Not placed without the reads`);
+      assert.ok(!(await r.ev(headsJs)).some((x) => x[0] === 'Not Placed'), `${size}: no Not placed without the reads`);
       words = await r.ev(wordsJs);
       assert.deepEqual(words, { name: 'Slower crossing', sentence: 'Let the crossing take its time. The island should feel far away before we reach it.', pale: false, facts: { By: 'Story agent', Saved: '16 Dec' } }, `${size}: a version of cut0's own: its direction and its reason, no After and no From`);
       const own = await open(chrome, `${old.url}shots-test.html#arrival-song`, { width: w, height: hgt });

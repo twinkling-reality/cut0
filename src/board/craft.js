@@ -260,7 +260,7 @@ export function createCraft({ api, player = null, moved = () => {}, playFrom = (
     return h('div', { class: 'craft-next' },
       at.next.length > 1 ? h('div', { class: 'story-places' }, ...at.next.map((n, i) => still(n.clip ? n.why : clock(n.at_s), n.clip ? h('img', { src: n.picture, alt: '' }) : picture(n.shot ?? shotAt(n.at_s), `craft next ${i}`, n), i, i === at.hand, () => hand(i)))) : null,
       h('p', { class: 'craft-why', text: x.why }),
-      at.tried.has(at.hand) ? h('p', { class: 'craft-asked', role: 'status', text: `${at.tried.get(at.hand)}. The new version comes under Versions, the film stays as it is.` }) : h('button', { class: 'craft-try', type: 'button', 'data-act': 'try', text: 'Make a version', onclick: () => tryIt(at.hand) }),
+      at.tried.has(at.hand) ? h('p', { class: 'craft-asked', role: 'status', text: `${at.tried.get(at.hand)}. The new version comes under Versions, the film stays as it is.` }) : h('button', { class: 'craft-try', type: 'button', 'data-act': 'try', text: 'Make Version', onclick: () => tryIt(at.hand) }),
       at.wrong ? h('p', { class: 'cut-wrong', text: at.wrong }) : null);
   }
   const how = () => h('div', { class: 'craft-how' },
@@ -273,7 +273,7 @@ export function createCraft({ api, player = null, moved = () => {}, playFrom = (
     return h('div', { class: 'story-places' }, ...places.slice(from, from + PLACES).map((p, i) => still(`${at.t.label} at ${clock(p.at_s)}`, picture(p.shot, `place ${p.shot}`), from + i, from + i === at.k, () => at.go(from + i))));
   }
   const act = (page, text) => h('button', { class: 'craft-more', type: 'button', 'data-act': page, 'aria-expanded': String(at.page === page), text, onclick: () => turn(page) });
-  const acts = () => (at.facts ? h('div', { class: 'craft-acts' }, act('how', 'How to do it'), at.next?.length ? act('next', 'Where to try it') : null) : null);
+  const acts = () => (at.facts ? h('div', { class: 'craft-acts' }, act('how', 'How To'), at.next?.length ? act('next', 'Where to Try') : null) : null);
   // back: leaves it; to(k): goes to another place of it.
   function body({ back, to }) {
     at.go = to;

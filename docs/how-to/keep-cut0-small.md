@@ -1,6 +1,6 @@
 # Keep cut0 small
 
-Settings, This Mac, "Space cut0 uses" says how much cut0 takes on your Mac and what takes it.
+Settings, This Mac, "Storage Used" says how much cut0 takes on your Mac and what takes it.
 
 | What | What it is | What keeps it small |
 | --- | --- | --- |

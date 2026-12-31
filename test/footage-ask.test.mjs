@@ -159,7 +159,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     assert.equal((await tool(d, agent, 'board_post', { project: 'film', kind: 'document', title: answer, body: 'It gives the ferry a rest.', made: { how: 'written', basis: 'judged' }, answers_asks: [list[0].id] })).status, 201);
     await wait("return document.querySelector('.lib-do')", 'the answer with its button');
     const told = ['Where in the film could this go?', `Your agent: ${answer}`];
-    assert.deepEqual([(await under()).all, (await under()).press], [told, ['Put it there']]);
+    assert.deepEqual([(await under()).all, (await under()).press], [told, ['Put There']]);
     assert.equal(await ev('return getComputedStyle(document.querySelector(".lib-do")).backgroundColor'), 'rgb(17, 18, 18)');
     assert.deepEqual(await rows(), before, 'what was found stands as it stood');
     await key('a');
@@ -171,11 +171,11 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     // Pressed, the answer stays and the wait stands under it.
     await ev("const b = document.querySelector('.lib-do'); b.click(); b.click();");
     for (const end = Date.now() + 20000; list.length < 2 && Date.now() < end; await pause(50)) list = await asks();
-    const put = list.find((x) => /Put it there/.test(x.text));
+    const put = list.find((x) => /Put There/.test(x.text));
     assert.equal(put.lane, list.find((x) => x !== put).answered_by, 'to the agent that answered');
-    assert.match(put.text, new RegExp(`^${quiet.name}, 0:00 to 0:\\d\\d: Put it there, as you answered: "After the ferry, before the walk starts\\. [^"]{100,170}…" cut0://post/p\\d+ cut0://range/${clipId('lake_pair')}/[\\d.]+-[\\d.]+$`));
+    assert.match(put.text, new RegExp(`^${quiet.name}, 0:00 to 0:\\d\\d: Put There, as you answered: "After the ferry, before the walk starts\\. [^"]{100,170}…" cut0://post/p\\d+ cut0://range/${clipId('lake_pair')}/[\\d.]+-[\\d.]+$`));
     await wait("return document.querySelectorAll('.lib-asked').length === 3", 'the wait');
-    assert.deepEqual([(await under()).all, (await under()).press], [[...told, `Put it there. ${waits}`], []]);
+    assert.deepEqual([(await under()).all, (await under()).press], [[...told, `Put There. ${waits}`], []]);
     assert.equal((await asks()).length, 2, 'sent once');
     // His own words go with the moment too, and hide neither.
     await key('a');
@@ -186,7 +186,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     const own = list.find((x) => new RegExp(`^${quiet.name}, 0:00 to 0:\\d\\d: Take only the last three seconds\\. cut0://range/`).test(x.text));
     assert.ok(own, JSON.stringify(list.map((x) => x.text)));
     await wait("return !document.querySelector('.place') && document.querySelectorAll('.lib-asked').length === 4", 'his own words under it');
-    assert.deepEqual((await under()).all, [...told, `Put it there. ${waits}`, `Take only the last three seconds. ${waits}`]);
+    assert.deepEqual((await under()).all, [...told, `Put There. ${waits}`, `Take only the last three seconds. ${waits}`]);
 
     // The agent makes a version with it: said in one line where he pressed, by its part and its name. The clip is still not
     // in the film: nobody chose that version.
@@ -198,11 +198,11 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     assert.deepEqual([(await ask('quiet moments by the water with two people, not used yet')).first, (await under()).why], [clipId('lake_pair'), ['Two people, water, quieter than most, not in the film']]);
     // The line opens it, on the film.
     await ev("document.querySelector('.lib-made').click();");
-    await wait("return !document.querySelector('.page') && document.querySelector('main').dataset.focus === 'versions' && /Not in the film, v2/.test(document.querySelector('main').innerText)", 'that version, on the film');
+    await wait("return !document.querySelector('.page') && document.querySelector('main').dataset.focus === 'versions' && /Not in the Film, v2/.test(document.querySelector('main').innerText)", 'that version, on the film');
 
     // Once he chose it the film has the clip, and it is found as one that is used.
-    await ev("[...document.querySelectorAll('main button')].find((b) => b.textContent === 'Use this version').click();");
-    await wait("return /In the film now, v2/.test(document.querySelector('main').innerText)", 'his choice');
+    await ev("[...document.querySelectorAll('main button')].find((b) => b.textContent === 'Use This Version').click();");
+    await wait("return /In the Film Now, v2/.test(document.querySelector('main').innerText)", 'his choice');
     for (let i = 0; i < 40 && !(await ev("return !!document.querySelector('.page')")); i++) { await key('l'); await pause(500); }
     await wait("return document.querySelectorAll('.lib-cell').length > 8", 'the clips again');
     assert.notEqual((await ask('quiet moments by the water with two people, not used yet')).first, clipId('lake_pair'));
@@ -232,15 +232,15 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
       };
       const run = (more) => ({ run: 'r1', mode: 'ask', request: at('Boats', 5, 12, WHERE), time, status: 'done', ...more });
       const where = { id: 'k1', status: 'answered', time, answered_by: 'l1', text: at('Boats', 5, 12, WHERE), answers: [post] };
-      const put = (ref) => ({ id: 'k2', status: 'answered', time: later, answered_by: 'l1', text: at('Boats', 5, 12, 'Put it there, as you answered: "After it." cut0://post/p7'), answers: [{ by: 'l1', ref }] });
+      const put = (ref) => ({ id: 'k2', status: 'answered', time: later, answered_by: 'l1', text: at('Boats', 5, 12, 'Put There, as you answered: "After it." cut0://post/p7'), answers: [{ by: 'l1', ref }] });
       return { nothing: await under({}), waits: await under({ runs: [run({ status: 'running' })] }), own: await under({ runs: [run({ reply_line: 'Before it.' })] }), ended: await under({ runs: [run({})] }),
         other: await under({ asks: [{ ...where, text: at('Boats: old name', 0, 30, WHERE) }] }), named: await under({ asks: [where, put('b2')], shots: [{ clip: 'c1' }] }), without: await under({ asks: [where, put('b1')], shots: [{ clip: 'c2' }] }), gone: await under({ asks: [where, put('b9')] }),
         refused: await under({ asks: [where], act: async () => { throw Object.assign(new Error('no'), { line: 'Refused: that chat is gone.' }); } }, true) };`);
     const WHERE = 'Where in the film could this go?';
     assert.deepEqual(cases, {
       nothing: [WHERE], waits: [null, `${WHERE} Asked at then. Waits for cut0's own agent.`], own: [null, WHERE, "cut0's own agent: Before it."], ended: [null, `${WHERE} Ended without an answer.`],
-      other: [WHERE, `0:00 to 0:30: ${WHERE}`, 'Ada: After it.', '[Put it there]'], named: [null, WHERE, 'Ada: After it.', 'Ada put it in "Slower", a version of Harbour, not in the film yet.'],
-      without: [null, WHERE, 'Ada: After it.', 'Ada made Harbour v1, without this clip.'], gone: [null, WHERE, 'Ada: After it.', 'Ada made a version for it.'], refused: [null, WHERE, 'Ada: After it.', 'That chat is gone.', '[Put it there]'],
+      other: [WHERE, `0:00 to 0:30: ${WHERE}`, 'Ada: After it.', '[Put There]'], named: [null, WHERE, 'Ada: After it.', 'Ada put it in "Slower", a version of Harbour, not in the film yet.'],
+      without: [null, WHERE, 'Ada: After it.', 'Ada made Harbour v1, without this clip.'], gone: [null, WHERE, 'Ada: After it.', 'Ada made a version for it.'], refused: [null, WHERE, 'Ada: After it.', 'That chat is gone.', '[Put There]'],
     });
 
     // On a phone the whole sentence stands in the field, on two lines where one is too short, until he is in it.

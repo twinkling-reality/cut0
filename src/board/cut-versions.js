@@ -99,9 +99,9 @@ export function namesOf(nodes, part, names) {
 export const inWords = (n) => (n.given ? n.name : low(n.name));
 // What a version is just now, in a word or two beside its name; where it was, only of the one in hand.
 export function stateOf(n, { newest, names, hand }) {
-  if (n.making) return 'Being made';
-  if (n.wanted) return 'In the next cut';
-  if (n.cuts.includes(newest)) return 'In the film';
+  if (n.making) return 'Being Made';
+  if (n.wanted) return 'In the Next Cut';
+  if (n.cuts.includes(newest)) return 'In the Film';
   const was = n.id === hand ? cutsWords(n.cuts, names) : null;
   return was && `Was ${low(was)}`;
 }
@@ -147,7 +147,7 @@ export function createVersions({ play, choose, changed }) {
       h('div', { class: 'ver-body' }, h('span', { class: 'cut-still' }, x.picture(node)),
         h('div', { class: 'ver-words' }, h('span', { class: 'ver-head' }, h('span', { class: 'ver-name', text: node.name }), text('ver-state', state)), on || node.making ? text('ver-asked', node.asked && `\u201c${node.asked}\u201d`) : null,
           text(`ver-why${on ? whole === node.id ? '' : ' four' : ' short'}`, says[0]), text('ver-differs', says[1]), text('ver-unlooked', unlooked))),
-      round ? h('button', { class: 'cut-choose', type: 'button', 'aria-pressed': String(picked), 'aria-label': `${node.name}: in the next cut`, title: picked ? 'Not in the next cut' : 'In the next cut', onclick: () => choose(node) }, icon('yes')) : null);
+      round ? h('button', { class: 'cut-choose', type: 'button', 'aria-pressed': String(picked), 'aria-label': `${node.name}: in the next cut`, title: picked ? 'Not in the next cut' : 'In the Next Cut', onclick: () => choose(node) }, icon('yes')) : null);
   }
   const rowsOf = (x) => { if (of !== x.part) { of = x.part; more = 0; } return layTree(x.nodes, { hand: x.hand, more }); };
   // x: { part, nodes, names, newest, hand, picture, differs }, as cut.js treeOf gives it.

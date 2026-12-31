@@ -23,7 +23,7 @@ const OF_PART = [
 ];
 const OF_FILM = [{ id: 'w4', how: 'words', text: 'Nobody explains the plot.', time: day(4), part: 'film' }, { id: 'w3', how: 'words', text: 'The sea is heard before it is seen.', time: day(3), part: 'film' }];
 // What he said as the card of what is known has it: its row, or all of it.
-const PAGE = `const k = document.querySelector('.film-known'); const row = k.querySelector('[data-row="You said"] dd'); const t = (e) => [...e.querySelectorAll('p, button')].map((x) => x.textContent);
+const PAGE = `const k = document.querySelector('.film-known'); const row = k.querySelector('[data-row="You Said"] dd'); const t = (e) => [...e.querySelectorAll('p, button')].map((x) => x.textContent);
   return { row: row && t(row), all: [...k.querySelectorAll('[data-said]')].map((e) => [e.querySelector('dt').textContent, ...t(e)]), name: k.querySelector('.facts-name').textContent, cut: [...k.querySelectorAll('[data-said] dd')].some((e) => e.scrollHeight > e.clientHeight + 1),
     inside: k.getBoundingClientRect().bottom <= document.querySelector('.chapter-fixed .frame-commands').getBoundingClientRect().top };`;
 

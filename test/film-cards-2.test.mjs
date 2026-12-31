@@ -52,7 +52,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
         assert.equal(s.open, 'part:p3');
         assert.equal(s.marked, 'part:p3');
         assert.deepEqual(s.known, { name: 'Walk down into the valley in the rain', small: s.known.small, rows: [['Why', 'The rain makes the green read as earned.'], ['Technique', 'Cutting on the beat, Jump cut']], acts: ['Play', 'Shots'] });
-        assert.match(s.known.small, /^In the film now, v3, \d+ \w+, 12 shots$/);
+        assert.match(s.known.small, /^In the Film Now, v3, \d+ \w+, 12 shots$/);
         assert.deepEqual(s.versions.map((v) => v.end), ['v5', 'v4', 'v2', 'v1']);
         assert.ok(s.versions.every((v) => v.does && !/^v\d/.test(v.does)), 'a version is named for what it does');
         assert.deepEqual(s.routes, [...s.versions.map((v) => ({ to: v.key, blue: false })), { to: 'known', blue: true }]);
@@ -61,8 +61,8 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
         await p.press('.card.version:nth-of-type(n)[data-key$="p3-v4"]', 700);
         s = await seen();
         assert.equal(s.marked, 'vrow:p3-v4');
-        assert.match(s.known.small, /^Not in the film, v4, /);
-        assert.deepEqual(s.known.acts, ['Use this version', 'Play', 'Shots']);
+        assert.match(s.known.small, /^Not in the Film, v4, /);
+        assert.deepEqual(s.known.acts, ['Use This Version', 'Play', 'Shots']);
         assert.ok(s.routes.length === 5 && s.routes.every((r) => !r.blue), JSON.stringify(s.routes));
         // A part in another row opens in its place; the ground closes it.
         await p.press('.card[data-key="part:p9"]', 900);
@@ -85,7 +85,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
         await p.press('.film-known [data-command="use"]', 1800);
         assert.equal(d.acts.length, 1);
         const s = await seen();
-        assert.match(s.known.small, /^In the film now, v4, /);
+        assert.match(s.known.small, /^In the Film Now, v4, /);
         assert.deepEqual(s.routes.filter((r) => r.blue).map((r) => r.to), ['known']);
         assert.deepEqual(s.versions.map((v) => v.end), ['v5', 'v3', 'v2', 'v1'], 'the one it takes the place of hangs with the others');
       });
@@ -95,9 +95,9 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       const film = cardsFilm();
       await onFilm(chrome, film, async (p, seen) => {
         await p.press('.card[data-key="part:p3"]', 900);
-        assert.ok(!(await seen()).known.rows.some(([k]) => k === 'You said'));
+        assert.ok(!(await seen()).known.rows.some(([k]) => k === 'You Said'));
         await p.press('.card.version[data-key$="p3-v5"]', 600);
-        assert.deepEqual((await seen()).known.rows.filter(([k]) => k === 'You said'), [['You said', 'You cut him off in the middle of a wordLearned']]);
+        assert.deepEqual((await seen()).known.rows.filter(([k]) => k === 'You Said'), [['You Said', 'You cut him off in the middle of a wordLearned']]);
         await p.press('.facts-note', 900);
         assert.equal(await p.ev("return [...document.querySelectorAll('.frame-views')].at(-1)?.dataset.here ?? null;"), 'settings');
       });
@@ -106,7 +106,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       await onFilm(chrome, cardsFilm(), async (p, seen) => {
         await p.press('.card[data-key="part:p3"]', 900);
         await p.press('.card.version[data-key$="p3-v5"]', 600);
-        assert.ok(!(await seen()).known.rows.some(([k]) => k === 'You said'));
+        assert.ok(!(await seen()).known.rows.some(([k]) => k === 'You Said'));
       }, { more: { '/api/board/learned': guess } });
     });
 
@@ -124,7 +124,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
         await p.ev("document.querySelector('.film-older').scrollTop = 99999;");
         await p.press('.card.version:last-of-type', 600);
         s = await seen();
-        assert.match(s.known.small, /^Not in the film, v1, /);
+        assert.match(s.known.small, /^Not in the Film, v1, /);
         assert.ok(await p.ev("return document.querySelector('.film-older').scrollTop > 100;"), 'the place stays where he scrolled it');
         await p.key('Esc', 500);
         s = await seen();
@@ -163,7 +163,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       await onFilm(chrome, cardsFilm(), async (p, seen) => {
         await p.press('.film-name', 500);
         const rows = Object.fromEntries((await seen()).about);
-        assert.deepEqual([rows['The film'], rows['You said']], ['Four friends go up the coast and come back quieter.', 'Nobody explains the place, we see it']);
+        assert.deepEqual([rows['Film'], rows['You Said']], ['Four friends go up the coast and come back quieter.', 'Nobody explains the place, we see it']);
         await p.key('Esc');
         assert.equal((await seen()).about, null);
       }, { more: { '/api/board/said': said } });
@@ -188,7 +188,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
           if (size[0] === 1440) assert.equal(at('p3-v5').rest.includes('Boats first'), !upright, why);
           // A part's own card too small for any of it says how long the part is, as at rest.
           const part = at('part:p3');
-          assert.ok(part.whole && part.says === 'Valley' && (part.w < 140 ? part.rest[0] === '1:20' : /^In the film(?: now)?, Over the top in the rain and down again$/.test(part.rest[0])), why);
+          assert.ok(part.whole && part.says === 'Valley' && (part.w < 140 ? part.rest[0] === '1:20' : /^In the Film(?: Now)?, Over the top in the rain and down again$/.test(part.rest[0])), why);
         }, { size });
       }
     });
@@ -197,9 +197,9 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       await onFilm(chrome, cardsFilm(), async (p) => {
         const end = "return document.querySelector('.card.part[data-key=\"part:p3\"] .card-end').textContent;";
         await p.press('.card[data-key="part:p3"]', 900);
-        assert.equal(await p.ev(end), 'In the film now, v3');
+        assert.equal(await p.ev(end), 'In the Film Now, v3');
         await p.press('.card.version[data-key$="p3-v5"]', 600);
-        assert.equal(await p.ev(end), 'In the film now, v3');
+        assert.equal(await p.ev(end), 'In the Film Now, v3');
         await p.key('Esc', 700);
         assert.equal(await p.ev(end), '1:20');
       });

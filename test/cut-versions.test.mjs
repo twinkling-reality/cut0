@@ -78,10 +78,10 @@ test('each version has a name of its own, that stays whatever becomes of it', ()
 test('what a version is just now is a word beside its name', () => {
   const x = { newest: 'cut-3', names: NAMES, hand: null };
   const state = (n, y = {}) => stateOf({ id: 'a', cuts: [], ...n }, { ...x, ...y });
-  assert.equal(state({ cuts: ['cut-3', 'cut-2'] }), 'In the film');
-  assert.equal(state({ wanted: 't1' }), 'In the next cut');
-  assert.equal(state({ wanted: 't1', cuts: ['cut-1'] }), 'In the next cut');
-  assert.equal(state({ making: true }), 'Being made');
+  assert.equal(state({ cuts: ['cut-3', 'cut-2'] }), 'In the Film');
+  assert.equal(state({ wanted: 't1' }), 'In the Next Cut');
+  assert.equal(state({ wanted: 't1', cuts: ['cut-1'] }), 'In the Next Cut');
+  assert.equal(state({ making: true }), 'Being Made');
   assert.equal(state({}), null);
   assert.equal(state({ cuts: ['cut-2', 'cut-1'] }), null);
   assert.equal(state({ cuts: ['cut-2', 'cut-1'] }, { hand: 'a' }), 'Was in cuts 1 and 2');

@@ -15,13 +15,13 @@ const END = 'Disconnect';
 const FOLLOW_MS = 5000;
 const WAKE = 'Your answers start its next turn';
 const WAKE_LINE = 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.';
-const WAKE_MOST = 'At most';
+const WAKE_MOST = 'At Most';
 // The films whose titles, clips and records it is told: one, those it was given work in, or all.
-const HEARS_OF = 'Hears of';
-const ALL_FILMS = 'All films';
-const THIS_FILM = 'This film';
-const HEARS_OF_LINE = 'With This film, cut0 tells it nothing of your other films, not even that there are any.';
-export const VERSIONS = 'Shows its versions here';
+const HEARS_OF = 'Hears Of';
+const ALL_FILMS = 'All Films';
+const THIS_FILM = 'This Film';
+const HEARS_OF_LINE = 'With This Film, cut0 tells it nothing of your other films, not even that there are any.';
+export const VERSIONS = 'Show Versions Here';
 export const READS = 'cut0 reads this chat';
 export const TYPED = 'Keeps what you type there';
 const ends = (n) => `Once disconnected, it cannot reach cut0 until you connect it again.${n ? ` The ${n === 1 ? 'agent' : `${n} agents`} it connected ${n === 1 ? 'is' : 'are'} disconnected too.` : ''}`;
@@ -43,7 +43,7 @@ export function chatsPart(S, { when, of, folderOf, none, connect }) {
     const name = chatName(c);
     const { model, work } = of(c.lane);
     const since = ['Connected', when(c.connected)];
-    const about = [work ? ['Works on', work] : null, model ? ['Model', model] : null];
+    const about = [work ? ['Works On', work] : null, model ? ['Model', model] : null];
     const key = `chat:${c.lane}`;
     if (deafChat(c)) return { key, name, value: CHAT.notConnected, absent: true, facts: [since, ...about], change: { kind: 'do', label: CHAT.reconnect, run: connect } };
     // Its decisions reach it through its hooks, so the switch and its number are there while they are on. Both

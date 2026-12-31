@@ -233,7 +233,7 @@
     const notes = [];
     if (why && count) notes.push(h('p', 'line', LINES[why]()), h('p', 'small address', what.open));
     if (!count && !missing.length) notes.push(h('p', 'line', (src.held ?? 0) ? 'Everything asked for is held.' : what.of === 'question' ? 'Nothing found.' : 'There is nothing to show.'));
-    if (missing.length) notes.push(h('p', 'line', `To bring ${missing.length === 1 ? 'the missing clip' : 'the missing clips'} in: cut0, Settings, Add footage.`));
+    if (missing.length) notes.push(h('p', 'line', `To bring ${missing.length === 1 ? 'the missing clip' : 'the missing clips'} in: cut0, Settings, Add Footage.`));
     const small = [more ? `${more} more in cut0` : null, src.held && count ? `${src.held} held and left out` : null].filter(Boolean).join(', ');
     if (small) notes.push(h('p', 'small', small));
     playKey = got && shown.some((x) => x.media) ? command('play', 'Play', playAll) : null;

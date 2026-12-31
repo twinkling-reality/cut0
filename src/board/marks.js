@@ -30,8 +30,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const dayWords = (at) => { const d = new Date(at ?? NaN); return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
 
 const WORDS = {
-  liked: { name: 'Moments you liked', lost: 'lost', not: 'missing', keep: 'Keep these for this film', one: 'Keep it', kept: 'Kept for this film' },
-  'turned-down': { name: 'Moments you turned down', lost: 'back', not: 'still there', keep: 'Keep these out of this film', one: 'Keep it out', kept: 'Kept out of this film' },
+  liked: { name: 'Moments you liked', lost: 'lost', not: 'missing', keep: 'Keep these for this film', one: 'Keep', kept: 'Kept for this film' },
+  'turned-down': { name: 'Moments you turned down', lost: 'back', not: 'still there', keep: 'Keep these out of this film', one: 'Keep Out', kept: 'Kept out of this film' },
   'all-films': { name: 'Kept for All Films', one: 'Take Back', line: 'They can offer something like it in your other films.' },
 };
 const ALL_FILMS = 'all-films';
@@ -279,7 +279,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     if (one) {
       if (M.parts) M.parts.open.hidden = true;
       need(pair.clipsOf(one));
-      pair.draw(box, { m: one, names: namesOf(list(l.versions)), versions: list(l.versions), top, w, high, words: { keep: WORDS[way].one, back: 'Take it back' }, from: M.from });
+      pair.draw(box, { m: one, names: namesOf(list(l.versions)), versions: list(l.versions), top, w, high, words: { keep: WORDS[way].one, back: 'Take Back' }, from: M.from });
       M.from = null;
       M.keeper.askSoon();
       return;
@@ -317,7 +317,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
       p.stands.classList.toggle('broke', !!s?.fault);
       p.el.classList.toggle('plays', M.play?.id === m.id);
       p.el.classList.toggle('kept', !!m.kept);
-      if (p.one) p.one.textContent = m.kept ? 'Take it back' : WORDS[way].one;
+      if (p.one) p.one.textContent = m.kept ? 'Take Back' : WORDS[way].one;
     });
     // The cards are as tall as the tallest of those that stand there needs; what the row gives up is left under it, so
     // that the line stays where it was pressed.
@@ -333,9 +333,9 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     if (M.parts.says === says) { M.keeper.askSoon(); return; }
     M.parts.says = says;
     line.replaceChildren(
-      h('div', { class: 'mk-head' }, h('h3', { text: 'Your agents' }), h('p', { class: 'mk-words', role: 'status', text: (b ? b.v.line : l.line) ?? '' }),
+      h('div', { class: 'mk-head' }, h('h3', { text: 'Your Agents' }), h('p', { class: 'mk-words', role: 'status', text: (b ? b.v.line : l.line) ?? '' }),
         h('span', { class: M.line ? 'mk-kept ln-fault' : 'mk-kept', text: M.line ?? (all ? WORDS[way].kept : '') }),
-        can.length && WORDS[way].keep ? button({ class: 'ln-set', 'data-act': 'keep', onclick: () => keep(way, null, !all) }, all ? 'Take it back' : WORDS[way].keep) : null),
+        can.length && WORDS[way].keep ? button({ class: 'ln-set', 'data-act': 'keep', onclick: () => keep(way, null, !all) }, all ? 'Take Back' : WORDS[way].keep) : null),
       ...(told ? [toldOf(told)] : []), ...(list(l.versions).length ? [versionLine(l, names, w - 32, b)] : []));
     M.keeper.askSoon();
   }

@@ -98,11 +98,11 @@ test('a file of no version stands by itself, one of another film opens that film
 test('the film has its movie file among its facts: made by a press, shown while it is made, and downloaded', { timeout: 240000 }, async () => {
   const q = await open('harbour');
   await ready(q);
-  assert.deepEqual(await q.ev("return [...document.querySelectorAll('.film-about dt')].map((e) => e.textContent);"), ['Movie file'], 'what has nothing to say is left out');
-  assert.equal(await movie(q), 'Make the movie file');
+  assert.deepEqual(await q.ev("return [...document.querySelectorAll('.film-about dt')].map((e) => e.textContent);"), ['Movie File'], 'what has nothing to say is left out');
+  assert.equal(await movie(q), 'Make Movie File');
   await q.shot('film-none');
   await q.press('[data-movie="make"]', 0);
-  await q.wait("return /^(Waits its turn|Being made|\\d+%, )/.test(document.querySelector('.reading-movie')?.textContent ?? '')");
+  await q.wait("return /^(Queued|Being Made|\\d+%, )/.test(document.querySelector('.reading-movie')?.textContent ?? '')");
   await q.shot('film-being-made');
   const v = await finished(d, 'harbour', 200000);
   assert.equal(v.status, 'made', v.line);
@@ -116,7 +116,7 @@ test('the film has its movie file among its facts: made by a press, shown while 
   const [, night] = harbour;
   ok(await ownerPost(d, 'precedent', { project: 'harbour', kind: 'pick', scene: night.scene, branches: [night.version, night.other], pick: night.other, text: 'quicker' }));
   ok(await ownerPost(d, 'scene', { project: 'harbour', action: 'add', name: 'Coda' }));
-  await q.wait("return /The film changed since\\. Make it again$/.test(document.querySelector('.reading-movie')?.textContent ?? '')", 20000);
+  await q.wait("return /The film changed since\\. Make Again$/.test(document.querySelector('.reading-movie')?.textContent ?? '')", 20000);
   await q.shot('film-changed');
   // A part with no version yet is named when he asks again, and can be left out.
   await q.press('[data-movie="make"]', 0);
@@ -128,7 +128,7 @@ test('the film has its movie file among its facts: made by a press, shown while 
   await q.wait("return document.querySelector('[data-movie=\"stop\"]')", 10000);
   await q.press('[data-movie="stop"]', 0);
   await q.wait("return document.querySelector('[data-movie=\"make\"]')", 20000);
-  assert.match(await movie(q), /Make it again$/);
+  assert.match(await movie(q), /Make Again$/);
   assert.deepEqual(q.errors, []);
   await q.close();
 });
@@ -145,7 +145,7 @@ test('what is not ready is named with why, and one press goes on', { timeout: 24
   assert.equal(await movie(q), 'Not ready: Market (no movie yet), Night (no movie yet). Make it from the clips Without them');
   await q.shot('film-not-ready');
   await q.press('[data-movie="make"]', 0);
-  await q.wait("return /^(Waits its turn|Being made|\\d+%, )/.test(document.querySelector('.reading-movie')?.textContent ?? '')", 20000);
+  await q.wait("return /^(Queued|Being Made|\\d+%, )/.test(document.querySelector('.reading-movie')?.textContent ?? '')", 20000);
   const v = await finished(d, 'mixed', 200000);
   assert.equal(v.status, 'made', v.line);
   assert.deepEqual(v.film.parts.map((x) => x.from_clips ?? false), [false, true, true]);
@@ -169,10 +169,10 @@ test('the only version a chat made is taken with U, and the film is a file after
   await q.key('Return', 700);
   if (await q.ev("return document.querySelectorAll('.card.version').length")) await q.key('Down');
   await q.key('U');
-  await q.wait("return /^In the film/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')");
+  await q.wait("return /^In the Film/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')");
   await q.press('.film-name');
   // What stood in the way is gone by itself, and the one press is there.
-  await q.wait("return document.querySelector('.reading-movie')?.textContent === 'Make the movie file'");
+  await q.wait("return document.querySelector('.reading-movie')?.textContent === 'Make Movie File'");
   await q.press('[data-movie="make"]', 0);
   const v = await finished(d, 'first', 200000);
   assert.equal(v.status, 'made', v.line);

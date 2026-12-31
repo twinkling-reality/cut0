@@ -64,7 +64,7 @@ export function identityGroup(S, { plural }) {
   // 2. Create a new brand and place this film in it in two sequential acts.
   rows.push({
     key: 'id:new-brand',
-    name: 'New brand',
+    name: 'New Brand',
     value: '',
     absent: true,
     change: {
@@ -110,7 +110,7 @@ export function identityGroup(S, { plural }) {
     // 4. Add a new channel and place this film on it
     rows.push({
       key: 'id:new-outlet',
-      name: 'New channel',
+      name: 'New Channel',
       value: '',
       absent: true,
       sentence: 'Type a name and optional platform in brackets, like Harbor YT (youtube).',
@@ -165,7 +165,7 @@ export function identityGroup(S, { plural }) {
     });
     rows.push({
       key: 'id:new-series',
-      name: 'New series',
+      name: 'New Series',
       value: '',
       absent: true,
       change: {
@@ -187,10 +187,10 @@ export function identityGroup(S, { plural }) {
     // 7. Open setups waiting for a payoff across this identity
     rows.push({
       key: 'id:setups',
-      name: 'Open setups',
+      name: 'Open Setups',
       value: setups.length ? String(setups.length) : 'None',
       absent: !setups.length,
-      facts: setups.slice(0, 6).map((s) => [s.project && s.project !== S.project ? s.project : 'This film', s.promise]),
+      facts: setups.slice(0, 6).map((s) => [s.project && s.project !== S.project ? s.project : 'This Film', s.promise]),
     });
 
     // 8. Lookbook references
@@ -199,7 +199,7 @@ export function identityGroup(S, { plural }) {
       name: 'Lookbook',
       value: refs.length ? plural(refs.length, 'reference') : 'None yet',
       absent: !refs.length,
-      facts: refs.slice(0, 6).map((r) => [r.level === 'identity' ? 'Brand' : 'This film', r.reason ?? r.url ?? r.uses ?? '']),
+      facts: refs.slice(0, 6).map((r) => [r.level === 'identity' ? 'Brand' : 'This Film', r.reason ?? r.url ?? r.uses ?? '']),
     });
     rows.push({
       key: 'id:new-ref',

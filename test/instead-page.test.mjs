@@ -108,7 +108,7 @@ test('one he liked and a later film lost opens the same way; his press on it alo
     assert.match(await words(), /Keep her laugh/);
     await shot('instead-liked');
     await press('.mk-one-keep');
-    await wait("return document.querySelector('.mk-one-keep')?.textContent === 'Take it back';");
+    await wait("return document.querySelector('.mk-one-keep')?.textContent === 'Take Back';");
     assert.deepEqual(d.acts.filter((o) => o.op === 'marks_keep'), [{ op: 'marks_keep', project: 'film', way: 'liked', moments: ['l2'], keep: true }]);
   });
 });

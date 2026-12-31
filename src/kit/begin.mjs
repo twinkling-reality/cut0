@@ -192,7 +192,7 @@ function filmIs(store, project, { reader, songs, root, message, made }) {
     parts: plan?.agreed ? plan.parts.map((p) => plain(p.name)) : [], song, missing,
     said: [plan ? storyPlanBriefLine(store, project, { reader, plain, quoted }) : null, about && about.text !== plan?.premise ? `What it is about${about.theirs ? '' : ' (proposed, not yet confirmed)'}: ${quoted(about.text, 240)}` : null].filter(Boolean),
     asks: [
-      ...(waits && !made ? ['- "A story is proposed on your Film page. Is it yours?" They agree to it there, with Use this story.'] : []),
+      ...(waits && !made ? ['- "A story is proposed on your Film page. Is it yours?" They agree to it there, with Use This Story.'] : []),
       ...(open.length ? [`- "${open.join(' ')}", unless they said it.${plan?.agreed ? '' : ` For their yes on the Film page: ${write}`}`] : []),
       ...(missing ? [`- "Where is the song ${plain(missing)}?" They agreed to it, and it is not in this folder.`] : []),
     ],

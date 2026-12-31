@@ -199,7 +199,7 @@ function toggleLeft() {
   stopPlay();
   dropResults();
   if (L.narrow.looked) delete L.narrow.looked;
-  else if (L.happenings.leftIds.size) L.narrow.looked = { key: 'left', text: 'Not described', ids: L.happenings.leftIds };
+  else if (L.happenings.leftIds.size) L.narrow.looked = { key: 'left', text: 'Not Described', ids: L.happenings.leftIds };
   refilter();
   L.parts.grid.scrollTop = 0;
   L.page.draw();
@@ -375,15 +375,15 @@ function sections() {
   };
   const heading = (key, title, rows, more = {}) => ({ key, heading: title, rows, narrowed: L.narrow[key]?.text ?? null, ...more });
   const analysed = (name) => L.clips.some((c) => has(c, name));
-  const NOT_YET = 'Not analysed yet';
+  const NOT_YET = 'Not Analysed Yet';
   // CLIPS: all of them; used, not used, and the best unused: the clips whose strongest moments no version uses
   // (when the ledger read answers), each then at its peak; and the one whose clips he came to see.
   L.rowAt.set('clips:all', { on: !Object.keys(n).length });
   const clips = heading('clips', 'Clips', !L.clips.length ? [] : [
     { key: 'clips:all', text: 'All', count: L.clips.length },
     ...(n.who ? [row('who', n.who.key, n.who.text, { ids: n.who.ids })] : []),
-    row('film', 'used', 'In the film', { test: usedOf }), row('film', 'unused', 'Not used', { test: (c) => !usedOf(c) }),
-    ...(L.best?.size ? [row('film', 'best', 'Best unused', { ids: new Set(L.best.keys()) })] : []),
+    row('film', 'used', 'In the Film', { test: usedOf }), row('film', 'unused', 'Not Used', { test: (c) => !usedOf(c) }),
+    ...(L.best?.size ? [row('film', 'best', 'Best Unused', { ids: new Set(L.best.keys()) })] : []),
   ], { count: L.clips.length || null, narrowed: n.who?.text ?? n.film?.text ?? null });
   // SAID: clips with words said, and without (one held back whole is neither); those that were not listened to yet, or could not be; said to the camera, and in the
   // background (speech-meta.mjs: timings only, no words).
@@ -392,9 +392,9 @@ function sections() {
   const failed = of('failed'); const unread = (c) => of('unread')(c) && !failed(c); const silent = (c) => !away(c) && !speech(c) && !unread(c) && !failed(c);
   const unheard = L.clips.length && !analysed('speech.text') && !(L.words && L.clips.some((c) => silent(c) || failed(c))) ? NOT_YET : null;
   const said = heading('said', 'Said', unheard ? [] : [
-    row('said', 'with', 'With speech', { test: speech }), row('said', 'without', 'Without speech', { test: silent }),
-    ...(L.clips.some(unread) ? [row('said', 'unread', 'Not read yet', { test: unread })] : []), ...(L.clips.some(failed) ? [row('said', 'failed', 'Could not be read', { test: failed })] : []),
-    ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => row('said', key, text, { ids: L.delivery[key] })) : []),
+    row('said', 'with', 'With Speech', { test: speech }), row('said', 'without', 'Without Speech', { test: silent }),
+    ...(L.clips.some(unread) ? [row('said', 'unread', 'Not Read Yet', { test: unread })] : []), ...(L.clips.some(failed) ? [row('said', 'failed', 'Could not be read', { test: failed })] : []),
+    ...(L.delivery ? [['camera', 'To Camera'], ['background', 'Background']].map(([key, text]) => row('said', key, text, { ids: L.delivery[key] })) : []),
   ], { empty: unheard });
   // SOUND: music heard, from the sound search. Motion and loudness are not in the media read, so they are not
   // ways to narrow.
@@ -408,7 +408,7 @@ function sections() {
   const dated = (c) => !!c.day && has(c, 'meta.taken');
   const undated = days.size || n.taken?.key === 'none' ? others('taken').filter((c) => !dated(c)).length : 0;
   const taken = heading('taken', 'Taken', [...[...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => row('taken', d, dayName(d) ?? d, { test: (c) => c.day === d && has(c, 'meta.taken') }, k)),
-    ...(undated || n.taken?.key === 'none' ? [row('taken', 'none', 'No date', { test: (c) => !dated(c) }, undated)] : [])],
+    ...(undated || n.taken?.key === 'none' ? [row('taken', 'none', 'No Date', { test: (c) => !dated(c) }, undated)] : [])],
     { fold: DAYS, empty: L.clips.length && !days.size && !n.taken ? NOT_YET : null });
   // FOLDERS: where a clip came from. One that lies in several counts in each.
   const from = new Map();
@@ -1153,7 +1153,7 @@ function goTo(scene) {
 // What is typed is kept beside the field too, where a name in another place takes it over.
 function renameBox(value) {
   const it = L.renaming;
-  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value: it.text ?? value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name', oninput: (ev) => { Object.assign(it, { text: ev.target.value, at: ev.target.selectionStart }); } });
+  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value: it.text ?? value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New Name', oninput: (ev) => { Object.assign(it, { text: ev.target.value, at: ev.target.selectionStart }); } });
   if (it.text != null) { const at = it.at ?? it.text.length; input.setSelectionRange(at, at); }
   return input;
 }
@@ -1195,7 +1195,7 @@ function forget(me, c) {
 // The lines under a held clip: that it is, then its name, or the clip it looks like when that alone holds it.
 function heldLines(c, room) {
   const fits = (t) => { const l = twoLines(t, room); return l.length === 1 && !l[0].endsWith('…'); };
-  const held = c.held === 'partly' ? 'Part held back' : 'Held back';
+  const held = c.held === 'partly' ? 'Part Held Back' : 'Held Back';
   const first = c.like && fits(numbered(c, held)) ? numbered(c, held) : held;
   // With no picture beside it the camera's name for the file is all there is to go by.
   if (!c.like) return calledOf(c) ? [first, numbered(c, nameIn(c, (t) => fits(numbered(c, t))))] : away(c) ? [first, numbered(c, withoutEnding(nameOf(c)))] : c.number ? [first, numberSaid(c)] : [first];
@@ -1303,7 +1303,7 @@ function commands() {
     away(c) ? { id: 'finder', keys: ['O'], label: 'Show in Finder' } : plays(c) && !L.page.small && { id: 'play', keys: ['Space'], label: L.play && !L.play.el.paused ? 'Pause' : 'Play' },
     L.results && momentInHand() && { id: 'ask', keys: ['A'], label: 'Tell your agent' },
     ...(L.page.keys === 'list' ? [{ id: 'take', keys: ['Return'], label: 'Choose' }]
-      : [c && { id: 'rename', keys: ['R'], label: 'Rename' }, c?.told && { id: 'hold', keys: ['H'], label: heldBack(c) ? 'Stop holding back' : 'Hold back' }]),
+      : [c && { id: 'rename', keys: ['R'], label: 'Rename' }, c?.told && { id: 'hold', keys: ['H'], label: heldBack(c) ? 'Stop Holding Back' : 'Hold Back' }]),
     (L.play || L.results || L.page.from) && { id: 'back', keys: ['Esc'], label: 'Back' },
   ];
 }

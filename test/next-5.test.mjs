@@ -41,7 +41,7 @@ test('a part says that it is not in the film, and what waits there; said of none
   const says = Object.fromEntries((await p.seen()).counts);
   const waits = new Set(f.story.film.children.map((c) => c.id).filter((id) => /Question|Plan|Choice|Change|Confirm|Kept|locked/.test(says[id])));
   assert.ok(waits.size >= 3, JSON.stringify(says));
-  for (const [id, t] of Object.entries(says)) assert.ok(waits.has(id) || (t === 'Not in the film') === ['p4', 'p6'].includes(id), `${id}: ${t}`);
+  for (const [id, t] of Object.entries(says)) assert.ok(waits.has(id) || (t === 'Not in the Film') === ['p4', 'p6'].includes(id), `${id}: ${t}`);
   await close();
   const none = await film(SIZES[0], 0, (x) => { for (const c of x.story.film.children) takeOut(c); });
   assert.deepEqual((await none.p.seen()).counts.filter(([, t]) => /film/i.test(t)), []);

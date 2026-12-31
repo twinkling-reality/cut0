@@ -39,17 +39,17 @@ function waitsWords({ problems = [], parts = [] }) {
 export function movieWords(movie) {
   const { view, waits } = movie ?? {};
   if (!view) return null;
-  const again = { id: 'make', label: 'Make it again', body: {} };
+  const again = { id: 'make', label: 'Make Again', body: {} };
   if (live(view)) {
     const doing = String(view.doing ?? '').trim();
-    const text = /^waits /.test(doing) ? `${doing[0].toUpperCase()}${doing.slice(1)}` : view.status === 'queued' ? 'Waits its turn' : `${doing ? '' : 'Being made, '}${Math.round((view.progress ?? 0) * 100)}%${doing ? `, ${doing}` : ''}`;
+    const text = /^waits /.test(doing) ? `${doing[0].toUpperCase()}${doing.slice(1)}` : view.status === 'queued' ? 'Queued' : `${doing ? '' : 'Being made, '}${Math.round((view.progress ?? 0) * 100)}%${doing ? `, ${doing}` : ''}`;
     // One line while the work goes on, cut at its end, so that nothing under it moves as its words change.
     return { text, line: !/^waits /.test(doing), acts: [{ id: 'stop', label: 'Stop' }] };
   }
   if (waits) return waitsWords(waits);
   if (view.status === 'failed') return { text: view.failed, acts: [again] };
   const { film } = view;
-  if (!film) return { text: null, acts: [{ id: 'make', label: 'Make the movie file', body: {} }] };
+  if (!film) return { text: null, acts: [{ id: 'make', label: 'Make Movie File', body: {} }] };
   if (!film.there) return { text: 'The file was moved or changed.', acts: [again] };
   const cut = film.parts.filter((p) => p.from_clips).length;
   const said = [clock(film.seconds), cut ? `${cut === film.parts.length ? 'made' : `${cut} of ${film.parts.length} parts made`} from the clips` : null, film.left_out.length ? `without ${named(film.left_out.map((p) => p.name))}` : null].filter(Boolean).join(', ');

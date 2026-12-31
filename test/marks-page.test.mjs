@@ -111,7 +111,7 @@ test('one press makes them all his for this film, one takes them back, and one m
     assert.equal(await ev(WORD), 'Keep these for this film');
     await press('.mk-head > [data-act=keep]');
     await wait("return document.querySelectorAll('.mk-moment.kept').length === 12;");
-    assert.deepEqual(await ev("return [document.querySelector('.mk-kept').textContent, document.querySelector('.mk-head > [data-act=keep]').textContent];"), ['Kept for this film', 'Take it back']);
+    assert.deepEqual(await ev("return [document.querySelector('.mk-kept').textContent, document.querySelector('.mk-head > [data-act=keep]').textContent];"), ['Kept for this film', 'Take Back']);
     await shot('marks-kept');
     await press('.mk-head > [data-act=keep]');
     await wait("return !document.querySelector('.mk-moment.kept');");

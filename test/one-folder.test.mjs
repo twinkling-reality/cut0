@@ -63,7 +63,7 @@ test('cut0\'s own folders, what holds them, what is in them and the home folder:
   }
   assert.ok(tried > 50, `${tried} spellings`);
   // Over the board and by the lead, nothing is written.
-  ok(await tool(d, d.leadToken, 'ingest', { project: 'film', folder: at.one, title: 'The film' }), 200);
+  ok(await tool(d, d.leadToken, 'ingest', { project: 'film', folder: at.one, title: 'Film' }), 200);
   await idle('film');
   const was = events();
   for (const folder of spellings(keep[0])) {

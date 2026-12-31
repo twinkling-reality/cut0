@@ -106,7 +106,7 @@ test('what became of a sentence and of a choice', { skip, timeout: 120000 }, asy
         lake.making = [{ name: 'calmer', why: calmer.why, asked: 'make it calmer', from: 'film', since: '2026-01-02T00:00:00.000Z' }];
         changed();
         await line('Your agent is making Calmer.');
-        assert.deepEqual([(await p.words('.ver-head'))[0], await p.ev("return document.querySelectorAll('.ver.making button').length")], ['Calmer Being made', 0], 'the newest, and nothing to press on it yet');
+        assert.deepEqual([(await p.words('.ver-head'))[0], await p.ev("return document.querySelectorAll('.ver.making button').length")], ['Calmer Being Made', 0], 'the newest, and nothing to press on it yet');
         Object.assign(lake, { making: [], tries: [calmer] });
         changed();
         await line('Calmer is here');
@@ -118,7 +118,7 @@ test('what became of a sentence and of a choice', { skip, timeout: 120000 }, asy
         await p.click('.ver.now .cut-choose');
         await line('Your agent takes Calmer in the next cut.');
         assert.match(p.acts.at(-1).text, /^Use The lake: calmer\.$/);
-        assert.deepEqual((await p.words('.ver-head')).slice(0, 2), ['Calmer In the next cut', 'The second one In the film']);
+        assert.deepEqual((await p.words('.ver-head')).slice(0, 2), ['Calmer In the Next Cut', 'The second one In the Film']);
         agent.heard = ['t9', 't10'];
         await line('Your agent has been told, and takes Calmer in the next cut.');
         lake.tries = [{ ...calmer, wanted: 't10', working: true }];

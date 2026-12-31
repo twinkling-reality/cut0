@@ -99,7 +99,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         await out.close();
         const p = await open(chrome, d.bootstrap, size);
         const before = await p.wait(EMPTY);
-        assert.deepEqual([before.name, before.words, before.commands], ['Your footage', '', ['Add footage']]);
+        assert.deepEqual([before.name, before.words, before.commands], ['Your Footage', '', ['Add Footage']]);
         assert.deepEqual([(await p.ev(FRAME)).title, (await p.ev(FRAME)).views], ['cut0', []], 'no film at all: the top line says cut0, and there is nowhere to go');
 
         // ---- A film with nothing in it: its name and the row of views, the empty place where it was ----
@@ -122,8 +122,8 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
 
         // ---- Settings, Folders: a folder added by its path ----
         for (let i = 0; i < 3; i++) await p.key('down');
-        for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== 'Add footage'; i++) await p.key('right');
-        assert.equal((await p.ev(DETAIL)).name, 'Add footage');
+        for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== 'Add Footage'; i++) await p.key('right');
+        assert.equal((await p.ev(DETAIL)).name, 'Add Footage');
         await p.shot('empty-film-add-footage');
         await p.key('enter');
         await p.type(folder);
@@ -133,7 +133,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== path.basename(folder); i++) await p.key('right');
         for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== path.basename(folder); i++) { await p.ev("document.querySelector('.st-row[data-row^=\"folder:\"]').click();"); await pause(100); }
         let r = await p.ev(DETAIL);
-        assert.deepEqual([r.value, r.fault, r.facts.at(-2), r.facts.at(-1), r.commands], ['ffmpeg is missing', true, ['Fix', 'brew install ffmpeg'], ['Path', folder], ['Groups', 'Settings', 'Try again', 'Take out']]);
+        assert.deepEqual([r.value, r.fault, r.facts.at(-2), r.facts.at(-1), r.commands], ['ffmpeg is missing', true, ['Fix', 'brew install ffmpeg'], ['Path', folder], ['Groups', 'Settings', 'Try Again', 'Take Out']]);
         const [, failed, total] = /^(\d+) of (\d+) tasks$/.exec(r.facts[0][1]);
         assert.ok(r.facts[0][0] === 'Failed' && Number(failed) > 0 && Number(failed) < Number(total), r.facts[0][1]);
         await p.shot('ffmpeg-is-missing');
@@ -150,7 +150,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         await p.key('enter');
         await row('1 clip, 1 still, 1 sound');
         r = await p.ev(DETAIL);
-        assert.deepEqual([r.value, r.fault, r.said, r.facts, r.commands], ['1 clip, 1 still, 1 sound', false, null, [['Path', folder]], ['Groups', 'Settings', 'Take out', 'Add footage']]);
+        assert.deepEqual([r.value, r.fault, r.said, r.facts, r.commands], ['1 clip, 1 still, 1 sound', false, null, [['Path', folder]], ['Groups', 'Settings', 'Take Out', 'Add Footage']]);
         await p.shot('read-in');
         const now = jobs();
         assert.deepEqual(finished.filter((x) => !now.some((j) => `${j.id} ${j.ended}` === x)), [], 'no finished step ran twice');

@@ -166,7 +166,7 @@ function renderDiffPanel(me, films) {
     const undeclaredSet = new Set((d.undeclared_changes ?? []).map((u) => `${u.part ?? ''}:${u.row ?? u.slot ?? ''}:${u.change ?? ''}`));
     const shotChanges = d.shot_changes ?? [];
     if (shotChanges.length) {
-      kids.push(h('h3', { class: 'sn-h3', text: 'Shot changes' }));
+      kids.push(h('h3', { class: 'sn-h3', text: 'Shot Changes' }));
       kids.push(h('div', { class: 'sn-change-list' }, ...shotChanges.map((sc) => {
         const isUndec = undeclaredSet.has(`${sc.part ?? ''}:${sc.row ?? ''}:${sc.change ?? ''}`);
         return h('div', { class: `sn-change-row${isUndec ? ' undeclared' : ''}`, 'data-change': sc.change || 'changed' },
@@ -245,7 +245,7 @@ function draw() {
               class: 'sn-btn sn-btn-ghost',
               href: f.video_url,
               download: `${f.name}.mp4`,
-              text: 'Phone file',
+              text: 'Phone File',
               // A cut they took away is watched elsewhere: kept as in watch.js, so that no other is put in its place.
               onclick: (ev) => { ev.stopPropagation(); SN.api.post('/api/board/film-cut/opened', { project: SN.project, name: f.name }).catch(() => {}); },
             }) : null,
@@ -253,7 +253,7 @@ function draw() {
               class: 'sn-btn sn-btn-primary',
               type: 'button',
               'data-watch-sent': f.name,
-              text: 'Watch and note',
+              text: 'Watch and Note',
               onclick: (ev) => {
                 ev.stopPropagation();
                 SN.onWatch(f.name);
