@@ -37,7 +37,7 @@ test('Footage has the four counts under the field, and the clip in hand its own 
     const p = await footage(d.url, w, h); await p.wait("return document.querySelectorAll('.lib-known > li').length === 5 && document.querySelectorAll('.lib-cell').length > 6");
     assert.deepEqual(await counts(p), ALL); await pause(200);
     const b = await p.ev(`const b = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; }; return { li: [...document.querySelectorAll('.lib-known > li')].map(b), search: b(document.querySelector('.pg-search')),
-      under: Math.min(...[...document.querySelectorAll('.lib-cell .lib-pic, .pg-groups > *, .pg-at')].map(b).filter((r) => r.b > r.y).map((r) => r.y)), wide: document.documentElement.scrollWidth }`);
+      under: Math.min(...[...document.querySelectorAll('.lib-cell .lib-pic, .pg-groups > *, .pg-at')].map(b).filter((r) => r.b > r.y && r.r > b(document.querySelector('.lib-known')).x).map((r) => r.y)), wide: document.documentElement.scrollWidth }`);
     const right = w < 600 ? w : w / 2;
     for (const r of b.li) assert.ok(r.x >= 0 && r.r <= right && r.y >= b.search.b && r.b <= b.under + 1, `${w}: ${JSON.stringify(b)}`);
     for (const [i, r] of b.li.entries()) for (const o of b.li.slice(i + 1)) assert.ok(r.r <= o.x || o.r <= r.x || r.b <= o.y || o.b <= r.y, `${w}: two counts over each other ${JSON.stringify(b.li)}`);

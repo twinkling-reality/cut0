@@ -124,7 +124,8 @@ button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset:
 .lib-known b { color: var(--ink-2); font-weight: 400; }
 :is([data-cols='2'], [data-cols='3']) > .lib-known { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; column-gap: 24px; }
 [data-cols='3'] > .lib-known { grid-template-columns: repeat(3, auto); }
-:is([data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
+[data-cols='1'] > .lib-known { display: block; }
+:is([data-cols='1'], [data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
 @media (prefers-reduced-motion: reduce) { button.lib-looked, .lib-looked-fill, .lib-looked-work { transition: none; } }
 
 /* Scenes an agent was handed and has not written yet. */
