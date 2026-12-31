@@ -57,7 +57,7 @@ import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { LIST_EXT, MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { begunIn } from './begun.mjs';
 import { SENT_NOTE, filmFolder, isIgnoredPath, listSentFilms, partNamed, readProjectFormat, readFilmManifest } from './project-format.mjs';
-import { sceneKey } from '../scenes.mjs';
+import { FILM, sceneKey } from '../scenes.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { createOwnParts } from './own-parts.mjs';
@@ -349,7 +349,7 @@ export function createWorkFolders({
           scene: scene.id ?? scene.name, label: safeText(title).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
           state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || now.duration_s === null ? {} : { duration_s: now.duration_s }),
           ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id: source },
-        }, { newPart: !scene.id });
+        }, { newPart: !scene.id, whole: v.list?.whole === true });
         break;
       } catch (e) {
         if (!(e instanceof Refusal) || i === tries.length - 1) throw e;
@@ -376,7 +376,7 @@ export function createWorkFolders({
     const taken = prev?.branch ? madeOf(project, id, prev.branch) : null;
     const goes = !!taken || parts.leaves(project, prev, v.part);
     const stays = !!prev?.branch && !goes;
-    let scene = stays ? { id: prev.scene, name: prev.scene_name } : (goes ? taken ?? parts.wentTo(project, prev) : madeOf(project, id)) ?? parts.partOf(project, v.part);
+    let scene = stays ? { id: prev.scene, name: prev.scene_name } : v.list?.whole ? { id: FILM, name: 'The whole film' } : (goes ? taken ?? parts.wentTo(project, prev) : madeOf(project, id)) ?? parts.partOf(project, v.part);
     if (!scene.id) scene = parts.besideOf(project, v.part) ?? scene;
     const tie = tieOf(project, v);
     let branch = prev?.branch ?? null;

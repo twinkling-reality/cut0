@@ -250,7 +250,12 @@ function livelyOf(facts, spreads) {
 }
 
 const LOOK = {
-  used: (p, c, k) => (k.inFilm(c) === p.value ? yes(1, p.value ? 'in the film' : 'not in the film') : no(p.value ? 'it is not in the film' : 'it is in the film already')),
+  // By the seconds: of a clip the film has a piece of, the rest is not in it. A clip nobody used comes before those.
+  used(p, c, k) {
+    const { all, at, free } = k.usedIn(c);
+    if (p.value) return all ? yes(1, 'in the film') : at.length ? yes(1, 'in the film', { spans: at }) : no('it is not in the film');
+    return all || !free.length ? no('it is in the film already') : at.length ? yes(0.8, 'these seconds are not in the film', { spans: free }) : yes(1, 'not in the film');
+  },
   type: (p, c) => (isPhoto(c) === (p.value === 'photo') ? yes(1, p.value === 'photo' ? 'a photo' : null) : no(isPhoto(c) ? 'it is a photo' : 'it is not a photo')),
   people(p, c, k) {
     const counted = k.prof.counted.get(c.asset.id);

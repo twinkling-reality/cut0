@@ -8,12 +8,14 @@
 //   tables/DAY-A.tsv            the version of Day A being worked on: no name says which one it is
 //   sent/film-v7/DAY-A.tsv      v7 of Day A, sent
 //   old/DAY-A-v3-rejected.tsv   v3 of Day A, which the person said no to
+//   sent/film-v8/USED.tsv       v8 of the whole film, which was made outside cut0: the pieces of clips it plays (kit/used.mjs)
 //
 // A name that begins or ends with a part the film has, or with the name of another list in the same folder, is
 // of that part: what else it says tells which version. Of the folders the nearest that says something names
 // the version; one that holds the folders of versions is a place, and names none. Where it is none of these, the film's own
 // list of its parts says what it is called: THE_LAKE.tsv is "The lake" there, and not "LAKE".
 import path from 'node:path';
+import { isPartTableFile } from '../edit-table-parse.mjs';
 import { listKey } from './version-file.mjs';
 
 const set = (s) => new Set(s.split(' '));
@@ -57,6 +59,15 @@ function partIn(stem, known) {
   return null;
 }
 
+// The pieces of clips that a film made outside cut0 plays, in the folder of that cut among those that were sent. Gives the
+// name of the cut, or null for any other list.
+export const USED_LIST = 'USED.tsv';
+const FILM_PART = 'film';
+export function cutUsed(rel) {
+  const steps = String(rel).split(path.sep);
+  return steps.at(-1) === USED_LIST && steps.length > 2 && tokens(steps.at(-3)).some((t) => SENT.has(t.key)) ? steps.at(-2) : null;
+}
+
 // rel: the file's path in the followed folder, whose own name is root. beside: the names (without ending) of
 // the other lists in its folder. parts: the names of the film's parts; called: those its own list of parts (FILM.tsv) has. places: the folders (by their paths in
 // it) that hold folders of versions. Gives { part, version (null for the one being worked on), from: 'file',
@@ -64,6 +75,8 @@ function partIn(stem, known) {
 // says it in, or null), dir, sent, rejected, named: { part, version, word, against } }.
 export function nameOfList({ rel, root = '', beside = [], parts = [], called = [], places = null }) {
   const base = path.basename(rel, path.extname(rel));
+  const cut = cutUsed(rel);
+  if (cut) return { part: FILM_PART, version: leftOf(cut).name ?? cut, from: 'folder', tried: null, own: null, dir: path.dirname(rel), sent: true, rejected: false, whole: true, named: { part: false, version: true, word: true, against: beside.some((b) => b !== base && isPartTableFile(`${b}.tsv`) && !tokens(b).every((t) => ALONE.has(t.key))) } };
   const dirs = path.dirname(rel).split(path.sep).filter((d) => d && d !== '.');
   const here = tokens(base);
   const elsewhere = (name) => {

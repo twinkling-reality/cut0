@@ -42,7 +42,7 @@ export const CLIPS = {
 
   // ---------- the second day: a lake, a trail, a ridge, a beach, a fire ----------
   tent_dawn: { s: 13, day: 2, at: '06:20', place: 'lake', see: 'tent.9 camping.8 grass.7 tree.5 land.6', hear: 'bird_chirp_tweet.8 bird.7', people: '0', move: 0.6, loud: -41, light: 80, text: ['Dew on an orange tent at first light, a pair of boots stands outside.', { place_setting: 'grassy campsite', lighting: 'cool dawn light' }] },
-  lake_mist: { s: 15, day: 2, at: '06:45', place: 'lake', used: true, see: 'lake.8 water_body.8 water.8 haze.6 tree.5 ocean.34', hear: 'bird_chirp_tweet.5@8-12', people: '0', move: 0.5, loud: -44, light: 95 },
+  lake_mist: { s: 15, day: 2, at: '06:45', place: 'lake', used: 'whole', see: 'lake.8 water_body.8 water.8 haze.6 tree.5 ocean.34', hear: 'bird_chirp_tweet.5@8-12', people: '0', move: 0.5, loud: -44, light: 95 },
   stove: { s: 12, day: 2, at: '07:10', place: 'lake', used: true, see: 'camping.6 stove.7 pot_cooking.6 flame.5 people.6 adult.6', hear: 'boiling.6@5-12', people: '1', move: 2, loud: -34, text: ['A woman boils water on a small gas stove and warms her hands.', { action: 'boiling water', place_setting: 'campsite', expression: 'content' }] },
   photo_lake: { image: true, day: 2, at: '08:00', place: 'lake', see: 'lake.8 water_body.8 water.8 mountain.8 sky.7', people: '0' },
   lake_pair: { s: 24, day: 2, at: '08:15', place: 'lake', see: 'lake.7 water_body.7 water.8 rocks.6 people.7 adult.7 ocean.36', hear: 'water.5', people: '2', who: 'p1 p2', move: 0.9, loud: -42 },
@@ -160,10 +160,10 @@ export function makeAskFilm(store, project = 'film') {
   const song = 'a00000000000000ff';
   store.recordAsset(E.probe, project, { id: song, path: '/made-up/songs/way-home.wav', type: 'audio', probe: { type: 'audio', bytes: 1000, duration: 120, duration_exact: '120', codec: 'pcm_s16le', audio: 'pcm_s16le' } });
   for (const [name, c] of Object.entries(CLIPS)) if (c.held) owner('hold', { asset: clipId(name), hold: true });
-  // The film: one part whose version plays every clip that is used, from its first second to its fifth.
+  // The film: one part whose version plays every clip that is used, from its first second to its fifth, and one of them whole.
   owner('scene', { action: 'add', name: 'The weekend' });
   const scene = store.sceneRows(project).find((r) => r.id !== 'film' && r.status === 'live').id;
-  const version = store.addBranch(agentActor('editor', { tool: 'made', version: '1' }), project, { scene, label: 'The weekend v1', rationale: 'Made up: in the order it was filmed.', ranges: Object.entries(CLIPS).filter(([, c]) => c.used).map(([name, c]) => ({ asset: clipId(name), in: 0, out: Math.min(5, c.s) })) });
+  const version = store.addBranch(agentActor('editor', { tool: 'made', version: '1' }), project, { scene, label: 'The weekend v1', rationale: 'Made up: in the order it was filmed.', ranges: Object.entries(CLIPS).filter(([, c]) => c.used).map(([name, c]) => ({ asset: clipId(name), in: 0, out: c.used === 'whole' ? c.s : Math.min(5, c.s) })) });
   owner('story_pick', { choice: `versions:${scene}`, option: version.id });
   for (const [place, lat, lon] of Object.values(PLACES)) owner('name_place', { cell: `${lat.toFixed(1)},${lon.toFixed(1)}`, name: place });
   // Three of the four people have a name, each given to a face of theirs, as it is on the page.

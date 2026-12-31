@@ -462,7 +462,8 @@ export function createBranchStore(ctx, h) {
       });
     },
     // newPart: the scene may be a name no scene has, and the version makes it. No field of the input.
-    branchDraft(env, project, input, { newPart = false } = {}) {
+    // whole: a film made outside cut0 is one version of all of it, beside the parts it has here.
+    branchDraft(env, project, input, { newPart = false, whole = false } = {}) {
       needProject(project);
       if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Refusal({ field: 'version', fix: 'version is {"project", "scene", "label"?, "direction"?, "parent"?, "state"?, "planned_s"?, "ranges"?}.' });
@@ -476,7 +477,7 @@ export function createBranchStore(ctx, h) {
       }
       const sceneId = sc.id ?? null;
       const checkLeaf = () => {
-        if (!sceneId) return;
+        if (!sceneId || (whole && sceneId === FILM)) return;
         const live = sceneId === FILM || !!get("SELECT 1 FROM scenes WHERE project = ? AND id = ? AND status = 'live'", project, sceneId);
         if (!live) throw new Refusal({ field: 'scene', fix: `scene ${sceneId} is no longer live in project ${project}.` }, 409);
         const child = sceneId === FILM

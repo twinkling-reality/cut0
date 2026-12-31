@@ -34,3 +34,25 @@ them with no gap.
 A line that begins with `#` is no row. `cut0 kit lay` writes there, at the end of the list, the film's pictures a second and its size,
 and what was said of each shot, with a mark of the row as it was laid. Where the row is another by now, the row counts and not the words. Your own such lines stay. Where the
 song is said to lie elsewhere, or the whole story is said again, a list in which something was changed by hand is kept as `before` first.
+
+## What a film made outside uses
+
+A film that is built by other scripts has no such lists. One plain list says what it uses, with a tab or a comma between the columns:
+
+```
+file	from	to
+boat.mov	8	10
+rope.mov	0:02	0:05.5
+```
+
+`file` is the file's name, or its whole path where two clips have one name. `from` and `to` are places in the clip, in seconds or as a clock.
+`film_from` and `film_to` may stand beside them, in seconds of the film, and then its shots stand where they play.
+
+`cut0 kit used . --name lake-v2 --list used.tsv` keeps it as `film/v1/sent/lake-v2/USED.tsv`, and cut0 reads that as the version
+of the whole film. The movie is found by its name in the folder for previews, else say it with `--file`. The answer names the version, the files
+cut0 has no clip of, the lines it left out and why, and a cut that was sent later. The rest of the list is taken. The same command again
+puts a better list in its place. A cut that has lists of its parts takes none.
+
+From then on every answer goes by it, by the second: what is in the film, what is not used yet, repeats, what came before. The other
+seconds of a used clip are not in the film, and are offered after the clips that nobody used. A list stands for its own cut alone. Where a newer cut has none, cut0 says
+that what it knows is of the older one. What the person picks of a part later stands beside the list.

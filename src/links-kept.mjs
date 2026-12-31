@@ -15,6 +15,8 @@ import { Worker } from 'node:worker_threads';
 import { clipsOut } from './clips-out.mjs';
 import { madeTables } from './link-verdicts.mjs';
 
+// What was made by other rules than these is no set any more: it is made anew.
+export const RULES = 2;
 const WORKER = new URL('./links-worker.mjs', import.meta.url); const HEAP_MB = 3072; const THREAD_MS = 600000;
 // The next set waits so many times as long as the last one took: a chat that writes all the time keeps no thread busy with it. After one that failed, longer.
 const REST_TIMES = 8; const MOST_REST_MS = 300000; const FAILED_REST_MS = 60000;
@@ -60,11 +62,12 @@ const makers = new WeakMap(); const read = new WeakMap();
 function rowOf(store, project, kind) {
   const row = table(store).prepare('SELECT rests, old, made, took_ms FROM link_sets WHERE project = ? AND reader = ?').get(project, kind); if (!row) return null; const by = per(read, store.db, () => new Map()); const key = `${project} ${kind}`; const was = by.get(key); if (was?.made === row.made && was.rests === row.rests) { was.old = row.old; return was; }
   const { list, clips, ...said } = JSON.parse(store.db.prepare('SELECT links FROM link_sets WHERE project = ? AND reader = ?').get(project, kind).links); const of = new Map(); for (const x of list) for (const c of new Set([x.a.clip, x.b.clip, ...x.also.map((e) => e.clip)])) per(of, c, () => []).push(x);
+  if (said.rules !== RULES) return null;
   const set = { ...row, kind, ...said, list, of, files: new Map(clips.map((l) => [l[0], l])), clipOf: new Map(clips.flatMap((l) => l.map((f) => [f, l[0]]))) }; by.set(key, set); return set;
 }
 const inHold = (hold, from, to) => hold === true || (Array.isArray(hold) && hold.some(([a, b]) => a < to && b > from));
 // More was shared with them just now: what was made for one who may have less is theirs too, until their own is there. Never the other way round.
-const lesser = (store, project, kind) => (kind === 'O' ? null : table(store).prepare("SELECT reader FROM link_sets WHERE project = ? AND reader LIKE 'A%' ORDER BY made DESC").all(project).map((r) => r.reader).filter((r) => [...r].every((x, i) => x <= kind[i])).map((r) => rowOf(store, project, r))[0] ?? null);
+const lesser = (store, project, kind) => (kind === 'O' ? null : table(store).prepare("SELECT reader FROM link_sets WHERE project = ? AND reader LIKE 'A%' ORDER BY made DESC").all(project).map((r) => r.reader).filter((r) => [...r].every((x, i) => x <= kind[i])).map((r) => rowOf(store, project, r)).find(Boolean) ?? null);
 export function lastSet(store, project, reader) {
   const kind = kindOf(reader, project); const own = rowOf(store, project, kind); const set = own ?? lesser(store, project, kind); const since = set && changedSince(store, project, set.rests); const stale = !own || !!set.old || since.last > set.rests; if (stale) makers.get(store.db)?.want(project, kind, own); if (!set) return null;
   const inFilm = (file) => store.db.prepare('SELECT 1 FROM main.asset_paths WHERE project = ? AND asset = ?').get(project, file);
@@ -74,7 +77,7 @@ export function lastSet(store, project, reader) {
   const filesOf = (clip) => set.files.get(clip) ?? [clip]; const holds = new Map(); const holdsOf = (clip) => per(holds, clip, () => filesOf(clip).map((f) => store.heldOf(f)).filter(Boolean)); const held = (clip, from, to) => holdsOf(clip).some((h) => inHold(h, from, to));
   const here = (clip) => !out.size || filesOf(clip).some((f) => !out.has(f)); const may = (x) => x.rests.every(([c]) => here(c)) && (reader.owner || (!(names && x.named) && x.rests.every(([c, from, to]) => !fixed.has(c) && !held(c, from, to))));
   const told = (list) => list.filter(may).map((x) => (x.more?.length ? { ...x, more: x.more.filter(may) } : x));
-  return { made: set.made, took_ms: own ? set.took_ms : 0, stale, words: own || kind.at(-1) === set.kind.at(-1) ? set.words : 'What people say was shared just now. Links made from it are being put together and are not in this answer.', marks: set.marks, clipOf: set.clipOf, held, has: (clip) => set.files.has(clip) && here(clip) && (reader.owner || !holdsOf(clip).includes(true)), list: () => told(set.list), of: (clip) => told(set.of.get(clip) ?? []),
+  return { made: set.made, took_ms: own ? set.took_ms : 0, stale, words: own || kind.at(-1) === set.kind.at(-1) ? set.words : 'What people say was shared just now. Links made from it are being put together and are not in this answer.', marks: set.marks, clipOf: set.clipOf, off: set.off, moments: () => told(set.moments), held, has: (clip) => set.files.has(clip) && here(clip) && (reader.owner || !holdsOf(clip).includes(true)), list: () => told(set.list), of: (clip) => told(set.of.get(clip) ?? []),
     maybe: () => told(JSON.parse(store.db.prepare('SELECT maybe FROM link_sets WHERE project = ? AND reader = ?').get(project, set.kind).maybe)) };
 }
 export async function setSoon(store, project, reader, { first_ms = FIRST_MS, newer_ms = NEWER_MS } = {}) {
@@ -86,7 +89,7 @@ export async function setSoon(store, project, reader, { first_ms = FIRST_MS, new
 }
 // How many clips have no marks yet, as the last set of any reader has it: null where none is of now.
 export function leftIn(store, project) {
-  const row = table(store).prepare('SELECT reader FROM link_sets WHERE project = ? AND old = 0 ORDER BY made DESC LIMIT 1').get(project); return row ? rowOf(store, project, row.reader).marks : null;
+  const row = table(store).prepare('SELECT reader FROM link_sets WHERE project = ? AND old = 0 ORDER BY made DESC LIMIT 1').get(project); return row ? rowOf(store, project, row.reader)?.marks ?? null : null;
 }
 const turns = new WeakMap(); const turnOf = (store, project) => per(turns, store.db, () => new Map()).get(project) ?? 0;
 export function outdate(store, project) { turnOf(store, project); turns.get(store.db).set(project, turnOf(store, project) + 1); table(store).prepare('UPDATE link_sets SET old = 1 WHERE project = ?').run(project); }
