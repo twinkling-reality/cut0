@@ -62,12 +62,12 @@ export function songNamed(songs, said) {
 
 // All they said and answered that still stands, the newest first: { id, event, text, asked, picked, turned, yes, no, cut, whole, kept }.
 function saidIn(store, project) {
-  const rows = store.db.prepare(`SELECT p.id, p.event, p.kind, p.class, p.data, d.data AS decided FROM precedents p LEFT JOIN decisions d ON d.id = p.decision
+  const rows = store.db.prepare(`SELECT p.id, p.event, p.time, p.kind, p.class, p.data, d.data AS decided FROM precedents p LEFT JOIN decisions d ON d.id = p.decision
     WHERE p.project = ? AND p.author IN ('owner', 'relayed') AND p.status IN ('standing', 'open') AND p.superseded_by IS NULL`).all(project).map((r) => {
     const x = JSON.parse(r.data); const d = r.decided ? JSON.parse(r.decided) : null; const label = (id) => d?.options?.find((o) => o.id === id)?.label ?? null; const cut = /^cut:(.+)$/.exec(x.origin ?? '')?.[1] ?? null;
-    return { id: r.id, event: r.event, text: x.text ?? '', asked: [d?.question ?? x.question, x.context].filter(Boolean).join(' '), picked: label(x.pick), turned: (x.rejected ?? []).map((o) => label(o.option)).filter(Boolean), yes: r.kind === 'pick', no: r.kind === 'rejection', cut: cut ?? parseNoteOrigin(x.origin)?.film ?? null, whole: cut !== null, kept: r.class === 'P' };
+    return { id: r.id, event: r.event, time: r.time, text: x.text ?? '', asked: [d?.question ?? x.question, x.context].filter(Boolean).join(' '), picked: label(x.pick), turned: (x.rejected ?? []).map((o) => label(o.option)).filter(Boolean), yes: r.kind === 'pick', no: r.kind === 'rejection', cut: cut ?? parseNoteOrigin(x.origin)?.film ?? null, whole: cut !== null, kept: r.class === 'P' };
   });
-  return [...rows, ...answersOn(store.db, project).map((a) => ({ id: a.id, event: a.event, text: a.text ?? '', asked: a.question ?? '', picked: a.option, turned: [], yes: a.yes === true, no: a.yes === false, cut: null, whole: false, kept: false }))].sort((a, b) => b.event - a.event);
+  return [...rows, ...answersOn(store.db, project).map((a) => ({ id: a.id, event: a.event, time: a.time, text: a.text ?? '', asked: a.question ?? '', picked: a.option, turned: [], yes: a.yes === true, no: a.yes === false, cut: null, whole: false, kept: false }))].sort((a, b) => b.event - a.event);
 }
 
 // ---------- its songs ----------
@@ -89,8 +89,8 @@ const sameSong = (canon) => (a, b) => !!(a.asset && b.asset && (canon.get(a.asse
 
 // What stands of what they said of a song { asset, names }, as a function that gives { is, by }. is: 'for', 'against', 'other' where the
 // plan they agreed to has other songs, or null where they said nothing; by: the word it is from, null where it is from the plan.
-// said: what they said, the newest first (saidIn); plan: the plan that counts; songs: those that a word may be on instead.
-function wordsOn(store, project, { said, plan, songs, root, labelOf }) {
+// doubts: where a doubt of theirs is an answer of its own, 'unsure'. said: what they said, the newest first (saidIn); plan: the plan that counts; songs: those that a word may be on instead.
+function wordsOn(store, project, { said, plan, songs, root, labelOf, doubts = false }) {
   const theirs = planSongs(plan, labelOf); const one = sameSong(copyIndexOf(store, project).canonicalOf);
   const all = [...store.listAssets(project).filter((a) => a.type === 'audio').map((a) => called(labelOf(a.id))), ...songs.map((s) => s.names), ...theirs.map((s) => s.names)];
   const cuts = new Map(); const ofCut = (name) => { if (!cuts.has(name)) { const was = readSentFilmTimeline(store, project, { name, root, lists: true }); cuts.set(name, was.sent ? songsOf(store, project, was, labelOf) : []); } return cuts.get(name); };
@@ -105,9 +105,28 @@ function wordsOn(store, project, { said, plan, songs, root, labelOf }) {
   return (s) => {
     // Where it only came up in what they said, an older word on it holds; and where there is none, it is no guess that they never heard of.
     let named = null; const planned = theirs.length ? plan.event : 0;
-    for (const x of said) { if (x.event < planned) break; const is = wordOn(s, x); if (is === 'named') named ??= x; else if (is) return { is, by: x }; }
-    return planned ? { is: theirs.some((x) => one(x, s)) ? 'for' : 'other', by: null } : { is: named ? 'for' : null, by: named };
+    for (const x of said) { if (x.event < planned) break; const is = wordOn(s, x); if (is && doubts && !x.picked && doubted(s.names, x.text)) return { is: 'unsure', by: x }; if (is === 'named') named ??= x; else if (is) return { is, by: x }; }
+    return planned ? { is: theirs.some((x) => one(x, s)) ? 'for' : 'other', by: null } : { is: named ? 'for' : null, by: named, came_up: !!named };
   };
+}
+
+// Words that say they are not sure, and "maybe". Read in the clause that names the song, or in all of it where the song is not named.
+const DOUBTS = / (?:(?:not|isn t|m not|am not) (?:\S+ )?(?:sure|certain|convinced)|unsure|undecided|maybe|perhaps|(?:don|do) ?n? ?t know|do not know|(?:have|with) (?:my )?doubts?) /;
+function doubted(names, text) {
+  const t = inClauses(text); const at = names.map((n) => new RegExp(` ${n.split(' ').join('(?: \\|)* ')}(?= )`, 'u').exec(t)).find(Boolean);
+  return DOUBTS.test(at ? `${t.slice(0, at.index).split('|').at(-1)} ${at[0]} ${t.slice(at.index + at[0].length).split('|')[0]} `.replace(/\s+/g, ' ') : t);
+}
+// What they said of single songs, whether a cut has them or not: [{ index, asset, name, says: 'yes' | 'no' | 'unsure', text, asked, id, time }], those they
+// said nothing of left out. songs: [{ asset, name }], asset null for one that is no file here and goes by its name alone; index: which of them it is.
+// text: their words, '' where they only pressed; id: the word it is from, null where it is the plan they agreed to. One whose newest word they keep to themselves is left out.
+export function saidOfSongs(store, project, songs, { reader, root = null }) {
+  const labelOf = songNames(store, project); const list = songs.map((s) => ({ asset: s.asset ?? null, name: s.name ?? null, names: [...new Set([s.name, s.asset ? labelOf(s.asset) : null].filter(Boolean).flatMap(called))] }));
+  const word = wordsOn(store, project, { said: saidIn(store, project), plan: plannedStory(store, project, { reader }), songs: list, root, labelOf, doubts: true });
+  return list.flatMap((s, index) => {
+    if (!s.names.length || (s.asset && !reader.shown({ asset: s.asset, in_s: null, out_s: null }))) return [];
+    const { is, by, came_up } = word(s); if (!is || is === 'other' || came_up || (by?.kept && !reader.seen(project, 'P'))) return [];
+    return [{ index, asset: s.asset, name: s.name ?? labelOf(s.asset), says: { for: 'yes', against: 'no', unsure: 'unsure' }[is], text: by?.text ?? '', asked: by?.asked ?? '', id: by?.id ?? null, time: by?.time ?? null }];
+  });
 }
 
 function songSays(store, project, tl, { reader, root, files }) {

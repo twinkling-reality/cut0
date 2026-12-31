@@ -8,7 +8,7 @@ import path from 'node:path';
 import { boardGet, mint, ownerPost, startTestDaemon, tool, waitFor } from './helpers.mjs';
 import { kitFilmFolder, listOf, rowsOf } from './kit-film.mjs';
 import { clipId, listFilm } from './list-film.mjs';
-import { asAgreed, songNamed, unmeasured } from '../src/as-agreed.mjs';
+import { asAgreed, saidOfSongs, songNamed, unmeasured } from '../src/as-agreed.mjs';
 import { buildKitPreview } from '../src/kit/preview.mjs';
 import { withQos } from '../src/media.mjs';
 import { DAEMON, OWNER } from '../src/refusal.mjs';
@@ -56,6 +56,19 @@ test('a song they said no to is told with their words, and the newest word holds
   f.write({ Sunset: part('a', 'Third Song') }); assert.deepEqual(f.says(), []);
   // What they keep to themselves is no word of an agent's, and a song they kept a no to is one they have not said yes to.
   const g = film(t); g.write({ Sunset: part('a', 'Second Song') }); g.relay({ text: 'never Second Song', verdict: 'note', class: 'P' }); assert.match(g.says()[0], /^They have not said yes to its song, Second Song\. (?!.*never)/);
+});
+
+test('what they said of single songs: a yes, a no and a doubt, each with their words, and nothing of one that only came up', (t) => {
+  const f = film(t); f.write({ Sunset: part('a') }); const songs = ['Second Song', 'Third Song', 'Paper Boats', 'Old Street', 'Far Away'].map((name) => ({ asset: null, name }));
+  const said = (reader = AGENT) => saidOfSongs(f.store, P, songs, { reader, root: f.root }).map((x) => [songs[x.index].name, x.says, x.text]);
+  assert.deepEqual(said(), []);
+  f.relay({ text: 'never use Second Song again', verdict: 'note' }); f.relay({ text: 'I am not sure about Third Song', verdict: 'note' }); f.relay({ text: 'the pictures are not sure footed, but please use Paper Boats', verdict: 'note' });
+  f.relay({ text: 'the lamp comes on as Old Street begins', verdict: 'note' }); f.relay({ text: 'not Far Away, please', verdict: 'note', class: 'P' });
+  const open = [['Second Song', 'no', 'never use Second Song again'], ['Third Song', 'unsure', 'I am not sure about Third Song'], ['Paper Boats', 'yes', 'the pictures are not sure footed, but please use Paper Boats']];
+  assert.deepEqual(said(), open);
+  assert.deepEqual(said({ owner: true, seen: () => true, shown: () => true }), [...open, ['Far Away', 'no', 'not Far Away, please']]);
+  f.relay({ text: 'maybe Second Song after all', verdict: 'note' }); assert.equal(said()[0][1], 'unsure', 'the newest word holds');
+  const [x] = saidOfSongs(f.store, P, songs, { reader: AGENT, root: f.root }); assert.match(x.id, /^t\d+$/); assert.match(x.time, /^\d{4}-/);
 });
 
 test('a song and parts other than those of the plan they confirmed are told, and the same ones are not', (t) => {
