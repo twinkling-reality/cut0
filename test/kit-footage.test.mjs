@@ -270,7 +270,7 @@ test('a page is never longer than a shell gives back, however much is said in th
 
 test('while the footage is still being looked at it says so, and of a folder with none of the clips that there are none', () => {
   const early = harbourFilm({ more: ({ store, dir }) => { for (const kind of ['vision', 'speech']) store.enqueueJob({ project: P, ref: idOf(1), kind }); store.enqueueJob({ project: P, ref: dir, kind: 'scan', data: { folder: dir } }); } });
-  assert.match(early.page(), /^cut0 is still reading the folder, so more may come\. Ask again in a few seconds\.\ncut0 is still looking at the footage \(2 steps to go\), so more will be known\. Ask again in a minute\.$/m);
+  assert.match(early.page(), /^cut0 is still reading the folder, so more may come\. Ask again in a few seconds\.\ncut0 is still measuring picture and sound \(2 steps to go\), so more will be known\. Ask again in a minute\.$/m);
   // On a Mac that has much else to do it is not worth the wait, and it says so instead of sending them round again.
   const paced = (ago, done) => harbourFilm({ more: ({ store }) => { const at = (s) => new Date(Date.now() - s * 1000).toISOString(); for (let i = 0; i < 40; i++) { const id = store.enqueueJob({ project: P, ref: idOf(1 + (i % 9)), kind: `made${i}` })?.id; store.db.prepare('UPDATE main.jobs SET created = ?, status = ?, ended = ? WHERE id = ?').run(at(ago), i < done ? 'done' : 'queued', i < done ? at(30) : null, id); } } });
   assert.match(paced(900, 0).page(), /\(40 steps to go\), so more will be known\. None was finished in the last minutes, as this Mac has much else to do: do not wait for it\.$/m);
