@@ -73,6 +73,12 @@ export function createUriReader({
   // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
   function readBare(uri, bound, rest = false) {
     checkAddress(uri, getToolNames());
+    // With the film before it, as the other addresses have it. One that is no clip of that film is one that is not there.
+    const of = /^cut0:\/\/asset\/([^/?]+)\/([^/?]+)$/.exec(uri);
+    if (of) {
+      const [, named, id] = of; if ((bound && named !== bound) || !ASSET_ID.test(id) || !store.getProject(named) || !hears(named) || !store.inProject(named, id)) throw new Refusal({ field: 'uri', fix: `no asset ${id}.` }, 404);
+      return { ...readBare(`cut0://asset/${id}`, bound ?? named, rest), uri };
+    }
     gate.uri(uri, bound);
     // The film it is answered for: a run's one, or the one of a chat's that the address is of.
     const film = bound ?? gate.film(uri);
