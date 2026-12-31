@@ -47,10 +47,13 @@ const typedOf = (text) => ` ${(String(text ?? '').toLowerCase().match(/[\p{L}\p{
 
 const kept = new WeakMap();
 // The lines of a film, once for each state of it and each reader: [{ c, h, at: Map root -> { worth, places in the line, said: the word as it stands there, beside: only another clip of the happening has it }, parts, by, n }].
-function linesOf(store, project, reader) {
+function linesOf(...given) { const steps = linesSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+export function* linesSteps(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const was = kept.get(happenings); if (was) return was; const seen = seenByClip(store, project, reader); const wrote = wroteOfSeconds(store, project, reader);
   const docs = []; const counts = new Map(); const inAll = new Map();
+  let n = 0;
   for (const h of happenings) {
+    if (++n % 100 === 0) yield;
     const people = new Map(h.who.map((p) => [p.key, p])); const inPeople = (k) => { const p = people.get(k); return p ? [...wordsIn((p.looks ?? '').toLowerCase()).map((w) => [rootOf(w), IN.looks]), ...wordsIn((p.name ?? '').toLowerCase()).map((w) => [rootOf(w), 1])] : []; };
     const whole = new Map(); const most = (m, r, worth) => { if (!((m.get(r) ?? 0) >= worth)) m.set(r, worth); }; const add = (m, text, worth) => { for (const { r, w, said, mark } of wordsOfLine(text)) if (w && A_PERSON.test(w)) for (const [k, x] of inPeople(w)) most(m, k, worth * x); else if (!mark) most(m, r, worth); else if (!((marks.get(r)?.worth ?? 0) >= worth)) marks.set(r, { worth, said }); };
     // That something goes wrong is said of the whole for the clips of it only where no line says in which: else that clip alone is meant.

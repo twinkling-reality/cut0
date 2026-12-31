@@ -27,6 +27,7 @@ import { recordUnderHold } from './holds.mjs';
 import { madeTables } from './link-verdicts.mjs';
 import { keptOver, whenForgotten } from './newest.mjs';
 import { within } from './own-film.mjs';
+import { turn } from './turns.mjs';
 
 const WORKER = new URL('./kept-over-worker.mjs', import.meta.url); const HEAP_MB = 3072; const THREAD_MS = 600000;
 // A film with fewer clips is read in one go before anybody notices.
@@ -61,13 +62,20 @@ const open = (b) => v8.deserialize(zlib.zstdDecompressSync(b));
 
 // ---------- whether it still holds ----------
 
-// The program that made it, by every line of it: another cut0 may work the same out otherwise.
+// The program that made it, by every line of what the thread that works it out reads in (kept-over-worker.mjs): another cut0 may work the same out
+// otherwise, and one that is new elsewhere alone does not.
 let program = null; let marked = null;
 export const programMark = () => (program ??= (async () => {
-  const src = path.dirname(fileURLToPath(import.meta.url)); const hash = crypto.createHash('sha256').update(process.version);
-  for (const f of (await fs.readdir(src, { recursive: true })).filter((x) => x.endsWith('.mjs')).sort()) hash.update(f).update(await fs.readFile(path.join(src, f)));
+  const hash = crypto.createHash('sha256').update(process.version); const read = new Map(); let next = [fileURLToPath(new URL('./kept-over-worker.mjs', import.meta.url))];
+  while (next.length) {
+    const texts = await Promise.all(next.map(async (f) => { read.set(f, null); return [f, await fs.readFile(f, 'utf8').catch(() => '')]; })); const more = new Set();
+    for (const [f, text] of texts) { read.set(f, text); for (const m of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*(['"])(\.{1,2}\/[^'"\n]+)\1/g)) { const g = path.resolve(path.dirname(f), m[2]); if (!read.has(g)) more.add(g); } }
+    next = [...more];
+  }
+  const src = path.dirname(fileURLToPath(import.meta.url)); for (const f of [...read.keys()].sort()) hash.update(path.relative(src, f)).update(read.get(f));
   return (marked = hash.digest('hex').slice(0, 24));
 })());
+
 
 const HEAD = 'head';
 const outOf = (store, project) => crypto.hash('sha256', [...clipsOut(store.db, project)].sort().join(' '), 'hex').slice(0, 16);
@@ -179,7 +187,6 @@ function write(store, project, { all = false, rows = [], gone = [] }, from) {
 
 // ---------- who asks ----------
 
-const turn = () => new Promise((go) => { setImmediate(go); });
 async function inSteps(steps, signal = null) {
   let t = performance.now();
   for (;;) { const x = steps.next(); if (x.done) return x.value; if (performance.now() - t > STEP_MS) { await turn(); if (signal?.aborted) return true; t = performance.now(); } }
@@ -194,7 +201,8 @@ function onThread(store, project, kinds, mark, signal) {
   });
 }
 const readiness = new WeakMap();
-const kindsOf = (store, project) => (tables.has(store.db) ? store.db.prepare("SELECT DISTINCT what FROM kept_over WHERE project = ? AND what LIKE 'clips %'").all(project).map((r) => r.what.slice(6)) : []);
+// Who asked of it last, the person among them: of a large film each of them takes some 35 MB.
+const kindsOf = (store, project) => (tables.has(store.db) ? store.db.prepare("SELECT what FROM kept_over WHERE project = ? AND what LIKE 'clips %' GROUP BY what ORDER BY max(rowid) DESC LIMIT 3").all(project).map((r) => r.what.slice(6)) : []);
 const large = (store, project) => store.db.prepare('SELECT count(DISTINCT asset) AS n FROM asset_paths WHERE project = ?').get(project).n >= LARGE;
 export async function filmReady(store, project, kind = 'O', { signal = null, log = () => {} } = {}) {
   if (typeof project !== 'string' || !store.db.location()) return; let of = readiness.get(store.db); if (!of) readiness.set(store.db, (of = new Map()));
@@ -216,16 +224,18 @@ export async function filmReady(store, project, kind = 'O', { signal = null, log
 // What an answer about the whole film is put together from, once by itself before the first of them: each piece is kept, and others are answered
 // in between. run: how the reader reads, for a chat (door-graph.mjs as).
 const looked = new WeakMap();
-export async function lookedOver(store, project, steps, { key = 'O', run = (fn) => fn() } = {}) {
+export async function lookedOver(store, project, steps, { key = 'O', run = (fn) => fn(), later = false } = {}) {
   let of = looked.get(store.db); if (!of) looked.set(store.db, (of = new Map())); const name = `${project}\0${key}`;
   if (!readiness.get(store.db)?.has(project)) return;
-  if (!of.has(name)) {
-    of.set(name, (async () => {
+  const had = of.get(name); if (had && !later) had.later = false;
+  if (!had) {
+    const mine = { later }; of.set(name, mine);
+    mine.done = (async () => {
       const list = run(() => steps(store, project));
-      for (;;) { const t = performance.now(); if (run(() => list.next()).done) return; if (performance.now() - t > 5) await turn(); }
-    })().catch(() => { /* said by whoever asks for it */ }));
+      for (;;) { const t = performance.now(); if (run(() => list.next()).done) return; if (performance.now() - t > 5) await turn(mine.later); }
+    })().catch(() => { /* said by whoever asks for it */ });
   }
-  await of.get(name);
+  await of.get(name).done;
 }
 export async function readyAhead(store, { signal, log = () => {}, first = async () => {}, then = async () => {} }) {
   const last = store.db.prepare("SELECT max(id) AS id FROM events WHERE project = ? AND class <> 'N'");
@@ -235,8 +245,8 @@ export async function readyAhead(store, { signal, log = () => {}, first = async 
     try {
       await first(id); await filmReady(store, id, 'O', { signal, log });
       // A chat that asked of the film something happened in last is likely to ask again.
-      if (id === films[0].id) for (const kind of kindsOf(store, id)) await filmReady(store, id, kind, { signal, log });
-      await then(id);
+      if (id === films[0].id) for (const kind of kindsOf(store, id)) { await filmReady(store, id, kind, { signal, log }); await then(id, kind); }
+      await then(id, 'O');
     } catch { return; }
     await turn();
   }

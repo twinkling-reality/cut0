@@ -83,15 +83,18 @@ const APART = 0.1;
 const MEASURES = { sound: ['loudness_level', 'mean_lufs'], moves: ['motion_level', 'ydif_mean'], light: ['visual_quality', 'luma_mean'], warm: ['visual_quality', 'warmth_mean'], looks: ['visual_quality', 'aesthetics_mean'] };
 
 // head: the state of the store. factsOf: every fact of a clip this reader may have.
-function footageOf(prof, head, factsOf) {
+function footageOf(...given) { const steps = footageSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+// The same some clips at a time, for a large film before anybody asks (daemon/in-turns.mjs).
+export function* footageSteps(prof, head, factsOf) {
   const had = kept.get(prof);
   if (had && head && had.head === head) return had;
   const by = new Map();
   const said = new Map();
   const best = new Map();
   const spreads = Object.fromEntries(Object.keys(MEASURES).map((k) => [k, []]));
-  const days = new Set();
+  const days = new Set(); let n = 0;
   for (const c of prof.clips.values()) {
+    if (++n % 200 === 0) yield;
     const id = c.asset.id;
     const facts = factsOf(c);
     if (['video', 'image'].includes(c.asset.type) && c.day) days.add(c.day);

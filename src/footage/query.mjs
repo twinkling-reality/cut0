@@ -21,7 +21,7 @@ import { howMany, peopleOf } from '../people.mjs';
 import { measureConceptLinks } from './concept-links.mjs';
 import { anglesView, detectTakeGroups, retakesView } from './together.mjs';
 import { describedIn, isAsked, namesPeople } from './described.mjs';
-import { askedOf, emptiedLine } from './asked.mjs';
+import { askedOf, emptiedLine, footageSteps } from './asked.mjs';
 import { findLines, saidInLines, secondsIn } from '../happenings/search.mjs';
 import { seenByClip, seenTold, wroteOfSeconds } from '../happenings.mjs';
 import { lookedBy, saidBy } from '../happenings/store.mjs';
@@ -176,7 +176,16 @@ export function footageLooked(store, project, reader, { asset = null, ways = 1, 
   return { looked, next: nextStep(project, { ways, coverage, finding: finding && !prof.clips.size, pictures: !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, asset) }) };
 }
 
-export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null, dataDir = null } = {}) {
+// What the words of a question are looked for in, some clips at a time, before the first question.
+export function* wordsReady(store, project, reader = OWNER_READER) {
+  const prof = projectClipProfiles(store, project, reader); const stored = storedFacts(store, project, reader); yield;
+  yield* footageSteps(prof, store.head?.()?.hash ?? null, (c) => [...c.facts, ...(stored.get(c.asset.id) ?? [])]);
+}
+
+export function queryFootage(...given) { const steps = querySteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+// The same some clips at a time. What it gives is kept for the state of the records it began with, so it is asked for once more after it, and is
+// worked out again where something was written meanwhile.
+export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null, dataDir = null } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -335,6 +344,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     pictured: pictures?.size ? picturesLike(store, project, reader, { dataDir, asset: opts.asset ?? null, wanted }) : null,
     placeNames: [...(store.placeNameMap?.(project)?.values() ?? [])].filter((x) => x.name && canSeeClass(reader, project, x.class)).map((x) => x.name),
   }) : null;
+  yield;
   // What somebody wrote who looked at the footage goes before what a label says: the clips by what happens in them.
   const written = new Map(); if (asked && !asked.top && asked.saying.length) for (const x of findLines(store, project, reader, asked.saying)) written.set(x.asset, x);
   // Next to a line that has all of it one with little of it does not fit; what somebody saw is held against what was asked alone.
@@ -396,7 +406,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ? [...visualHits.hitsByAsset.keys()].map((aid) => prof.clips.get(aid)).filter(Boolean)
     : prof.clips.values();
 
+  let looked = 0; yield;
   for (const c of candidateClips) {
+    if (++looked % 200 === 0) yield;
     const aid = c.asset.id;
     if (!chosen.fits(c)) continue;
     if (opts.unused === true && (inFilm(c) || liveUsed.has(aid))) continue;
@@ -773,7 +785,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const nearby = [];
   let comeNear = 0;
-  for (const one of asked && !asked.empty ? asked.most(fitting) : fitting) put(matches, one);
+  for (const one of asked && !asked.empty ? asked.most(fitting) : fitting) { put(matches, one); if (++looked % 50 === 0) yield; }
+  yield;
   // Where few or none fit all of it: the clips that have most of it, a stretch each, with what each lacks.
   if (asked && (!asked.empty || written.size) && !asked.top && new Set(matches.map((m) => m.asset)).size < NEAR) {
     near.sort((a, b) => b.r.near - a.r.near || a.c.asset.id.localeCompare(b.c.asset.id));
@@ -832,7 +845,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   // In the short list an agent chooses from, one moment has one place, however many files it lies in.
   if (opts.short) finalList = oncePerMoment(store, project, prof.clips, finalList);
-  const files = withFile(store);
+  yield; const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
   const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null });
   const here = opts.asset ? null : footageHere(store, project, { owner: isOwner });
@@ -891,7 +904,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   wanting(out, wanted);
   if (head && qfKey) {
     const slot = queryFootageCache.get(store);
-    if (slot) {
+    if (slot?.head === head) {
       if (slot.byKey.size >= 64) slot.byKey.clear();
       slot.byKey.set(qfKey, out);
     }

@@ -34,7 +34,7 @@ import { seenSpans, stepOf } from './seen-spans.mjs';
 import { dayOfClip } from './footage/common.mjs';
 import { NUMBERS, facesThen, keepNumbers, middle, numberGroups, numbersKept, trackFinder } from './people-numbers.mjs';
 import {
-  decodeFacePrint, clusterFaceDetections, centroidOf, l2Distance, faceRules, faceRulesBefore, AURAFACE_MIN_DET_SCORE, AURAFACE_MIN_BOX_H,
+  decodeFacePrint, clusterSteps, centroidOf, l2Distance, faceRules, faceRulesBefore, AURAFACE_MIN_DET_SCORE, AURAFACE_MIN_BOX_H,
 } from './face-groups.mjs';
 
 const FINER = 'vision.faces_reid';
@@ -79,16 +79,19 @@ const faceOf = (x) => ({ asset: x.asset, t: Math.round(x.t * 1000) / 1000, ...(A
 // while it is out. peopleOf tells of those clips to nobody.
 // before: by the finer reader as soon as it has read one clip, as it was.
 // Gives { source, detections, spansOf }.
-function facesFound(store, project, ctx, { extractor = null, before = false } = {}) {
+function facesFound(...given) { const steps = facesSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+function* facesSteps(store, project, ctx, { extractor = null, before = false } = {}) {
   const read = (name) => store.db.prepare('SELECT COUNT(DISTINCT asset) AS n FROM main.observations WHERE project = ? AND name = ? AND asset IS NOT NULL').get(project, name).n;
   const finer = () => { const n = read(FINER); return n > 0 && (before || n >= FINER_READ * read(PLAIN)); };
   const source = extractor === 'cut0.faces-reid' || (extractor === null && finer()) ? FINER : PLAIN;
-  const rows = store.db.prepare(`SELECT o.asset AS asset, o.value AS value, o.class AS class, r.params AS params FROM main.observations o LEFT JOIN main.runs r ON r.id = o.run
+  const rows = store.db.prepare(`SELECT o.asset AS asset, o.id AS id, o.class AS class, r.params AS params FROM main.observations o LEFT JOIN main.runs r ON r.id = o.run
     WHERE o.project = ? AND o.name = ? AND o.asset IS NOT NULL ORDER BY CAST(substr(o.run, 2) AS INTEGER) DESC, o.event DESC`).all(project, source);
+  const valueOf = store.db.prepare('SELECT value FROM main.observations WHERE id = ?');
   const seen = new Set();
   const detections = [];
-  const clips = new Map();
+  const clips = new Map(); let n = 0; yield;
   for (const r of rows) {
+    if (++n % 100 === 0) yield;
     const asset = ctx.canonicalAsset(r.asset);
     if (seen.has(asset)) continue;
     seen.add(asset);
@@ -96,7 +99,7 @@ function facesFound(store, project, ctx, { extractor = null, before = false } = 
     if (hold === true) continue;
     let value;
     let params;
-    try { value = JSON.parse(r.value); params = JSON.parse(r.params ?? 'null'); } catch { continue; }
+    try { value = JSON.parse(valueOf.get(r.id).value); params = JSON.parse(r.params ?? 'null'); } catch { continue; }
     const media = ctx.assetOf(asset);
     const still = media?.type === 'image';
     const duration = Number(media?.duration) > 0 ? Number(media.duration) : null;
@@ -352,14 +355,15 @@ function inClips(p, open) {
 
 // Gives { whole: the people, sure: Map of each to the tracks that are surely theirs, sureOf, rest: the tracks that
 // are nobody's, threshold: how near two faces of one person lie in this film }.
-function group(found, said, ctx, how) {
+const group = (...given) => { const steps = groupSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; };
+function* groupSteps(found, said, ctx, how) {
   let [rest, { threshold }] = [[], how];
   const arrange = arrangeBy(said, { canonical: ctx.canonicalAsset });
-  const clusters = clusterFaceDetections(found.detections, {
+  const clusters = yield* clusterSteps(found.detections, {
     ...how, spansOf: found.spansOf, known: saidTracks(said, ctx.canonicalAsset),
     arrange: (groups, more) => { ({ rest, threshold } = more); return arrange(groups, more); },
   });
-  const taken = new Set();
+  yield; const taken = new Set();
   const whole = clusters.map(({ said: s, ...cl }) => {
     const best = [...cl.appearances].sort(clearest)[0];
     let key = s.key ?? keyOfFace(best);
@@ -381,12 +385,14 @@ const wholeFilm = (store, project) => createProjectContext(store, project, { own
 
 // extractor: one of the two face readers by name, for holding them side by side; null takes the finer
 // where it ran. Gives { enabled, source, rules, people, seenBy(reader), named(reader), byKey(key),
-// numbered(number), beside(person, clips), inClip(clip), at(face) }: people as clusterFaceDetections gives
+// numbered(number), beside(person, clips), inClip(clip), at(face) }: people as clusterSteps gives
 // them, with person_key, name (the row of person_names, or null), joined, asked (who they are, and the owner
 // said not now), tracks, passing on somebody who is only seen in passing (after all who come back), and likely on
 // a clip that is not surely theirs. someone: [{ asset, ranges }], when somebody is seen who is nobody's. An agent is told of them through
 // seenBy, and of their names, by number, through named.
-export function peopleOf(store, project, { extractor = null } = {}) {
+export function peopleOf(...given) { const steps = peopleSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+// The same in steps. Where something came in between that says who is who, it is left to whoever asks next.
+export function* peopleSteps(store, project, { extractor = null } = {}) {
   if (store.settingOf(project, 'vision.faces') !== true) return NOBODY;
   let all = kept.get(store.db);
   if (!all) kept.set(store.db, (all = new Map()));
@@ -396,9 +402,10 @@ export function peopleOf(store, project, { extractor = null } = {}) {
   if (was?.now === now) return was.value;
 
   const ctx = wholeFilm(store, project);
-  const found = facesFound(store, project, ctx, { extractor });
-  const rules = faceRules(found.source === FINER);
-  const made = group(found, saidOf(store, project), ctx, rules.how);
+  const found = yield* facesSteps(store, project, ctx, { extractor });
+  const rules = faceRules(found.source === FINER); yield;
+  const made = yield* groupSteps(found, saidOf(store, project), ctx, rules.how); yield;
+  if (mark(store, project) !== now) return NOBODY;
   const { whole, sure, sureOf, rest, threshold } = made;
   for (const p of whole) {
     const likely = likelyClips(p.tracks, sure.get(p));

@@ -10,6 +10,7 @@
 // is that clip, and is left out here. Only what lies in a folder that is followed for the film now is told, and of no other film.
 import path from 'node:path';
 import { inside } from './media.mjs';
+import { kept as keptOfFilm } from './newest.mjs';
 import { inferProjectRoot } from './sent-films.mjs';
 import { readSwitches } from './work-folders/settings.mjs';
 
@@ -35,7 +36,10 @@ export function songFiles(store, project) {
   return of.by.get(project);
 }
 // Where every such file of every film lies or lay, for the door, which lets no name of one out (door-filter.mjs).
-export const songPaths = (store) => store.db.prepare(`SELECT DISTINCT json_extract(value, '$.root') AS root, json_extract(value, '$.file') AS file FROM observations WHERE name = '${SONG_FILE}'`).all().map((r) => path.join(r.root, r.file));
+export const songPaths = (store) => [...new Set(store.db.prepare('SELECT id FROM projects').all().flatMap(({ id }) => pathsOf(store, id)))];
+const pathsOf = keptOfFilm('where the songs of a film lie or lay',
+  ({ db }, project) => db.prepare(`SELECT DISTINCT json_extract(value, '$.root') AS root, json_extract(value, '$.file') AS file FROM observations WHERE project = ? AND name = '${SONG_FILE}'`).all(project).map((r) => path.join(r.root, r.file)),
+  ({ db }, project, was, since) => (db.prepare(`SELECT 1 FROM events WHERE id > ? AND project = ? AND kind = 'observation' AND json_extract(payload, '$.name') = '${SONG_FILE}' LIMIT 1`).get(since, project) ? undefined : was), { say: (l) => [...l].sort() });
 // The songs these are, each once: [{ media, seconds, sound, files: [path] }]. Not one that is a clip of the film, or that is held back anywhere.
 export function filmSongs(store, project) {
   const by = new Map(); for (const f of songFiles(store, project)) if (f.media && !f.broken) { if (by.has(f.media)) by.get(f.media).files.push(f.path); else by.set(f.media, { media: f.media, seconds: f.seconds, sound: f.sound ?? null, files: [f.path] }); }
