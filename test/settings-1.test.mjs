@@ -390,6 +390,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.key('enter');
       await p.ev("document.querySelector('.st-choice[data-pick=\"2\"]').click();");
       await p.wait("return document.querySelector('.st-row[data-row=\"run.provider\"] .st-value').textContent === 'Any Provider'");
+      for (let i = 0; i < 40 && d.acts.length < 7; i++) await pause(50); // the row shows it before it is sent
       assert.deepEqual(d.acts[6], { op: 'setting', project: 'film', name: 'run.provider', value: 'any' });
       await p.ev("document.querySelector('.st-row[data-row=\"run.keep_awake\"]').click();");
       await pause(80);
