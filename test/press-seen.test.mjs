@@ -128,6 +128,16 @@ test('a button works in its own size, goes once, says after ten seconds what is 
   assert.deepEqual(calm, ['none', 1], 'the sign stands still');
 });
 
+test('who leaves a field with Escape while what they typed is on its way is not put back into it', { skip, timeout: 60000 }, async () => {
+  await real('settings')();
+  const at = await p.ev(`${MADE} b.remove(); const made = () => h('textarea', { class: 'field made-here', 'aria-label': 'Made Up', onkeydown: (ev) => { if (ev.key === 'Enter') api.post('/api/owner/made-up', { b: 1 }).catch(() => {}); else if (ev.key === 'Escape') ev.target.blur(); } });
+    const put = (f) => { f.style.cssText = 'position:fixed;left:40%;top:40%;z-index:50'; document.body.append(f); return f; }; const f = put(made());
+    const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    wire.hold = true; f.focus(); key('Enter'); await wait(100); const signs = document.querySelectorAll('.works').length; key('Escape'); f.remove(); const next = put(made()); await wait(100);
+    const out = [signs, document.activeElement === next]; await wire.go('refuse'); await wait(200); return [...out, document.activeElement === next];`);
+  assert.deepEqual(at, [1, false, false]);
+});
+
 test('of a choice pressed several times the last one is saved, one at a time, and a refusal brings back what cut0 has', { skip, timeout: 60000 }, async () => {
   await real('settings')();
   const r = await p.ev(`const { lastWins } = await import('/answered.js'); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
