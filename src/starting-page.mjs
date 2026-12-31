@@ -10,7 +10,7 @@ import { messagePage } from './message-page.mjs';
 import { PAGES } from './board/page-words.js';
 
 // The page's own look, its letters and cut0's name: the only files it gives out.
-const LOOK = { '/name.svg': 'image/svg+xml', '/board.css': 'text/css; charset=utf-8', '/chapters.css': 'text/css; charset=utf-8', '/fonts/InterVariable.woff2': 'font/woff2' };
+const LOOK = { '/appearance.js': 'text/javascript; charset=utf-8', '/name.svg': 'image/svg+xml', '/board.css': 'text/css; charset=utf-8', '/chapters.css': 'text/css; charset=utf-8', '/fonts/InterVariable.woff2': 'font/woff2' };
 const AGAIN_S = 2;
 
 // at(): what the start is at, as start-progress.mjs has it ([what, done, total]), or null. count(): how many of

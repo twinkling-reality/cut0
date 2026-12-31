@@ -63,7 +63,7 @@ it is used once you choose that version. With Techniques open the field searches
 
 | Heading in Settings | What it holds |
 | --- | --- |
-| General, Permissions, Runs | The film's title, its Final Cut projects and its clips, what agents may do, and what runs may cost |
+| General, Permissions, Runs | The film's title, its Final Cut projects and its clips, and Appearance: System, Light or Dark, for every film on this device. What agents may do, and what runs may cost |
 | Folders | The folders of footage, those followed for versions, and those of Claude Code |
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |

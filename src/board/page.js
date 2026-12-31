@@ -88,12 +88,13 @@ export function layoutOf(W, H, { field = true, phase = 'middle', beside = false,
   const x = fr.left + w + 28;
   // The lists end one clear gap above the command row: the bottom band is the commands' alone.
   const end = fr.barTop - 24;
+  // The field and the counts belong to the middle: the list has the window's edge to itself, from the top (page.css --sheet-left).
   const from = field ? fr.top + 32 + 20 : fr.top;
-  const marksBox = marks ? marksIn(fr.left, from - 10, mid - 20 - fr.left, marks) : null;
+  const marksBox = marks ? marksIn(x, from - 10, mid - 20 - x, marks) : null;
   const y = from + (marksBox ? marksBox.h + 4 : 0);
   // Room at the right for the scroll bar, so the marks round the last column are never cut.
   const wide = mid - 20 - x - 14;
-  return at({ small: false, marks: marksBox, search: { x: fr.left, y: fr.top, w: mid - 20 - fr.left }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y, w, h: end - y }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
+  return at({ small: false, marks: marksBox, search: { x, y: fr.top, w: mid - 20 - x }, top: fr.top, end, bottom: fr.barTop - 20, list: { x: fr.left, y: fr.top, w, h: end - fr.top }, grid: { x, y, w: wide, h: end - y }, wide: wide + 30, right: { x: mid + 20, r: fr.right } });
 }
 
 // The page over the board; whoever opens it has its sheet loaded. `order` the headings' keys as they stand (any other

@@ -15,6 +15,8 @@ header.row .quiet { margin-top: var(--row); }
 .states figure.wide { flex-basis: 100%; max-width: 480px; }
 .fields figure { width: 280px; }
 .swatch { display: block; width: 96px; height: 64px; outline: 1px solid var(--hair); outline-offset: -1px; }
+.swatch.sw-ground { background: var(--ground); }
+.swatch.sw-float { background: var(--float); outline: 0; box-shadow: var(--lift); }
 .swatch.sw-page { background: var(--page); }
 .swatch.sw-card { background: var(--card); outline: 0; box-shadow: var(--lift); }
 .swatch.sw-ink { background: var(--ink); }
