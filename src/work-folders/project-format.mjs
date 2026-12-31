@@ -321,6 +321,9 @@ function sentNote(dir) {
 // The parts of a cut in the order they play, as what was written when it was sent says it; null where nothing does.
 export const sentOrder = (dir) => { const { parts } = sentNote(dir); return parts?.length ? parts.map((p) => p.name) : null; };
 
+// When a cut was sent, in ms, where that is written beside it; else null.
+export const cutSentAt = (dir) => { const { date } = sentNote(dir); return date ? Date.parse(date) : null; };
+
 // The cut that others are held against, or null: the one sent last, and where that is the first minute alone (first-minute.mjs), the last one of
 // more. The sent cuts as listSentFilms gives them.
 export function lastWhole({ films, last_sent }) {

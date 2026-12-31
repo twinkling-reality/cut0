@@ -829,7 +829,7 @@ function createVersionShots(store) {
       const made = new Map(whole ? [] : when === Infinity ? all.now : filmNow(all.films.filter((f) => f.made <= when), all.alone.filter((x) => x.made <= when)));
       for (const [part, id] of own?.parts ?? (v ? [[placeKey(v), v.id]] : [])) made.set(part, { id, film: own });
       const parts = new Map();
-      for (const { id, film } of made.values()) { const x = versions.get(id); if (x?.scene) parts.set(x.scene, { branch: x.branch, film: said(film), at: film ? film.made : savedIn(x) }); }
+      for (const { id, film } of made.values()) { const x = versions.get(id); if (x?.scene) parts.set(x.scene, { branch: x.branch, film: said(film), at: film ? film.made : savedIn(x), ...(x.whole ? { whole: true } : {}) }); }
       out = { film: said(own), at: when, whole, parts };
       all.at.set(key, out);
     }

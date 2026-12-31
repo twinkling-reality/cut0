@@ -59,7 +59,7 @@ export function shortMatch(m, { opts, asked, own = [], typed = [], text, said, u
     ...(m.without ? { without: m.without } : {}),
     ...(m.in_short ? { in_short: m.in_short } : {}),
     ...(m.happening ? { happening: m.happening } : {}),
-    in_film: m.clip.in_film === true,
+    in_film: m.clip.in_film === true, ...(m.clip.film_has ? { film_has: m.clip.film_has } : {}),
   };
 }
 export const SHORT = 'More: limit=<n>, or one shot at cut0://range/<asset>/<from_s>-<to_s>.';

@@ -188,9 +188,11 @@ export const LAUGHS_TAKE = Object.freeze(['asset', 'device', 'day', 'from', 'to'
 export const WORDS_LEFT_OUT = `The words are left out, the places and the seconds stand: the owner has not shared what is said with agents. ${SPEECH_AT}`;
 
 // The answer to view=laughs. fits: among.mjs's test of a clip.
-export function laughsView(store, project, prof, reader, { fits, some, has, against }, { limit, sort } = {}) {
+export function laughsView(store, project, prof, reader, { fits, some, against, in_film: wanted = null }, { limit, sort } = {}) {
   const { lines, clips, text } = laughsOfFilm(store, project, prof, reader);
-  const all = lines.filter((l) => fits(prof.clips.get(l.asset)));
+  // By its own seconds, the laugh with them: another part of the clip may be in the film.
+  const has = (l) => (against.uses.get(l.asset)?.ranges ?? []).some(([a, b]) => l.from_s < b && Math.max(l.to_s, l.laugh?.to_s ?? 0) > a);
+  const all = lines.filter((l) => fits(prof.clips.get(l.asset)) && (wanted === null || has(l) === wanted));
   if (sort === 'time') all.sort((a, b) => String(prof.clips.get(a.asset).taken_time ?? '9').localeCompare(String(prof.clips.get(b.asset).taken_time ?? '9')) || a.asset.localeCompare(b.asset) || a.from_s - b.from_s);
   const asked = [...prof.clips.values()].filter((c) => fits(c) && ['video', 'audio'].includes(c.asset.type));
   const heard = asked.filter((c) => c.analyzers.sound).length;
@@ -209,7 +211,7 @@ export function laughsView(store, project, prof, reader, { fits, some, has, agai
   const clean = all.filter((l) => l.clean).length;
   const doubtful = all.filter((l) => l.doubtful).length;
   // What the film plays changes while the lines stay as they are.
-  const given = all.slice(0, limit).map((l) => ({ ...l, in_film: has(prof.clips.get(l.asset)) }));
+  const given = all.slice(0, limit).map((l) => ({ ...l, in_film: has(l) }));
   return {
     project, view: 'laughs', sort: sort === 'time' ? 'time' : 'clean', total: all.length, clean, ...(doubtful ? { doubtful } : {}), count: given.length, looked, in_film_means: against.means, ...(text ? {} : { words: WORDS_LEFT_OUT }),
     laughs: given,

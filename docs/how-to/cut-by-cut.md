@@ -101,6 +101,9 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
   one takes the place of the first on their page, and replies and set-ups go with it to the same moments. `--declared`
   is then against the cut before both. Once they have watched the first or said something of it, cut0 says so, and the new one
   gets a name of its own. The lists of the first stay in `sent/.before/`.
+- A cut you made with your own tools, sent as a finished file, has no list that cut0 could read, so nobody can say what of
+  the footage it uses. Hand the pieces over: `cut0 kit used . --name lake-v2 --list used.tsv`
+  ([What a film made outside uses](../reference/list-of-shots.md#what-a-film-made-outside-uses)).
 - `--set-ups` is what the film sets up and where that comes back: two places, the thing in a few words, and what becomes of
   it: `[{"at": "0:42", "back": "11:05", "text": "The hole in the boat", "how": "closed"}]`. The person reads "The hole in
   the boat, closed at 11:05." in Story, on one line: `text` has 60 letters at most, and `how` is a word or two, 24 letters

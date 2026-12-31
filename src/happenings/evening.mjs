@@ -25,7 +25,9 @@ export function happeningTold(store, project, reader) {
 export function withEvening(store, project, reader, res) {
   const lists = LISTS.filter((k) => Array.isArray(res?.[k]) && res[k].length); if (!lists.length) return res;
   const told = happeningTold(store, project, reader); let any = false;
-  const add = (x) => { const h = told(x?.asset ?? x?.takes?.[0]?.asset); if (!h) return x; any = true; return { ...x, happening: h }; };
+  // In a short answer how long it was is said with the first clip of it.
+  const said = new Set();
+  const add = (x) => { const h = told(x?.asset ?? x?.takes?.[0]?.asset); if (!h) return x; any = true; const again = res.short && said.has(h.id); said.add(h.id); return { ...x, happening: again ? { id: h.id } : h }; };
   const out = { ...res, ...Object.fromEntries(lists.map((k) => [k, res[k].map(add)])) };
   return any ? { ...out, all_of_a_happening: `cut0://happenings/${project}/<id>` } : res;
 }
