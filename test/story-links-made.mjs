@@ -30,7 +30,7 @@ export function faces(store, project, asset, who, long = 12) {
   store.observe(store.startRun(extractorActor('faces', 'made', '1'), project, { asset, params: { every_s: 1 } }), [{ name: 'vision.faces', about: { asset }, value: { frames } }]);
 }
 const wave = (seed) => { let a = seed * 7919 + 13; return Float32Array.from(unit(Array.from({ length: 1152 }, () => { a = (a * 1103515245 + 12345) % 2147483648; return a / 2147483648 - 0.5; }))); };
-const beside = (v, seed) => { const w = wave(seed); return Float32Array.from(unit([...v].map((x, i) => x + 0.3 * w[i]))); };
+const beside = (v, seed) => { const w = wave(seed); return Float32Array.from(unit([...v].map((x, i) => x + 0.2 * w[i]))); };
 export const picture = (store, project, asset, seed, like = null) => upsertVisualEmbeddings(store, project, asset, [1, 6, 11].map((t, i) => ({ t, vec: beside(wave(like ?? seed), seed * 10 + i) })));
 
 // ---------- the year ----------
@@ -46,7 +46,7 @@ const PLANTS = [
   { name: 'the same swoop', kind: 'movement', from: { day: 15, seen: ['a tower by the road', 3], follow: { cam: swoop(3) } }, to: { day: 88, seen: ['a tall building', 3], follow: { cam: swoop(5) } } },
   { name: 'the same shape', kind: 'shape', from: { day: 26, seen: ['three of them on a wall', 3], follow: { boxes: [[0.05, 0.5, 0.15, 0.4], [0.42, 0.1, 0.18, 0.5], [0.78, 0.55, 0.15, 0.4]] } }, to: { day: 101, seen: ['three people on the steps', 3], follow: { boxes: [[0.06, 0.49, 0.15, 0.41], [0.43, 0.11, 0.18, 0.5], [0.77, 0.55, 0.15, 0.4]] } } },
   { name: 'the same place', kind: 'place', from: { day: 3, seen: ['a small harbour', 3], looks: 901 }, to: { day: 118, seen: ['boats and a house', 3], looks: 901 } },
-  { name: 'missing until the end', kind: 'missing', from: { day: 33, seen: ['they stand by the door', 2], who: [0, 1, 2] }, again: [44, 58, 69, 80].map((day) => ({ day, seen: ['they eat together', 2], who: [0, 1, 2] })), to: { day: 140, seen: ['all of them by the door', 2], who: [0, 1, 2, 5] } },
+  { name: 'missing for a while', kind: 'missing', from: { day: 33, seen: ['they stand by the door', 2], who: [0, 1, 2, 5] }, again: [[20, true], [27, true], [44], [58], [69], [80]].map(([day, there]) => ({ day, seen: ['they eat together', 2], who: there ? [0, 1, 2, 5] : [0, 1, 2] })), to: { day: 140, seen: ['all of them by the door', 2], who: [0, 1, 2, 5], heard: [laugh(3)] } },
 ];
 const CAMS = [pan(2, 5, 0.2), pan(3, 6, 0.2), pan(1, 4, -0.2), pan(4, 7, -0.2), pan(2, 5, 0, 0, 0.3), () => [0, 0, 0]]; const STANDS = [[[0.4, 0.2, 0.2, 0.7]], [[0.3, 0.3, 0.15, 0.6], [0.55, 0.3, 0.15, 0.6]], []];
 function put(store, project, n, c) {

@@ -27,14 +27,17 @@ import { readEditTable } from './edit-rows.mjs';
 import { inPlay, nameOfList, placesOf, versionName } from './edit-names.mjs';
 import { goesOver } from './extras.mjs';
 import { FILM_STATE, filmId, createFilms } from './films.mjs';
-import { filmFolder, readFilmManifest, readProjectFormat, sentOrder } from './project-format.mjs';
+import { filmFolder, readFilmManifest, readProjectFormat, cutSentAt, sentOrder } from './project-format.mjs';
+import { FILM } from '../scenes.mjs';
+import { USED_IS, readUsed, usedTable } from './used-list.mjs';
 import { pairUp, soundOf } from './edit-pairs.mjs';
 
 // Of the fields of a version made of a list, those that are its own.
-export const LIST_FIELDS = ['from', 'saved', 'working', 'tried', 'weak', 'sent', 'rejected', 'old', 'sounds'];
+export const LIST_FIELDS = ['from', 'saved', 'working', 'tried', 'weak', 'sent', 'rejected', 'old', 'sounds', 'whole'];
 export const WORKING = 'working';
 // A list saved longer ago than this when its folder is looked at first was there before: it is no news.
 const BEFORE_MS = 10 * 60000;
+const MADE_OUTSIDE = 'Made outside cut0. Its list says which seconds of each clip it plays.';
 const round2 = (x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : null);
 const baseOf = (media) => { const b = path.basename(String(media ?? '')).toLowerCase().normalize('NFC'); return b.slice(0, b.length - path.extname(b).length); };
 const stemOf = (rel) => path.basename(rel, path.extname(rel));
@@ -215,8 +218,11 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const kept = ctx.parsed.get(f.file);
     if (kept?.raw === raw) return kept;
     const n = ctx.nameOf(f.rel);
-    const got = readEditTable(raw, n.named, { clip: clipIn(project), rate: rateOf(project) });
+    const used = n.whole && !n.named.against ? readUsed(raw) : null;
+    const got = n.whole && !used?.rows.length ? (n.named.against ? { no: true } : { unsure: `it names no pieces of clips. ${USED_IS}` })
+      : readEditTable(used ? usedTable(used).text : raw, n.named, { clip: clipIn(project), rate: rateOf(project) });
     const e = got.edit;
+    if (e && used) e.line = MADE_OUTSIDE;
     if (e && !n.named.part && e.part && !ctx.whole.has(n.dir)) n.part = e.part;
     if (e && !n.version && e.version) [n.version, n.from] = [e.version, 'file'];
     const me = e ? {
@@ -248,9 +254,10 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     if (e.shots.length > MAX_SHOTS) return { ...base, unsure: `it has ${e.shots.length} shots, more than the ${MAX_SHOTS} one version may hold`, name: stemOf(f.rel) };
     if (keyIn(JSON.stringify(e))) return { ...base, key: true };
     const { shots } = me;
-    const scene = parts.partOf(project, n.part).id ?? null;
+    // The pieces of a film made outside are of the film as a whole, and of that cut alone, also where two cuts play the same.
+    const scene = n.whole ? FILM : parts.partOf(project, n.part).id ?? null;
     const list = ofPart(project, n.part, scene);
-    const same = own ?? samePlay(list, project, { ...e, shots }, me, ctx);
+    const same = own ?? (n.whole ? null : samePlay(list, project, { ...e, shots }, me, ctx));
     // It goes from one version file to another: what it leaves may now be nearer to another list.
     if (same && had && same.id !== had && same.from !== 'list' && versions.has(had) && versions.get(had).from !== 'list') for (const x of besideOf(same.id)) files[x] = { ...files[x], r: 0 };
     const strong = !!n.version && !n.tried && (n.from === 'file' || marked(n.version));
@@ -262,7 +269,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const inPlace = !same && mine?.from === 'list' && mine.folder === root && !others(mine.id).length && (mine.file === f.rel || nameKey(mine.version) === nameKey(versionName(n, WORKING)));
     const entry = (id) => ({
       ...base, id, part: me.part, sound: me.sound, ...(n.tried ? { tried: true } : {}), ...(n.sent ? { sent: true } : {}), ...(n.rejected ? { rejected: true } : {}),
-      ...(n.from !== 'file' && !n.tried && !apart ? { film: { dir: n.dir, name: n.version, named: strong } } : {}),
+      ...(n.from !== 'file' && !n.tried && !apart && !n.whole ? { film: { dir: n.dir, name: n.version, named: strong } } : {}),
     });
     const shape = (v) => ({ title: null, after: null, fcp: null, preview: null, fps: null, preview_from_s: null, left_out: [], ...v });
 
@@ -313,7 +320,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const problem = record(sw, root, f.rel, id, shape({
       part: n.part, version: inPlace ? mine.version : freeName(list, n, f.rel, id), line: e.line, after, fps: e.fps, left_out: e.left_out, shots: e.shots, ...(e.titles ? { titles: e.titles } : {}),
       list: {
-        from: 'list', saved: inPlace ? mine.saved : st.mtime, ...(!n.version ? { working: true } : {}), ...(n.tried ? { tried: true } : {}), ...(strong || n.tried ? {} : { weak: true }),
+        from: 'list', ...(n.whole ? { whole: true } : {}), saved: n.whole ? cutSentAt(path.join(root, n.dir)) ?? st.mtime : inPlace ? mine.saved : st.mtime, ...(!n.version ? { working: true } : {}), ...(n.tried ? { tried: true } : {}), ...(strong || n.tried ? {} : { weak: true }),
         ...(n.sent ? { sent: true } : {}), ...(n.rejected ? { rejected: true } : {}), ...((inPlace ? mine.old : first) && now() - st.mtime > BEFORE_MS ? { old: true } : {}), ...(e.sounds ? { sounds: e.sounds } : {}),
       },
     }), hash, make);

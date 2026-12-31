@@ -3,6 +3,7 @@
 import { GUIDE } from './columns.mjs';
 import { REPLIES_ARE } from './preview.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
+import { USED_IS } from '../work-folders/used-list.mjs';
 import { CHANGE_IS, LINE_IS, WISH_IS } from './lay-read.mjs';
 
 const DATA = ['--project <id>, --data <dir>, --keys <dir>', 'which film it is, and where cut0 keeps its records and its keys; left out, the film that cut0.project.json names, else the one whose folder it is, in the usual place'];
@@ -50,6 +51,8 @@ const COMMANDS = {
     ['--ends own|fade|any', 'over on its own last chord, faded, or either, or where the song stops; own where it is left out'], ['--start own|any|<s>', 'from its own beginning, from the beginning of any part of it or a bar in one, or from a second of the song; left out, from its own, and from elsewhere where that can not be had or would be heard'], ['--keep 48-60', 'seconds of the song that must be heard in one piece; can be given again'], ['--without 80-112', 'seconds of the song that are not to be heard; can be given again'], ['--use 1', 'makes the file of that way, or of several: 1,3'], DATA, JSON_OUT]],
   preview: ['[<dir>]', 'Makes the whole cut, 1280 by 720, in renders/, for you to look at. Only what changed since the last time is made.', [['--name <cut>', 'what its file is called'], DECLARED, NO_CLOCK, ENCODER, ['--sent', 'sends it too, as cut0 kit send does, with the same --told, --happens, --why, --replies and --set-ups'], MINUTE, DATA, FORCE, JSON_OUT]],
   send: ['[<dir>] --name <cut> --told "..."', 'Puts the cut on their Film page, with a copy under 30 MB for a phone. A cut that you previewed is sent as it is.', [['--name <cut>', 'what it is called, like lake-v2. A name that was sent stays with its shots'], ...SENDS, MINUTE, INSTEAD, DECLARED, NO_CLOCK, ENCODER, DATA, FORCE, JSON_OUT]],
+  used: ['[<dir>] --name <cut> --list <file>', 'For a film you made without cut0 kit: hands over which seconds of which clip it plays. Until then cut0 does not know what is in it. From then on every search for what is not used yet goes by it. A newer cut needs its own list.', [
+    ['--name <cut>', 'what the cut is called, like lake-v2'], ['--list <file>', `the list, - for what is typed into it. ${USED_IS}`], ['--file <film>', 'the finished film, where it is not in renders/ under that name'], DATA, JSON_OUT]],
   try: ['[<dir>] --part <part> --name <name> --why "..."', 'One part another way, beside the one the film has. The first time it copies the list for you to change, the second time it makes the part.', [
     ['--part <part>', 'which part'], ['--name <name>', 'a short name of its own, like quieter'], ['--why "..."', 'what it tries that the one before does not'], ['--asked "..."', 'what they said, word for word'],
     ['--from <cut or version>', 'which version it starts from; left out, the one in the newest cut'], ['--list <file>', 'a list that you changed already'], ENCODER, DATA, FORCE, JSON_OUT]],

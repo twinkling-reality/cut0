@@ -92,22 +92,22 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     // Few are two to a row, with the seconds and why. Nothing is said over those that fit; those that come close stand
     // under them in a group of their own, each with what it lacks in place of its name.
     const quiet = await ask('quiet moments by the water with two people, not used yet');
-    assert.deepEqual([quiet.head, quiet.n, quiet.row, quiet.first, quiet.why], ['', 7, 2, clipId('lake_pair'), 'Two people, water, quieter than most, not in the film']);
+    // One of them is in the film with other seconds than these.
+    assert.deepEqual([quiet.head, quiet.n, quiet.row, quiet.first, quiet.why], ['', 8, 2, clipId('lake_pair'), 'Two people, water, quieter than most, not in the film']);
     assert.match(quiet.at, /^#\d+ \u00b7 Whole clip \u00b7 0:\d\d$/, 'it was found at the whole of it');
     assert.match(quiet.name, /^Water and rocks at /, 'said as somebody would say it');
     const groups = await rows();
-    assert.deepEqual([groups.length, groups[0].length, groups[1]], [5, 2, ['These come close.']], JSON.stringify(groups));
+    assert.deepEqual([groups.length, groups[0].length, groups[1].length, groups[2]], [6, 2, 1, ['These come close.']], JSON.stringify(groups));
     assert.match(groups[0][0], /^#\d+ \u00b7 Water and rocks/);
-    const lacks = groups.slice(2).flat().map((x) => x.replace(/^#\d+ \u00b7 /, '')); // each after its number
-    assert.ok(lacks.length === 5 && lacks.includes('Already in the film') && lacks.includes('One person') && lacks.every((x) => !/^Water and rocks|\d{4}/.test(x)), JSON.stringify(lacks));
+    const lacks = groups.slice(3).flat().map((x) => x.replace(/^#\d+ \u00b7 /, '')); // each after its number
+    assert.ok(lacks.length === 5 && !lacks.includes('Already in the film') && lacks.includes('One person') && lacks.every((x) => !/^Water and rocks|\d{4}/.test(x)), JSON.stringify(lacks));
     // The arrows go on from the last that fits to the first that comes close; its name is on the right.
     const inHand = () => ev("const c = document.querySelector('.lib-result.chosen'); const m = c.parentNode.querySelector(':scope > .lib-mark').getBoundingClientRect(); const p = c.querySelector('.lib-pic').getBoundingClientRect(); return { on: Math.abs(m.left + 4 - p.left) < 1.5 && Math.abs(m.top + 4 - p.top) < 1.5, under: c.querySelector('.lib-cell-name').textContent, name: document.querySelector('.lib-clip-name').textContent, why: document.querySelector('.lib-why').textContent };");
-    await key('ArrowRight');
-    await key('ArrowRight');
-    await wait("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent && document.querySelectorAll('.lib-result')[2].classList.contains('chosen')", 'the first that comes close');
-    const third = await inHand();
-    assert.deepEqual([third.on, third.under], [true, groups.slice(2).flat()[0]]);
-    assert.ok(third.name && third.name !== third.under && /, but /.test(third.why), JSON.stringify(third));
+    for (let i = 0; i < 3; i++) await key('ArrowRight');
+    await wait("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent && document.querySelectorAll('.lib-result')[3].classList.contains('chosen')", 'the first that comes close');
+    const near = await inHand();
+    assert.deepEqual([near.on, near.under], [true, groups.slice(3).flat()[0]]);
+    assert.ok(near.name && near.name !== near.under && /, but /.test(near.why), JSON.stringify(near));
     const many = await ask('water');
     assert.match(many.head, /^\d+ clips and 1 photo\.$/, 'many: how many');
     assert.equal(many.row, 4);
@@ -200,7 +200,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await ev("document.querySelector('.lib-made').click();");
     await wait("return !document.querySelector('.page') && document.querySelector('main').dataset.focus === 'versions' && /Not in the Film, v2/.test(document.querySelector('main').innerText)", 'that version, on the film');
 
-    // Once he chose it the film has the clip, and it is found as one that is used.
+    // Once he chose it the film has a piece of the clip: it comes after those that nobody used, by the seconds that are left.
     await ev("[...document.querySelectorAll('main button')].find((b) => b.textContent === 'Use This Version').click();");
     await wait("return /In the Film Now, v2/.test(document.querySelector('main').innerText)", 'his choice');
     for (let i = 0; i < 40 && !(await ev("return !!document.querySelector('.page')")); i++) { await key('l'); await pause(500); }
@@ -208,7 +208,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     assert.notEqual((await ask('quiet moments by the water with two people, not used yet')).first, clipId('lake_pair'));
     await ev(`document.querySelector('.lib-result[data-clip="${clipId('lake_pair')}"]').click();`);
     await wait("return document.querySelector('.lib-made')?.textContent === 'Your agent put it in The weekend v2, in the film now.'", 'the version, in the film');
-    assert.equal(await ev("return document.querySelector('.lib-result.chosen .lib-cell-name').textContent.replace(/^#\\d+ . /, '')"), 'Already in the film');
+    assert.deepEqual(await ev("return [document.querySelector('.lib-why').textContent, /Whole clip/.test(document.querySelector('.lib-clip-sub').textContent)]"), ['Two people, water, quieter than most, these seconds are not in the film', false]);
 
     // The button is of all his chats, as on every page.
     await ev("document.querySelector('.place-button').click();");

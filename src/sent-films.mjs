@@ -12,6 +12,8 @@ import { filmFolder, readProjectFormat, readStoredProjectFormat, readFilmManifes
 import { parseEditTableTsv } from './edit-table-parse.mjs';
 import { round6 } from './records.mjs';
 import { listKey } from './work-folders/version-file.mjs';
+import { USED_LIST } from './work-folders/edit-names.mjs';
+import { readUsed, usedTable } from './work-folders/used-list.mjs';
 import { inside } from './media.mjs';
 import { formatClock as formatClockBase } from './clock.mjs';
 import { ofCut, parseNoteOrigin } from './note-origin.mjs';
@@ -279,6 +281,15 @@ export function resolveSentFilmMedia(store, project, name, options) {
   return resolveSentFilmMediaInRoot(root, film, fmt, options);
 }
 
+// The newest cut that was sent, where it came without any list of its shots and later than `since` (a time as the log writes
+// them): { name, at }, else null. What it plays is not known, so that what an older one plays is not taken for it.
+export function sentWithoutList(store, project, since, reader) {
+  let films = [];
+  try { films = readSentLedger(store, project, { reader, words: false }).films; } catch { return null; }
+  const last = films.filter((f) => !f.first_minute).at(-1);
+  return last && last.table_count === 0 && (!since || last.date > since) ? { name: last.name, at: last.date } : null;
+}
+
 // List saved owner watch pins (notes, keeps, rejections, rules) pinned to a sent film or sequence.
 export function sentFilmWatchPins(store, project, sequenceKey) {
   const keys = new Set([sequenceKey, `sent:${sequenceKey}`].filter(Boolean));
@@ -375,21 +386,25 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
 
   if (tableDir && fs.existsSync(tableDir)) {
     const files = fs.readdirSync(tableDir).filter((f) => /\.tsv$/i.test(f) && !/^(FILM|PIECES|LIKED|REJECTED|INSIDE)\b/i.test(f)).sort();
+    // Of a cut made outside cut0 only its pieces are known (cut0 kit used): it is one part, the whole film.
+    const outside = tableDir === ownDir && files.length === 1 && files[0] === USED_LIST;
     const byKey = new Map(files.map((f) => [listKey(f.replace(/\.tsv$/i, '')), path.join(tableDir, f)]));
     const fileOf = (p) => { const k = listKey(p.name); return byKey.get(k) ?? (k === 'credits' ? byKey.get('outtakes') : null) ?? null; };
     // Its parts, their order and where each starts: as they were when it was sent, where that is known. The list
     // of parts on disk is the newest cut's, which may have others by now.
     const known = (film?.parts ?? []).filter((p) => Number.isFinite(p.frames));
     // A part cut from a list now, of which this cut has none among its own, was not in it.
-    const later = (p) => tableDir === ownDir && files.length > 0 && p.table_file && !fileOf(p);
-    const orderedParts = known.length
+    const later = (p) => tableDir === ownDir && p.table_file && !fileOf(p);
+    const orderedParts = outside
+      ? [{ name: 'The whole film', file: path.join(tableDir, USED_LIST), starts: 0, frames: film.total_duration_s ? Math.round(film.total_duration_s * fps) : null }]
+      : known.length
       ? known.map((p) => ({ name: p.name, file: fileOf(p), starts: p.starts ?? null, frames: p.frames }))
       : manifest?.parts?.length
         ? manifest.parts.filter((p) => !later(p)).map((p) => ({ name: p.name, file: fileOf(p) ?? p.table_file ?? null, starts: p.starts, frames: p.frames }))
         : files.map((f) => ({ name: f.replace(/\.tsv$/i, ''), file: path.join(tableDir, f), starts: null, frames: null }));
     // Where that is not known, the lengths on disk stand for a cut as long as the newest. Else a part is as long as
     // its own table, and as much longer as it is now (credits run on past the last shot listed).
-    if (film && !known.length && !(film.total_frames && film.total_frames === manifest?.total_frames)) {
+    if (film && !outside && !known.length && !(film.total_frames && film.total_frames === manifest?.total_frames)) {
       const longest = (file) => (file && fs.existsSync(file) ? parseEditTableTsv(fs.readFileSync(file, 'utf8')).rows.reduce((n, r) => (Number.isFinite(r.rec_out) && ['pic', 'title', 'gap'].includes(r.kind) && !r.lane ? Math.max(n, r.rec_out) : n), 0) : 0);
       const now = new Map((manifest?.parts ?? []).map((p) => [listKey(p.name), p]));
       for (const p of orderedParts) {
@@ -407,7 +422,8 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
       const partStartFrames = Number.isFinite(part.starts) ? part.starts : cursorFrames;
       let maxRecOut = 0;
       if (part.file && fs.existsSync(part.file)) {
-        const parsed = parseEditTableTsv(fs.readFileSync(part.file, 'utf8'), { part: part.name });
+        const text = fs.readFileSync(part.file, 'utf8'); const used = outside ? readUsed(text, { rate: manifest?.rate }) : null;
+        const parsed = parseEditTableTsv(used ? usedTable(used).text : text, { part: part.name });
         for (const r of parsed.rows) {
           if (r.kind !== 'pic' && r.kind !== 'title' && r.kind !== 'gap') continue;
           if (r.lane && r.lane !== 0 && !(over && r.kind === 'pic')) continue;

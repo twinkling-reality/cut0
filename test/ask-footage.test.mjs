@@ -74,18 +74,19 @@ test('a typing mistake is mended by the words of the film and said, and a rare w
 
 test('each result says why and at which seconds, and the answer how it was read', async () => {
   const r = await find({ phrasings: ['quiet moments by the water with two people, not used yet'] });
-  assert.deepEqual(found(r).sort(), ['lake_pair', 'sunset_pier']);
+  // One is in the film with its first five seconds, so it is found by the others.
+  assert.deepEqual(found(r).sort(), ['lake_pair', 'lake_pair_film', 'sunset_pier']);
+  const rest = r.items.find((m) => clipName(m.asset) === 'lake_pair_film'); assert.deepEqual([rest.from_s >= 5, rest.in_film, rest.film_has], [true, false, [[0, 5]]]); assert.match(rest.why, /these seconds are not in the film/);
   for (const m of r.items) {
     assert.match(m.why, /two people/);
     assert.match(m.why, /quieter than most/);
-    assert.match(m.why, /not in the film/);
+    assert.match(m.why, /not in the film/); assert.equal(m.in_film, false);
     assert.ok(m.to_s > m.from_s && m.without === undefined, JSON.stringify(m));
   }
   // What is quiet is said as a number of this footage.
   assert.ok(r.asked.read_as.some((x) => /^quieter than most of this footage, under -\d+ LUFS$/.test(x)), JSON.stringify(r.asked.read_as));
   assert.deepEqual(r.asked.pieces, { used: false, people: 'two', sound: 'quiet', words: ['water'] });
   // Under a few that fit stands what has most of it, and what it lacks.
-  assert.deepEqual([clipName(r.near[0].asset), r.near[0].without], ['lake_pair_film', 'it is in the film already']);
   assert.ok(r.near.every((m) => m.without));
   const typed = await find({ phrasings: ['watrfall'] });
   assert.deepEqual([typed.asked.typed, found(typed)], [{ watrfall: 'waterfall' }, ['waterfall']]);
@@ -159,7 +160,8 @@ test('the page is told in a word or two what each near clip lacks, and the sente
   const page = async (q) => (await boardGet(d, `/api/board/footage?project=film&view=clips&short=true&q=${encodeURIComponent(q)}`)).json;
   const short = async (q) => Object.fromEntries((await page(q)).near.map((m) => [clipName(m.asset), m.in_short]));
   const quiet = await short('quiet moments by the water with two people, not used yet');
-  assert.ok(Object.values(quiet).every((x) => x && x.length < 60) && Object.values(quiet).includes('one person') && Object.values(quiet).includes('already in the film'), JSON.stringify(quiet));
+  assert.ok(Object.values(quiet).every((x) => x && x.length < 60) && Object.values(quiet).includes('one person'), JSON.stringify(quiet));
+  assert.equal((await short('mist over still water with nobody there, not used yet')).lake_mist, 'already in the film');
   assert.ok(Object.values(await short('a dog with a snowman, in the morning')).includes('no dog or snowman seen'), 'what is not in it is said together');
   assert.ok(Object.values(await short('two people in the evening')).some((x) => /^filmed at \d\d:\d\d$/.test(x)));
   // As many fit as it said, each time it can be pressed.
