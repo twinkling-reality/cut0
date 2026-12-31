@@ -583,7 +583,7 @@ export async function runDoctor(opts = {}, deps = {}) {
       add('listen.separate', 'Separation model', 'listen', 'optional', async () => ({ ok: true, line: 'A separation command of its own was given to this daemon; cut0 doctor does not look inside it.' }));
     } else if (!separate) {
       add('listen.separate', 'Separation model', 'listen', 'optional', async () => ({
-        ok: false, line: 'No folder was named for the model that splits sound into speech, music and effects; without it a listen is refused.',
+        ok: false, line: 'No folder was named for the model that splits sound into speech, music and effects; without it a listen tells how loud the whole sound is, and not what in it is music or a voice.',
         fix: 'Set the folder up as docs/how-to/listen-to-a-clip.md says, then start cut0 with --separate <folder> (and give cut0 doctor the same).',
       }));
     } else {

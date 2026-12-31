@@ -18,14 +18,15 @@ An agent gives a page and a length, nothing else: cut0 chooses how to play it. A
 `{"id": "listen-<n>", "status": "waiting", "host", "consent", ...}`. `{"id"}` returns its status:
 `waiting`, `running`, `done`, `silent`, `failed`, `stopped`, `declined` or `expired`, with a plain
 `line`, and once done a `result`: the observation ids, the page title, `from_s` (where in the video
-the sound measured starts), `heard_s`, `first_sound_s`, `music` and `integrated`. A listen of a page
+the sound measured starts), `heard_s`, `split`, `first_sound_s`, `music` and `integrated`. Without `--separate` the
+sound is not split: `split` is false, `music` is null, and only the loudness of the whole is told. A listen of a page
 that played in neither of cut0's own has `next`, the id of the listen cut0 then put to the owner
 (see below); that one has `asked_by: "cut0"`, `after` and `browser`, and in the owner's browser
 its result also has `muted_after_s` and `still_playing` (how long cut0 kept the browser muted after
 the stretch, and whether it still made sound when cut0 let go). Ids never repeat.
 
 Refused: a project that does not exist, any field but these, `seconds` outside 1 to 600, a label
-that looks like a file path or name, macOS older than 14.2, a daemon without `--separate`, a
+that looks like a file path or name, macOS older than 14.2, a
 second request from a lane while one of its own waits or runs, and a sixth while five wait (cut0's
 own ask about the owner's browser waits under the same cap of five). A page that a
 sign-in, a consent page, a bot check, an age check or the player's own error blocks fails with what

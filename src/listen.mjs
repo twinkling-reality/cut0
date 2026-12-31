@@ -378,8 +378,7 @@ export function listen({ capture, separate = null, source, seconds, chrome = CHR
       const heard = samples / RATE;
       await queue;
       if (splitError) return { status: 'failed', line: splitError.message, heard_s: heard };
-      const zero = { blocks: meters.mix.blocks.map(() => 0) };
-      const m = separator ? meters : { mix: meters.mix, speech: zero, music: zero, sfx: zero, rest: zero };
+      const m = separator ? meters : { mix: meters.mix };
       const measures = measureClip(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.blocks])));
       return { status: 'done', line: `Listened to ${name ?? 'the clip'} for ${Math.round(heard)} s.${tail}`, heard_s: heard, from_s: fromS, title, name, separated: !!separator, measures, ...extra };
     };
@@ -579,7 +578,7 @@ export const LISTEN_TOOL = {
   name: 'listen', title: 'Listen to a clip and measure its sound',
   description: 'Measure the sound of a public video page while it plays on this Mac, with nothing downloaded: when music enters, how fast it rises, how far under the voices it sits, and loudness over time for the mix, speech, music and effects. '
     + `Give url (a public http(s) page that plays without a sign-in), start_s, seconds (1 to ${MAX_SECONDS}) and label (the clip in your own words). `
-    + 'cut0 plays the page in a small player window of its own, or where it does not play there in a headless Chrome of its own, muted, listens in real time, and closes it after. The sound is split into speech, music and effects by a local model and only numbers are kept. '
+    + 'cut0 plays the page in a small player window of its own, or where it does not play there in a headless Chrome of its own, muted, listens in real time, and closes it after. Only numbers are kept. Where the owner set up the local model for it the sound is split into speech, music and effects; without it you get the whole sound\'s loudness over time, with music null. '
     + 'Nothing plays until the owner says yes: you get {id, status: "waiting"}. Call again with {id} for the status; once done it gives the numbers and the ids of the observations (listen.music, listen.loudness) to read. '
     + 'If the page plays in neither, cut0 itself asks the owner whether to play it in their own browser, and the status names that new listen.',
   inputSchema: {
@@ -619,7 +618,7 @@ const TAP_DARWIN = [23, 2];
 export function createListener({ store, binDir, log = () => {}, capture = null, separate = null, chrome = CHROME, opener = ['open'], osRelease = os.release(), platform = os.platform(), lookup, browsers = BROWSERS, expiresMs = EXPIRES_MS } = {}) {
   const built = createListenTool({ binDir, log });
   const captureCmd = async () => capture ?? [await built()];
-  // Built when the daemon starts with a separation set up, never on an agent's ask.
+  // Built when the daemon starts with a separation set up, else once the owner said yes to a listen; never on an agent's ask.
   if (separate && !capture) built().catch((e) => log(`listen: building the capture tool: ${e.message}`));
   sweepProfiles().catch(() => {});
   const listens = new Map();
@@ -695,7 +694,6 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     if (platform !== 'darwin' || maj < TAP_DARWIN[0] || (maj === TAP_DARWIN[0] && min < TAP_DARWIN[1])) {
       throw new Refusal({ field: 'tool', fix: 'listening needs macOS 14.2 or later, which has Core Audio process taps.' }, 409);
     }
-    if (!separate) throw new Refusal({ field: 'tool', fix: 'listening needs the local separation model: the owner starts cut0 with --separate <folder>.' }, 409);
   }
 
   // An agent's request, or with id alone, where one stands.
@@ -802,11 +800,11 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
         });
         const about = { label: l.label, host: hostOf(l.url), title: r.title, from_s: r.from_s, heard_s: r.heard_s, ...(r.via ? { via: r.via } : {}) };
         const [music, loudness] = store.observe(run, [
-          { name: 'listen.music', value: { ...about, first_sound_s: m.first_sound_s, ...m.music, integrated: m.integrated }, text: l.label },
-          { name: 'listen.loudness', value: { ...about, ...m.loudness, seconds: m.seconds_loudness }, text: l.label },
+          { name: 'listen.music', value: { ...about, split: r.separated, first_sound_s: m.first_sound_s, ...(m.music ?? { music: null }), integrated: m.integrated }, text: l.label },
+          { name: 'listen.loudness', value: { ...about, split: r.separated, ...m.loudness, seconds: m.seconds_loudness }, text: l.label },
         ]);
-        l.result = { run, observations: { music, loudness }, ...(r.via ? { via: r.via, browser: r.browser } : {}), title: r.title, from_s: r.from_s, heard_s: r.heard_s, first_sound_s: m.first_sound_s, music: m.music, integrated: m.integrated };
-        l.line = `${r.line} Read cut0://observation/${music} and cut0://observation/${loudness}.`;
+        l.result = { run, observations: { music, loudness }, ...(r.via ? { via: r.via, browser: r.browser } : {}), title: r.title, from_s: r.from_s, heard_s: r.heard_s, split: r.separated, first_sound_s: m.first_sound_s, music: m.music, integrated: m.integrated };
+        l.line = `${r.line} Read cut0://observation/${music} and cut0://observation/${loudness}.${r.separated ? '' : ' The sound was not split: what in it is music and what a voice is not known.'}`;
       } catch (e) {
         log(`listen: ${l.id}: ${e.message}`);
         l.status = 'failed';

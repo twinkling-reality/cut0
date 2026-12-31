@@ -161,7 +161,8 @@ export function perSecond(blocks) {
 
 // The numbers of one clip from the meters of its mix and stems (rest: speech plus effects, summed
 // as samples before metering).
-export function measureClip({ mix, speech, music, sfx, rest }) {
+export function measureClip({ mix, speech = null, music = null, sfx = null, rest = null }) {
+  if (!music) return measureMix(mix);
   const n = Math.min(...[mix, speech, music, sfx, rest].map((b) => b.length));
   const cut = (b) => b.slice(0, n);
   const [bm, bs, bu, bx, br] = [mix, speech, music, sfx, rest].map(cut);
@@ -199,5 +200,14 @@ export function measureClip({ mix, speech, music, sfx, rest }) {
     },
     // The loudness of each whole second (ten blocks), from 0 s: a short view of the same series.
     seconds_loudness: { t0: 0, step: 1, unit: 'LUFS per second', mix: perSecond(bm).map(out), speech: perSecond(bs).map(out), music: perSecond(bu).map(out), sfx: perSecond(bx).map(out) },
+  };
+}
+// Sound that was not split: how loud all of it is, and nothing of what in it is music or a voice, which nobody knows then.
+function measureMix(mix) {
+  const out = (v) => (Number.isFinite(v) ? Math.max(FLOOR, r2(v)) : FLOOR); const first = mix.findIndex((v) => lufs(v) > ABSOLUTE_GATE);
+  return {
+    seconds: r1(mix.length * STEP_S), first_sound_s: first >= 0 ? r1(first * STEP_S) : null, music: null, integrated: { mix: r2(integrated(mix)) },
+    loudness: { t0: r1(momentaryTime(0)), step: STEP_S, unit: 'LUFS momentary', mix: momentary(mix).map(out) },
+    seconds_loudness: { t0: 0, step: 1, unit: 'LUFS per second', mix: perSecond(mix).map(out) },
   };
 }

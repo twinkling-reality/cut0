@@ -307,12 +307,12 @@ test('silence from macOS is relayed plainly, and the board lists every listen', 
   assert.equal(v.json.listens[0].id, id);
 });
 
-test('no listen without macOS 14.2 or the separation model, and ids never repeat on a new listener', async () => {
+test('no listen without macOS 14.2, and ids never repeat on a new listener', async () => {
   const ctx = { lane: 'lane-listen' };
   const a = { project: 'demo', url: PAGE, seconds: 5, label: 'x' };
   const alone = tmpDir('listen-alone');
   try {
-    for (const [over, said] of [[{ osRelease: '23.1.0' }, /macOS 14\.2/], [{ platform: 'linux' }, /macOS 14\.2/], [{ separate: null }, /--separate/]]) {
+    for (const [over, said] of [[{ osRelease: '23.1.0' }, /macOS 14\.2/], [{ platform: 'linux' }, /macOS 14\.2/]]) {
       const store = openStore(path.join(alone, `${Object.keys(over)[0]}.db`));
       store.createProject(DAEMON, { id: 'demo', title: 'demo' });
       const l = createListener({ store, ...LISTEN, ...over });
@@ -332,4 +332,14 @@ test('no listen without macOS 14.2 or the separation model, and ids never repeat
     await two.stopAll();
     store.close();
   } finally { fs.rmSync(alone, { recursive: true, force: true }); }
+});
+
+test('without the model that splits sound a listen tells how loud the whole is, and that nobody knows what in it is music', async () => {
+  const dir = tmpDir('listen-whole'); const store = openStore(path.join(dir, 'cut0.db')); store.createProject(DAEMON, { id: 'demo', title: 'demo' }); const l = createListener({ store, ...LISTEN, separate: null }); const ctx = { lane: 'lane-listen' };
+  try {
+    const { id } = await l.request(ctx, { project: 'demo', url: PAGE, seconds: 5, label: 'made-up song' }); await l.owner('listen/go', { listen: id });
+    const t0 = Date.now(); let s; do { await new Promise((r) => setTimeout(r, 50)); s = await l.request(ctx, { id }); } while (['waiting', 'running'].includes(s.status) && Date.now() - t0 < 30000);
+    assert.equal(s.status, 'done', s.line); assert.equal(s.result.split, false); assert.equal(s.result.music, null, 'unknown, and not a zero'); assert.deepEqual(Object.keys(s.result.integrated), ['mix']); assert.match(s.line, /not split: what in it is music/);
+    const v = JSON.parse(store.db.prepare("SELECT value FROM observations WHERE name = 'listen.loudness'").get().value); assert.ok(v.mix.length > 20 && v.split === false && !('music' in v) && !('speech' in v.seconds));
+  } finally { await l.stopAll(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

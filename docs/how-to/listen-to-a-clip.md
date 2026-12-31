@@ -8,7 +8,7 @@ to disk or sent anywhere.
 ## Set up once
 
 1. Use macOS 14.2 or later: listening uses Core Audio process taps.
-2. Put the separation model in a folder of its own, laid out as `.venv/bin/python` (a Python with
+2. Only to tell music, voices and effects apart: without it cut0 measures how loud the whole sound is. Put the separation model in a folder of its own, laid out as `.venv/bin/python` (a Python with
    PyTorch, torchaudio and NumPy), `code/` (the Bandit-v2 code) and
    `weights/checkpoint-multi.ckpt` (its weights). Start cut0 with it:
 
