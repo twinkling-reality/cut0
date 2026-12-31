@@ -49,7 +49,7 @@ import { skipIn } from '../ingest/folder.mjs';
 import { MOST_SKIPPED } from '../scan-rules.mjs';
 import { SPEECH } from '../speech-switch.mjs';
 import { createBusy } from './busy.mjs';
-import { ensureOffers, refusedIn } from './offers-kept.mjs';
+import { ensureOffers, leftOff, refusedIn } from './offers-kept.mjs';
 
 export const SOURCE = 'setup';
 const MOST_FOLDERS = 60;
@@ -308,8 +308,8 @@ export function createOffers({
     // turns it on.
     if ((offer.hear || (chat && !adds && offer.footage.length)) && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
     if (!offer.hear && !offer.follow && !offer.footage.length) {
-      const last = open(q.last.get(folder));
-      return { state: refused.length && !chat ? 'no' : 'on', ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
+      const last = open(q.last.get(folder)); const off = chat ? leftOff(store, folder) : null;
+      return { state: refused.length && !chat ? 'no' : 'on', ...(off ? { left_off: off } : {}), ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
     }
     if (adds && had) {
       offer.hear = chat ? null : had.offer.hear;

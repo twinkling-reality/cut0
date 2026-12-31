@@ -25,6 +25,8 @@ import { permissionsAt } from '../links.mjs';
 import { realFolder } from '../ingest/place.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 import { chatOf } from '../setup/call.mjs';
+import { leftOff } from '../setup/offers-kept.mjs';
+import { leftOffLine } from '../setup/use.mjs';
 import { SPEECH_SWITCH } from '../speech-switch.mjs';
 import { chosenOf } from '../stories.mjs';
 import { plannedStory, storyPlanBriefLine } from '../story-plan.mjs';
@@ -238,7 +240,8 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
     const g = gather(store, project, dir); const [date, clock] = (day ?? '').split(/[ T]/); const names = namesOf(g.files);
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Said('--day is one day, like 2026-07-04, or one from a time on, like "2026-07-04 14:30".');
     if (day && !g.days.has(date)) throw new Said(`Nothing here was filmed on ${date}. ${daysSaid(g.days) || 'No clip here says when it was filmed.'}`);
-    if (!g.files.length && !g.songs.length) return { state: 'empty', project, line: g.reading ? `cut0 goes through the folder now, and has none of its clips yet: ${await short() ? `${SHORT}.` : 'on a Mac that is new to it, or full, that takes some minutes.'}${wishes ? ' Their message is kept, so leave it out now.' : ''} Run this beside your work, and it ends with the page once the clips are there: ${own(keyDir)} kit begin . --wait` : `None of the clips of ${project} lies in ${g.root}. If they are in another folder: ${own(keyDir)} use --footage <that folder>` };
+    const off = !g.files.length && !g.songs.length && !g.reading ? leftOff(store, realFolder(dir)) : null;
+    if (!g.files.length && !g.songs.length) return { state: 'empty', project, line: g.reading ? `cut0 goes through the folder now, and has none of its clips yet: ${await short() ? `${SHORT}.` : 'on a Mac that is new to it, or full, that takes some minutes.'}${wishes ? ' Their message is kept, so leave it out now.' : ''} Run this beside your work, and it ends with the page once the clips are there: ${own(keyDir)} kit begin . --wait` : off ? leftOffLine(off, `${own(keyDir)} use --again`) : `None of the clips of ${project} lies in ${g.root}. If they are in another folder: ${own(keyDir)} use --footage <that folder>` };
     const of = g.files.filter((x) => !day || (x.filmed.day === date && (!clock || (x.filmed.clock ?? '') >= clock))); const clips = clipsOf(g, { of, names }); const songs = g.songs.map((s) => ({ ...s, name: nameOf(s.file) }));
     const begin = 'cut0 kit begin .';
     const { films } = readSentLedger(store, project); const newest = films.find((f) => f.current)?.name ?? films[0]?.name ?? null;
