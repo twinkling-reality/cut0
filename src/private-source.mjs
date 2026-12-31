@@ -41,7 +41,7 @@ const RESTS_ON = {
 // The words of an agent's that may be his, copied while he shared them: [what it gives as his, its own].
 const COPIES = {
   check_proposal: (p) => [p.quote, p.said, p.why],
-  lift_proposal: (p) => [p.why],
+  lift_proposal: (p) => [p.why, p.asked],
   conflict: (p) => [p.why],
   precedent: (p) => [p.text, ...listed(p.rejected).map((r) => r?.reason)],
   story_way: storyWords,

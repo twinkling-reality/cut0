@@ -236,6 +236,8 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
   me.parts = { rows, detail, ask, done };
   const drawIt = () => { if (S === me) page.draw(); };
   me.unfollow = followChats(me, { read: () => api.read(READS.chats(project)), on: () => page.front === me.room && groupOf(me.open)?.key === 'chats', load, draw: drawIt });
+  // Appearance chosen in another window of cut0: this row says it too.
+  me.unheard = globalThis.cut0Appearance?.heard(drawIt);
   me.room = {
     el: me.el, shows: true, sections, chosen: () => [S.open], first: firstOf,
     take(key) { openPart(key); }, load, ready, draw, commands: () => commandsOf(S.cur), command, key: onKey, back, hand: () => inHandOf(S.cur),
@@ -244,7 +246,7 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field') : !!S.editing),
     leave() { S.start = null; stopEditing(); },
     pick: filmPick,
-    end() { clearTimeout(me.timer); clearTimeout(me.soon); clearTimeout(me.still); me.unfollow?.(); S = null; },
+    end() { clearTimeout(me.timer); clearTimeout(me.soon); clearTimeout(me.still); me.unfollow?.(); me.unheard?.(); S = null; },
   };
   return me.room;
 }
@@ -777,6 +779,10 @@ function groupsOf() {
   const also = [...kindsOf(counts), only.video ? `${only.video} only in Final Cut` : null].filter(Boolean);
   film.push({ key: 'clips', name: 'Clips', value: st ? [String(counts.video ?? 0), ...also].join(', ') : '' });
 
+  // How cut0 looks on this screen, for every film: kept with the page or the app (appearance.js), never sent to cut0.
+  const looks = globalThis.cut0Appearance;
+  if (looks) film.push({ key: 'appearance', name: 'Appearance', sentence: 'Applies to every film on this device. System follows the light or dark setting of the device.', change: { kind: 'choice', options: LOOKS, now: looks.now(), pick: (v) => looks.set(v) } });
+
   // Footage: the folders the clips come from, the layers analysed.
   // A folder is said by its clips. One that is not in stands first and says how far it is, or what is
   // wrong, in the read's own words; on the right the numbers behind it, why, and what fixes it
@@ -1095,6 +1101,9 @@ function sections() {
 const SHORT_PX = 240;
 // Whether a change stands in the row itself, where its value stood: what is typed.
 const brief = (c) => ['text', 'number'].includes(c?.kind);
+// A choice of this screen alone, all of it in the row: pressed there, and in force at once.
+const LOOKS = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+const onSpot = (r) => !!r.change?.pick && r.change.kind === 'choice';
 const turns = (r) => r.change?.options === ON_OFF && typeof r.change.now === 'boolean';
 const inRow = (r) => !!r && S.editing?.key === r.key && ['text', 'number'].includes(S.editing.kind) && !S.editing.number && brief(r.change) && !(S.page.small && S.page.phase === 'one');
 const factsOf = (r) => (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, r.most ?? FACTS);
@@ -1164,7 +1173,13 @@ function drawRows(lay, part, cur) {
   },
   h('span', { class: 'st-name', text: r.name }),
   h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }));
-  const rowEl = (r) => (inRow(r) ? changing(r) : turns(r) ? switchRowEl(r) : plainRowEl(r));
+  const spotRowEl = (r) => h('div', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}`, 'data-row': r.key, onclick: () => choose(r.key) },
+    h('button', { type: 'button', class: 'st-row-hit', onclick: (ev) => { ev.stopPropagation(); choose(r.key); } }, h('span', { class: 'st-name', text: r.name })),
+    h('div', { class: 'st-seg', role: 'group', 'aria-label': r.name }, ...r.change.options.map(([v, word]) => h('button', {
+      type: 'button', class: `st-seg-btn${v === r.change.now ? ' on' : ''}`, 'data-sub-opt': `${r.key}:${v}`, 'aria-pressed': String(v === r.change.now), text: word,
+      onclick: (ev) => { ev.stopPropagation(); r.change.pick(v); choose(r.key); S.page.draw(); },
+    }))));
+  const rowEl = (r) => (onSpot(r) ? spotRowEl(r) : inRow(r) ? changing(r) : turns(r) ? switchRowEl(r) : plainRowEl(r));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const filmLabel = projectOf()?.title ?? S.title ?? 'This Film';
   // As long for the one as for the other, so that no row moves from one to the other.
@@ -1365,7 +1380,7 @@ function drawDetail(lay, r) {
     const showAction = !e && r.change && (
       ['do', 'act'].includes(r.change.kind)
       || ['text', 'number'].includes(r.change.kind)
-      || (r.change.kind === 'choice' && !turns(r) && (r.change.options?.length ?? 0) > 0)
+      || (r.change.kind === 'choice' && !turns(r) && !onSpot(r) && (r.change.options?.length ?? 0) > 0)
     );
     // A folder of footage has its way out of the film beside it.
     const does = [showAction ? doButton(r.change.label ?? 'Change', () => change(), { disabled: onItsWay(r) }) : null, !e && r.out ? doButton(TAKE_OUT, askOut, { 'data-out': 'ask', disabled: onItsWay(r) }) : null].filter(Boolean);
@@ -1632,7 +1647,8 @@ function pick(n) {
   }
   stopEditing();
   leaveAlone();
-  if (o.v === o.now) { S.page.draw(); return; }
+  if (o.from.pick) o.from.pick(o.v);
+  if (o.from.pick || o.v === o.now) { S.page.draw(); return; }
   return turn(r, o.from, o.v);
 }
 

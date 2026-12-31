@@ -27,6 +27,7 @@ import { createMouths } from './ingest/handlers/mouths.mjs';
 import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createLookHere } from './ingest/handlers/look-here.mjs';
 import { createMoments } from './ingest/handlers/moments.mjs';
+import { createLinks } from './ingest/handlers/links.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
 import { MOVED, createMoved } from './ingest/handlers/moved.mjs';
@@ -82,6 +83,7 @@ export function createIngest({
   const lookH = createLookHere(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const momentsH = createMoments(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   ctx.lookMoving = momentsH;
+  const linksH = createLinks(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
@@ -101,6 +103,8 @@ export function createIngest({
     'vlm-batch': vlmH.vlmBatch,
     'look-here': lookH.lookHere,
     moments: momentsH.moments,
+    links: linksH.links,
+    'link-words': linksH.linkWords,
     'visual-embed': carried('visual-embed', measuredOnce('visual-embed', seen(embedH.visualEmbed))),
     music: carried('music', measuredOnce('music', audioH.music)),
     segment: carried('segment', audioH.segment),
@@ -311,6 +315,8 @@ export function createIngest({
     cloudStarts: vlmH.cloudStarts,
     stopCloud: vlmH.stopCloud,
     stopMoments: momentsH.stop,
+    // The clips held beside each other for the links between them, where some of them were not yet (link-marks.mjs).
+    compareLinks(project) { const jobs = linksH.queue(project); if (jobs.length) wakeAll(); return jobs; },
     backfillFaces: backfills.backfillFaces,
     lookHere(project) { const job = lookH.queue(project); wakeAll(); return job; },
     queueAsset(project, asset, after = null) {

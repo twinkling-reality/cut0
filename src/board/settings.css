@@ -87,6 +87,9 @@
 .settings .st-seg-btn:hover { background: var(--hair); color: var(--ink); }
 .settings .st-seg-btn.on { background: var(--here); color: var(--page); }
 .settings .st-seg-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.settings .st-row > .st-seg { flex: none; flex-wrap: nowrap; margin-left: auto; }
+.settings .st-row > .st-seg > .st-seg-btn { height: 20px; }
+.page.small .st-row > .st-seg > .st-seg-btn { height: 32px; }
 .settings .st-num-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* The chosen setting: its name, then what its row does not say, as label and value rows. */

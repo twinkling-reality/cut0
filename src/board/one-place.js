@@ -10,6 +10,7 @@
 //
 // It closes with Escape or a press outside and keeps its place. Reads: /api/board/agent-work, /api/board/chats
 // and /api/board/setup. What waits, its words and the sending of an answer are the film's own (app.js).
+import { askQuestions, countWords } from './clip-questions-read.js';
 import { h, fill } from './view.js';
 import { frameOf, setCorner } from './frame.js';
 import { away, back, sheet } from './live.js';
@@ -87,6 +88,7 @@ async function read() {
   const project = D.project();
   // Nothing is asked before the page is let in and knows its film.
   if (project === undefined) return;
+  readClipQuestions(project);
   D.reading = true;
   D.at = Date.now();
   const q = new URLSearchParams({ project: project ?? '' });
@@ -112,6 +114,15 @@ async function read() {
   clearTimeout(D.timer);
   D.timer = setTimeout(read, D.again ? 0 : EVERY_MS);
   D.again = false;
+}
+
+// How many questions about clips are put to him now (clip-questions.js), read while the panel is open. Nothing waits for it.
+async function readClipQuestions(project) {
+  if (!P || !project) return;
+  const r = await askQuestions(D.api, project).catch(() => null);
+  if (!r || project !== D.project()) return;
+  F.clipQuestions = { of: project, n: r.questions.length };
+  if (P) draw();
 }
 
 // ---------- what is true ----------
@@ -224,7 +235,7 @@ function draw() {
   const mode = modeNow();
   P.column.setAttribute('aria-label', HEADINGS[mode]);
   fill(P.list, [F.away ? h('p', { class: 'place-away', text: AWAY(F.at ? agoOf(F.at) : 'now') }) : null,
-    ...(aboutHere()?.alone ? [] : mode === 'needs' ? [needsCard()] : mode === 'chats' ? [chatsCard(rows), doneCard(rows), filmsDone()] : [rows.some((r) => r.connected || works(r)) ? workingCard(rows) : chatsCard(rows), filmsDone()])]);
+    ...(aboutHere()?.alone ? [] : mode === 'needs' ? [needsCard()] : mode === 'chats' ? [chatsCard(rows), clipsCard(), doneCard(rows), filmsDone()] : [rows.some((r) => r.connected || works(r)) ? workingCard(rows) : chatsCard(rows), clipsCard(), filmsDone()])]);
   P.list.classList.add('scroll-fade');
   fadeHead(P.list);
   drawField(rows);
@@ -257,6 +268,12 @@ const step = (m, who = null) => h('button', { class: 'place-step', type: 'button
 const rest = (key, text) => h('div', { class: 'place-acts rest' }, h('button', { class: 'place-act place-more', type: 'button', 'data-more': key, text, onclick: () => { P.unfolded.add(key); draw(); } }));
 const card = (key, ...kids) => h('section', { class: 'place-card', 'data-card': key }, ...kids);
 const head = (text) => h('div', { class: 'place-head' }, h('h2', { text }));
+
+// The questions about his clips: how many, and the way to them.
+function clipsCard() {
+  const n = F.clipQuestions?.of === D.project() ? F.clipQuestions.n : 0;
+  return n ? card('clip-questions', h('button', { class: 'place-fold', type: 'button', 'data-act': 'clip-questions', onclick: leave(D.questions) }, h('h2', { text: countWords(n) }), h('span', { class: 'place-when', text: 'About Your Clips' }), icon('down'))) : null;
+}
 
 // Done today: one line with its counts; pressed, what was made, the newest first.
 function doneCard(rows) {

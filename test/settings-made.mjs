@@ -235,7 +235,8 @@ function stillsRead(m, who) {
 // 400 or more in `refused`.
 // What cut0 takes on this Mac, made up: 41 GB, 21 of them playback copies nobody played today.
 export const SPACE = { bytes: { copies: 22.3e9, backups: 6.3e9, record: 1.6e9, models: 8.3e9, old_records: 0, rest: 2.1e9 }, total: 40.6e9, free: 120e9, can_free: { copies: 960, bytes: 21.4e9 } };
-export async function serveSettings(m) {
+// looks: with the script that keeps Light and Dark, as the board's own first page has it (appearance.js).
+export async function serveSettings(m, { looks = false } = {}) {
   const acts = [];
   const reanalysed = [];
   const tried = [];
@@ -395,7 +396,7 @@ export async function serveSettings(m) {
     for await (const c of req) body += c;
     const json = (o, status = 200) => { if (status >= 400) refused.push(`${status} ${p}`); res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
     if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
-    if (p === '/settings-test.html') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(PAGE); }
+    if (p === '/settings-test.html') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(looks ? PAGE.replace('<link ', '<script src="/appearance.js"></script>\n<link ') : PAGE); }
     if (p.startsWith('/api/board/')) {
       reads.push(p + (url.search || ''));
       const needs = ['/api/board/state', '/api/board/film', '/api/board/folders', '/api/board/analyzers', '/api/board/stills-sent'];

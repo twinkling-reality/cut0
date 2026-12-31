@@ -10,9 +10,9 @@
    Glass, the hue of its own picture (film-card.js colourOf). White instead: each
    `color-mix(in oklab, var(--hue, var(--card)) 25%, var(--card))`. Grey to see through instead: each
    `rgb(17 18 18 / 0.045)`. */
-.chapters .card { --ground: var(--hue, var(--card)); }
-.chapters .card.folded { --ground: color-mix(in oklab, var(--hue, var(--card)) 50%, var(--card)); }
-.chapters .card { position: absolute; display: block; margin: 0; padding: 0; border: 0; border-radius: calc(var(--r) * 0.54); background: var(--ground); box-shadow: var(--lift); color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; transition: box-shadow 120ms ease-out, scale 120ms ease-out; }
+.chapters .card { --tint: light-dark(var(--hue, var(--card)), oklch(from var(--hue, var(--card)) min(l, 0.29) calc(c * 1.6) h)); --stands: var(--tint); }
+.chapters .card.folded { --stands: color-mix(in oklab, var(--tint) 50%, var(--card)); }
+.chapters .card { position: absolute; display: block; margin: 0; padding: 0; border: 0; border-radius: calc(var(--r) * 0.54); background: var(--stands); box-shadow: var(--lift); color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; transition: box-shadow 120ms ease-out, scale 120ms ease-out; }
 .chapters .card > * { pointer-events: none; }
 .chapters .card:hover { box-shadow: var(--lift-over); }
 .chapters .card:active { scale: 0.985; }
@@ -167,7 +167,7 @@
 :is(.chapters, .cut-strip) .chapter-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
 :is(.chapters, .cut-strip) .chapter-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
 /* The small panel: a card, lifted more than the others since it lies over them; squircle 22, padding 16 and 12 between pieces. Its bottom edge is fixed; it grows upward. */
-.chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
+.chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--float); box-shadow: var(--lift-over); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
 @supports (corner-shape: squircle) { .chapters .chapter-ask { corner-shape: squircle; border-radius: 22px; } }
 .chapters .chapter-ask p { margin: 0; }
 /* 1. The heading: what it is about, in capitals; the place among the exchanges at its right end. */

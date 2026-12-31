@@ -289,7 +289,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       return { kind: 'placement', project: a.project, ref: a.project, class: 'D', payload: { project: a.project, identity, ...(outlet ? { outlet } : {}), ...relayedBy(env) } };
     },
     lift(env, a = {}) {
-      if (env.actor !== 'owner') throw new Refusal({ field: 'lift', fix: 'only the owner lifts a precedent, on the board. Propose one with lifts: [{"precedent", "level", "works", "why"}].' }, 403);
+      if (env.actor !== 'owner') throw new Refusal({ field: 'lift', fix: 'only the owner lifts a precedent, on the board. Propose one with lifts: [{"precedent", "level", "works" or "asked", "why"}].' }, 403);
       const c = checker();
       if (a.decline !== undefined) {
         const r = recordRow(a.decline, 'lift_proposal');
@@ -530,8 +530,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       };
     },
     lift_proposal(env, a = {}) {
-      needObj(a, 'lift', 'lift is {"precedent", "level", "works", "precedents"?, "why"}.');
-      rejectExtra(env, a, ['precedent', 'level', 'works', 'precedents', 'why'], 'lift');
+      needObj(a, 'lift', 'lift is {"precedent", "level", "works" or "asked", "precedents"?, "why"}.');
+      rejectExtra(env, a, ['precedent', 'level', 'works', 'asked', 'precedents', 'why'], 'lift');
       const c = checker();
       const p = precedentRow(a.precedent);
       if (!p) throw new Refusal({ field: 'precedent', fix: `precedent ${JSON.stringify(a.precedent)} does not exist.` }, 404);
@@ -539,11 +539,13 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       const from = precedentLevelOf(db, p.id).level;
       const level = LEVELS.includes(a.level) && rank(a.level) > rank(from) ? a.level : c.fail('level', `level is one above ${p.id}'s level (${from}): ${LEVELS.filter((l) => rank(l) > rank(from)).join(', ')}.`);
       const works = Array.isArray(a.works) ? [...new Set(a.works)] : [];
-      if (!works.length || works.length > 50) c.fail('works', 'works lists the other works (project ids) where the owner made the same call: 1 to 50.');
+      // What the owner said in chat when they asked for it to hold wider: that stands for works where the call came up. It only asks them.
+      const asked = c.text(a.asked, 'asked', { max: 2000 });
+      if (!asked && (!works.length || works.length > 50)) c.fail('works', 'works lists the other works (project ids) where the owner made the same call: 1 to 50. If the owner asked for it to hold wider, give their words, letter for letter, as asked in place of works.');
       const here = at(p.project);
       works.forEach((w, i) => {
         if (typeof w !== 'string' || !hears(w) || !get('SELECT id FROM projects WHERE id = ?', w)) return c.fail(`works[${i}]`, `work ${JSON.stringify(w)} does not exist.`);
-        if (w === p.project) return c.fail(`works[${i}]`, `${w} is the precedent's own work: cite the other works where the call came up.`);
+        if (w === p.project) return c.fail(`works[${i}]`, `${w} is the precedent's own work: cite the other works where the call came up, or, if the owner asked for it to hold wider, give their words as asked.`);
         const there = at(w);
         if (level === 'identity' && (!here || there?.identity !== here.identity)) return c.fail(`works[${i}]`, `${w} is not in the same identity as ${p.project}: an identity rule rests on works of that identity.`);
         if (level === 'outlet' && (!here?.outlet || there?.outlet !== here.outlet)) return c.fail(`works[${i}]`, `${w} is not on the same outlet as ${p.project}.`);
@@ -556,7 +558,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       });
       const why = c.text(a.why, 'why', { required: true, max: 2000, fix: 'add why: what recurs across the works.' });
       c.done();
-      return { kind: 'lift_proposal', project: p.project, ref_prefix: PREFIX.lift_proposal, class: 'D', payload: { precedent: p.id, from, level, works, ...(evidence.length ? { precedents: evidence } : {}), why } };
+      return { kind: 'lift_proposal', project: p.project, ref_prefix: PREFIX.lift_proposal, class: 'D', payload: { precedent: p.id, from, level, works, ...(asked ? { asked } : {}), ...(evidence.length ? { precedents: evidence } : {}), why } };
     },
     conflict(env, a = {}) {
       needObj(a, 'conflict', 'conflict is {"between", "why"}.');

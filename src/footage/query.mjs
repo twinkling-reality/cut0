@@ -88,6 +88,7 @@ function liveFilmUsedAssets(store, project) {
 function storedFacts(store, project, reader) {
   const by = new Map();
   for (const rf of store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 })) {
+    if (rf.kind === 'question') continue; // what somebody asks about a clip is nothing that is in it (clip-questions)
     if (rf.checked === 'rejected' || rf.superseded_by) continue;
     if (!canSeeClass(reader, project, rf.class)) continue;
     if (!reader.owner && !recordUnderHold({ in_s: rf.from_s, out_s: rf.to_s }, store.heldOf(rf.asset))) continue;

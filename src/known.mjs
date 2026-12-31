@@ -4,7 +4,8 @@
 //   seen in motion         every place of it where something happens was looked at in motion (seen-moving.mjs)
 //   heard clearly          of the lines somebody says, those heard clearly (footage/doubt.mjs), which does not say that the words are right.
 //                          In lines and not in clips: a clip with one line lost in the wind and nine clear ones is neither clear nor unsure
-//   confirmed by a person  a person, and no agent or model, said what happens in it (happenings/theirs.mjs)
+//   confirmed by a person  a person, and no agent or model, said what happens in it (happenings/theirs.mjs), or answered what cut0 could
+//                          not know of it (clip-questions). Who somebody is says nothing of what happens, and does not count
 //
 // "950 of 951 looked at" was once taken for "understood", and two films were made of it that fell through: the clips had been
 // described from stills, nobody had seen them move, and most of what is said was unsure. So every answer that says how much of a
@@ -22,6 +23,7 @@ import { OWNER_READER } from './footage/common.mjs';
 import { NOT_MEASURED, doubtsOf, unsureOf } from './footage/doubt.mjs';
 import { groupsOf, readHappenings, seenByClip } from './happenings.mjs';
 import { heardRange, overlaps } from './holds.mjs';
+import { answeredClips } from './clip-questions/answers.mjs';
 import { forgettable } from './newest.mjs';
 import { movingByClip } from './seen-moving.mjs';
 import { wordsByClip } from './words-read.mjs';
@@ -58,14 +60,14 @@ function all(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const words = wordsByClip(store, project, { owner: !!reader.owner }); const hash = store.head?.()?.hash ?? null;
   const was = kept.get(happenings); if (was && was.words === words && was.hash === hash && hash !== null) return was;
   const seen = seenByClip(store, project, reader); const moved = movingByClip(store, project); const files = new Map(groupsOf(store, project).items.map((x) => [x.id, x.files])); const talk = newest(store, project, 'speech.text');
-  const sure = sureness(store, project, { talk, sound: newest(store, project, 'sound.windows') }); const out = { words, hash, clips: [], of: new Map(), happenings: new Map(), sure };
+  const sure = sureness(store, project, { talk, sound: newest(store, project, 'sound.windows') }); const answered = answeredClips(store); const out = { words, hash, clips: [], of: new Map(), happenings: new Map(), sure };
   for (const h of happenings) {
     const mine = [];
     for (const c of h.clips) {
       if (c.held === 'held') continue; const its = files.get(c.asset) ?? [c.asset]; const best = Math.max(-1, ...its.map((f) => MOVED.indexOf(moved.get(f)?.state)));
       const k = {
         asset: c.asset, stills: seen.has(c.asset), motion: c.photo ? 'photo' : MOVED[best] ?? 'not_looked', ...(c.photo ? { words: 'photo' } : wordsKnown(its, words, sure)),
-        person: (c.by === 'person' && !!c.what) || its.some((f) => h.raw.confirmed.has(f)),
+        person: (c.by === 'person' && !!c.what) || its.some((f) => h.raw.confirmed.has(f) || answered.has(f)),
       };
       mine.push(k); out.clips.push(k); for (const f of its) out.of.set(f, k);
     }

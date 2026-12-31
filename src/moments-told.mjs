@@ -2,6 +2,8 @@
 // how far the clips were looked at for it (moments-read.mjs). The answer first: how many there are and what is not known.
 //
 //   read("cut0://turns/<project>?kind=joke&q=boat&asset=<id>&limit=40")
+import { answersOf } from './clip-questions/answers.mjs';
+import { waitsTold } from './clip-questions/told.mjs';
 import { ASSET_ID } from './records.mjs';
 import { Refusal } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
@@ -35,10 +37,12 @@ export function tellTurns(store, project, { limit = FEW, kind = null, asset = nu
   const fit = all.filter((m) => (!kind || m.kind === kind) && words.every((w) => says(m).includes(w))).sort((a, b) => at.get(a.asset) - at.get(b.asset) || a.turn.at_s - b.turn.at_s);
   const moving = movingByClip(store, project); const states = mine.map((id) => moving.get(id)?.state ?? null); const of = (s) => states.filter((x) => x === s).length; const [seen, partly, nothing] = [of('seen'), of('partly'), of('nothing_measured')]; const not = mine.length - seen - partly - nothing;
   const kept = fit.filter((m) => m.words_kept).length;
+  // What the person answered about it stands over what a model takes one to have to know.
+  const saidOf = (m) => { const l = answersOf(store, project, m.asset, reader).filter((a) => a.said && a.in_s < m.after.to_s && a.out_s > m.before.from_s).map(({ question, said, at }) => ({ question, said, at })); return l.length ? { person_says: l } : {}; };
   const line = [`${count(fit.length, 'moment')}${kind || q ? ` of ${count(all.length, 'moment')} fit` : ''} from ${count(mine.length, 'video')}: ${seen} seen in motion, ${partly} in part, ${not} not yet${nothing ? `, and in ${nothing} nothing was measured to look at` : ''}`,
     ...(not + partly ? ['a clip that was not seen in motion may have moments nobody knows of'] : []), ...(kept ? [`of ${kept} only the seconds are told: they were written with spoken words the person does not share`] : [])].join('; ');
   return {
-    project, line: `${line}.`, moments: fit.slice(0, limit).map(({ heard, words_kept, said, id, ...m }) => ({ ...m, ...(words_kept ? { words_kept } : {}), ...(said?.length ? { said_at: said, words: `cut0://speech/${project}?asset=${m.asset}` } : {}) })), ...(fit.length > limit ? { left_out: fit.length - limit } : {}),
-    ...(fit.length ? { by: BY } : {}), ...(not + partly ? { look: `ingest {"project": "${project}", "layer": "moments"${asset ? `, "assets": ["${asset}"]` : ''}} has the model on this Mac look, when nothing else is to be done and about as long as the footage lasts; "stop": true ends it, and what was seen stays` } : {}),
+    project, line: `${line}.`, moments: fit.slice(0, limit).map(({ heard, words_kept, said, id, ...m }) => ({ ...m, ...saidOf(m), ...(words_kept ? { words_kept } : {}), ...(said?.length ? { said_at: said, words: `cut0://speech/${project}?asset=${m.asset}` } : {}) })), ...(fit.length > limit ? { left_out: fit.length - limit } : {}),
+    ...waitsTold(store, project, reader, asset), ...(fit.length ? { by: BY } : {}), ...(not + partly ? { look: `ingest {"project": "${project}", "layer": "moments"${asset ? `, "assets": ["${asset}"]` : ''}} has the model on this Mac look, when nothing else is to be done and about as long as the footage lasts; "stop": true ends it, and what was seen stays` } : {}),
   };
 }

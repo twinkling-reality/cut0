@@ -64,6 +64,30 @@ name. A name you give on the page is yours: an agent reads how they look, until 
 `cut0://presence/<project>` counts from these lines too who is seen how long, and who least. Where faces are looked for, those
 count, and the lines add to them only people the faces know by the same name.
 
+## What only you can tell
+
+Some things are in neither the picture nor the words: why everybody laughs, what a joke is about, who the man in the red hat is.
+cut0 asks you those, one short question at a time, with the clip playing beside it. It asks only about what it knows that it does
+not know:
+
+| It asks | When |
+| --- | --- |
+| What others need to know to get a joke, or to understand a moment | A [moment](media.md#moments) says that one has to know something first |
+| What is funny | Somebody laughs, the seconds were seen in motion, and no line and no turn comes before it |
+| What is said | A line is unsure, and it matters: a laugh or a turn is at it, the film plays it, or you kept it |
+| Who somebody is | Somebody without a name is in three happenings or more |
+| Whether there is a story to a thing | It comes back in three happenings or more, on several days |
+| What an agent wrote | It added a range fact of the kind `question`: the label is the question, `value` may have `quote` and up to three `answers` |
+
+A clip has one question at most, and the same question about several clips is asked once. What the film plays comes first, then what
+you kept. No more than five are offered in half a day. Nothing is asked about what is held back.
+
+Your answer stands with the clip as your words, with the time, in every film that uses the same file. The clip then counts as
+Confirmed by You, unless the question was about a person or a thing. Agents have it as `person_says` with the clip, the moment and
+the happening, and a search finds it. An answer about spoken words is as private as those words, and a name as private as a name:
+an agent that may not have them is told only that you answered. While a question is open agents read it as `waits_for_person`, with
+the line that they are not to guess at it. One you skipped comes back only once something new is known of it.
+
 ## Who may see what
 
 The grouping is the same for you and for your agents. An agent is told only of the clips it may see: a clip you hold

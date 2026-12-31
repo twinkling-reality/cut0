@@ -118,7 +118,7 @@ test('its address opens the same clips on the board, in order, and plays the cho
   try {
     // Without the owner's session it shows nothing of the film, and says the way in.
     await p.tab.navigate(open);
-    assert.match(await p.until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkRun this in Terminal and open the link it prints\..* board-link /);
+    assert.match(await p.until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkThis browser is not signed in\. Run a command in Terminal, then open the link it prints\..* board-link /);
     await p.signIn();
     await p.open(open, 2);
     assert.equal(await p.ev('return document.querySelector("[data-view=shown] .frame-line-left").textContent'), `${TITLE}2 clips, 1 not in cut0`);

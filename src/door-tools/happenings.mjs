@@ -2,6 +2,7 @@
 // or two for each thing that happened with its best seconds, and /<happening> has the clips of one. The page gets every
 // field (happenings.mjs); an agent gets those it can use, and only what it may see.
 import { onlyTakes } from '../addresses.mjs';
+import { answerLine, answersOf } from '../clip-questions/answers.mjs';
 import { HP, lookedBy, saidBy } from '../happenings/store.mjs';
 import { minutesOf } from '../happenings/evening.mjs';
 import { inFilm } from '../happenings/in-film.mjs';
@@ -51,7 +52,7 @@ export function happeningsForAgent(store, uri, reader) {
     if (!HP.test(id)) throw new Refusal({ field: 'uri', fix: `a happening is named like hp0123456789, as cut0://happenings/${project} lists them.` });
     const now = happeningNow(store, project, id); const h = now && happenings.find((x) => x.id === now.id);
     if (!h) throw new Refusal({ field: 'uri', fix: `there is no happening ${id} in this film: cut0://happenings/${project} lists them.` }, 404);
-    const { clips, ...rest } = shortOf(h, known.get(h.id)); const marks = (c) => ({ known: clipSaid(knownOfClip(store, project, c.asset, reader)) });
+    const { clips, ...rest } = shortOf(h, known.get(h.id)); const marks = (c) => { const l = answersOf(store, project, c.asset, reader).filter((a) => a.said); return { known: clipSaid(knownOfClip(store, project, c.asset, reader)), ...(l.length ? { person_says: l.map(answerLine) } : {}) }; };
     const { rows, code } = sheetsOf(store, project, reader, { ids: [h.id] })[0]; const row = new Map(rows.flatMap((r) => r.clips.map((c) => [c.asset, r.n])));
     return fitList({ uri, ...rest, clips_in_it: h.clips.length, ...(minutesOf(h) ? { minutes: minutesOf(h) } : {}), ...(h.id === id ? {} : { was: `${id} is ${h.id} now` }), clips: h.clips.map((c) => ({ row: `A${row.get(c.asset)}`, ...clipOf(c), ...marks(c) })), to_change: `look_at_happenings, form "A ${h.id}.${code}" and under it what is to be changed: A3 | a better line, part A5, move A3 to <another>, join A <another>, take back A3` }, 'clips', MOST);
   }

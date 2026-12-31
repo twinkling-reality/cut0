@@ -75,15 +75,18 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       const [ask, card, whole] = await p.ev(LOOK('.place-button', '.card .picture-play', '.frame-line .play-button'));
       assert.deepEqual(Object.fromEntries(Object.keys(ASK).map((k) => [k, ask[k]])), ASK, 'the Ask button, as it is');
       assert.ok(ask.boxShadow !== 'none', 'with its shadow at rest');
-      assert.deepEqual([card, whole], [ask, ask], 'a card\'s Play and Play film look as the Ask button does');
+      assert.deepEqual(whole, ask, 'Play film looks as the Ask button does');
+      // On a picture it is the same button in smoked glass, so that no white plate covers what was filmed.
+      const onPicture = { ...ask, backgroundColor: 'rgba(22, 24, 26, 0.62)', color: 'rgb(255, 255, 255)', boxShadow: 'rgba(255, 255, 255, 0.14) 0px 0px 0px 1px inset' };
+      assert.deepEqual(card, onPicture, 'a card\'s Play has the Ask button\'s shape, on the glass of a player\'s signs');
       await p.press('.card[data-key="part:p2"] .picture-play', 300);
       s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player?.t > 0.3 && s;`);
       assert.deepEqual([s.player.part, s.player.plays, s.player.paused, s.open], ['Ferry', 'pv-p2', false, null], 'it plays, and nothing opened');
       assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'while it plays no card shows its Play, and no corner mark stands past the player');
       assert.equal(s.playerPlay, 'Pause', 'the player carries its own Pause');
       await p.tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 790 });
-      const [askNow, inPlayer] = await p.ev(LOOK('.place-button', '.film-player .picture-play'));
-      assert.deepEqual(inPlayer, askNow, 'and it looks as the Ask button does');
+      const [inPlayer] = await p.ev(LOOK('.film-player .picture-play'));
+      assert.deepEqual(inPlayer, onPicture, 'and it looks as a card\'s Play does');
       await p.press('.film-player .picture-play', 300);
       s = await seen();
       assert.deepEqual([s.player.paused, s.playerPlay], [true, 'Play'], 'its Pause stands it still');

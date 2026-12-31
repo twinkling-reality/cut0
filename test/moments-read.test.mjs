@@ -97,7 +97,7 @@ test('nothing held back is shown, told, or written when it is held while the mod
 test('what was told with spoken words beside it is given to nobody who may not have the words: only its seconds and its kind', async () => {
   const { store } = film('turns-words'); const id = madeClip(store, 'trip', { n: 1, long: 12, said: [[4, 'speaker-1', 'I never fall off this']], bursts: [[7, 9]] }); await look(store, id, model(fallsAt(7)));
   const heard = tellTurns(store, 'trip', parseTurns(new URLSearchParams()), HEARS); assert.match(heard.moments[0].turn.what, /falls into/); assert.match(heard.moments[0].words, /cut0:\/\/speech\/trip/); assert.match(heard.by, /look before you rely/);
-  const deaf = tellTurns(store, 'trip', parseTurns(new URLSearchParams()), DEAF); assert.equal(deaf.moments.length, 1); assert.equal(deaf.moments[0].kind, 'joke'); assert.ok(deaf.moments[0].turn.at_s); assert.doesNotMatch(JSON.stringify(deaf), /never|falls|hat/); assert.match(deaf.line, /does not share/);
+  const deaf = tellTurns(store, 'trip', parseTurns(new URLSearchParams()), DEAF); assert.equal(deaf.moments.length, 1); assert.equal(deaf.moments[0].kind, 'joke'); assert.ok(deaf.moments[0].turn.at_s); assert.doesNotMatch(JSON.stringify(deaf), /never|falls|\bhat\b/); assert.match(deaf.line, /does not share/);
   assert.doesNotMatch(JSON.stringify(store.listObservations({ project: 'trip', name: 'moment.turn', full: true }).map((o) => o.class)), /D/); store.close();
 });
 

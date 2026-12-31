@@ -21,6 +21,7 @@ export const messagePage = ({ title, line = null, action = null, again = null })
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${again ? `<meta http-equiv="refresh" content="${again}">\n` : ''}<title>cut0</title>
+<script src="/appearance.js"></script>
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/chapters.css">
 <main id="board" class="canvas"><section class="only${again ? ' waits' : ''}">${again ? logoHtml() + lineNow() : '<img class="only-name" src="/name.svg" alt="cut0">'}<h1 class="only-title">${title}</h1>${line ? `<p class="only-line">${line}</p>` : ''}${action ? `<a class="only-action" href="${action.href}">${action.label}</a>` : ''}</section></main>

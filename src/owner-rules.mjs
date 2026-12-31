@@ -497,7 +497,7 @@ export function createOwnerRules({ store }) {
         const words = t && t.status === 'standing' ? wordsOf(t) : null;
         if (!words || rank(t.level) >= rank(p.level)) continue;
         const stands = now.find((x) => x.id === t.id);
-        out.push({ id: r.id, from: 'lift', time: r.time, text: words.text, base: stands ? measuresOf(stands) : [], ...(stands && canMeasure(stands).length ? { not_yet: true } : {}), quote: null, by: byOf(r.author), why: p.why ?? null, level: p.level, precedent: t.id });
+        out.push({ id: r.id, from: 'lift', time: r.time, text: words.text, base: stands ? measuresOf(stands) : [], ...(stands && canMeasure(stands).length ? { not_yet: true } : {}), quote: !reader && p.asked && onRecord(project, p.asked, p) ? p.asked : null, ...(p.asked ? { told: true } : {}), by: byOf(r.author), why: p.why ?? null, level: p.level, precedent: t.id });
       }
       const taken = [];
       for (const s of suggestionsOf(db, project)) {

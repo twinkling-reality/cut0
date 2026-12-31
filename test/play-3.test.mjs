@@ -17,7 +17,7 @@ const SEEN = `const v = document.querySelector('.lib-large video'); const b = do
   return { play: b?.getAttribute('aria-label') ?? null, video: !!v, t: v?.currentTime ?? null, paused: v?.paused ?? null, corner: at && pic ? [Math.round(at.left - pic.left), Math.round(pic.bottom - at.bottom)] : null };`;
 // How the Play looks, as the page draws it.
 const LOOK = `const e = document.querySelector('.lib-large .picture-play'); const s = getComputedStyle(e);
-  return { size: [s.width, s.height], round: parseFloat(s.borderTopLeftRadius) >= 20, color: s.color, glass: s.backgroundColor, sign: e.querySelector('.icon')?.dataset.icon };`;
+  return { size: [s.width, s.height], corner: s.borderTopLeftRadius, color: s.color, glass: s.backgroundColor, sign: e.querySelector('.icon')?.dataset.icon };`;
 
 test('a press on Footage\'s large picture plays and pauses it; its Play is always there and says Pause while it plays', { skip, timeout: 120000 }, async () => {
   const clipDir = tmpDir('play-3-clip');
@@ -48,7 +48,7 @@ test('a press on Footage\'s large picture plays and pauses it; its Play is alway
     await wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-facts [data-row]')");
     let s = await seen();
     assert.deepEqual([s.play, s.video, s.corner], ['Play', false, [12, 12]], 'at rest: Play at the picture\'s lower left, inside it');
-    assert.deepEqual(await ev(LOOK), { size: ['40px', '40px'], round: true, color: 'rgb(255, 255, 255)', glass: 'rgba(22, 24, 26, 0.62)', sign: 'play' }, 'the Play is the film player\'s own');
+    assert.deepEqual(await ev(LOOK), { size: ['40px', '40px'], corner: '6px', color: 'rgb(255, 255, 255)', glass: 'rgba(22, 24, 26, 0.62)', sign: 'play' }, 'the Play is the film player\'s own');
     // The picture itself, away from its Play.
     await press('.lib-large', 0.75, 0.3);
     s = await wait(`const s = (() => { ${SEEN} })(); return s.t > 0.3 && s;`);

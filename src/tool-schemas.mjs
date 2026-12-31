@@ -263,7 +263,7 @@ export const FULL_TOOLS = [
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}], made: {clips, file, ai_made, principle}} (made: the clips that came out of it, the tries before too, and the working file, or the folder with all that made it, by its place in the film\'s folder, so that what they love of it is told with how it was made; principle: what makes it work, in one sentence that says nothing of its look, as far as their words show it, else left out); actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
-      + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
+      + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works | asked, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred, or their own words asking for it); '
       + 'check_proposals {measure, its numbers and words, quote, said, acts, precedent, why} (suggest a check to the owner: it rests on his own words, quote, and where he said them, said; or on what he did, acts: at least three ids from cut0://acts/<project> that point the same way; or on both; a shot length outside the shots it cites needs a why that says where the number comes from; it changes nothing until he accepts it, and one he declined is not offered again, from the same words or the same acts); '
       + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}; '
       + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
@@ -645,10 +645,10 @@ export const FULL_TOOLS = [
             type: 'object',
             properties: {
               precedent: { type: 'string' }, level: { type: 'string', enum: ['work', 'outlet', 'identity', 'person'] },
-              works: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' } },
+              works: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' } }, asked: { type: 'string', maxLength: 2000 },
               precedents: { type: 'array', maxItems: 50, items: { type: 'string' } }, why: { type: 'string' },
             },
-            required: ['precedent', 'level', 'works', 'why'],
+            required: ['precedent', 'level', 'why'],
             additionalProperties: false,
           },
         },
