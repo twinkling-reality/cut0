@@ -80,6 +80,15 @@ test('a command that takes more memory than a job may is stopped, with the limit
   assert.match(said.join('\n'), /^Stopped: it took 0\.\d GB of memory and a job may take 0\.2 GB\. Make it smaller, or ask the owner to change it in Settings, This Mac\.$/m);
 });
 
+test('a command that is stopped because the Mac ran short of memory ends with 137, never as if it had gone well', async () => {
+  const k = keys('run-short'); const said = []; let short = false; setTimeout(() => { short = true; }, 2500).unref();
+  const code = await runCommand([process.execPath, fixture('takes.mjs'), '1300', '64'], {
+    dir: path.join(k, 'this-mac'), say: (l) => said.push(l), stdio: 'ignore', env: { ...process.env, CUT0_RUN: '' },
+    limits: () => ({ jobs_at_once: 1, job_memory_gb: 8, job_minutes: 5, free_memory_gb: short ? 100000 : 0 }),
+  });
+  assert.equal(code, 137); assert.match(said.join('\n'), /^Stopped: this Mac was running out of memory\. Run it again when less is going on, or make it smaller\.$/m);
+});
+
 test('a command that runs too long is stopped, 124', async () => {
   const k = keys('run-time');
   const m = mark(1);

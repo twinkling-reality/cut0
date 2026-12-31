@@ -6,17 +6,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectClipProfiles, profileCacheStats } from '../src/footage/profile-cache.mjs';
 import { groupsOf } from '../src/happenings.mjs';
-import { asKind, filmReady, readyAhead } from '../src/kept-over.mjs';
+import { asKind, filmReady, putAgain, readyAhead } from '../src/kept-over.mjs';
 import { forgetAll } from '../src/newest.mjs';
 import { readKey } from '../src/key-folder.mjs';
 import { createOwnerIngest } from '../src/ingest/owner.mjs';
-import { DAEMON, openStore } from '../src/store.mjs';
+import { DAEMON, extractorActor, openStore } from '../src/store.mjs';
 import { boardGet, mint, startTestDaemon, tmpDir, tool } from './helpers.mjs';
 import { makeRealSize, SIZE } from './real-size-made.mjs';
 
 const HOLD = Object.freeze({ workFolders: false, claudeCode: false, fcpWatch: false, aheadMs: 3600000 });
 const project = 'film'; const dataDir = tmpDir('kept-over'); const file = path.join(dataDir, 'cut0.db');
-const TWO = ['O', '111'];
+const TWO = ['O', '111']; const MADE = extractorActor('meta', 'made up', '2');
 let d = await startTestDaemon('kept-over', { ...HOLD, dataDir }); await d.ingest.stop();
 const film = makeRealSize(d.store, { project, size: { ...SIZE, clips: 180, parts: 2, versions: 2, shots: 8, reads: 1 } });
 for (const n of [0, 1]) d.store.addFolder(DAEMON, project, { path: `/made-up/day${n}` });
@@ -93,4 +93,12 @@ test('ahead of any question the film something happened in last is read, and oth
   const store = open(); for (const id of ['older', 'oldest']) if (!store.getProject(id)) store.createProject(DAEMON, { id, title: 'Made up' });
   const order = async (room) => { const seen = []; await readyAhead(store, { signal: new AbortController().signal, room, first: async (id) => { seen.push(id); } }); return seen; };
   const all = await order(() => true); assert.equal(all.length, store.db.prepare('SELECT count(*) AS n FROM projects').get().n); assert.deepEqual(await order(() => false), [all[0]]); store.close();
+});
+
+test('while clips are being read it is put down again, so that the next start need not work it out', async () => {
+  const a = await start(); const said = []; const headId = () => a.store.db.prepare("SELECT rowid AS id FROM kept_over WHERE what = 'head'").get().id; const was = headId();
+  const more = (n) => { for (const { id } of a.store.listAssets(project).slice(0, n)) a.store.observe(a.store.startRun(MADE, project, { asset: id, params: {} }), [{ name: 'meta.camera', value: { make: 'MadeCam', model: 'MC-9' } }]); };
+  more(10); assert.deepEqual(await putAgain(a.store, { log: (l) => said.push(l) }), []); assert.equal(headId(), was);
+  more(60); assert.deepEqual(await putAgain(a.store, { log: (l) => said.push(l) }), [project]); assert.notEqual(headId(), was); assert.deepEqual(said, []); a.store.close();
+  const b = await start(); b.store.close(); assert.ok(b.stats.every((s) => s.assets_built === 0), JSON.stringify(b.stats)); assert.deepEqual(b.of, anew());
 });

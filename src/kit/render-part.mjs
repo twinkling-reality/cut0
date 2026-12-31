@@ -109,6 +109,7 @@ function broughtTo(color, { light, isImage, matrix, range }) {
   return [...(light === 'sdr' ? [...plain, 'format=p010le', 'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv'] : ['format=p010le']), 'hwupload', `scale_vt=${to}`, 'hwdownload', 'format=p010le'];
 }
 
+const OTHER_SHAPE = 0.02;
 function buildVideoFilter(row, { width, height, rate, color = 'sdr', codec = 'h264', brought = [], frame = null }) {
   const filters = [];
   const framing = String(row.framing || 'fill').trim().toLowerCase();
@@ -157,21 +158,23 @@ function buildVideoFilter(row, { width, height, rate, color = 'sdr', codec = 'h2
 
 // What is known of a file before it is cut from: a still, whether it has sound, its light and its
 // colours (as it says of itself), how long it is and how long one of its
-// pictures stands, in seconds (null where that is not said).
+// pictures stands, in seconds, and how wide it is for its height as it is seen (null where that is not said).
 async function probeFile(filePath) {
-  const none = { isImage: false, hasAudio: false, light: 'sdr', matrix: null, range: null, long: null, one: null };
-  if (IMAGE_EXTS.has(path.extname(filePath).toLowerCase())) return { ...none, isImage: true };
+  const none = { isImage: false, hasAudio: false, light: 'sdr', matrix: null, range: null, long: null, one: null, shape: null };
+  const isImage = IMAGE_EXTS.has(path.extname(filePath).toLowerCase());
   try {
     const p = await probeMedia(filePath);
     const streams = Array.isArray(p?.streams) ? p.streams : [];
     const vs = streams.find((s) => s.codec_type === 'video');
     const as = streams.find((s) => s.codec_type === 'audio');
     const light = vs?.color_transfer === 'arib-std-b67' ? 'hlg' : vs?.color_transfer === 'smpte2084' || vs?.color_primaries === 'bt2020' ? 'hdr' : 'sdr';
+    const turned = Math.abs(Number((vs?.side_data_list ?? []).find((x) => x.rotation !== undefined)?.rotation ?? 0)) % 180 === 90; const [w, h] = turned ? [vs?.height, vs?.width] : [vs?.width, vs?.height]; const shape = w > 0 && h > 0 ? w / h : null;
+    if (isImage) return { ...none, isImage, shape };
     const [n, d] = String(vs?.avg_frame_rate ?? '').split('/').map(Number);
     const long = Number(vs?.duration ?? p?.format?.duration);
-    return { ...none, hasAudio: !!as, light, matrix: vs?.color_space ?? null, range: vs?.color_range ?? null, long: long > 0 ? long : null, one: n > 0 && d > 0 ? d / n : null };
+    return { ...none, hasAudio: !!as, light, matrix: vs?.color_space ?? null, range: vs?.color_range ?? null, long: long > 0 ? long : null, one: n > 0 && d > 0 ? d / n : null, shape };
   } catch {
-    return none;
+    return { ...none, isImage };
   }
 }
 
@@ -264,7 +267,7 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
   try {
     const known = new Map();
     const probed = async (f) => {
-      if (!known.has(f)) known.set(f, JSON.parse(fs.readFileSync(await kept.of(['probe', 3], [f], 'json', async (to) => fs.writeFileSync(to, JSON.stringify(await probeFile(f)))), 'utf8')));
+      if (!known.has(f)) known.set(f, JSON.parse(fs.readFileSync(await kept.of(['probe', 4], [f], 'json', async (to) => fs.writeFileSync(to, JSON.stringify(await probeFile(f)))), 'utf8')));
       return known.get(f);
     };
     const looks = looksAs(color, codec);
@@ -285,8 +288,9 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
       const seconds = (to - from) / fpsNum;
       if (!s.src) return { files: [], input: ['-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${rate}:d=${seconds.toFixed(6)}`], filter: looks.filter };
       const info = await probed(s.src);
-      // A ready-made piece is as it is to be seen: the speed and the framing of the shot under it are in it already.
-      const row = s.piece ? {} : s.row;
+      // A ready-made piece is as it is to be seen: the speed and the framing of the shot under it are in it already. One of another shape than the
+      // film is shown whole, with bars.
+      const row = !s.piece ? s.row : info.shape && Math.abs(info.shape / (width / height) - 1) > OTHER_SHAPE ? { framing: 'fit' } : {};
       const speed = Number.isFinite(row.speed) && row.speed > 0 ? row.speed / 100 : 1;
       const brought = broughtTo(color, info);
       const look = buildVideoFilter(row, { width, height, rate, color, codec, brought, frame });

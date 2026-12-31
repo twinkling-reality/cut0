@@ -60,6 +60,7 @@ Of a cut that was sent, much more can be said, by its clock too (`1:12: half as 
 
 A list can be read and changed by hand as well: [what each column is](../reference/list-of-shots.md). What it cannot say (another
 colour, a title) you make as a movie of the same length and name in `PIECES.tsv`: the list, your file, and from which frame to which it stands in.
+The framing of the shot under it does not count for it. A piece of another shape than the film is shown whole, with bars.
 
 `cut0 kit song . --names` says the songs of the film, each with its id and its file. A song that is too long is not cut at a beat by hand. `cut0 kit song . --song old-street.m4a --length 90 --big-at 52` finds where
 the same music comes again and says the ways to 90 s, big at second 52 and over on the song's own last chord: where the
