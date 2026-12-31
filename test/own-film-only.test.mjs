@@ -302,6 +302,8 @@ test('what a chat writes, and what it asks a picture of, is answered as if there
   // What it wrote that names a record of the other film is of nothing when it is read again too.
   // What it wrote may have set a tool to work, a song it named as a reference: read when both are through with it.
   for (const { on } of [alone, both]) await waitFor(() => !on.store.db.prepare("SELECT 1 FROM jobs WHERE status = 'running' OR (status = 'queued' AND waiting = 0) LIMIT 1").get());
+  // What joins clips is put together in the background, and a cut is held against it once it is there: so it is there, in both.
+  for (const [i, { on }] of [alone, both].entries()) await waitFor(async () => { const r = (await tool(on, chat[i], 'read', { uri: `cut0://links/${MINE}` })).json; return r.links && !r.made; }, { timeoutMs: 60000 });
   const uris = every.addresses(), asks = every.calls();
   const one = await given(alone.on, chat[0], uris, asks), two = await given(both.on, chat[1], uris, asks);
   const later = wrongIn(one.answers, two.answers).told;
