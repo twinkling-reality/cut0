@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { sheetsOf, writeForm } from '../src/happenings/write.mjs';
 import { groupsOf, happeningNow, readHappenings } from '../src/happenings.mjs';
 import { answersOf } from '../src/clip-questions/answers.mjs';
+import { createClockWork } from '../src/clock-work.mjs';
 import { agentActor } from '../src/store.mjs';
 import { boardGet, mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
 import { DAY, T0, putSeason, season } from './far-clocks-made.mjs';
@@ -56,4 +57,15 @@ test('the footage, a search, one clip, the pairs and the held clip go by the rig
 test('taken back, every clip has the time its camera wrote again, and what was said still stands', async () => {
   await own('camera_clock', { clip: at.lone.id, leave: true });
   const now = await page(); const lines = (list) => list.filter((h) => h.title).map((h) => [h.id, h.title, h.clips.length]).sort(); assert.deepEqual(lines(now).filter(([, t]) => t !== 'the kite'), lines(was).filter(([, t]) => t !== 'the kite')); assert.equal(holding(now, at.lone).day, holding(was, at.lone).day); assert.equal(answersOf(d.store, 'film', at.none[0].id).length, 1);
+});
+test('an answer that finds nothing where a clock is years off, or was found before, is asked for once more, and said where the two differ', async () => {
+  const film = (name, off) => putSeason(d.store, name, season(5, [{ cam: 'Phone', clips: 5, zone: true }, { cam: 'GoPro', clips: 3, share: 0.2, off: () => off }], { days: 8 }), { zone: '+02:00' }).filter((c) => c.cam === 'GoPro'); const mine = film('empty', 1931 * DAY); film('beside', 0);
+  const starts = mine.map((c) => c.start); const [from_s, to_s] = [Math.min(...starts), Math.max(...starts)]; const right = [{ camera: 'GoPro', clips: mine.length, settings: [{ from_s, to_s, t0: from_s, first_s: from_s, last_s: to_s, add_s: 1931 * DAY, per_day_s: 0, off_s: 0, pairs: 3, at: [from_s] }] }];
+  const said = []; const asked = []; let answers = []; const work = createClockWork({ store: d.store, log: (l) => said.push(l), search: async (project, was) => { asked.push(was); return { key: `k${asked.length}`, cameras: answers.shift() }; } });
+  const look = async (project, ...list) => { asked.length = 0; said.length = 0; answers = list; return work.look(project); };
+  // Nothing twice is an answer, and where no clock is years off nothing is one at once.
+  assert.equal(await look('empty', [], []), 0); assert.deepEqual([asked.length, said.length], [2, 0]); assert.equal(await look('beside', []), 0); assert.equal(asked.length, 1);
+  assert.equal(await look('empty', [], right), mine.length); assert.deepEqual([asked, said.length], [['k2', null], 1]); assert.match(said[0], /0 pairs at first and 3 when asked again/);
+  // It stood before, so that it is gone is asked for again as well, and it stays.
+  assert.equal(await look('empty', [], right), 0); assert.deepEqual([asked.length, said.length], [2, 1]); assert.equal(await look('empty', right), 0); assert.equal(asked.length, 1); await work.close();
 });

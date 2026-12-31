@@ -77,7 +77,8 @@ count, and the lines add to them only people the faces know by the same name.
 ## A clock that was years off
 
 A camera whose clock was never set writes a day years ago, and its clips would stand far from everything else that was
-filmed with them. cut0 looks for that by itself, in the background and only when there are new clips, sound or words:
+filmed with them. cut0 looks for that by itself, in the background and only when there are new clips, sound or words. Where
+it finds nothing though a camera is a year or more off, it looks once more before that counts:
 
 - Two cameras that ran beside each other heard the same. A longer line that is in two clips, or a stretch of sound that
   is alike in both, says how far their clocks are apart, and several slices of the two have to say the same. What is said

@@ -122,5 +122,15 @@ export async function writeTimes(store, project) {
   await turn(); const films = write(false); await turn(); if (!filesSaid(store, project).some((f) => f.own && f.type === 'image')) return films;
   await inSteps(timesSteps(store, project, projectClipProfiles(store, project, OWNER_READER), OWNER_READER, true)); return films + write(true);
 }
+// Whether an answer of a search is one to doubt: a camera of which a setting stood has none any more, or nothing at all was found while most clips of one
+// camera lie a year or more from those of all others.
+export function isDoubtful(store, project, list) {
+  const { found, sets, leaves } = clockActs(store, project); const has = new Set(list.filter((c) => c.settings.length).map((c) => c.camera)); const free = (camera) => !sets.has(camera) && !leaves.has(camera);
+  if (found.cameras.some((c) => c.settings.length && free(c.camera) && !has.has(c.camera))) return true; if (list.length) return false;
+  const films = filmsOf(filesSaid(store, project)); return [...Map.groupBy(films, (f) => f.cam)].some(([camera, mine]) => {
+    if (!free(camera)) return false; const rest = films.filter((f) => f.cam !== camera).map((f) => f.start).sort((x, y) => x - y); if (!rest.length) return false;
+    const far = mine.filter((f) => { let lo = 0; for (let hi = rest.length; lo < hi;) { const mid = (lo + hi) >> 1; if (rest[mid] < f.start) lo = mid + 1; else hi = mid; } return [rest[lo - 1], rest[lo]].every((t) => t === undefined || Math.abs(t - f.start) > 365 * DAY_S); }); return far.length * 2 > mine.length;
+  });
+}
 // What a search found. Of a camera the owner has spoken of nothing is looked for, and what was found of it before is kept for when they take that back.
 export const foundClocks = (store, project, list) => { const { found, sets } = clockActs(store, project); const was = found.cameras; const cameras = [...list, ...was.filter((c) => sets.has(c.camera) && !list.some((x) => x.camera === c.camera))]; if (JSON.stringify(was) === JSON.stringify(cameras)) return false; store.addClockAct(DAEMON, project, { act: 'found', cameras }); return true; };
