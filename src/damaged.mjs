@@ -65,8 +65,9 @@ export const damageSaid = (x) => `The file is damaged: ${damageShort(x)}. ${FETC
 export const wholly = (x) => x?.all === 'picture';
 export const unbroken = (spans, x) => (x?.spans ? subtractSpanList(spans, x.spans) : spans);
 
-// For an answer that offers clips: how many are left out and which, or null. name: what a clip is called there.
-export function damagedLine(damaged, { ids = null, name = (id) => id } = {}) {
+// For an answer that offers clips: how many are left out and which, or null. name: what a clip is called there. short: only which.
+export function damagedLine(damaged, { ids = null, name = (id) => id, short = false } = {}) {
   const list = [...damaged].filter(([id]) => !ids || ids.has(id)); if (!list.length) return null; const n = list.length;
+  if (short) return `Damaged, fetch again: ${list.slice(0, 4).map(([id]) => name(id)).join(', ')}${n > 4 ? ` and ${n - 4} more` : ''}.`;
   return `${n} ${n === 1 ? 'clip is' : 'clips are'} damaged, and what cannot be read of ${n === 1 ? 'it' : 'them'} is not offered: ${list.slice(0, 4).map(([id, x]) => `${name(id)} (${damageShort(x)})`).join('; ')}${n > 4 ? `; and ${n - 4} more` : ''}. Ask the person to fetch ${n === 1 ? 'the file' : 'those files'} again.`;
 }

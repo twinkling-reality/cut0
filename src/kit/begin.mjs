@@ -37,6 +37,7 @@ import { daysSaid, gather, knownIn, plural, s1, sheetFolder, told, wordsHere } f
 import { happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { SHORT, inWords, paceOf } from './pace.mjs';
+import { damagedIn, damagedLine } from '../damaged.mjs';
 import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { dropHeld, pagesOf } from './pages.mjs';
@@ -216,7 +217,7 @@ function picturesSaid(p, { ask, again }) {
   if (!p) return [];
   const files = p.pages.map((x) => x.file); if (!files.length) return [`No page of pictures is made yet, as this Mac is busy: ${again} makes them.`];
   const is = files.length === 1 ? files[0] : `${files[0]} to ${path.basename(files.at(-1))}`;
-  return [`${is}: ${files.length === 1 ? 'one page' : `${files.length} pages`} with ${p.one_in > 1 ? `a still of every ${p.one_in === 2 ? 'second' : `${p.one_in}th`} clip` : p.every_s ? 'every clip in a few stills' : 'one still of every clip'}, as filmed. The number on a still is its second. Look at ${files.length === 1 ? 'it' : 'all of them in one go'} before you choose: below is measured, and what things are is a program's guess.${p.left ? ` ${plural(p.left, 'more page')} to be made: ${again} goes on.` : ''}${ask ? ` ${ask}` : ''}`];
+  return [`${is}: ${files.length === 1 ? 'one page' : `${files.length} pages`} with ${p.one_in > 1 ? `a still of every ${p.one_in === 2 ? 'second' : `${p.one_in}th`} clip` : p.every_s ? 'every clip in a few stills' : 'one still of every clip'}, as filmed. A still's number is its second. Look at ${files.length === 1 ? 'it' : 'all of them in one go'} before you choose: below is measured, and what things are is guessed.${p.left ? ` ${plural(p.left, 'more page')} to be made: ${again} goes on.` : ''}${ask ? ` ${ask}` : ''}`];
 }
 
 // ---------- all of it ----------
@@ -247,6 +248,7 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
       ...film.asks,
       ...(!g.shared && talks ? [`- "May I read what people say in your footage? The words leave this Mac." It is off, also where they wrote that you may: only they can turn it on, ${origin ? `here: ${permissionsAt(origin, project)}` : `in cut0: ${SPEECH_SWITCH}`}`] : []),
       ...(stills ? [] : ['- "May I look at still pictures of your footage?", unless they wrote that you may.']),
+      ...[damagedLine(damagedIn(store, project), { ids: new Set(names.keys()), name: (id) => names.get(id), short: true })].filter(Boolean).map((l) => `- ${l}`),
       ...(g.asks.line ? [`- ${g.asks.line.replaceAll('\n', ' ')}`] : []),
     ];
     if (asks.length) asks.push(`Ask in your next message, all at once, and go on: nothing below waits for it. ${!g.shared && talks ? `You have the seconds people talk in: such a stretch is heard whole in the film with ${heardLine(clips)} as its line. When they turn it on, run this again.` : ''} If that ends your turn, ask beside the first cut.`.replace(/ {2,}/g, ' '));
@@ -262,13 +264,13 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
       song ? `song ${song.name}, <how long the film is> s${song.biggest ? ', big at <when in the film> s' : ''}` : 'film <how long it is> s', ...parts, 'STORY',
       ...(song ? [] : [`${film.missing ? 'Their song is not here yet' : 'cut0 knows of no song they want'}, so none is in it. With ${film.missing ? 'it' : 'one'}, begin: song <its name>, <length> s, big at <when> s`]),
       `After the clip, with commas: 3-9 (good seconds), "first words" ... "last words" or 12-20, hear (its own sound); ${song ? '2 bars, 3 s, long, short; 5 on big, starts on stop' : '3 s, long, short'}; fade 2 s, dissolve, speed 50, closer 120. "? <what is missing>, 3 s" holds a place open.${song ? ' On the song\'s line: how long the film is, "big at 52 s", and "ends with the song", which joins it so that it is over on its own last chord.' : ''}`,
-      `The answer names what is missing and a page of stills of it: look, then change a line: cut0 run cut0 kit lay . --say "V5: 4-7" --make --name ${nameFor(films)}. More: cut0 kit lay --help`,
+      `It names what is missing and a page of its stills: look, then change a line: cut0 run cut0 kit lay . --say "V5: 4-7" --make --name ${nameFor(films)}. More: cut0 kit lay --help`,
     ];
     const lane = keyDir ? chatOf(keyDir, path.resolve(dir)) : null;
     const waits = waitsTold(store, project, g.reader).waits_for_person?.open ?? 0;
     const working = [
       ...(lane ? [`You are ${lane} there. As a turn begins, what they said or chose: cut0 inbox. As it ends, the line that opens the cut for them: cut0 check --at end`] : []),
-      `To show them a cut: cut0 kit send . --name ${nameFor(films)} --told "<one sentence>" --happens "<part>=<what happens>", for each part. Comments to finished file: ${path.join(CLONE, 'docs', 'how-to', 'make-a-film.md')}. To find a shot: cut0 call read '{"uri":"cut0://footage/${project}?q=<what is seen>"}'. All of a clip: cut0 kit footage . --day <day>. Its stills: cut0 kit look . --clip <name>`,
+      `To show them a cut: cut0 kit send . --name ${nameFor(films)} --told "<one sentence>" --happens "<part>=<what happens>", for each part. Comments to finished file: ${path.join(CLONE, 'docs', 'how-to', 'make-a-film.md')}. Find a shot: cut0 call read '{"uri":"cut0://footage/${project}?q=<what is seen>"}'. A whole clip: cut0 kit footage . --day <day>. Stills: cut0 kit look . --clip <name>`,
       `What could come next, and why: cut0://links/${project}?asset=#<number>&t=<second>. Each is a lead: look at both ends.`,
       ...(waits ? [`${waits === 1 ? '1 question waits' : `${waits} questions wait`} for the person, in cut0://turns/${project} (waits_for_person): do not guess at ${waits === 1 ? 'it' : 'them'}.`] : []),
       'Put cut0 run before ffmpeg and other heavy commands: the chats here take turns.',

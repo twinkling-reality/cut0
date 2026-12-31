@@ -27,6 +27,13 @@ const pagesIn = (f) => fs.readdirSync(path.join(f.dir, 'frames')).filter((n) => 
 // How many points of a page, looked at from afar, are as white as what is held back in the made-up film.
 const white = (file) => [...execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-vf', 'scale=iw/40:ih/40:flags=area,format=gray', '-f', 'rawvideo', '-'])].filter((v) => v > 235).length;
 
+test('a clip whose file is damaged is named on it, and the page is no longer than it may be', () => {
+  const f = harbourFilm(); const store = openStore(path.join(f.data, 'cut0.db')); const env = extractorActor('motion', 'made', 'test');
+  for (const name of ['jetty', 'talk', 'far']) { const asset = idOf(CLIPS[name].n); store.observe(store.startRun(env, P, { asset }), [{ name: 'picture.damage', about: { asset }, value: { spans: [[2, 4], [5, 6]], lost_s: 3, of_s: 6 } }]); } store.close();
+  const page = begin(f); assert.match(page, /^- Damaged, fetch again: (?:(?:jetty|talk|far)(?:, )?){3}\.$/m);
+  const letters = page.replaceAll(f.dir, '.').replaceAll(ROOT, '.').length; assert.ok(letters < 4900, `${letters} letters`);
+});
+
 test('one page says all that a first cut needs, and nothing the agent may not have', () => {
   const f = harbourFilm(); const page = begin(f);
   assert.match(page, /^Harbour: 9 clips and 1 song, filmed on 2 days\. The film is harbour in cut0\./);
