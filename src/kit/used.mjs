@@ -4,6 +4,7 @@
 // known, each place where one gives way to another is measured at once (song-changes.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { beginsOf } from '../counted-in.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { isPartTableFile } from '../edit-table-parse.mjs';
 import { SOUND_FILE, loudOf, readSound, writeSound } from '../film-sound.mjs';
@@ -109,7 +110,7 @@ async function songsOf(store, project, { root, cut, at, file }) {
   const reader = createGraphDoor({ store }).reader(); const ears = createSongEars({ store }); const tl = readSentFilmTimeline(store, project, { name: cut, root, lists: true });
   const loud = async () => {
     if (!file) return { why: 'cut0 finds no finished film of it' }; const own = path.join(at, SOUND_FILE); let heard = readSound(own, file);
-    if (heard === undefined) { try { heard = await loudOf(file); } catch { return { why: 'the film could not be listened to' }; } writeSound(own, file, heard); } return heard ? { loud: heard } : { why: 'the film has no sound' };
+    if (heard === undefined) { try { heard = await loudOf(file); } catch { return { why: 'the film could not be listened to' }; } writeSound(own, file, heard); } return heard ? { loud: heard, begins: (spans) => beginsOf(file, spans).catch(() => null) } : { why: 'the film has no sound' };
   };
   const heard = await songsOfCut(tl, reader, { project, ears, loud, name: cut, wait: true }); const all = songChanges(store, project, tl, reader, heard);
   const called = new Map([...heard.songs.map((s) => [s.ref, s.name]), ...tl.shots.filter((s) => s.asset).map((s) => [s.asset, path.basename(s.file ?? s.media)])]); const name = (id) => called.get(id) ?? id.replace(/^(?:unknown|new):/, '');

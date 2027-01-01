@@ -29,9 +29,10 @@ export const hann = (n) => Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 
 
 // ---------- samples ----------
 
-// A sound file as [left, right] (or one channel) of samples from -1 to 1, at `rate`. stream: which sound of the file.
-export async function samplesOf(file, { rate = 44100, channels = 2, stream = 0 } = {}) {
-  const got = []; await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...inputOf(file), '-map', `0:a:${stream}`, '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-'], { onData: (d) => { got.push(d); } });
+// A sound file as [left, right] (or one channel) of samples from -1 to 1, at `rate`. stream: which sound of the file. long_s: only so much of
+// it, from from_s on.
+export async function samplesOf(file, { rate = 44100, channels = 2, stream = 0, from_s = 0, long_s = null } = {}) {
+  const got = []; await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...(long_s === null ? [] : ['-ss', from_s.toFixed(3), '-t', long_s.toFixed(3)]), ...inputOf(file), '-map', `0:a:${stream}`, '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-'], { onData: (d) => { got.push(d); } });
   const all = Buffer.concat(got); const n = Math.floor(all.length / 4 / channels); const f = new Float32Array(all.buffer.slice(all.byteOffset, all.byteOffset + n * 4 * channels)); if (channels === 1) return [f];
   const out = Array.from({ length: channels }, () => new Float32Array(n)); for (let i = 0; i < n; i++) for (let c = 0; c < channels; c++) out[c][i] = f[i * channels + c];
   return out;

@@ -582,10 +582,11 @@ export function createFilmShape({ store, filmCut, dataDir = null, heavy = openGa
     ahead(ms = 2000) { if (!turn) { turn = setTimeout(() => { turn = null; hearNewest(); }, ms); turn.unref?.(); } },
     close() { clearTimeout(turn); sound.close(); },
     route: (p, q) => (p === '/api/board/film-cut/shape' ? shapeFor(q.get('project'), q.get('name') || null) : undefined),
-    // How loud a cut is along its length, for who measures at single seconds of it (song-changes.mjs): { loud }, or { why } where that is not known.
+    // How loud a cut is along its length, for who measures at single seconds of it (song-changes.mjs): { loud, begins(spans): where sounds begin in
+    // some of its seconds }, or { why } where that is not known.
     async loud(project, name) {
       const from = filmCut.reader(project); const film = from.films.find((f) => f.name === name); const file = film ? from.file(name) : null; if (!file) return { why: 'cut0 finds no finished film of it' };
-      const loud = await sound.hear(soundCut(from.root, film, file, from.phone(name), from.cut(name).duration_s), { now: true }); return loud ? { loud } : { why: loud === null ? 'the film has no sound' : 'the film could not be listened to' };
+      const cut = soundCut(from.root, film, file, from.phone(name), from.cut(name).duration_s); const loud = await sound.hear(cut, { now: true }); return loud ? { loud, begins: (spans) => sound.begins(cut, spans) } : { why: loud === null ? 'the film has no sound' : 'the film could not be listened to' };
     },
     // For an agent: the same less the line that is drawn, which is for the eye.
     async read(project, name, reader) {

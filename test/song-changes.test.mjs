@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loudIn } from '../src/film-sound.mjs';
-import { changesIn, changesTold, changeWords } from '../src/song-changes.mjs';
+import { beforeSongs, changesIn, changesTold, changeWords } from '../src/song-changes.mjs';
 import { readSongs, readUsed, usedTable } from '../src/work-folders/used-list.mjs';
 
 // A song of 60 s: quiet to 20 s, then its band comes in. Somebody sings three lines. It can stop at 50 s, and its last chord is struck at 57.
@@ -28,6 +28,7 @@ test('a change with a gap: the seconds without a song, the wait for the full hit
     'It is heard for 12 s before its first full hit, at 0:42.0.',
     'The old song did not end by itself: it was left in the middle of a sung line (24 s of it, and the line goes from 22 to 26 s).',
     'In the gap somebody speaks: 0:25.0 to 0:26.5. It is not silent there (-38 LUFS), and cut0 heard the water.',
+    'Whether a real sound counts it in is not known, as the beat of the song is not known.',
     'Before it: lamp.mov at 33.98 s. With it: lamp.mov at 50.52 s. The picture changes 0.5 s before its first note.',
   ].join('\n')]);
   const [told] = changesTold(changesIn({ played, known, loud, shots, sounds }));
@@ -56,6 +57,28 @@ test('no gap, both at once, one picture over the change, and a song that comes b
   // From one second of it to another without a gap is no change. That the film gets much louder there is said.
   const jump = { played: [plays('boats', 0, 20, 0), plays('boats', 20, 40, 30)], known, loud: film([0, -30], [20, -18]) }; assert.deepEqual(changesIn(jump), { changes: [], inside: [{ at_s: 20, step_db: 12, jumps: true }] });
   assert.equal(changesTold(changesIn(jump))[0].says, '0:20.0: inside one song, where it jumps to another second of it, the film gets 12 dB louder.'); assert.deepEqual(changesIn({ ...jump, loud: film([0, -20], [20, -18]) }).inside, []);
+});
+
+test('a song is there from its first note on: the silence its file begins and ends with is no song, and everything is counted from the note', () => {
+  // 2 s of nothing, then it plays to 50 s, and its last 10 s are silent.
+  const late = song({ full_hits: [{ at_s: 8, sure: 'sure' }], can_stop: [] }); late.heard.mix = late.heard.mix.map((_, i) => (i * 0.05 < 2 ? -84 : i * 0.05 < 50 ? -16 : -70)); const both = new Map([['boats', late], ['street', late]]);
+  const shots = [shot(1, 0, 22, 'lamp', 0), shot(2, 22, 60, 'net', 0)]; const [c] = changesIn({ played: [plays('boats', 0, 18, 42), plays('street', 20.5, 40, 0.5)], known: both, shots, loud: film([0, -20], [8, -40], [22, -18]) }).changes;
+  assert.deepEqual([c.at_s, c.row_s, c.left_s, c.gap_s, c.cut_s, c.full.in_s], [22, 20.5, 8, 14, 0, 6]);
+  const { head, lines } = changeWords(c, names); assert.equal(head, '0:22.0, Old Street after Paper Boats'); assert.equal(lines[0], 'No song plays for 14 s before it, 0:08.0 to 0:22.0. That is its first note: its row begins 1.5 s earlier, where the song itself is silent.');
+  assert.match(lines[1], /^It comes in 22 dB louder than the second before it/); assert.match(lines.at(-1), /The picture changes with its first note\.$/);
+  // Softly is not silent: a song that begins far under how it goes on has begun where it is heard at all.
+  const soft = song(); soft.heard.mix = soft.heard.mix.map((_, i) => (i * 0.05 < 2 ? -40 : -16)); assert.equal(changesIn({ played: [plays('boats', 0, 18, 30), plays('street', 20, 40, 0)], known: new Map([['boats', song()], ['street', soft]]) }).changes[0].at_s, 20);
+});
+
+test('what begins in the gap is held against the beat of the song that comes, run backwards, and said with how many would lie there by chance', () => {
+  const beat = song(); beat.map = { beats: Array.from({ length: 100 }, (_, i) => 0.5 * i) }; const both = new Map([['boats', song()], ['street', beat]]); const played = [plays('boats', 0, 20, 30), plays('street', 30, 50, 0)];
+  const spans = beforeSongs({ played, known: both }); assert.deepEqual(spans.map((s) => [s.first_s, Math.round(s.from_s * 100) / 100, s.to_s]), [[30, 25.97, 34]]);
+  const says = (...at) => { const c = changesIn({ played, known: both, begins: [{ ...spans[0], at }] }).changes[0]; return [changeWords(c, names).lines.find((l) => /beat|No sound/.test(l)), changesTold({ changes: [c], inside: [] })[0].real_sounds_on_its_beat]; };
+  assert.deepEqual(says(27, 27.3, 28.01, 28.5, 29), ['4 of the 5 real sounds that begin in the last 4 s before it lie on its beat, run backwards: 6, 4, 3 and 2 beats before it (0:27.0, 0:28.0, 0:28.5 and 0:29.0, at most 0.01 s off). By chance it would be one at most.', { of: 5, beats_before: [6, 4, 3, 2] }]);
+  assert.equal(says(27.2, 28.3)[0], 'No real sound counts it in: of the 2 that begin in the last 4 s before it none lies on its beat.'); assert.equal(says(29.5)[0], 'One real sound begins in the last 4 s before it, and it lies on its beat, run backwards: 1 beat before it (0:29.5, to the hundredth).'); assert.deepEqual(says(), ['No sound begins in the last 4 s before it.', { of: 0, beats_before: [] }]);
+  // Nobody listened there, or its beat is not known: said, and nothing made of it. Without a gap nothing is said, as the old song plays.
+  const not = (x) => changesIn(x).changes[0]; assert.equal(not({ played, known: both }).counted.not, 'the film was not listened to there'); assert.equal(changeWords(not({ played, known: both }), names).lines.some((l) => /beat/.test(l)), false);
+  assert.match(changeWords(not({ played, known }), names).lines.join(' '), /Whether a real sound counts it in is not known, as the beat of the song is not known\./); assert.equal(not({ played: [plays('boats', 0, 30, 30), plays('street', 30, 50, 0)], known: both }).counted, undefined);
 });
 
 test('a step where one song goes on as it is: told where the cut makes it, and not where the song itself does it', () => {

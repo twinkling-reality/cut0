@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { beginsOf } from './counted-in.mjs';
 import { openGate } from './heavy/gate.mjs';
 import { ffmpeg, inputOf, withJobSignal, withQos } from './media.mjs';
 
@@ -123,5 +124,16 @@ export function createFilmSound({ dataDir = null, heavy = openGate, log = () => 
     }
     return waiting.get(key);
   }
-  return { known, hear, close: () => end.abort() };
+  // Where sounds begin in some seconds of it (counted-in.mjs), kept while cut0 runs. null: it could not be heard now.
+  const places = new Map();
+  function begins(cut, spans) {
+    const m = markOf(cut.movie); if (!m) return Promise.resolve(null); const key = JSON.stringify([cut.movie, m, spans]);
+    if (!places.has(key)) {
+      if (places.size > 20) places.delete(places.keys().next().value);
+      places.set(key, withJobSignal(end.signal, () => heavy.run({ kind: 'listening to a cut', now: true, signal: end.signal }, () => withQos('owner', () => beginsOf(cut.movie, spans))))
+        .catch((e) => { places.delete(key); if (!end.signal.aborted) log(`some seconds of a cut could not be listened to: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); return null; }));
+    }
+    return places.get(key);
+  }
+  return { known, hear, begins, close: () => end.abort() };
 }

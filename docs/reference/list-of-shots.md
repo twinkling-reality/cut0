@@ -64,7 +64,7 @@ Where the film jumps inside a song a new line begins. `fade_in` and `fade_out` m
 The songs can be handed over later, with `--songs` and no `--list`. A list of pieces that is handed over again without songs keeps them.
 
 With its songs the answer says for each place where one gives way to another ([Where one song gives way to another](../explanation/media.md#where-one-song-gives-way-to-another)) how long no song plays, how much louder or quieter the film gets, how long it is until the full hit, how
-the old song was left, what else is heard there and which pictures stand before and after it. `cut0 check lake-v2` and
+the old song was left, what else is heard there, whether a real sound before it lies on its beat, and which pictures stand before and after it. `cut0 check lake-v2` and
 `cut0://problems/<film>/lake-v2` say it again, with the ids of songs and clips in place of their names.
 
 `cut0 kit used . --name lake-v2 --list used.tsv` keeps it as `film/v1/sent/lake-v2/USED.tsv`, and cut0 reads that as the version

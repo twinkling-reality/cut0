@@ -27,7 +27,7 @@ import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
 import { songProblems, songsHeard } from './problems-songs.mjs';
-import { changesTold, songChanges } from './song-changes.mjs';
+import { beforeSongs, changesTold, songChanges } from './song-changes.mjs';
 
 const OF_FILM = new Set(['owner note', 'kept shot']);
 const MOST_NOTES = 25;
@@ -69,8 +69,13 @@ function checkedIn(parts) {
 // for its shape; wait: as long as it takes.
 export async function songsOfCut(tl, reader, { project, ears, loud = null, name, wait = false }) {
   let timer; const late = new Promise((go) => { if (!wait) timer = setTimeout(() => go({ why: 'the film is still being listened to: ask again in half a minute' }), SHAPE_MS); }); let film = { why: 'its film was not listened to' };
-  try { if (loud) film = await Promise.race([loud(name), late]); } catch (e) { if (!(e instanceof Refusal)) throw e; film = { why: 'its film could not be read' }; } finally { clearTimeout(timer); }
-  return { ...await songsHeard(tl, reader, { project, ears, loud: film.loud ?? null }), loud: film.loud ?? null, why: film.why ?? null };
+  try {
+    try { if (loud) film = await Promise.race([loud(name), late]); } catch (e) { if (!(e instanceof Refusal)) throw e; film = { why: 'its film could not be read' }; }
+    const heard = await songsHeard(tl, reader, { project, ears, loud: film.loud ?? null });
+    // Where sounds begin in the seconds before a song, for whether one of them counts it in.
+    const spans = film.begins ? beforeSongs(heard) : []; const begins = spans.length ? await Promise.race([film.begins(spans), late.then(() => null)]) : null;
+    return { ...heard, loud: film.loud ?? null, why: film.why ?? null, begins };
+  } finally { clearTimeout(timer); }
 }
 
 // What is heard and seen where one song of a cut gives way to another: { song_changes, checked }, for a version that is the list of a film made
