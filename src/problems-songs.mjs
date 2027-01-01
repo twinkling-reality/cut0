@@ -10,7 +10,7 @@
 // Of a film that was made outside cut0 its list says which song plays when, and mostly neither how loud nor what is faded. So nothing is said
 // of it that rests on those two, and a fade is looked for in the sound of the film itself.
 import path from 'node:path';
-import { formatClock } from './clock.mjs';
+import { clockTenths as clock } from './clock.mjs';
 import { isMusicRow } from './edit-table.mjs';
 import { loudIn } from './film-sound.mjs';
 import { markAt, marksOf } from './loudness-marks.mjs';
@@ -25,7 +25,6 @@ const ENDS_S = 1; // so near to a place where the song can stop it stops there
 const GONE_DB = 6; // so much quieter within two seconds, and the song itself is not, is a fade
 const MOST = 12;
 const r2 = (x) => Math.round(x * 100) / 100; const r1 = (x) => Math.round(x * 10) / 10;
-export const clock = (s) => { const t = Math.round(s * 10) / 10; return `${formatClock(Math.floor(t + 1e-6), { hours: true, floor: true })}.${Math.round((t - Math.floor(t + 1e-6)) * 10) % 10}`; };
 
 // What a song goes by of which cut0 has no file: this, and the name its list gives it. Only the kit may say that name.
 export const STRANGE = 'unknown:';

@@ -27,6 +27,7 @@ import { momentLines, momentsIn } from '../moments-said.mjs';
 import { asAgreed, unmeasured } from '../as-agreed.mjs';
 import { shotEndsInFilm } from '../continuity/shot-ends.mjs';
 import { askedOutInFilm } from '../asks-out.mjs';
+import { keepOutLine, keptOutInFilm } from '../keep-out.mjs';
 import { answered, stopAt, stretchLine, stretchesOf, withoutPrivate } from '../stretches.mjs';
 import { AGENT, notYetLine, stopAtUndone, undoneIn } from '../undone.mjs';
 import { listKey } from '../work-folders/version-file.mjs';
@@ -515,6 +516,8 @@ async function previewIn(rootDir, {
   const ends = timeline ? shotEndsInFilm(store, project, timeline) : null;
   // A clip in which somebody asks that it stays out: the person is asked, and nothing is stopped.
   const askedOut = timeline ? askedOutInFilm(store, project, timeline) : null;
+  // What is never to be used in this film, or only once the person was asked (keep-out.mjs): said, and nothing is stopped.
+  const out = timeline ? keptOutInFilm(store, project, timeline) : []; const outLine = keepOutLine(out, { name: (x) => { const s = timeline.shots.find((y) => x.ids.includes(y.asset)); return s?.media || s?.file ? path.basename(s.file ?? s.media) : x.clip; } });
   // A laugh or an answer that a piece cuts off: to look at before they see it.
   const lists = timeline ? readSentFilmTimeline(store, project, { working: true, root: absRoot, lists: true, format: fmt }) : null;
   const laughs = lists ? laughsInLists(store, project, await partsHeard(lists, absRoot), { fps: lists.fps, clipOf: clipOfRow(store, project, absRoot), reader: createGraphDoor({ store }).reader() }) : null;
@@ -628,6 +631,7 @@ async function previewIn(rootDir, {
     ...(held ? { as_before: held } : {}),
     ...(kept ? { kept_shots: { kept: kept.kept, lost: kept.lost, not_yet: kept.not_yet } } : {}),
     ...(moments && Object.values(moments).some((x) => x.length) ? { moments } : {}),
+    ...(out.length ? { keep_out: out } : {}),
     ...(askedOut?.found.length ? { asks_to_stay_out: askedOut.found } : {}),
     ...(others.length ? { not_agreed: others } : {}),
     ...(ends ? { shot_ends: ends } : {}),
@@ -657,6 +661,7 @@ async function previewIn(rootDir, {
       tooMuch ? ` ${tooMuch}` : '',
       held ? `\n${held.line}\n` : '',
       lacks.map((x) => ` ${x}`).join(''),
+      outLine ? `\n${outLine}\n` : '',
       askedOut?.line ? ` ${askedOut.line}` : '',
       ends?.line ? ` ${ends.line}` : '',
       laughs?.line ? ` ${laughs.line}` : '',

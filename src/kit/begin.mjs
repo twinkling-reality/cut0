@@ -40,6 +40,7 @@ import { happeningLines, happeningsHere, toLook } from './happenings-page.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { SHORT, inWords, paceOf } from './pace.mjs';
 import { damagedIn, damagedLine } from '../damaged.mjs';
+import { ASK, NEVER } from '../keep-out.mjs';
 import { SEEN, notLooked, notLookedLine } from '../not-looked.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { dropHeld, pagesOf } from './pages.mjs';
@@ -159,9 +160,10 @@ function clipsOf(g, { of, names }) {
   const asks = new Map(g.asks.found.map((x) => [x.clip, x]));
   return of.map((x) => {
     const c = told(x, g.k); const m = c.type === 'video' && !c.same_footage_as ? readClip(g.k.store, g.k.project, x.asset.id, { reader: g.reader }) : null; const out = asks.get(c.media);
-    const best = m ? candidates(m, Math.min(LONG, (c.seconds ?? 0) * 0.8), { most: 2 }).filter((b) => b.for !== 'none') : [];
+    const stays = g.k.keptOut(x.asset.id)?.limits ?? []; const never = stays.filter((l) => l.limit === NEVER).map((l) => [l.in_s, l.out_s]); const first = stays.find((l) => l.limit === ASK);
+    const best = m ? candidates(m, Math.min(LONG, (c.seconds ?? 0) * 0.8), { most: 2 }).filter((b) => b.for !== 'none' && !never.some(([p, q]) => b.from_s < q && b.to_s > p)) : [];
     return { ...c, name: names.get(c.media), at_ms: x.filmed.at_ms, place: g.k.profiles.clips.get(x.asset.id)?.place_name ?? null, ...(c.same_footage_as ? { same_footage_as: nameOf(c.same_footage_as) } : {}), ...(c.same_moment ? { same_moment: c.same_moment.map((s) => ({ ...s, name: names.get(s.media) })) } : {}),
-      ...(m ? { happens: eventsOf(m) } : {}), ...(best.length ? { best: best.map((b) => ({ from_s: b.from_s, to_s: b.to_s, why: b.why })) } : {}), ...(out ? { asks_out: true } : {}) };
+      ...(m ? { happens: eventsOf(m) } : {}), ...(best.length ? { best: best.map((b) => ({ from_s: b.from_s, to_s: b.to_s, why: b.why })) } : {}), ...(out ? { asks_out: true } : {}), ...(never.length ? { never } : {}), ...(first ? { ask_first: first.why ?? true } : {}) };
   });
 }
 // What a clip is called on the page and in a story: its name without the ending, or with it where two have the same.
@@ -179,7 +181,7 @@ const heardLeft = ({ line }) => (/ could not be read: [^.]*\.| Of [\d,]+ clips? 
 function heardLine(clips) {
   let best = null;
   for (const c of clips) {
-    if (c.type !== 'video' || c.asks_out || c.held_back || c.same_footage_as) continue; let run = null;
+    if (c.type !== 'video' || c.asks_out || c.ask_first || c.never || c.held_back || c.same_footage_as) continue; let run = null;
     for (const [a, b] of c.talk ?? c.says?.map((l) => [l.in_s, l.out_s]) ?? []) { if (run && a - run[1] < BREATH_S) run[1] = Math.max(run[1], b); else run = [a, b]; if (!best || run[1] - run[0] > best.to - best.from) best = { name: c.name, from: run[0], to: run[1] }; }
   }
   return best ? `"${best.name}, ${s1(best.from)}-${s1(best.to)}, hear"` : '"<clip>, 12-20, hear"';
@@ -258,7 +260,7 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
     if (asks.length) asks.push(`Ask in your next message, all at once, and go on: nothing below waits for it. ${!g.shared && talks ? `You have the seconds people talk in: such a stretch is heard whole in the film with ${heardLine(clips)} as its line. When they turn it on, run this again.` : ''} If that ends your turn, ask beside the first cut.`.replace(/ {2,}/g, ' '));
     const now = await short(); const { lines: reading, settled } = readingOf(store, project, { reading: g.reading, songs, short: now });
     const made = await pictures(g, clips, { folder: sheetFolder(store, path.join(dir, 'frames')), name: day ? day.replace(/[ :]/g, '-') : 'all', until: Date.now() + PAGES_MS, short: now });
-    const some = clips.filter((c) => c.type === 'video' && !c.same_footage_as && !c.asks_out && !c.held_back); const eg = (c, i) => { const b = c?.best?.[0]; return c ? `${c.name}, ${b ? `${s1(b.from_s)}-${s1(b.to_s)}` : `0-${Math.min(4, Math.floor(c.seconds ?? 4))}`}${i ? `, ${song ? '2 bars' : '2 s'}` : ''} | <why it is here>` : '<clip>, 3-9 | <why it is here>'; };
+    const some = clips.filter((c) => c.type === 'video' && !c.same_footage_as && !c.asks_out && !c.ask_first && !c.held_back); const eg = (c, i) => { const b = c?.best?.[0]; return c ? `${c.name}, ${b ? `${s1(b.from_s)}-${s1(b.to_s)}` : `0-${Math.min(4, Math.floor(c.seconds ?? 4))}`}${i ? `, ${song ? '2 bars' : '2 s'}` : ''} | <why it is here>` : '<clip>, 3-9 | <why it is here>'; };
     // The parts as they agreed to them, a shot for each; else one part, with a line of each kind in it.
     const egs = [eg(some[0], 0), eg(some[Math.floor(some.length / 2)], 1)]; const parts = film.parts.length > 1 ? film.parts.flatMap((p, i) => [`# ${p}`, egs[i] ?? eg(null)]) : [`# ${film.parts[0] ?? '<the name of the first part>'}`, ...egs];
     const next = [
@@ -280,13 +282,13 @@ export async function beginIn(dir, { open, keyDir = null, port = null, origin = 
       'Put cut0 run before ffmpeg and other heavy commands: the chats here take turns.',
     ];
     const o = {
-      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, words: heardLeft(wordsHere(store, project, g.files)), asks, wishes: [...film.said, ...(wishes ?? await wishesKept(project, { keyDir, dir }, how))], reading, next, working, film: [openLine(playedIn(store, project, null, g.reader).open, { names: true })].filter(Boolean),
+      title: store.getProject(project)?.title ?? project, project, cut0: own(keyDir), count: g.files.length, days: [...g.days], day: date || null, clips, songs, words: heardLeft(wordsHere(store, project, g.files)), asks, wishes: [...film.said, ...(wishes ?? await wishesKept(project, { keyDir, dir }, how))], reading, next, working, film: [g.out.line, openLine(playedIn(store, project, null, g.reader).open, { names: true })].filter(Boolean),
       pictures: picturesSaid(made, { ask: stills ? null : 'Look only when they allow it.', again: begin }), more: (d) => `${begin} --day "${d}"`,
     };
     // What was filmed in one go, and what of it nobody looked at yet: of a day that is asked for, only that.
     const here = happeningsHere(store, project, g.reader, names); const mine = new Set(clips.map((c) => c.media)); const theirs = day ? here.happenings.filter((h) => h.clips.some((c) => mine.has(c.asset))) : here.happenings; const seen = new Map(clips.map((c) => [c.media, c.seen ?? []]));
     o.happens = day ? null : (most) => happeningLines(theirs, { name: here.name, person: here.person, seen: (id) => seen.get(id) ?? [], most }); o.look = [knownIn(store, project, g.reader, of).line, toLook(theirs, dir), waysLine(store, project, g.reader, here.happenings, dir, true)].filter(Boolean); o.whole = `cut0 kit footage ${word(dir)} --happening ${theirs[0]?.id}`;
     const { text, by, shown } = pageOf(o);
-    return { state: 'on', project, title: o.title, words_shared: g.shared, stills_shared: stills, by, shown, settled, clips, songs, pages: made?.pages ?? [], ...(made?.left ? { pages_left: made.left } : {}), ...(g.asks.found.length ? { asks_to_stay_out: g.asks.found } : {}), line: text, over: text.length > MOST };
+    return { state: 'on', project, title: o.title, words_shared: g.shared, stills_shared: stills, by, shown, settled, clips, songs, pages: made?.pages ?? [], ...(made?.left ? { pages_left: made.left } : {}), ...(g.out.line ? { keep_out: g.out } : {}), ...(g.asks.found.length ? { asks_to_stay_out: g.asks.found } : {}), line: text, over: text.length > MOST };
   } finally { at.close(); }
 }

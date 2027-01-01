@@ -1,4 +1,5 @@
-// What a chat hands over as a list and keeps as facts of its own, as what agents saw who watched the clips (watched.mjs).
+// What a chat hands over as a list and keeps as facts of its own: what agents saw who watched the clips (watched.mjs), and what of the footage
+// is to stay out of the film (keep-out.mjs).
 //
 // The list is what counts. Handed over again, what stands in it word for word is left as it is, a line on the same seconds in other words takes
 // the place of the one before, and one that is gone from it is taken back, also where another chat handed it over. All of it is read before any of
@@ -10,6 +11,7 @@ import { Said } from '../cli-said.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { looksLikeFile } from '../door-filter.mjs';
 import { safeJson } from '../footage/common.mjs';
+import { goproTwins } from '../media.mjs';
 import { chatOf } from '../setup/call.mjs';
 import { asChat, hasChat } from './as-chat.mjs';
 
@@ -36,7 +38,7 @@ export function refuseFaults(faults) {
 // ---------- the clips they name ----------
 
 // By id, by the beginning of one that only one clip has, or by the name of its file, with its ending or without. find: the one clip a line is of, or
-// null.
+// null. having: Map(each clip of a name -> the name of its file).
 const nameOf = (s) => path.basename(s).toLowerCase().normalize('NFC'); const stemOf = (b) => b.replace(/\.[^.]+$/, '');
 export function clipsOf(store, project) {
   const { canonicalOf } = copyIndexOf(store, project); const one = (id) => canonicalOf.get(id) ?? id; const all = new Map(store.listAssets(project).map((a) => [a.id, a])); const begins = Map.groupBy([...all.keys()], (id) => id.slice(0, 6)); const names = new Map(); const stems = new Map();
@@ -52,6 +54,12 @@ export function clipsOf(store, project) {
   };
   return {
     all, one, linked, holdOf: (id) => store.heldOf(id) ?? null, find: (row) => (row.id && byId(row.id)) ?? (row.file ? byName(row.file) : null),
+    // Every file with this name, or, where it is given without an ending, with it in its own: a whole word of it, also under the other name a GoPro gives.
+    having: (s) => {
+      const b = nameOf(s); const ending = /\.[a-z0-9]{2,4}$/.test(b); const as = [stemOf(b), ...goproTwins(stemOf(b))]; const hits = new Map(); const put = (k, ids) => { for (const id of ids ?? []) if (all.has(id)) hits.set(id, k); };
+      if (ending) { put(b, names.get(b)); if (!hits.size) for (const x of as) put(x, stems.get(x)); return hits; }
+      const word = new RegExp(`(?<![a-z0-9])(?:${[b, ...goproTwins(b)].map((x) => x.replace(/[$()*+./?[\\\]^{|}]/g, '\\$&')).join('|')})(?!\\d)`, 'u'); for (const [k, ids] of names) if (word.test(stemOf(k))) put(k, ids); return hits;
+    },
   };
 }
 

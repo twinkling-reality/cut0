@@ -975,6 +975,28 @@ music and a cheap microphone: of 126 times somebody asked, cut0 told 47 by the w
 them and 2 wrong tellings both times. In the quiet it told 14 of 18, in the far room 4 of 18. So where nothing is told, nobody may
 rely on it that nobody asked.
 
+## What stays out of a film
+
+Of a film there are soon clips that must not be in it, and some that you want to be asked about first: somebody is asleep, a letter can be
+read, two people do not know that they were filmed. A chat that knows of them hands them over once, as a list, with
+[`cut0 kit keep-out`](../reference/cli.md#kit-keep-out): which clip or which seconds of it, `never` or `ask first`, and why
+(`src/keep-out.mjs`).
+
+- What is never to be used is offered to no agent of this film any more. No search, no moment, no page of stills and no list of clips has it, no
+  picture of it is given, no first cut and no proposal takes it, and no shot is laid of it. The answer says how much is left out.
+- An agent that asks for such a clip by itself is told that it stays out and why, before all else (`keep_out`), and so is whoever reads an
+  answer that names it.
+- What you are to be asked about first is offered, with `ask_first` and the reason beside it. It is said again once a shot of it is laid, and at a
+  preview and a send.
+- A cut that has something of either is not stopped. It is said with the time in the film, and a version that is checked says it too: what is never to be used is a
+  fault, and the other something to know.
+- A clip that is there in several files stays out in all of them, by the same seconds.
+- No still of what is never to be used goes to a model in the cloud, and the model on this Mac does not look at it in motion.
+
+It is no hold. What you hold back is hidden from every agent in every film, and only you let it go. This list is what an agent wrote down of
+what you said, for one film. You find and see all of it as before, and the list is put right by handing it over again. Where you
+hold something back as well, no agent is told that it stood on the list.
+
 ## Previews
 
 Previews are short MP4 clips for the owner, made with ffmpeg on demand from the files cut0 serves

@@ -22,6 +22,7 @@ import { CHECKS } from '../continuity/same.mjs';
 import { endWords } from '../clip-cuts.mjs';
 import { markWords } from '../clip-marks-told.mjs';
 import { askedLine } from '../asks-out.mjs';
+import { NEVER, atSeconds } from '../keep-out.mjs';
 import { lineCutSays } from '../continuity/lines-cut.mjs';
 import { outstanding } from '../presence.mjs';
 import { marksOf } from '../marks.mjs';
@@ -46,14 +47,16 @@ const USE_FOOTAGE = 'cut0 use --footage';
 const MOST_FOUND = 2;
 // Pieces that run into another shot are told one by one, each with where to end or start it instead.
 const MOST_ENDS = 8;
+// Clips that are to stay out of the film are told one by one as well.
+const MOST_OUT = 8;
 // The checks that are told with no rule of the owner's: what was counted, or a question, and no verdict on the cut.
-const UNRULED = new Set(['asked_out', 'laughs_cut', 'lines_cut', 'same_words', 'shot_ends', 'put_on']);
+const UNRULED = new Set(['asked_out', 'kept_out', 'laughs_cut', 'lines_cut', 'same_words', 'shot_ends', 'put_on']);
 // Things that were put on the footage before it came here, each told once with the clip it is on.
 const MOST_PUT_ON = 4;
 const MOST_UNSENT = 3;
 // What the checks of the film find is a thing to know, by these names: with nothing else left, what was
 // wrong is put right.
-export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words', 'stands', 'hole', 'ends', 'ends yet', 'put on', 'asks out', 'line', 'laugh']);
+export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words', 'stands', 'hole', 'ends', 'ends yet', 'put on', 'asks out', 'ask first', 'line', 'laugh']);
 
 // A file by its one place on this Mac, however a folder above it is named.
 const whole = (file) => { try { return fs.realpathSync(file); } catch { return file; } };
@@ -64,6 +67,8 @@ const bySame = {
   ...Object.fromEntries(['duplicate_footage', 'mid_word_cut', 'adjacent_same_moment', 'join_level_jump', 'shot_ends'].map((k) => [k, CHECKS[k].same])),
   // Asked at every version that has it, until the person has said (asks-out.mjs).
   asked_out: () => false,
+  // What is never to be used is said for as long as it is in there, and what the person is asked about first once (keep-out.mjs).
+  kept_out: (a, b) => a.limit !== NEVER && a.limit === b.limit && a.asset === b.asset && a.in_s === b.in_s && a.out_s === b.out_s,
   laughs_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.what === b.what && Math.abs(a.to_s - b.to_s) < 0.5,
   lines_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.not_heard === b.not_heard,
   put_on: (a, b) => a.asset === b.asset && a.what === b.what && a.where === b.where,
@@ -136,10 +141,12 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     // What its file says is meant is counted, not told: meant is also what a file lists as changed.
     const twice = c.duplicate_footage.filter((x) => !x.meant);
     const meant = c.duplicate_footage.filter((x) => x.meant?.by === 'version').length;
-    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, same_words: words, shot_ends: ends, shots_unread: yet = 0, put_on: put = [], asked_out: out = [], lines_cut: lines = [], laughs_cut: laughs = [], unsaid = 0 } = c;
+    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, same_words: words, shot_ends: ends, shots_unread: yet = 0, put_on: put = [], asked_out: out = [], kept_out: shut = [], lines_cut: lines = [], laughs_cut: laughs = [], unsaid = 0 } = c;
     const loud = [...level].sort((a, b) => b.abs_delta_lu - a.abs_delta_lu);
     const seen = (x) => `${x.shots.length === 1 ? 'It is' : 'They are'} ${listed([...x.shots.slice(0, MOST_PLACES).map((o) => where(o, x.shots[0].scene)), ...(x.shots.length > MOST_PLACES ? [`${x.shots.length - MOST_PLACES} more`] : [])])}.`;
+    const stays = (key, head, limit) => { const l = shut.filter((x) => (x.limit === NEVER) === (limit === NEVER)); return l.length ? { key, text: `${head}: ${l.slice(0, MOST_OUT).map((x) => `${x.asset}${atSeconds({ ...x, whole: x.in_s === undefined })}${x.why ? ` (${quoted(x.why, 90)})` : ''}, in ${listed([...x.shots.slice(0, MOST_PLACES).map((o) => where(o, x.shots[0].scene)), ...(x.shots.length > MOST_PLACES ? [`${x.shots.length - MOST_PLACES} more`] : [])])}`).join('; ')}${l.length > MOST_OUT ? `; and ${l.length - MOST_OUT} more: cut0://continuity/${project}?version=${branch}` : ''}.` } : null; };
     return [
+      stays('kept out', 'Never to be used in this film, and it is in it', NEVER), stays('ask first', 'Only to be used once the person was asked', null),
       out.length ? { key: 'asks out', text: askedLine(out.map((x) => ({ clip: x.asset, ...x })), { seen }) } : null,
       ends.length ? { key: 'ends', text: `${ends.length === 1 ? 'One piece has' : `${ends.length} pieces have`} a few frames of another shot of the same clip (times and frames of the clip): ${ends.slice(0, MOST_ENDS).map((x) => `${x.scene && here && x.scene !== here ? `in ${say.part(x.scene)}, ` : ''}${shot(x.shot, x.part_at_s ?? x.film_at_s)} ${endWords(x.detail, { short: true })}`).join('; ')}${ends.length > MOST_ENDS ? `; and ${ends.length - MOST_ENDS} more: cut0://continuity/${project}?version=${branch}` : ''}.` } : null,
       yet ? { key: 'ends yet', text: `Not known yet for ${plural(yet, 'clip')} of it: whether a piece runs into the next shot. cut0 is still reading where the shots end inside ${yet === 1 ? 'it' : 'them'}.` } : null,

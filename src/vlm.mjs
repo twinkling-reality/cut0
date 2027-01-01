@@ -21,6 +21,7 @@ import { inputOf, jobSignalNow, killOnAbort, nicedCmd, tookTooLong } from './med
 import { picturesTo } from './on-chip.mjs';
 import { adopt } from './heavy/job.mjs';
 import { staysOnThisMac, wordsToCome } from './asks-out.mjs';
+import { neverOf } from './keep-out.mjs';
 import { overlaps, spansOutside } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { readClip, stretchesOf } from './clip-seconds.mjs';
@@ -778,8 +779,10 @@ export async function analyseAssetVlm({
   // Somebody in it asks that it stays out, and the person has not said that it may be used: nothing of it leaves this Mac.
   if (backend === 'cloud' && staysOnThisMac(store).has(asset.id)) return { status: 'skipped', reason: 'asks_to_stay_out', asset: assetId };
   if (backend === 'cloud' && wordsToCome(store).has(asset.id)) return { status: 'skipped', reason: 'words_not_read', asset: assetId };
-  const mergedHold = Array.isArray(hold) || Array.isArray(pathHold)
-    ? [...(Array.isArray(hold) ? hold : []), ...(Array.isArray(pathHold) ? pathHold : [])]
+  // Nor does anything of what is never to be used in this film (keep-out.mjs).
+  const never = backend === 'cloud' ? neverOf(store, project).get(asset.id) ?? null : null; if (never === true) return { status: 'skipped', reason: 'never_to_be_used', asset: assetId };
+  const mergedHold = Array.isArray(hold) || Array.isArray(pathHold) || never
+    ? [...(Array.isArray(hold) ? hold : []), ...(Array.isArray(pathHold) ? pathHold : []), ...(never ?? [])]
     : null;
 
   // Moments with no range named: the stretches in which something happens by what was measured of the clip, each asked about

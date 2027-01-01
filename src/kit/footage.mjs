@@ -44,6 +44,7 @@ import { sheetIn, sheetsOf } from './sheets.mjs';
 import { inWords, paceOf } from './pace.mjs';
 import { SEEN, WHO, notLooked, notLookedLine } from '../not-looked.mjs';
 import { damageSaid, damagedIn, damagedLine } from '../damaged.mjs';
+import { keptOutIn, neverOf, saidOfClip } from '../keep-out.mjs';
 import { footageHere } from '../footage-here.mjs';
 import { smallCopyOf } from '../small-copies.mjs';
 import { songLines, songsIn } from './song-page.mjs';
@@ -130,7 +131,7 @@ export function told(x, k) {
     ...(k.film?.uses.has(a.id) ? { film_has: k.film.uses.get(a.id).ranges.map((r) => r.map(s2)) } : {}),
     ...(k.sameAs.has(a.id) ? { same_footage_as: k.sameAs.get(a.id) } : {}), ...(k.same.get(a.id)?.length ? { same_footage: k.same.get(a.id) } : {}), ...(k.moment.get(a.id)?.length ? { same_moment: k.moment.get(a.id) } : {}),
     ...(own.length || words.length ? { seen: (own.length ? own : words).slice(0, MOST.seen).map(plainLabel) } : {}), ...(described.length ? { described } : {}),
-    ...(k.damaged.has(a.id) ? { damaged: damageSaid(k.damaged.get(a.id)) } : {}),
+    ...(k.damaged.has(a.id) ? { damaged: damageSaid(k.damaged.get(a.id)) } : {}), ...(k.keptOut(a.id) ? { keep_out: k.keptOut(a.id).line } : {}),
     ...(k.unseen.has(a.id) ? { not_looked_at: k.unseen.get(a.id).why } : k.unknown.has(a.id) ? { who_not_looked_at: k.unknown.get(a.id).why } : {}),
     ...(people ? { people } : {}), ...(camera.length ? { camera } : {}),
     ...(silent ? { sound: { none: true } } : lufs !== null || peak !== null || heard.length ? { sound: { ...(lufs === null ? {} : { lufs }), ...(peak === null ? {} : { peak_db: peak }), ...(brokenBy(peak) ? { broken: brokenBy(peak) } : {}), ...(lufs !== null && lufs < VERY_QUIET ? { very_quiet: true } : {}), ...(heard.length ? { heard } : {}) } } : {}),
@@ -161,7 +162,7 @@ function clipLines(c, project) {
   const marks = (c.on_the_picture ?? []).map((m) => `${markWords(m)}${m.words?.length ? `: ${m.words.map((w) => `"${w}"`).join(' ')}` : ''}`);
   const speakers = new Set((c.says ?? []).map((l) => l.speaker).filter(Boolean)).size > 1;
   return [head,
-    ...line('in the film', c.film_has && (c.film_has.length && c.type !== 'image' ? `${spans(c.film_has)}. Its other seconds are not` : 'yes')),
+    ...line('keep out', c.keep_out ?? ''), ...line('in the film', c.film_has && (c.film_has.length && c.type !== 'image' ? `${spans(c.film_has)}. Its other seconds are not` : 'yes')),
     ...line('held back', c.held_back ? `${spans(c.held_back)}. The person keeps that part to themselves: no shot may show it. What was measured of the clip as a whole, as when it was filmed and how loud it is, is not told either` : ''),
     ...line('same footage', (c.same_footage ?? []).join(', ')),
     ...line('same moment', (c.same_moment ?? []).map((m) => `${m.file} ${spans([[m.from_s, m.to_s]])}, here ${spans([[m.here_from_s, m.here_to_s]])}${m.told_by === 'own clocks' ? ' (by their own clocks, which may be off)' : ''}`).join('; ')),
@@ -219,22 +220,23 @@ export function sheetFolder(store, named) {
   return folder;
 }
 
-// The sheets of the clips that are told, into a folder. None of a clip that is held back, also not one from before it was,
+// The sheets of the clips that are told, into a folder. None of a clip that is held back or never to be used, also not one from before it was,
 // and none of a file whose footage another one holds. No permission is asked for here, as for the other pictures that the
 // kit makes: they are files on this Mac. Whether an agent looks at them is for the person to say, and the page says so.
 async function withSheets(clips, all, { store, project, root, folder }) {
-  for (const x of all) if (store.heldOf(x.asset.id)) fs.rmSync(sheetIn(folder, x.clip.file), { force: true });
+  const never = neverOf(store, project); for (const x of all) if (store.heldOf(x.asset.id) || never.get(x.asset.id)) fs.rmSync(sheetIn(folder, x.clip.file), { force: true });
   const of = clips.filter((c) => c.type === 'video' && !c.same_footage_as);
-  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: (c.held_back ? null : smallCopyOf(store, c.media)) ?? path.join(root, c.file), seconds: c.seconds, hold: c.held_back ?? null })), folder);
+  const made = await sheetsOf(of.map((c) => ({ file: c.file, input: (c.held_back ? null : smallCopyOf(store, c.media)) ?? path.join(root, c.file), seconds: c.seconds, hold: c.held_back || never.get(c.media) ? [...(c.held_back ?? []), ...(never.get(c.media) ?? [])] : null })), folder);
   for (const c of of) { const m = made.get(c.file); if (m?.sheet) c.sheet = m.sheet; else c.no_sheet = m?.none ?? 'it was not made'; }
   return { folder, sheets: of.filter((c) => c.sheet).length, ...(store.settingOf(project, FRAMES) === true ? {} : { ask_to_look: FRAMES_ASK }) };
 }
 
 // What there is of a film in a folder, read once, with an agent's rights: its files in the order they were filmed, the songs,
-// the days, who asks to stay out, and k, by which each clip is told (told). For `cut0 kit begin` too (begin.mjs).
+// the days, who asks to stay out, what stays out of this film and so is not among them (out, keep-out.mjs), and k, by which each clip is told
+// (told). For `cut0 kit begin` too (begin.mjs).
 export function gather(store, project, dir) {
   const reader = createGraphDoor({ store }).reader();
-  const { root, files: all, reading } = filesIn(store, project, dir);
+  const { root, files: there, reading } = filesIn(store, project, dir); const never = neverOf(store, project); const all = there.filter((x) => never.get(x.asset.id) !== true);
   const profiles = projectClipProfiles(store, project, reader);
   const songs = songsIn(store, project, reader, [...all.filter((x) => store.heldOf(x.asset.id) !== true), ...songsBeside(store, project, root)].map((x) => x.clip));
   const isSong = new Set(songs.map((s) => s.media));
@@ -242,9 +244,9 @@ export function gather(store, project, dir) {
     .sort((a, b) => !a.filmed.day - !b.filmed.day || (a.filmed.day ?? '').localeCompare(b.filmed.day ?? '') || (a.filmed.at_ms ?? 0) - (b.filmed.at_ms ?? 0) || a.clip.file.localeCompare(b.clip.file, 'en', { numeric: true }));
   const days = new Map(); for (const x of files) days.set(x.filmed.day, (days.get(x.filmed.day) ?? 0) + 1);
   const talk = new Map(); for (const l of speechMetaOfProject(store, project, { limit: Infinity, told: false }, reader).lines) talk.set(l.asset, [...talk.get(l.asset) ?? [], l]);
-  const k = { store, project, reader, profiles, talk, damaged: damagedIn(store, project), lines: seenByClip(store, project, reader), words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), answered: (id) => answersOf(store, project, id, reader).filter((a) => a.said).map(answerLine), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
+  const k = { store, project, reader, profiles, talk, damaged: damagedIn(store, project), keptOut: (id) => saidOfClip(store, project, id), lines: seenByClip(store, project, reader), words: wordsByClip(store, project), doubt: doubtsOf(store, project), known: (id) => clipTold(knownOfClip(store, project, id, reader)), answered: (id) => answersOf(store, project, id, reader).filter((a) => a.said).map(answerLine), muted: mutedBy(store), unseen: notLooked(store, project, SEEN), unknown: notLooked(store, project, WHO), ...besides(store, project, reader, files) };
   const film = playedIn(store, project, null, reader); k.film = film.uses.size || film.means.without_list ? film : null;
-  return { reader, root, all, reading, songs, files, days, k, talk, asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
+  return { reader, root, all, there, reading, songs, files, days, k, talk, out: keptOutIn(store, project, there.map((x) => x.clip), { how: `cut0 kit keep-out ${word(dir)}` }), asks: askedOutInFiles(store, project, all.map((x) => x.clip)), shared: reader.speechSeen(project, 'P') };
 }
 
 // How much of what is said in these files was read, so that a clip with no line of it is not taken for one in which nobody talks.
@@ -259,7 +261,7 @@ export async function footageIn(store, project, dir, { day = null, happening = n
   if (day !== null && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Said('--day is one day, like 2026-07-04.');
   if (limit !== null && !(Number.isInteger(limit) && limit > 0)) throw new Said('--limit is how many clips at most, a whole number.');
   const folder = sheets === null ? null : sheetFolder(store, sheets);
-  const { reader, root, all, reading, songs, files, days, k, talk, asks, shared } = gather(store, project, dir);
+  const { reader, root, all, there, reading, songs, files, days, k, talk, out: shut, asks, shared } = gather(store, project, dir);
   const happens = happeningsHere(store, project, reader, new Map(all.map((x) => [x.asset.id, x.clip.file]))); const one = happening ? happens.happenings.find((h) => h.id === happeningNow(store, project, happening)?.id) : null;
   if (happening && !one) throw new Said(`There is no happening ${happening} in this folder. cut0 kit footage ${word(dir)} names them where they are too many clips for a page, and cut0://happenings/${project} in any film.`);
   if (day && !days.has(day)) throw new Said(`Nothing here was filmed on ${day}. ${daysSaid(days) || 'No clip here says when it was filmed.'}`);
@@ -272,16 +274,16 @@ export async function footageIn(store, project, dir, { day = null, happening = n
   const as = (some, pictures = null) => {
     const again = againIn(twice, some, copyIndexOf(store, project).canonicalOf);
     const out = {
-      project, title: store.getProject(project)?.title ?? project, ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}),
+      project, title: store.getProject(project)?.title ?? project, ...(shut.line ? { keep_out: shut } : {}), ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}),
       ...(k.film ? { in_film_means: { line: k.film.means.line } } : {}), words_shared: shared, ...(!shared && talk.size ? { ask_for_words: SPEECH_ASK } : {}), known: knownIn(store, project, reader, files), words_read: wordsHere(store, project, files), ...(again.length ? { said_again: again } : {}), ...(pictures ? { pictures } : {}),
       clips: some, songs, count: { clips: files.length, here: some.length, songs: songs.length, days: [...days].map(([d, n]) => ({ day: d, clips: n })) },
       ...(some.length < files.length ? { left_out: files.length - some.length } : {}), ...happeningsIn(some), ...(reading ? { reading } : {}), ...(steps ? { steps_to_go: steps } : {}),
     };
     // Not a part of --json, where the same stands in fields.
-    return Object.defineProperty(out, 'line', { value: page(out, { root, asks: asks.line, day, one, of: of.length, pace, happens, ways: day || one ? null : waysLine(store, project, reader, happens.happenings, dir), k: { ...k, files }, dir, short: whole && files.length > LIMIT }), writable: true });
+    return Object.defineProperty(out, 'line', { value: page(out, { root, asks: [shut.line, asks.line].filter(Boolean).join('\n') || null, day, one, of: of.length, pace, happens, ways: day || one ? null : waysLine(store, project, reader, happens.happenings, dir), k: { ...k, files }, dir, short: whole && files.length > LIMIT }), writable: true });
   };
   if (limit === null) while (clips.length > 1 && as(clips).line.length > FULL) clips.pop();
-  return as(clips, folder === null ? null : await withSheets(clips, all, { store, project, root, folder }));
+  return as(clips, folder === null ? null : await withSheets(clips, there, { store, project, root, folder }));
 }
 
 const dayOf = (d) => (d ? d : 'no day');

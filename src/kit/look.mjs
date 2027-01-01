@@ -20,6 +20,7 @@ import { lineOf, readHappenings } from '../happenings.mjs';
 import { waysLine } from '../stories-next.mjs';
 import { asChat, hasChat } from './as-chat.mjs';
 import { word } from './command-words.mjs';
+import { neverLine } from '../keep-out.mjs';
 import { mediaOf } from './close.mjs';
 import { plural, sheetFolder } from './footage.mjs';
 import { PAGE, dropHeld, dropPages, layPages, pagesOf, secondsOf } from './pages.mjs';
@@ -33,7 +34,7 @@ const about = (n) => (n >= 1000 ? `${Math.round(n / 1000)} thousand` : String(Ma
 const stillsOf = (c, alone) => (!c.seconds || c.photo ? 1 : !alone ? 2 : c.seconds < 3 ? 2 : c.seconds < 5 ? 3 : c.seconds <= 40 ? 4 : c.seconds <= 120 ? 6 : 8);
 
 // What the pages of some happenings show: { list: [{ clip, times }], none: rows without a picture }.
-function stillsFor(sheets, { media, root }) {
+function stillsFor(sheets, { media, root, askFirst = () => false }) {
   const list = []; const none = [];
   sheets.forEach((s, i) => {
     let begins = true; const letter = letterOf(i);
@@ -42,7 +43,7 @@ function stillsFor(sheets, { media, root }) {
       row.clips.forEach((c, k) => {
         const m = media(c.asset); if (!m) return; const name = m.file ? path.basename(m.file) : null; const seconds = c.s ?? 0.1; const clip = { ...m, seconds, photo: !c.s };
         const times = secondsOf(clip, stillsOf(clip, !several || k === 0)); if (!times.length) return; shown++;
-        list.push({ clip: { ...clip, label: [`${letter}${row.n}${several ? String.fromCharCode(97 + k) : ''}`, name, c.s ? `${Math.round(c.s * 10) / 10} s` : 'photo'].filter(Boolean).join('  '), times, begins, together: true, n: list.length }, times }); begins = false;
+        list.push({ clip: { ...clip, label: [`${letter}${row.n}${several ? String.fromCharCode(97 + k) : ''}`, askFirst(c.asset) ? 'ask first' : null, name, c.s ? `${Math.round(c.s * 10) / 10} s` : 'photo'].filter(Boolean).join('  '), times, begins, together: true, n: list.length }, times }); begins = false;
       });
       if (!shown) none.push(`${letter}${row.n}`);
     }
@@ -70,7 +71,7 @@ export async function lookIn(store, project, dir, { keyDir = null, form = null, 
     const r = await asChat(at, 'look_at_happenings', { project, form }); if (!r) throw new Said('cut0 did not answer. Nothing was written: send it once more when cut0 runs.');
     if (r.status >= 300) { const faults = (r.out?.problems ?? []).map((p) => `${/^line \d/.test(p.field ?? '') ? `${p.field}: ` : ''}${p.fix}`); throw new Said(`Nothing was written:\n${faults.length ? faults.join('\n') : String(r.out?.line ?? r.out?.error ?? 'cut0 did not take it.').trim()}`); } wrote = r.out;
   }
-  const reader = createGraphDoor({ store }).reader(); const of = mediaOf(store, project, dir); const folder = path.join(sheetFolder(store, path.join(dir, 'frames')), 'look'); dropHeld(folder, of.heldOf);
+  const reader = createGraphDoor({ store }).reader(); const of = mediaOf(store, project, dir); const folder = path.join(sheetFolder(store, path.join(dir, 'frames')), 'look'); dropHeld(folder, of.shutOf); const shut = neverLine(store, project);
   const { happenings } = readHappenings(store, project, reader); const back = [...(from ? ['--from', from] : []), ...(to ? ['--to', to] : [])].map(word).join(' '); const go = `cut0 kit look ${word(dir)}${back ? ` ${back}` : ''}${most === PAGES ? '' : ` --pages ${most}`}`;
   const told = wrote ? [wrote.line] : []; const done = (o, lines) => ({ project, ...(wrote ? { wrote: wrote.wrote, ids: wrote.ids, ...(wrote.people ? { people_now: wrote.people } : {}) } : {}), ...o, line: [...told, ...lines].filter(Boolean).join('\n') });
   // Something was put right, and nothing looked at: that is all of the answer.
@@ -80,12 +81,12 @@ export async function lookIn(store, project, dir, { keyDir = null, form = null, 
   const notHere = dark ? `${plural(dark, 'clip')} cannot be looked at, as the file is not on this Mac now.` : null; const more = of.reading ? 'cut0 still goes through the folder, so more clips may come. What comes later is all that this shows then.' : null;
   const name = from || to ? `look-${crypto.hash('sha256', `${from} ${to}`).slice(0, 4)}` : 'look';
   if (!left.length) dropPages(folder, `${name}-`);
-  if (!left.length) return done({ left: 0, happenings: [] }, [`${happenings.length ? `Nothing is left to look at${from || to ? ' in this share' : ''}: ${lineOf(happenings)}` : 'cut0 has no clips of this film yet.'} The film as what happens in it: cut0 kit footage ${word(dir)}`, from || to ? null : waysLine(store, project, reader, happenings, dir), from || to || !happenings.length ? null : neverTaken(store, project), notHere, more]);
+  if (!left.length) return done({ left: 0, happenings: [] }, [`${happenings.length ? `Nothing is left to look at${from || to ? ' in this share' : ''}: ${lineOf(happenings)}` : 'cut0 has no clips of this film yet.'} The film as what happens in it: cut0 kit footage ${word(dir)}`, from || to ? null : waysLine(store, project, reader, happenings, dir), from || to || !happenings.length ? null : neverTaken(store, project), notHere, shut, more]);
   const whole = costOf(left, of); const cost = `${plural(many(left), 'happening')}, ${plural(clipsIn(left), 'clip')}, on ${whole.pages === 1 ? 'one page' : `${whole.pages} pages`}: about ${about(whole.look)} tokens to look at and ${about(whole.write)} to write`;
   if (shares) {
     const parts = []; const total = clipsIn(left); let at_ = 0; for (const s of left) { const mid = at_ + clipsIn([s]) / 2; at_ += clipsIn([s]); const same = parts.findIndex((l) => l?.at(-1).h.id === s.h.id); const k = same >= 0 ? same : Math.min(shares - 1, Math.floor((mid / total) * shares)); (parts[k] ??= []).push(s); }
     const list = parts.filter(Boolean).map((p) => ({ from: p[0].h.id, to: p.at(-1).h.id, clips: clipsIn(p), pages: costOf(p, of).pages, run: `${cut0} kit look ${word(dir)} --from ${p[0].h.id} --to ${p.at(-1).h.id}` }));
-    return done({ left: left.length, shares: list }, [`Not looked at yet: ${cost}. In ${plural(list.length, 'share')}, each for one of you. Each runs its line until it says that nothing is left:`, ...list.map((s) => `${s.run}   (${plural(s.clips, 'clip')}, ${plural(s.pages, 'page')})`), notHere, more]);
+    return done({ left: left.length, shares: list }, [`Not looked at yet: ${cost}. In ${plural(list.length, 'share')}, each for one of you. Each runs its line until it says that nothing is left:`, ...list.map((s) => `${s.run}   (${plural(s.clips, 'clip')}, ${plural(s.pages, 'page')})`), notHere, shut, more]);
   }
   const { now } = fitting(left, of, most); const { list, none } = stillsFor(now, of);
   if (hasChat(at)) await asChat(at, 'look_at_happenings', { project, looking: now.map((s) => s.h.id) });
@@ -100,6 +101,6 @@ export async function lookIn(store, project, dir, { keyDir = null, form = null, 
     made.left ? `${plural(made.left, 'page')} ${made.left === 1 ? 'is' : 'are'} not made yet, as this Mac is busy: run ${go} again, and it makes ${made.left === 1 ? 'it' : 'them'}. Write nothing of what you did not see.` : null,
     none.length ? `No picture could be had of ${none.join(', ')}: ? as its sentence says so.` : null,
     '', ...heads, ...(known.length ? ['', 'Seen before in this film:', ...known] : []),
-    '', ...(wrote ? [`Written as before: ${go} --write - <<'SEEN' ... SEEN`] : [`Then write one line for each happening and one for each of its rows, and send them. ${HOW.split('\n').slice(-1)[0]}`, `${cut0} ${go.slice(5)} --write - <<'SEEN'`, `${letterOf(0)} ${now[0].h.id}.${now[0].code} | ${HOW.split('\n')[0].slice(4)}`, ...HOW.split('\n').slice(1, -1), 'SEEN', `To put something right later, sent the same way: ${ALSO.replaceAll('\n', ' | ')}`]), notHere, more,
+    '', ...(wrote ? [`Written as before: ${go} --write - <<'SEEN' ... SEEN`] : [`Then write one line for each happening and one for each of its rows, and send them. ${HOW.split('\n').slice(-1)[0]}`, `${cut0} ${go.slice(5)} --write - <<'SEEN'`, `${letterOf(0)} ${now[0].h.id}.${now[0].code} | ${HOW.split('\n')[0].slice(4)}`, ...HOW.split('\n').slice(1, -1), 'SEEN', `To put something right later, sent the same way: ${ALSO.replaceAll('\n', ' | ')}`]), notHere, shut, more,
   ]);
 }

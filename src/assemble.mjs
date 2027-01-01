@@ -15,6 +15,7 @@ import { scopeOf } from './scene-work.mjs';
 import { rankMoments, parseDateParam, parseBoolParam } from './moments.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
+import { withNever } from './keep-out.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { SHOTS, clipShots, shotLimits } from './clip-cuts.mjs';
 import { withVoice } from './word-times.mjs';
@@ -775,11 +776,11 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   }
 
   const speechByAsset = loadSpeechByAsset(store, project, ctx, reader);
-  const guidanceByAsset = activeGuidanceFactsByAsset(db, project, {
+  const guidanceByAsset = withNever(store, project, activeGuidanceFactsByAsset(db, project, {
     canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
     isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
     includeCrossProject: true,
-  });
+  }));
   const assetCache = new Map();
   const getVideoAsset = (id) => {
     if (!assetCache.has(id)) assetCache.set(id, store.getAsset(id));

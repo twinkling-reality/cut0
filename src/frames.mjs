@@ -25,6 +25,7 @@ import { ffmpeg, inputOf, withQos, withReadCheck } from './media.mjs';
 import { pictures, ppmOf } from './on-chip.mjs';
 import { digitsKept, laid, rawOf } from './kit/sheets.mjs';
 import { smallCopyOf } from './small-copies.mjs';
+import { neverOf, saidOfClip } from './keep-out.mjs';
 import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
@@ -114,6 +115,8 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
   // ---------- the pictures ----------
 
   const heldAt = (asset, t) => { const h = store.heldOf(asset); return h === true || (Array.isArray(h) && h.some(([a, b]) => t >= a && t < b)); };
+  // Nor is there one of what is never to be used in this film (keep-out.mjs).
+  const neverAt = (project, asset, t) => { const l = neverOf(store, project).get(asset); return l === true || (Array.isArray(l) && l.some(([a, b]) => t >= a && t < b)); };
   // The first frame at or after a time, with the time it is at, as a JPEG or, for a sheet, as its dots; null where the clip shows none there.
   async function frameAt(source, t, raw = false) {
     let jpeg = [];
@@ -156,6 +159,7 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
     const clip = store.getAsset(a.asset);
     if (clip.type !== 'video' || !(clip.duration > 0)) throw new Refusal({ field: 'asset', fix: `${clip.id} is not a clip that plays: there are no frames to take from it.` });
     if (store.heldOf(clip.id) === true) throw new Refusal({ field: 'asset', fix: `${clip.id} is held by the owner; no picture of it is given.` }, 403);
+    const out = saidOfClip(store, project, clip.id, { reader }); if (neverOf(store, project).get(clip.id) === true) throw new Refusal({ field: 'asset', fix: `${clip.id} stays out of this film, so no picture of it is given. ${out?.line ?? ''}`.trim() }, 403);
     let from; let to;
     try { from = a.in === undefined ? 0 : seconds(a.in).toNumber(); to = a.out === undefined ? clip.duration : seconds(a.out).toNumber(); } catch { throw new Refusal({ field: 'in', fix: 'in and out are seconds from the start of the clip, as numbers (3.5) or exactly ("7007/2000").' }); }
     if (!(from >= 0) || !(to > from)) throw new Refusal({ field: 'in', fix: 'out is later than in, and in is 0 or more.' });
@@ -173,7 +177,7 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
     if (n > limit.call) throw new Refusal({ field, fix: `that is ${n} pictures, and the owner allows ${limit.call} a call on this film. Ask for fewer.` }, 403);
     const last = Math.max(from, to - 0.05);
     const times = a.every !== undefined ? Array.from({ length: n }, (_, i) => from + i * a.every) : n === 1 ? [(from + to) / 2] : Array.from({ length: n }, (_, i) => from + (i * (last - from)) / (n - 1));
-    const open = times.filter((t) => !heldAt(clip.id, t));
+    const open = times.filter((t) => !heldAt(clip.id, t) && !neverAt(project, clip.id, t)); let shut = times.filter((t) => !heldAt(clip.id, t) && neverAt(project, clip.id, t)).length;
     const sent = sentToday(project, sends());
     const left = limit.day - sent - (making.get(project) ?? 0);
     if (open.length > left) throw new Refusal({ field, fix: `${left > 0 ? `${plural(left, 'picture is', 'pictures are')} left today` : 'none is left today'}: the owner allows ${limit.day} a day on this film. ${left > 0 ? 'Ask for fewer, or say' : 'Say'} so to the owner, who can raise it in cut0, Settings, Permissions.` }, 429);
@@ -184,16 +188,16 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
       const copy = small && smallCopyOf(store, clip.id, small); const source = copy ? { path: copy } : fileFor(clip.id);
       if (!source) throw new Refusal({ field: 'asset', fix: `cut0 cannot read the file of ${clip.id} now: the disk it is on may not be connected. Say so to the owner.` }, 409);
       const made = new Map(); // by the time each is at, so two times on one frame give it once
-      let late = times.length - open.length;
+      let late = times.length - open.length - shut;
       for (let i = 0; i < open.length; i += AT_ONCE) {
         const got = await heavy.answer({ kind: 'pictures for an agent' }, () => Promise.all(open.slice(i, i + AT_ONCE).map((t) => frameAt(source.path, t, a.sheet === true).catch((e) => { log(`a frame of ${clip.id}: ${String(e.stderr || e.message).split('\n')[0]}`); return null; }))));
         // A frame is later than the time asked for by less than its own length: it is inside the range too.
-        for (const f of got) if (f && f.at_s < to) { if (heldAt(clip.id, f.at_s)) late++; else made.set(f.at_s, f); }
+        for (const f of got) if (f && f.at_s < to) { if (heldAt(clip.id, f.at_s)) late++; else if (neverAt(project, clip.id, f.at_s)) shut++; else made.set(f.at_s, f); }
       }
       // What the owner changed while they were made counts.
       if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents were just turned off for this film, and only the owner can turn them on in cut0: ${FRAMES_AT}.` }, 403);
       const frames = [...made.values()].filter((f) => !heldAt(clip.id, f.at_s)).sort((x, y) => x.at_s - y.at_s);
-      if (!frames.length) throw new Refusal({ field: 'in', fix: late ? 'the owner holds all of that range; no picture of it is given.' : 'the clip shows no picture in that range.' }, late ? 403 : 409);
+      if (!frames.length) throw new Refusal({ field: 'in', fix: late ? 'the owner holds all of that range; no picture of it is given.' : shut ? `that range stays out of this film, so no picture of it is given. ${out?.line ?? ''}`.trim() : 'the clip shows no picture in that range.' }, late || shut ? 403 : 409);
       const sheet = a.sheet === true ? await heavy.answer({ kind: 'pictures for an agent' }, () => sheetFrom(frames)) : null;
       const speech = reader.speechSeen(project, 'P');
       const id = `send-${crypto.randomBytes(8).toString('hex')}`;
@@ -205,7 +209,7 @@ export function createFrames({ store, dataDir, fileFor, small = null, pathOf = n
       return {
         id, project, asset: clip.id, in_s: round6(from), out_s: round6(to), duration_s: round6(clip.duration),
         frames: frames.map((f, i) => ({ n: i + 1, at_s: f.at_s })), ...(sheet ? { sheet: { width: sheet.width, height: sheet.height, across: sheet.across } } : {}),
-        ...(late ? { held_left_out: late } : {}),
+        ...(out ? { keep_out: out.line } : {}), ...(late ? { held_left_out: late } : {}), ...(shut ? { never_used_left_out: shut } : {}),
         loud: loudIn(store, project, clip.id, from, to),
         words: speech ? wordsIn(store, project, clip.id, from, to) : `not shared by the owner, who can in cut0: ${SPEECH_SWITCH}`,
         pictures_today: sent + frames.length, pictures_a_day: limit.day, pictures_a_call: limit.call,

@@ -19,7 +19,7 @@ test('every command of the kit answers --help and -h with each of its options, a
   const all = kit('--help');
   assert.equal(all.status, 0, all.stderr);
   // One that is said here and that the command line does not know would take any option without a word.
-  assert.deepEqual([...all.stdout.matchAll(/^  ([a-z]+) /gm)].map((m) => m[1]).sort(), Object.keys(COMMANDS.kit.sub).sort());
+  assert.deepEqual([...all.stdout.matchAll(/^  ([a-z][a-z-]*) /gm)].map((m) => m[1]).sort(), Object.keys(COMMANDS.kit.sub).sort());
   for (const [name, takes] of Object.entries(COMMANDS.kit.sub)) {
     assert.match(all.stdout, new RegExp(`^  ${name} `, 'm'));
     const long = kit(name, '--help');

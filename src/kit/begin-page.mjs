@@ -43,7 +43,7 @@ export function clipLine(c, how, { clock = true } = {}) {
   const seen = c.described?.length ? c.described.slice(0, how.seen > 2 ? 2 : 1).map((d) => (d.text.length > 90 ? `${d.text.slice(0, 88).replace(/\s+\S*$/, '')} ...` : d.text)) : (c.seen ?? []).slice(0, how.seen);
   const heard = [s.none ? 'no sound' : null, s.very_quiet ? 'very quiet' : null, s.broken ? 'sound breaks' : null].filter(Boolean);
   return [head,
-    c.held_back ? `HELD BACK ${few(c.held_back, 4, stretch)}: no shot may show it` : null, c.asks_out ? 'ASKS TO STAY OUT' : null, c.said_out ? `they said: ${c.said_out}` : null,
+    c.held_back ? `HELD BACK ${few(c.held_back, 4, stretch)}: no shot may show it` : null, c.asks_out ? 'ASKS TO STAY OUT' : null, c.never ? `NEVER USED ${few(c.never, 4, stretch)}` : null, c.ask_first ? `ASK THEM FIRST${c.ask_first === true ? '' : `: ${c.ask_first.length > 60 ? `${c.ask_first.slice(0, 56).replace(/\s+\S*$/, '')} ...` : c.ask_first}`}` : null, c.said_out ? `they said: ${c.said_out}` : null,
     [...is, who, ...seen, ...heard].filter(Boolean).join(', '),
     how.happens && c.happens?.length ? c.happens.slice(0, how.happens).map((h) => `${h.what} ${s1(h.at_s)}`).join(', ') : null,
     c.words?.partly ? 'more may be said' : null, c.says?.length ? saysIn(c.says, how.says) : c.talk?.length ? `they talk ${few(c.talk, 4, stretch)}` : { not_read: 'words unread', failed: 'words unreadable' }[c.words?.state] ?? null,

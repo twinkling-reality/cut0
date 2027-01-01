@@ -64,6 +64,19 @@ test('a clip in which somebody asks to stay out is not sent, also where only ano
   });
 });
 
+test('nothing of a clip that is never to be used in the film is sent, and of one that is not in part no still of those seconds', { timeout: 300000 }, async () => {
+  await film(async (x) => {
+    const { store } = x.d; const [whole, part, other] = [OPEN[3], OPEN[4], OPEN[5]]; const long = store.getAsset(part).duration;
+    const out = (asset, from_s, to_s, value) => store.addRangeFact({ actor: 'chat-1', type: 'agent' }, 'ferry', { asset, from_s, to_s, kind: 'keep_out', label: 'somebody is asleep', value });
+    out(whole, 0, long, { limit: 'never', whole: true }); out(part, 0, long / 2, { limit: 'never' }); out(other, 0, long, { limit: 'ask first', whole: true }); await x.set('vlm.cloud', true);
+    const { plan } = await x.said(); assert.deepEqual([plan.only_new.clips, plan.left_out.never, plan.left_out.asks_out], [9, 1, 0]);
+    const say = { store, project: 'ferry', file: x.clip(), backend: 'cloud', force: true }; assert.equal((await analyseAssetVlm({ ...say, assetId: whole, callCloud: () => assert.fail('it was sent') })).reason, 'never_to_be_used');
+    assert.equal((await x.start()).json.queued, 9); await x.ended();
+    const sent = new Set(store.db.prepare("SELECT DISTINCT asset FROM runs WHERE extractor = 'cut0.vlm-sent'").all().map((a) => a.asset)); assert.deepEqual([sent.has(whole), sent.has(part), sent.has(other)], [false, true, true]);
+    const shown = store.listObservations({ project: 'ferry', asset: part, name: 'vlm.shot', full: true }); assert.ok(shown.length && shown.every((o) => o.value.keyframes_s.length && o.value.keyframes_s.every((t) => t >= long / 2)), JSON.stringify(shown.map((o) => o.value)).slice(0, 600));
+  });
+});
+
 test('it is started once at a time, stops when told, and goes on with the rest', { timeout: 300000 }, async () => {
   await film(async (x) => {
     const { set, said, start, ended } = x;

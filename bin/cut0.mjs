@@ -143,6 +143,7 @@ const USAGE = `usage: cut0 <command> [options]
              | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
                [--clip <name>[:<from>-<to>]]... [--file <video>] [--from <s>] [--to <s>] [--stills <n>] [--lift]   (clips, or any video file, closely)
              | watched <dir> [<list>...] [--how <text>] [--project <id>]   (what agents wrote who watched the clips, taken in once; with no list, how far the watching is)
+             | keep-out <dir> [<list>...] [--project <id>]   (what is never to be used in the film, and what the person is asked about first, handed over once; with no list, what stands on it)
              | song <dir> --names | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)

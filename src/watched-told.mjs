@@ -4,6 +4,7 @@
 //   read("cut0://turns/<project>?by=agent&kind=funny&score=4&q=door&asset=<clip>&limit=20")
 import { copyIndexOf } from './copies.mjs';
 import { onlyTakes } from './addresses.mjs';
+import { offered } from './keep-out.mjs';
 import { ASSET_ID } from './records.mjs';
 import { Refusal } from './refusal.mjs';
 import { howSaid, momentsWatched, watchedByClip } from './watched.mjs';
@@ -32,7 +33,7 @@ export function tellWatched(store, project, { limit = FEW, score = null, kind = 
   store.needProject(project); const { canonicalOf } = copyIndexOf(store, project); const one = (id) => canonicalOf.get(id) ?? id;
   const clips = new Set(store.listAssets(project).filter((a) => a.type === 'video' && store.heldOf(a.id) !== true && (reader.owner || reader.shown({ asset: a.id }) !== false)).map((a) => one(a.id))); const taken = new Map(store.db.prepare("SELECT asset, json_extract(value, '$.time') AS t FROM observations WHERE project = ? AND name = 'meta.taken' AND asset IS NOT NULL ORDER BY event").all(project).map((r) => [one(r.asset), r.t ?? '~']));
   if (asset && !clips.has(one(asset))) throw new Refusal({ field: 'asset', fix: `there is no video ${asset} in ${project} that you may read: cut0://footage/${project} has them.` }, 404);
-  const here = (id) => !asset || one(id) === one(asset); const watched = new Map([...watchedByClip(store, project, reader)].map(([id, w]) => [one(id), w])); const all = momentsWatched(store, project, reader).filter((m) => here(m.asset)); const words = q ? q.split(/\s+/).map((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[$()*+./?[\\\]^{|}]/g, '\\$&')}`, 'u')) : [];
+  const here = (id) => !asset || one(id) === one(asset); const watched = new Map([...watchedByClip(store, project, reader)].map(([id, w]) => [one(id), w])); const { list: all, asks, line: shut } = offered(store, project, reader, momentsWatched(store, project, reader).filter((m) => here(m.asset)), { span: (m) => [m.from_s, m.to_s], asset }); const words = q ? q.split(/\s+/).map((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[$()*+./?[\\\]^{|}]/g, '\\$&')}`, 'u')) : [];
   const says = (m) => [m.what, m.who, m.place, m.kind].filter(Boolean).join(' ').toLowerCase(); const when = (m) => taken.get(one(m.asset)) ?? '~';
   const fit = all.filter((m) => (!kind || m.kind?.toLowerCase() === kind) && (score === null || (m.score ?? -Infinity) >= score) && words.every((w) => w.test(says(m)))).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0) || a.asset.localeCompare(b.asset) || a.from_s - b.from_s);
   const seen = [...watched].filter(([id]) => clips.has(id) && here(id)); const nothing = seen.filter(([, w]) => w.moments === 0); const how = howSaid(seen.map(([, w]) => w)); const narrow = kind || q || score !== null;
@@ -41,7 +42,7 @@ export function tellWatched(store, project, { limit = FEW, score = null, kind = 
     : [!all.length && !seen.length ? `No agent is said to have watched a clip of ${project}. cut0 kit watched takes in what one wrote who did.` : `${narrow ? `${num(fit.length)} of ` : ''}${count(all.length, 'moment')}, as agents wrote them.${seen.length ? ` ${num(seen.length)} of ${count(clips.size, 'video')} ${seen.length === 1 ? 'counts' : 'count'} as watched by an agent${how ? ` (${how})` : ''}${nothing.length ? `, and in ${num(nothing.length)} of these nothing happens` : ''}.` : ''}`];
   const sure = all.filter((m) => m.person_confirmed).length; if (all.length) line.push(sure ? `The person confirmed ${num(sure)} of them (person_confirmed), and no other.` : 'No person confirmed them.', 'What nobody wrote of one is left out.'); if (!asset && all.length) line.push(...(kinds.length ? [`By kind: ${named(kinds, (k, n) => `${k} ${n}`)}.`] : []), ...(scores.length ? [`By score: ${named(scores, (k, n) => `${n} with ${k}`)}.`] : []));
   return {
-    project, line: line.join(' '), moments: fit.slice(0, limit).map(({ id, first, last, ...m }) => ({ ...m, ...(first ? { first_second: first } : {}), ...(last ? { last_second: last } : {}), fact: id })),
+    project, line: line.join(' '), ...(shut ? { never_used: shut } : {}), moments: fit.slice(0, limit).map(({ id, first, last, ...m }) => ({ ...m, ...asks(m), ...(first ? { first_second: first } : {}), ...(last ? { last_second: last } : {}), fact: id })),
     ...(fit.length > limit ? { left_out: fit.length - limit, more: [limit < MOST ? `limit=${Math.min(MOST, fit.length)} gives ${fit.length > MOST ? 'the best of them' : 'all'}, each about 250 tokens` : null, narrow ? null : 'kind=, score= (the least), q= and asset= narrow it'].filter(Boolean).join('; ') || 'kind=, score=, q= and asset= together narrow it' } : {}),
   };
 }

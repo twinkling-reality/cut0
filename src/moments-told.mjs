@@ -9,6 +9,7 @@ import { waitsTold } from './clip-questions/told.mjs';
 import { ASSET_ID } from './records.mjs';
 import { Refusal } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
+import { offered } from './keep-out.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { KINDS, momentsIn } from './moments-read.mjs';
 import { movingByClip } from './seen-moving.mjs';
@@ -37,7 +38,7 @@ export function tellTurns(store, project, { by = null, limit = FEW, kind = null,
   const { mergedHoldOf } = createProjectContext(store, project, reader); const taken = new Map(store.db.prepare("SELECT asset, json_extract(value, '$.time') AS t FROM observations WHERE project = ? AND name = 'meta.taken' AND asset IS NOT NULL ORDER BY event").all(project).map((r) => [r.asset, r.t ?? '~']));
   const when = (id) => taken.get(id) ?? '~'; const mine = store.listAssets(project).filter((a) => a.type === 'video' && (!asset || a.id === asset) && mergedHoldOf(a.id) !== true).map((a) => a.id).sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0)); const at = new Map(mine.map((id, i) => [id, i]));
   if (asset && !mine.length) throw new Refusal({ field: 'asset', fix: `there is no video ${asset} in ${project} that you may read: cut0://footage/${project} has them.` }, 404);
-  const all = momentsIn(store, project, reader, { asset }).filter((m) => at.has(m.asset)); const words = q ? q.split(/\s+/) : [];
+  const { list: all, asks, line: shut } = offered(store, project, reader, momentsIn(store, project, reader, { asset }).filter((m) => at.has(m.asset)), { span: (m) => [m.before.from_s, m.after.to_s], asset }); const words = q ? q.split(/\s+/) : [];
   const fit = all.filter((m) => (!kind || m.kind === kind) && words.every((w) => says(m).includes(w))).sort((a, b) => at.get(a.asset) - at.get(b.asset) || a.turn.at_s - b.turn.at_s);
   const moving = movingByClip(store, project); const states = mine.map((id) => moving.get(id)?.state ?? null); const of = (s) => states.filter((x) => x === s).length; const [seen, partly, nothing] = [of('seen'), of('partly'), of('nothing_measured')]; const not = mine.length - seen - partly - nothing;
   const kept = fit.filter((m) => m.words_kept).length;
@@ -46,7 +47,7 @@ export function tellTurns(store, project, { by = null, limit = FEW, kind = null,
   const line = [`${count(fit.length, 'moment')}${kind || q ? ` of ${count(all.length, 'moment')} fit` : ''} from ${count(mine.length, 'video')}: ${seen} seen in motion, ${partly} in part, ${not} not yet${nothing ? `, and in ${nothing} nothing was measured to look at` : ''}`,
     ...(not + partly ? ['a clip that was not seen in motion may have moments nobody knows of'] : []), ...(kept ? [`of ${kept} only the seconds are told: they were written with spoken words the person does not share`] : [])].join('; ');
   return {
-    project, line: `${line}.`, ...(beside ? { watched: beside } : {}), moments: fit.slice(0, limit).map(({ heard, words_kept, said, id, ...m }) => ({ ...m, ...saidOf(m), ...(words_kept ? { words_kept } : {}), ...(said?.length ? { said_at: said, words: `cut0://speech/${project}?asset=${m.asset}` } : {}) })), ...(fit.length > limit ? { left_out: fit.length - limit } : {}),
+    project, line: `${line}.`, ...(shut ? { never_used: shut } : {}), ...(beside ? { watched: beside } : {}), moments: fit.slice(0, limit).map(({ heard, words_kept, said, id, ...m }) => ({ ...m, ...asks(m), ...saidOf(m), ...(words_kept ? { words_kept } : {}), ...(said?.length ? { said_at: said, words: `cut0://speech/${project}?asset=${m.asset}` } : {}) })), ...(fit.length > limit ? { left_out: fit.length - limit } : {}),
     ...waitsTold(store, project, reader, asset), ...(fit.length ? { by: BY } : {}), ...(not + partly ? { look: `ingest {"project": "${project}", "layer": "moments"${asset ? `, "assets": ["${asset}"]` : ''}} has the model on this Mac look, when nothing else is to be done and about as long as the footage lasts; "stop": true ends it, and what was seen stays` } : {}),
   };
 }

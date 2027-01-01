@@ -3,7 +3,7 @@
 // whoever wrote it, never the person's; what the person wrote or put together stays on top of it.
 import crypto from 'node:crypto';
 import { subtractSpanList } from '../footage/common.mjs';
-import { groupsOf, happeningNow, keysIn, leftToLook, lookedAt, readHappenings, withPeople } from '../happenings.mjs';
+import { groupsOf, happeningNow, keysIn, leftToLook, lookedAt, readHappenings, toUse, withPeople } from '../happenings.mjs';
 import { Refusal } from '../refusal.mjs';
 import { alike } from './group.mjs';
 import { readForm } from './form.mjs';
@@ -41,8 +41,8 @@ const indexItems = (items) => { const m = new Map(); for (const x of items) { m.
 export function sheetsOf(store, project, reader, { ids = null, happenings: given = null, world: givenWorld = null } = {}) {
   const happenings = given ?? readHappenings(store, project, reader).happenings;
   const { items } = givenWorld ?? groupsOf(store, project); const by = indexItems(items); const of = (a) => by.get(a);
-  const make = (h, clips) => { const rows = rowsOf(clips, of); return { h, rows, code: codeOf(h.id, rows, (a) => holdNow(store, of(a), a)), fresh: lookedAt(h) && clips.length < h.clips.length }; };
-  if (ids) return ids.map((id) => { const now = happeningNow(store, project, id); const h = now && happenings.find((x) => x.id === now.id); return h ? make(h, h.clips) : null; });
+  const make = (h, clips) => { const rows = rowsOf(clips, of); return { h, rows, code: codeOf(h.id, rows, (a) => holdNow(store, of(a), a)), fresh: lookedAt(h) && clips.length < toUse(h.clips).length }; };
+  if (ids) return ids.map((id) => { const now = happeningNow(store, project, id); const h = now && happenings.find((x) => x.id === now.id); return h ? make(h, toUse(h.clips)) : null; });
   return leftToLook(happenings).flatMap(({ h, clips }) => partsOf(h, clips).map((l) => make(h, l)));
 }
 
@@ -68,10 +68,10 @@ export function writeForm(store, env, project, text, reader, { badLine = () => n
     const now = happeningNow(store, project, g.id, world); const h = now && seen.get(now.id);
     if (now && !h) { stale.push({ g, id: now.id, reason: `there is no happening ${g.id} in this film.` }); continue; }
     if (!h) { bad(g.line, `there is no happening ${g.id} in this film.`); continue; }
-    const left = leftToLook([h])[0]?.clips ?? []; const ways = [h.clips, left, ...partsOf(h, h.clips), ...partsOf(h, left)].filter((c) => c.length).map((c) => rowsOf(c, (a) => items.get(a)));
+    const left = leftToLook([h])[0]?.clips ?? []; const use = toUse(h.clips); const ways = [use, left, ...partsOf(h, use), ...partsOf(h, left)].filter((c) => c.length).map((c) => rowsOf(c, (a) => items.get(a)));
     const rows = g.code ? ways.find((r) => codeOf(h.id, r, (a) => holdNow(store, items.get(a), a)) === g.code) : ways[0];
     if (!rows) { stale.push({ g, id: now.id, reason: `${g.code ? `${g.id}.${g.code}` : g.id} is no longer what it was: clips were added, held back or moved since. Ask for its sheet again.` }); continue; }
-    letters.set(g.letter, { ...g, h, rows, clips: rows.flatMap((r) => r.clips), all: rows.flatMap((r) => r.clips).length === h.clips.length });
+    letters.set(g.letter, { ...g, h, rows, clips: rows.flatMap((r) => r.clips), all: rows.flatMap((r) => r.clips).length === use.length });
   }
   const staleLetters = new Set(stale.map((x) => x.g.letter));
   // A row is its number on a sheet, and the numbers move as clips come, go or are parted: the four signs behind the happening say which sheet.

@@ -12,6 +12,7 @@ import { layNext } from './next.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
 import { USED_IS } from '../work-folders/used-list.mjs';
 import { askedOutInFiles } from '../asks-out.mjs';
+import { keptOutIn, neverOf, saidOfClip } from '../keep-out.mjs';
 import { buildKitExport } from './export.mjs';
 import { APP, cutLine, filmAt, linkTo, withPlaces } from '../links.mjs';
 import { appHere } from '../app-here.mjs';
@@ -83,16 +84,17 @@ function recordsFor(a, dir, usual) {
 // of it, and the reads give ids alone.
 function clipsIn(store, project, dir) {
   const { root, files, reading } = filesIn(store, project, dir);
-  // One that is held back whole is told to nobody.
-  const clips = files.filter((x) => store.heldOf(x.asset.id) !== true).map((x) => x.clip);
-  const rows = [['file', 'media', 'type', 'seconds', 'fps', 'size', 'number'], ...clips.map((c) => [c.file, c.media, c.type, c.seconds ?? '', c.fps ?? '', c.size ?? '', c.number ? sayNumber(c.number) : ''])];
+  // One that is held back whole is told to nobody, and one that is never to be used in this film is not in the list (keep-out.mjs).
+  const open = files.filter((x) => store.heldOf(x.asset.id) !== true).map((x) => x.clip); const never = neverOf(store, project); const shut = keptOutIn(store, project, open, { how: `cut0 kit keep-out ${dir}` });
+  const clips = open.filter((c) => never.get(c.media) !== true).map((c) => { const k = saidOfClip(store, project, c.media); return k ? { ...c, keep_out: k.line } : c; }); const marked = clips.some((c) => c.keep_out);
+  const rows = [['file', 'media', 'type', 'seconds', 'fps', 'size', 'number', ...(marked ? ['keep out'] : [])], ...clips.map((c) => [c.file, c.media, c.type, c.seconds ?? '', c.fps ?? '', c.size ?? '', c.number ? sayNumber(c.number) : '', ...(marked ? [c.keep_out ?? ''] : [])])];
   // Asked right after the folder was given: what is not there yet is no answer to what is in it.
   const more = clips.length ? 'cut0 is still reading the folder, so more may come. Ask again in a few seconds.' : 'cut0 is still reading the folder, and has none of its clips yet. Ask again in a few seconds.';
   // Said first, before any of them is used: a clip in which somebody asks that it stays out.
   const asks = askedOutInFiles(store, project, clips);
   return {
-    project, ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}), clips, ...(reading ? { reading } : {}),
-    line: [asks.line, ...(clips.length ? rows.map((r) => r.join('\t')) : reading ? [] : [`None of the clips of ${project} lies in ${root}.`]), reading ? more : null].filter(Boolean).join('\n'),
+    project, ...(shut.line ? { keep_out: shut } : {}), ...(asks.found.length ? { asks_to_stay_out: asks.found } : {}), clips, ...(reading ? { reading } : {}),
+    line: [shut.line, asks.line, ...(clips.length ? rows.map((r) => r.join('\t')) : reading ? [] : [`None of the clips of ${project} lies in ${root}.`]), reading ? more : null].filter(Boolean).join('\n'),
   };
 }
 
@@ -223,12 +225,12 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   }
 
   // Its lists follow the folder, which may be left out as for every other command.
-  if (sub === 'watched' && args[0] && fs.statSync(path.resolve(args[0]), { throwIfNoEntry: false })?.isFile()) args.unshift('.');
+  if (['watched', 'keep-out'].includes(sub) && args[0] && fs.statSync(path.resolve(args[0]), { throwIfNoEntry: false })?.isFile()) args.unshift('.');
   // They stand in the folder that is on, and the film is made in one inside it.
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -260,6 +262,10 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
     if (sub === 'watched') {
       if (!store) throw new Said(whichFilm(films, 'cut0 kit watched . <list> --project <id>')); if (a.how === true || a.how === '') throw new Said('Say how they were watched: --how "stills, 4 a second, no sound".');
       const { watchedIn } = await import('./watched.mjs'); emit(a, await watchedIn(store, project, args[0] ?? '.', { lists: args.slice(1), how: a.how ?? null, keyDir })); return 0;
+    }
+
+    if (sub === 'keep-out') {
+      if (!store) throw new Said(whichFilm(films, 'cut0 kit keep-out . <list> --project <id>')); const { keepOutIn } = await import('./keep-out.mjs'); emit(a, await keepOutIn(store, project, args[0] ?? '.', { lists: args.slice(1), keyDir })); return 0;
     }
 
     if (sub === 'stories') {

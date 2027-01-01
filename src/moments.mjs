@@ -14,6 +14,7 @@ import { resolvePartOrVersionRef } from './shots.mjs';
 import { FILM } from './scenes.mjs';
 import { howUsed, openSaid } from './made-pieces.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { withNever } from './keep-out.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { SHOTS, shotLimits } from './clip-cuts.mjs';
 import { copyIndexOf } from './copies.mjs';
@@ -760,6 +761,8 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
     isHeld: (assetId, fa, fb) => ctx.mergedHoldOf(assetId) === true || (!isOwner && Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId))),
     includeCrossProject: true,
   });
+  // No agent is offered one of what is never to be used in this film, unless that clip is asked for itself (keep-out.mjs).
+  if (!isOwner && !onlyAsset) withNever(store, project, guidanceByAsset);
 
   let heldCount = 0;
   const all = [];

@@ -134,6 +134,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
 - When an answer says that somebody in a clip asks that it stays out of the video (`asks_to_stay_out`), ask the person before
   you use that clip, whatever seconds of it you want. Pass what they say on with `relay` and the clip: `yes`, it may be
   used, or `no`, it stays out ([how](notes-from-chat.md#when-somebody-in-a-clip-asks-to-stay-out)).
+- When you know of clips that are not to be in the film, or only once the person was asked, hand them over once as a list
+  ([`cut0 kit keep-out`](../reference/cli.md#kit-keep-out)). No search and no page of stills has the first any more, and the others say so.
 
 ## Their comments, and the next cut
 

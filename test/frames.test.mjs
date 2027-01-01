@@ -144,6 +144,15 @@ test('nothing held is given: not a clip, not a range, not what is held while it 
   await hold(count, false);
 });
 
+test('of what is never to be used in the film no picture is given either, and beside the rest it is said what the person is asked about first', async () => {
+  const by = { actor: 'chat-1', type: 'agent' }; const put = (from_s, to_s, limit, label) => d.store.addRangeFact(by, PROJECT, { asset: count, from_s, to_s, kind: 'keep_out', label, value: { limit } }); const back = (f) => d.store.checkRangeFact(by, PROJECT, { fact: f.id, checked: 'rejected' });
+  const part = put(2, 4, 'never', 'a name one can read'); const r = await look({ asset: count, in: 1, out: 5, count: 9 }); const f = facts(r); assert.ok(f.frames.length >= 3 && f.never_used_left_out >= 3 && f.held_left_out === undefined, JSON.stringify(f));
+  assert.ok(f.frames.every((x) => x.at_s < 2 || x.at_s >= 4), JSON.stringify(f.frames)); for (const j of pictures(r)) { const n = numberIn(j) / FPS; assert.ok(n < 2 || n >= 4, String(n)); } assert.match(f.keep_out, /^Never to be used at 2 to 4 s: a name one can read\.$/);
+  refused(await look({ asset: count, in: 2.2, out: 3.8 }), /that range stays out of this film, so no picture of it is given\. Never to be used at 2 to 4 s: a name one can read\./); back(part);
+  const whole = put(0, 8, 'never', 'somebody is asleep'); refused(await look({ asset: count }), /stays out of this film, so no picture of it is given\. Never to be used: somebody is asleep\./); back(whole);
+  const ask = put(0, 8, 'ask first', 'they did not know of it'); const g = facts(await look({ asset: count, count: 2 })); assert.equal(g.frames.length, 2); assert.match(g.keep_out, /^Ask the person before it is used: they did not know of it\.$/); back(ask); assert.equal(facts(await look({ asset: count, count: 1 })).keep_out, undefined);
+});
+
 test('a call and a day have a limit that only the owner can raise, and calls side by side keep to it', async () => {
   assert.deepEqual([A_CALL, A_DAY], [12, 120]);
   refused(await look({ asset: count, count: 13 }), /that is 13 pictures, and the owner allows 12 a call/);

@@ -18,6 +18,7 @@ import { readFootage, levelIn, lookOf, shared, topIn, wordsOf } from './fits-foo
 import { FEATURES, KINDS, SECONDS, momentsOf, seenIn, thingsIn } from './fits-kinds.mjs';
 import { learnedFrom, toldLearned } from './film-lessons.mjs';
 import { apartBy, evenly, learn, scoreByKind, scoreOf, spreadOf } from './fits-weights.mjs';
+import { askFirstAt, neverOf, withNever } from './keep-out.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { hears } from './own-film.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
@@ -533,9 +534,9 @@ export function createFits({ store, filmCut = null, picture = null, how = HOW })
     if (!picture || !words) return null;
     try { const v = await picture(words); return v?.length === fo.dim ? fo.likeOf(v) : null; } catch { return null; }
   }
-  // The seconds of clips that were said to be of no use.
+  // The seconds of clips that were said to be of no use, or are never to be used in this film.
   function deadOf(project, reader) {
-    const of = activeGuidanceFactsByAsset(store.db, project, { canSee: (cls) => reader.owner || (cls !== 'N' && !!reader.seen?.(project, cls)), includeCrossProject: true });
+    const of = withNever(store, project, activeGuidanceFactsByAsset(store.db, project, { canSee: (cls) => reader.owner || (cls !== 'N' && !!reader.seen?.(project, cls)), includeCrossProject: true }));
     const out = new Map([...of].filter(([, g]) => g.dead.length).map(([id, g]) => [id, g.dead.map((d) => [d.from_s, d.to_s])]));
     out.key = JSON.stringify([...out]);
     return out;
@@ -597,8 +598,8 @@ export function createFits({ store, filmCut = null, picture = null, how = HOW })
       weights: { from: ['even', 'other films of this person'].includes(model.from) ? model.from : 'this film', shots: model.shots, of: countsOf(model.of), seconds: shots && toldLearned(learnedOf(fo, project, shots, reader)) }, looked_at: { clips: found.length, pieces }, ...(explain ? { rank } : {}),
     };
   }
-  // What people said of clips: what the owner keeps, who asks to stay out of the video, and which clips the owner said stay
-  // out of it: those are not proposed at all. Nothing of what the owner keeps is told where a shot is hidden.
+  // What people said of clips: what the owner keeps, who asks to stay out of the video, which clips they are to be asked about first (keep-out.mjs),
+  // and which ones stay out of it: those are not proposed at all. Nothing of what the owner keeps is told where a shot is hidden.
   function peopleSaid(fo, project, reader, hidden) {
     const asks = asksOutOf(store, project, reader);
     const keeps = new Map();
@@ -607,7 +608,7 @@ export function createFits({ store, filmCut = null, picture = null, how = HOW })
       const id = fo.best(k.asset);
       keeps.set(id, [...(keeps.get(id) ?? []), k]);
     }
-    return { what: whatIs(project, reader), keeps, out: new Set(asks.filter((x) => x.said).map((x) => fo.best(x.clip))), asks: new Map(asks.filter((x) => !x.said).map((x) => [fo.best(x.clip), x.asks])) };
+    return { what: whatIs(project, reader), keeps, out: new Set([...asks.filter((x) => x.said).map((x) => x.clip), ...[...neverOf(store, project)].filter(([, x]) => x === true).map(([id]) => id)].map((id) => fo.best(id))), first: (id, a, b) => askFirstAt(store, project, reader, id, a, b), asks: new Map(asks.filter((x) => !x.said).map((x) => [fo.best(x.clip), x.asks])) };
   }
   const whatIs = (project, reader) => { let of = null; return (id) => { const a = store.getAsset(id); of ??= loadProjectLabelContext(store, project, { isOwner: !!reader.owner, seen: reader.seen, speechSeen: reader.speechSeen ?? (() => false) }); const l = a ? of.forAsset(a) : null; return l && l.label_source !== 'filename' ? l.label : null; }; };
   // The best of each moment, with its other takes under it: what one camera filmed again (footage/retakes.mjs), and what two
@@ -638,7 +639,9 @@ export function createFits({ store, filmCut = null, picture = null, how = HOW })
     const here = p.need?.words ? seenIn(w.c, w.in, w.out) : null;
     const away = here && !w.c.still ? momentsOf(w.c, [...p.need.words].filter((x) => !here.has(x) && !w.c.told.has(x)))[0] : null;
     const times = (list) => list.slice(0, 2).map((x) => `${round2(x.in_s)} to ${round2(x.out_s)} s`).join(' and ');
+    const first = people.first(w.c.id, w.in, w.out);
     const but = [
+      first ? `the person is to be asked before it is used${first.why ? `: ${first.why}` : ''}` : null,
       asks ? `somebody in it ${asksAt(asks, times)} that it stays out of the video: ask the person first` : null,
       away ? `${away.words.slice(0, 4).join(', ')} is seen in it at ${round2(away.from)} to ${round2(away.to + 1)} s, not in these seconds` : null,
       used ? `its clip is in the film already, with ${shared(used, w.in, w.out) > 0.05 ? 'some of these seconds' : 'other seconds'}${p.a?.clip === w.c.id && w.in >= p.a.out - 0.05 ? ': it would go on from the shot before it' : p.b?.clip === w.c.id && w.out <= p.b.in + 0.05 ? ': it would lead up to the shot after it' : ''}` : null,

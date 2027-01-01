@@ -11,7 +11,7 @@ const SILENT_DB = -60; const s2 = (x) => String(Math.round(x * 100) / 100); cons
 // The shot of an entry that sets one ({ as, as_of } or { retime }) where it lies now. list: the entries after it; at: where the one before it ends.
 export function setAnew(e, { list, at, fps, note, lies, songAt, voices, film, named }) {
   const { as = null, retime = null } = e.set ?? {}; const own = e.was; let src = as ?? own; const hold = as?.clip?.hold; const name = own ? named(own) : `${e.part} ${e.id}`;
-  if (hold === true || (Array.isArray(hold) && overlaps(as.src_in, as.src_out, hold))) { note.not({ line: e.line, id: e.id, part: e.part }, `${hold === true ? `the person keeps ${as.clip.name} to themselves` : keeps(as.clip)}, so ${own ? 'it stays as it was' : 'black stands there for as long as it was'}`); src = own ?? { ...as, row: { kind: 'gap', row: e.id, note: null }, clip: null, level: undefined, voices: [] }; }
+  if (hold === true || (Array.isArray(hold) && overlaps(as.src_in, as.src_out, hold))) { note.not({ line: e.line, id: e.id, part: e.part }, `${keeps(as.clip)}, so ${own ? 'it stays as it was' : 'black stands there for as long as it was'}`); src = own ?? { ...as, row: { kind: 'gap', row: e.id, note: null }, clip: null, level: undefined, voices: [] }; }
   const from = at + (own?.hole ?? 0); const next = []; for (const x of list) { if (!x.keep) break; next.push(x.keep); } const was = src.to - src.from;
   // A song that begins with the shot after it goes along with that one, so there every length keeps the cuts on their beats.
   const along = next.length > 0 && lies.some((x) => x.m?.from === next[0].from); if (along) next.length = 0; const under = along ? own?.from ?? at - 1 : own?.to ?? next[0]?.from ?? 0;

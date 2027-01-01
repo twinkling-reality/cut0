@@ -19,6 +19,7 @@ import { SMALL, contentId, inspect, probeOf } from '../media.mjs';
 import { displaySizeOf } from '../preview-plan.mjs';
 import { ASSET_ID } from '../records.mjs';
 import { readSentFilmTimeline, readSentLedger } from '../sent-films.mjs';
+import { ASK, NEVER, keepOutLine, keptOutInFilm, neverOf, saidOfClip } from '../keep-out.mjs';
 import { smallCopyOf } from '../small-copies.mjs';
 import { kindOf } from '../version-shots.mjs';
 import { filmFolder, readFilmManifest, readProjectFormat } from '../work-folders/project-format.mjs';
@@ -35,26 +36,27 @@ const joined = (holds) => { const l = holds.filter(Boolean); return l.includes(t
 
 // The files that can be shown, by clip: the small copy where there is one, else the copy that plays, else the file itself. A hold on any
 // copy of a clip is one on the clip. alone: only a few clips are asked for, so the copies of each are looked for by themselves, which is
-// soon done (held-copies.mjs). For all of a film the index of its copies is quicker.
+// soon done (held-copies.mjs). For all of a film the index of its copies is quicker. shutOf: a hold, and with it what is never to be used in this film
+// (keep-out.mjs): no page of stills shows either.
 export function mediaOf(store, project, dir, { alone = false } = {}) {
   const root = fs.realpathSync(path.resolve(dir)); const { canonicalOf, siblingsOf } = alone ? {} : copyIndexOf(store, project); const kept = new Map(); const copies = new Map();
   const pathsOf = store.db.prepare('SELECT path FROM asset_paths WHERE asset = ? ORDER BY path');
   const filesOf = alone ? (id) => { if (!copies.has(id)) copies.set(id, [...copiesOf(store, id).keys()]); return copies.get(id); }
     : (id) => { const of = canonicalOf.get(id) ?? id; return [...new Set([id, of, ...(siblingsOf.get(id) ?? []), ...(siblingsOf.get(of) ?? [])])]; };
-  const heldOf = (id) => joined(filesOf(id).map((f) => store.heldOf(f)));
+  const heldOf = (id) => joined(filesOf(id).map((f) => store.heldOf(f))); const shutOf = (id) => joined([heldOf(id), neverOf(store, project).get(id)]);
   // Its place in the folder.
   const hereOf = (id) => pathsOf.all(id).filter((r) => path.isAbsolute(r.path)).map((r) => path.relative(root, r.path)).find((p) => p && !p.startsWith('..') && !path.isAbsolute(p)) ?? null;
   const media = (id) => {
-    if (kept.has(id)) return kept.get(id); const hold = heldOf(id); let out = null;
+    if (kept.has(id)) return kept.get(id); const held = heldOf(id); const hold = shutOf(id); let out = null;
     if (hold !== true) for (const f of filesOf(id)) {
-      const a = f === id || store.inProject(project, f) ? store.getAsset(f) : null; if (!a) continue; const small = hold ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const own = pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); const input = small ?? own; if (!input) continue;
+      const a = f === id || store.inProject(project, f) ? store.getAsset(f) : null; if (!a) continue; const small = held ? null : smallCopyOf(store, f) ?? (a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null); const own = pathsOf.all(f).map((r) => r.path).find((p) => fs.existsSync(p)); const input = small ?? own; if (!input) continue;
       // Finer than the small copy: the copy that plays, else the clip itself, but for one in HDR, whose colours only a copy has as they are seen.
       const plays = a.media?.proxy && typeof a.media.serve === 'string' && fs.existsSync(a.media.serve) ? a.media.serve : null; const fine = small ? plays ?? (a.plan?.hdr ? null : own) : null;
       const [width, height] = displaySizeOf(a) ?? [16, 9]; out = { media: id, input, ...(fine && fine !== input ? { fine } : {}), most: small && !fine ? SMALL : Math.max(width, height), file: hereOf(f) ?? hereOf(id), hold, width, height }; break;
     }
     kept.set(id, out); return out;
   };
-  return { root, media, heldOf, filesOf, reading: findingClips(store, project) };
+  return { root, media, heldOf, shutOf, filesOf, fileOf: hereOf, askFirst: (id) => !!saidOfClip(store, project, id)?.limits.some((l) => l.limit === ASK), reading: findingClips(store, project) };
 }
 
 // The clip a name, a number or an id means: { id }, or { fault }. By the same rules as createNamedClips (named-clips.mjs), read of the paths
@@ -125,6 +127,9 @@ async function whatIs(store, project, dir, file) {
 
 // ---------- the look ----------
 
+// Why there is no picture of what is never to be used in this film.
+const staysOut = (said, not) => `${said} stays out of this film, so no picture of it is given.${not?.line ? ` ${not.line}` : ''}`;
+
 const RANGE = /^(.+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/;
 // clips: names, each with seconds of its own where they stand after it (NAME:5-14); file: a path; from, to: the seconds where one alone is
 // asked for. lift: dark stills are made readable. store, project: null where cut0 has no such film, and then only a file can be looked at.
@@ -148,21 +153,25 @@ export async function closeIn(store, project, dir, { clips = [], file = null, fr
     let m; let long;
     if (x.file) {
       const hold = x.clip ? heldOf(x.clip) : null; if (hold === true) { faults.push(`The person holds back all of ${x.said}, so there is no picture of it.`); continue; }
+      if (x.clip && project && neverOf(store, project).get(x.clip) === true) { faults.push(staysOut(x.said, saidOfClip(store, project, x.clip))); continue; }
       let read; try { read = await inspect(x.real); } catch (e) { faults.push(`${x.said} cannot be read as a video: ${String(e.problems?.[0]?.fix ?? e.message).split('\n')[0]}`); continue; }
       if (read.type !== 'video' || !(read.duration > 0)) { faults.push(`${x.said} is not a video that plays.`); continue; }
       const cut = x.cut ? heldInCut(x.shots, heldOf) : null; const [width, height] = displaySizeOf(probeOf(read)) ?? [16, 9]; const st = fs.statSync(x.real); long = read.duration;
       m = { media: x.clip ?? null, input: x.real, file: x.said, hold: cut ? cut.hold : hold, width, height, key: `${x.real} ${st.size} ${st.mtimeMs}` };
       if (x.cut) m.source = (t) => { const s = x.shots.find((y) => y.kind === 'pic' && y.asset && t >= y.film_in_s && t < y.film_out_s); return s ? { media: s.asset, at: s.src_in_s === null ? 0 : s.src_in_s + ((t - s.film_in_s) * ((s.src_out_s ?? s.src_in_s) - s.src_in_s)) / (s.film_out_s - s.film_in_s) } : { media: null, at: t }; };
+      const not = x.cut && project ? keptOutInFilm(store, project, { shots: x.shots }) : []; if (not.length) notes.push(`In ${path.basename(x.said)}: ${keepOutLine(not, { name: (y) => path.basename(of.fileOf(y.clip) ?? y.clip) })}`);
       if (!x.clip && !x.cut) notes.push(`cut0 does not know what is in ${path.basename(x.said)}, so it cannot tell whether the person holds back anything in it.`);
       else if (cut?.unknown) notes.push(`Of ${plural(cut.unknown, 'shot')} in ${path.basename(x.said)} cut0 has no clip, so it cannot tell whether the person holds back anything in ${cut.unknown === 1 ? 'it' : 'them'}.`);
     } else {
       const a = store.getAsset(x.clip); if (!a || heldOf(x.clip) === true) { faults.push(`No clip of this film is called ${x.said}. cut0 kit clips ${word(dir)} lists their names.`); continue; }
       if (a.type !== 'video' || !(a.duration > 0)) { faults.push(`${x.said} is not a clip that plays.`); continue; }
+      const not = saidOfClip(store, project, x.clip, { in_s: x.from ?? 0, out_s: x.to ?? a.duration }); if (neverOf(store, project).get(x.clip) === true) { faults.push(staysOut(x.said, not)); continue; } const part = not?.limits.some((l) => l.limit === NEVER); if (not) notes.push(`${several ? `${x.said}: ` : ''}${not.line}${part ? ' No still shows that.' : ''}`);
       m = of.media(x.clip); if (!m) { faults.push(`${x.said} is not on this Mac now, so it cannot be looked at.`); continue; } long = a.duration;
     }
     const [a, b] = [x.from ?? 0, Math.min(x.to ?? long, long)]; if (!(b > a)) { faults.push(`${x.said} is ${Math.round(long * 10) / 10} s long: the second to end at is later than the one to begin at, and both are inside it.`); continue; }
     const n = stills ?? Math.max(1, Math.min(CLOSE, Math.ceil(b - a - 1e-6))); const share = (b - a) / n;
     const times = [...new Set(secondsOf({ seconds: b, hold: [...(m.hold ?? []), ...(a > 0 ? [[0, a]] : [])] }, n, share >= 0.5 ? undefined : r2))];
+    if (!times.length && x.clip && !x.file && neverOf(store, project).get(x.clip)) { faults.push(staysOut(several ? `That stretch of ${x.said}` : 'That stretch', null)); continue; }
     if (!times.length) { faults.push(several ? `The person holds back all of that stretch of ${x.said}, so there is no picture of it.` : 'The person holds back all of that stretch, so there is no picture of it.'); continue; }
     const name = path.basename(m.file ?? x.said); shown.push({ x, name, a, b, n, times, clip: { ...m, seconds: long, label: `${name}  ${r2(a)} to ${r2(b)} s`, times, begins: true } });
   }
@@ -176,7 +185,7 @@ export async function closeIn(store, project, dir, { clips = [], file = null, fr
   const files = pages.map((p) => p.file); const dark = pages.reduce((n, p) => n + (p.dark ?? 0), 0); const allowed = !!store && !!project && store.settingOf(project, FRAMES) === true;
   const where = `${files.join(' ')}`; const told = one ? `${plural(one.times.length, 'still')} of ${one.name}, ${span(one.times)}: ${where}`
     : `Stills of ${shown.length}, each under its name, with the second on each still: ${where}\n${shown.map((s) => `${s.name}: ${plural(s.times.length, 'still')}, ${span(s.times)}`).join('\n')}`;
-  const back = shown.filter((s) => s.clip.hold?.some(([p, q]) => p < s.b && q > s.a));
+  const back = shown.filter((s) => (s.x.clip && !s.x.file ? heldOf(s.x.clip) : s.clip.hold)?.some(([p, q]) => p < s.b && q > s.a));
   return {
     project, ...(one ? { ...(one.x.file ? { file: one.x.real } : { asset: one.x.clip }), from_s: one.a, to_s: one.b, sheet: files[0], times: one.times } : { clips: shown.map((s) => ({ ...(s.x.file ? { file: s.x.real } : { asset: s.x.clip }), name: s.name, from_s: s.a, to_s: s.b, times: s.times })), sheets: files }),
     ...(dark ? { [lift ? 'lifted' : 'very_dark']: dark } : {}), ...(faults.length ? { not_shown: faults } : {}),

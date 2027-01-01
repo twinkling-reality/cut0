@@ -2,7 +2,7 @@
 // plan (lay-plan.mjs) says where the cuts lie, and out of that come the frames of every shot, of every voice and of the
 // song. Everything that could not be had, or was chosen where nothing was said, is written down on the way.
 import { damageShort } from '../damaged.mjs';
-import { spansOutside } from '../holds.mjs';
+import { overlaps, spansOutside } from '../holds.mjs';
 import { clearOfWords, loudOver, wordsAt } from './lay-know.mjs';
 import { planStretch, filmAt, sourceFor } from './lay-plan.mjs';
 import { levelOf, lookOf, duckUnder } from './lay-rows.mjs';
@@ -19,7 +19,13 @@ export const clock = (s) => { const t = Math.round(Math.max(0, s) * 10); return 
 // The seconds of a clip that the person does not keep back, a frame away from those they do.
 const freeIn = (clip) => (Array.isArray(clip.hold) && clip.hold.length ? spansOutside([[0, clip.seconds]], clip.hold.map(([a, b]) => [a - 0.042, b + 0.042])) : [[0, clip.seconds]]);
 const mostIn = (spans, a, b) => spans.reduce((best, x) => { const n = Math.min(b, x[1]) - Math.max(a, x[0]); return best && best.n >= n ? best : { x, n }; }, null);
-export const keeps = (clip) => `the person keeps ${clip.hold.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name} to themselves`;
+// Why nothing of it, or not these seconds of it, may be in a shot: the person keeps that to themselves, or it is never to be used in this film (lay-know.mjs).
+export const keeps = (clip) => {
+  const of = (x) => (x === true ? clip.name : `${x.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name}`); const is = (x) => x !== true && x.length > 1 ? 'are' : 'is';
+  return [clip.held && `the person keeps ${of(clip.held)} to themselves`, clip.never && clip.held !== true && `${of(clip.never)} ${is(clip.never)} never to be used in this film`].filter(Boolean).join(', and ');
+};
+// The same as a sentence of its own: the name of a file stays as it is written.
+export const keepsSaid = (clip) => keeps(clip).replace(/^the person/, 'The person');
 // Nothing of what is kept back is in a shot, whatever its length asks for: it is taken from beside that, and where there is too little of it, slower.
 export function keptOut(s, note) {
   const { clip } = s; if (!Array.isArray(clip?.hold) || !clip.hold.some(([a, b]) => s.src_in < b - 0.001 && s.src_out > a + 0.001)) return;
@@ -50,8 +56,8 @@ export function roomOf(clip, { from_s = null, to_s = null, anchor = null }) {
   let open = free;
   if (hold.length) {
     const at = want ? [...free].sort((x, y) => over(y, want) - over(x, want))[0] : anchor === null ? null : near(free, anchor);
-    if ((want && (!at || over(at, want) < 0.2)) || (anchor !== null && !at)) return { kept: `The person keeps ${hold.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name} to themselves` };
-    if (at) { open = [at]; if (want && over(at, want) < want[1] - want[0] - 0.02) note = `the person keeps ${hold.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name} to themselves, so that was left out`; }
+    if ((want && (!at || over(at, want) < 0.2)) || (anchor !== null && !at)) return { kept: keepsSaid(clip) };
+    if (at) { open = [at]; if (want && over(at, want) < want[1] - want[0] - 0.02) note = `${keeps(clip)}, so that was left out`; }
   }
   const cuts = clip.limits.map(([a, b]) => [a - edge, b + edge]); const shots = open.flatMap((o) => spansOutside([o], cuts)).filter(([a, b]) => b - a > 2 * edge);
   let room = null;
@@ -65,7 +71,7 @@ export function roomOf(clip, { from_s = null, to_s = null, anchor = null }) {
   }
   // From one second on, or up to one: the shot of the clip that has it, or the next one where hardly any of that is left.
   const side = anchor !== null || (from_s === null && to_s === null) ? null : from_s !== null ? shots.find(([, b]) => b > from_s + LEAST_S) : shots.findLast(([a]) => a < to_s - LEAST_S);
-  if (side && from_s !== null && side[0] > from_s + 0.3 && hold.some(([a, b]) => from_s >= a - 0.02 && from_s < b)) note = `the person keeps ${hold.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name} to themselves, so it begins after that`;
+  if (side && from_s !== null && side[0] > from_s + 0.3 && hold.some(([a, b]) => from_s >= a - 0.02 && from_s < b)) note = `${keeps(clip)}, so it begins after that`;
   room = side ? side : anchor === null ? [...shots].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0] : near(shots, anchor) ?? near(open, anchor);
   room ??= open[0] ?? [0, end];
   const [lo, hi] = [from_s === null ? room[0] : Math.max(room[0], from_s), to_s === null ? room[1] : Math.min(room[1], to_s)];
@@ -80,12 +86,12 @@ export function itemOf(line, clip, { beat_s = null, meter = 4, shared = true, as
   const a = line.asks; const speed = (a.speed ?? 100) / 100; const notes = []; const beat = beat_s ?? 0.5;
   const long = a.long?.s ?? (a.long?.beats ? a.long.beats * beat : a.long?.bars ? a.long.bars * meter * beat : null);
   if (line.kind === 'gap' || line.kind === 'fits') return { item: { want: long ?? (line.kind === 'gap' ? 1 : null), share: meter * beat * (a.long?.share ?? 1), weight: long === null ? 1 : 6, min: 0.1, max: Infinity, land: landOf(a, null) }, source: null, voice: null, notes };
-  if (clip.hold === true) return { kept: `The person keeps ${clip.name} to themselves` };
+  if (clip.hold === true) return { kept: keepsSaid(clip) };
   // What is heard whole: the words that were quoted, or the seconds that were given with "hear".
   let voice = null; const of = (w, early = a.early_s ?? 0, late = a.late_s ?? 0) => ({ in: w.in, out: w.out, said_in: w.said_in, said_out: w.said_out, early: early && early + w.said_in - w.in, late: late && late + w.out - w.said_out, text: w.text ?? null });
   if (a.words) {
     if (!shared) return { problem: `What people say is not shared with you, so words cannot be named here. ${ask} Or give the seconds: ${line.clip}, 8.1-11.2, hear.` };
-    const w = wordsAt(clip, a.words); if (w.problem) return { problem: w.problem };
+    const w = wordsAt(clip, a.words); if (w.problem) return { problem: w.problem }; if (Array.isArray(clip.never) && overlaps(w.in_s, w.out_s, clip.never)) return { kept: keepsSaid(clip) };
     // A little of what is around the words, where nobody speaks.
     const pre = Math.min(0.12, w.in_s, w.before_s === null ? 1 : Math.max(0, (w.in_s - w.before_s) / 2)); const post = Math.min(0.25, Math.max(0, clip.seconds - w.out_s - 0.02), w.after_s === null ? 1 : Math.max(0, (w.after_s - w.out_s) / 2));
     voice = of({ in: w.in_s - pre, out: w.out_s + post, said_in: w.in_s, said_out: w.out_s, text: w.text }); if (w.goes_on) notes.push(`the sentence goes on: "${w.goes_on}"`);
@@ -93,7 +99,7 @@ export function itemOf(line, clip, { beat_s = null, meter = 4, shared = true, as
     if (!clip.heard) notes.push(`${clip.name} has no sound`);
     else {
       let [from, to] = [clearOfWords(clip, a.from_s, -1), Math.min(clearOfWords(clip, a.to_s, 1), clip.seconds)];
-      const free = mostIn(freeIn(clip), a.from_s, a.to_s); if (!free || free.n < 0.2) return { kept: keeps(clip).replace(/^t/, 'T') };
+      const free = mostIn(freeIn(clip), a.from_s, a.to_s); if (!free || free.n < 0.2) return { kept: keepsSaid(clip) };
       if (free.x[0] > from || free.x[1] < to) { if (free.x[0] > a.from_s + 0.05 || free.x[1] < a.to_s - 0.05) notes.push(`${keeps(clip)}, so that is not heard`); [from, to] = [Math.max(from, free.x[0]), Math.min(to, free.x[1])]; }
       voice = of({ in: from, out: to, said_in: from, said_out: to });
       if (a.from_s - from > 0.05 || to - a.to_s > 0.05) notes.push(`heard from ${s2(from)} to ${s2(to)} s, so that no word is cut`);

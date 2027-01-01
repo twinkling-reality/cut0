@@ -9,6 +9,7 @@ import { parseSubject, rangeUri, round6, ASSET_ID } from '../records.mjs';
 import { parseClock, tellClock } from '../one-clock.mjs';
 import { coveredBy, filmIn } from '../not-searched.mjs';
 import { withAskedOut } from '../asks-out.mjs';
+import { withKeptOut } from '../keep-out.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
 import { doubtsOf, unsureOf } from '../footage/doubt.mjs';
 import { answersTold } from '../clip-questions/told.mjs';
@@ -43,8 +44,9 @@ export function createUriReader({
 
   // The film an answer is of, where neither the chat nor the address says it.
   const filmSaid = (res) => res?.project?.id ?? res?.project ?? res?.branch?.project ?? (typeof res?.asset === 'string' ? store.assetPaths(res.asset)[0]?.project : null) ?? null;
-  // An answer that names a clip in which somebody asks that it stays out says so first (asks-out.mjs).
-  const askedFirst = (project, res) => (typeof project === 'string' ? withAskedOut(store, project, graph.reader(), res) : res);
+  // An answer that names a clip in which somebody asks that it stays out says so first (asks-out.mjs), and before that what of it is not to be used in this
+  // film (keep-out.mjs).
+  const askedFirst = (project, res) => (typeof project === 'string' ? withKeptOut(store, project, graph.reader(), withAskedOut(store, project, graph.reader(), res)) : res);
 
   function saidFirst(uri, bound, res) {
     const covers = coveredBy(uri);

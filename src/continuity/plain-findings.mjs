@@ -25,6 +25,7 @@ import { checkLaughsCut } from './laughs-cut.mjs';
 import { checkLinesCut } from './lines-cut.mjs';
 import { putOnItsClips } from './put-on.mjs';
 import { askedOutUses } from '../asks-out.mjs';
+import { keptOutUses } from '../keep-out.mjs';
 import { endWords } from '../clip-cuts.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
@@ -577,6 +578,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const beatText = beat_sync.available
     ? `; beat sync ${beat_sync.aligned}/${beat_sync.total} cuts aligned`
     : '';
+  // What is never to be used in this film, or only once the person was asked (keep-out.mjs).
+  const kept_out = keptOutUses({ uses, project, store, reader, placeOf: (it) => rangeEntry(it, sceneNameOf) });
   const result = {
     project,
     scene: targetSceneId,
@@ -600,6 +603,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     loudness_jumps,
     join_level_jump,
     adjacent_same_moment,
+    ...(asks || kept_out.length ? { kept_out } : {}),
     ...(asks ? { lines_cut: checkLinesCut({ mediaActive, isOwner, canSeeSpeech, helpers, sceneNameOf }), laughs_cut: checkLaughsCut({ mediaActive, allAudio, ...beside, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf }), asked_out: askedOutUses({ uses, project, store, reader, placeOf: (it) => rangeEntry(it, sceneNameOf) }), put_on: putOnItsClips({ uses, isOwner, helpers, ctx, sceneNameOf }), same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
     weak_drop_pick,
     song_fade_cut,

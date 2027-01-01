@@ -7,6 +7,7 @@ import { askedOutInFiles } from '../asks-out.mjs';
 import { shotLimits, shotsOf } from '../clip-cuts.mjs';
 import { helpersOf } from '../continuity/context.mjs';
 import { damageSaid, damagedIn, wholly } from '../damaged.mjs';
+import { keptOutInFilm, neverOf } from '../keep-out.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { facesOfFrame, saliencyOfFrame } from '../face-box.mjs';
 import { mutedBy, overlaps, underHold } from '../holds.mjs';
@@ -16,6 +17,7 @@ import { beforeLaid } from '../before-laid.mjs';
 import { projectSongMaps } from '../song-maps.mjs';
 import { speechMetaOfProject } from '../speech-meta.mjs';
 import { endsByVoice } from '../word-times.mjs';
+import { mergeSpans } from '../footage/common.mjs';
 import { createProjectContext } from '../timeline-expand.mjs';
 import { shotsAgainst } from '../learned.mjs';
 import { plain, quoted } from '../agent-loop/words.mjs';
@@ -26,6 +28,7 @@ import { songsBeside } from './files-in.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
+import { keepsSaid } from './lay-shots.mjs';
 import { joinerOf } from './song-ways.mjs';
 
 const MADE = /^(?:renders|exports)\//; // what the kit made itself is no footage where another file has the name
@@ -91,11 +94,12 @@ export function knowledge(store, project, { root, files: clips, reading = false 
     return { clip: found.get(f) };
   }
   function read({ asset, clip: c }) {
-    const hold = store.heldOf(asset.id);
+    // What of it no shot may show: what the person keeps to themselves, of which nothing is told either, and what is never to be used in this film (keep-out.mjs).
+    const held = store.heldOf(asset.id) || null; const never = neverOf(store, project).get(asset.id) ?? null; const hold = held === true || never === true ? true : held || never ? mergeSpans([...(held ?? []), ...(never ?? [])]) : null;
     const [w, h] = displaySizeOf(asset) ?? [asset.width, asset.height];
-    const base = { ...c, width: Number(w) || null, height: Number(h) || null, name: by_id ? c.media : path.basename(c.file), hold };
+    const base = { ...c, width: Number(w) || null, height: Number(h) || null, name: by_id ? c.media : path.basename(c.file), hold, held, never };
     if (hold === true) return base;
-    const obs = heardOf(store, project, asset.id).map((o) => underHold(o, hold, muted)).filter((o) => o && reader.seen(project, o.class));
+    const obs = heardOf(store, project, asset.id).map((o) => underHold(o, held, muted)).filter((o) => o && reader.seen(project, o.class));
     const value = (name) => obs.find((o) => o.name === name)?.value ?? null; const shots = value('clip.shots');
     const loud = value('loudness.momentary'); const summary = value('loudness.summary'); const seen = value('vision.frames');
     // A clip whose sound was not measured yet has one all the same: how loud it is is what is not known.
@@ -112,7 +116,7 @@ export function knowledge(store, project, { root, files: clips, reading = false 
   function song(name) {
     const { clip: c, problem } = clip(name);
     if (problem) return { problem: problem.replace('clip', 'song') };
-    if (c.hold === true) return { problem: `The person keeps ${c.name} to themselves, so it is not used.` };
+    if (c.hold === true) return { problem: `${keepsSaid(c)}, so it is not used.` };
     maps ??= new Map(projectSongMaps(store, project, {}, reader).songs.map((s) => [s.asset, s])); pages ??= new Map(songsIn(store, project, reader, files.map((f) => f.clip)).map((s) => [s.media, s]));
     const map = maps.get(c.media); const page = pages.get(c.media); const hold = Array.isArray(c.hold) ? c.hold : [];
     const { beats, bars, every = null, meter = map?.meter ?? 4 } = map ? barsOf(map, !!page?.bars) : { beats: [], bars: [] }; const open = (list) => list.filter((t) => !overlaps(t - 0.01, t + 0.01, hold));
@@ -128,7 +132,7 @@ export function knowledge(store, project, { root, files: clips, reading = false 
   }
   // When a clip was taken, by the clock of its camera: { day, time }, or null. Nothing is told of one the person keeps to themselves.
   let profiles = null; const taken = (name) => { const { clip: c } = clip(name); if (!c || c.hold === true) return null; profiles ??= projectClipProfiles(store, project, reader).clips; const p = profiles.get(c.media); return p?.day ? { day: p.day, time: String(p.taken_time ?? p.day) } : null; };
-  return { project, root, taken, files, names, reading, shared, by_id, clip, song, before: (shots, songs, more) => beforeLaid(store, project, reader, { root })(shots, songs, more), asksOut: (list) => askedOutInFiles(store, project, list), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
+  return { project, root, taken, files, names, reading, shared, by_id, clip, song, before: (shots, songs, more) => beforeLaid(store, project, reader, { root })(shots, songs, more), asksOut: (list) => askedOutInFiles(store, project, list), keptOut: (shots, voices = []) => keptOutInFilm(store, project, { shots, voices }, reader), leans: (list) => shotsAgainst(store, project, reader, list, { plain, quoted }) };
 }
 
 // Where a song goes quiet again: a part of it well under the one before.
@@ -145,7 +149,7 @@ function inLines(words) {
 // Where words are said in a clip: { in_s, out_s, before_s, after_s } with the end of the voice before and the start of the one after, or { problem }.
 export function wordsAt(clip, { all = null, first = all, last = null }) {
   const spoken = inLines(clip.words); const words = spoken.map(([a, b, t, line], n) => ({ a, b, t: letters(t), line, n })).filter((w) => w.t);
-  if (!words.length) return { problem: Array.isArray(clip.hold) && clip.hold.length ? `The person keeps a part of ${clip.name} to themselves, so its words are not told. Say the seconds: 3-6, hear.` : `cut0 has written down nothing that is said in ${clip.name}.` };
+  if (!words.length) return { problem: Array.isArray(clip.held) && clip.held.length ? `The person keeps a part of ${clip.name} to themselves, so its words are not told. Say the seconds: 3-6, hear.` : `cut0 has written down nothing that is said in ${clip.name}.` };
   const flat = words.flatMap((w, i) => w.t.split(' ').map((t) => ({ t, i })));
   const seek = (phrase, from) => { const want = letters(phrase).split(' '); for (let k = from; k + want.length <= flat.length; k++) if (want.every((x, j) => flat[k + j].t === x)) return [k, k + want.length - 1]; return null; };
   const near = () => { const want = new Set(letters(first).split(' ')); const lines = [...new Set(words.map((w) => w.line))].map((n) => clip.words.filter((w) => w[3] === n)).map((l) => ({ text: l.map((w) => w[2]).join(' '), n: l.filter((w) => want.has(letters(w[2]))).length })); return lines.sort((x, y) => y.n - x.n)[0]?.text; };

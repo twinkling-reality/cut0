@@ -8,6 +8,7 @@ import { beginsOf } from '../counted-in.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { isPartTableFile } from '../edit-table-parse.mjs';
 import { SOUND_FILE, loudOf, readSound, writeSound } from '../film-sound.mjs';
+import { keepOutLine, keptOutInFilm } from '../keep-out.mjs';
 import { songsOfCut } from '../problems-cut.mjs';
 import { STRANGE } from '../problems-songs.mjs';
 import { readSentFilmTimeline, resolveSentFilmMediaInRoot } from '../sent-films.mjs';
@@ -54,17 +55,19 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   // Which of them cut0 knows, by the names it goes by when it reads the list: one that no clip has, or more than one, stays in
   // it and counts for none. Of two files of one name the folder tells which it is, so that one is kept by its whole path.
   const clipOf = store && project ? (name, r) => versionShotsOf(store).clipMatch(project, name, { in: r.from, out: r.to }) : null;
-  const unknown = []; const several = []; const past = []; const clips = new Set();
+  const unknown = []; const several = []; const past = []; const clips = new Set(); const shots = []; const called = new Map();
   for (const r of read.rows) {
     if (!clipOf) break;
     let hit = clipOf(r.file, r);
     if (hit.more && path.dirname(r.file) !== '.') { const whole = path.resolve(root, r.file); const one = store.db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND path = ?').get(project, whole); if (one) { r.file = whole; hit = clipOf(whole, r); } }
     const id = hit.asset ?? null;
     if (!id) { (hit.more ? several : unknown).push(r.file); continue; }
-    clips.add(id); const long = Number(store.getAsset(id)?.duration) || null;
+    clips.add(id); called.set(id, path.basename(r.file)); shots.push({ asset: id, src_in_s: r.from, src_out_s: r.to, film_in_s: r.at ?? null }); const long = Number(store.getAsset(id)?.duration) || null;
     if (long && r.to > long + 0.1) past.push(`${path.basename(r.file)} to ${r.to} s, of ${Math.round(long * 10) / 10} s`);
   }
   if (clipOf && !clips.size) throw new Error(`cut0 knows none of the files in the list: ${some([...new Set([...unknown, ...several])])}. Nothing was kept.`);
+  // What is never to be used in this film, or only once the person was asked (keep-out.mjs).
+  const out = shots.length ? keptOutInFilm(store, project, { shots }) : []; const outLine = keepOutLine(out, { name: (x) => called.get(x.ids.find((id) => called.has(id))) ?? x.clip });
   const { text: table, placed, runs_into: into, over } = usedTable(read);
   fs.mkdirSync(at, { recursive: true });
   if (!known) {
@@ -83,7 +86,7 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   const played = read.songs.length && clipOf ? await songsOf(store, project, { root, cut, at, file }) : null;
   const longest = [...into].sort((a, b) => b.s - a.s)[0]; const songFiles = [...new Set(read.songs.map((s) => path.basename(s.file)))];
   return {
-    cut, list: to, pieces: read.rows.length, clips: clips.size, placed, ...(into.length ? { cross_fades: into } : {}), ...(over ? { over_others: over } : {}), unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, unreadable: read.wrong, past_the_end: past,
+    cut, list: to, pieces: read.rows.length, clips: clips.size, placed, ...(into.length ? { cross_fades: into } : {}), ...(over ? { over_others: over } : {}), unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, ...(out.length ? { keep_out: out } : {}), unreadable: read.wrong, past_the_end: past,
     songs: read.songs.length, ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
     line: [
       `${cut} has its list: ${count(read.rows.length, 'piece')}${clipOf ? ` of ${count(clips.size, 'clip')} cut0 knows` : ''}${read.songs.length ? `, and ${count(read.songs.length, 'stretch').replace('stretchs', 'stretches')} of ${count(songFiles.length, 'song')}${before ? ', as they were handed over before' : ''}` : ''}.`,
@@ -96,7 +99,7 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
       clipOf ? null : 'cut0\'s records were not read, so whether it knows these files is not said.',
       placed ? null : 'It does not say where each piece plays in the film, so no time in the film is said of them.',
       into.length ? `${count(into.length, 'piece')} ${into.length === 1 ? 'runs' : 'run'} into the next one, over up to ${Math.round(longest.s * 10) / 10} s (at ${Math.round(longest.at_s * 10) / 10} s of the film): that is taken for a cross-fade, and cut in its middle.` : null,
-      over ? `${count(over, 'piece')} ${over === 1 ? 'lies' : 'lie'} inside the time of another one, and ${over === 1 ? 'is' : 'are'} taken to lie over it.` : null,
+      outLine, over ? `${count(over, 'piece')} ${over === 1 ? 'lies' : 'lie'} inside the time of another one, and ${over === 1 ? 'is' : 'are'} taken to lie over it.` : null,
       later.length ? `${later.at(-1)} was sent after it, so what is in the film is said of that one.` : `What is in the film, and what is not used yet, is said of ${cut} from now on.`,
       inCut0.in_cut0 === false ? `cut0 does not look in this folder for the film${inCut0.film_folder ? `, but in ${inCut0.film_folder}` : ''}, so it has not got the list yet.` : null,
     ].filter(Boolean).join('\n'),

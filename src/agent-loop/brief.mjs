@@ -7,6 +7,7 @@
 // cut, what was left unfinished, what was tried and what is decided (stands.mjs), each with the one address that has all of it.
 import path from 'node:path';
 import { askedLine, asksOutOf } from '../asks-out.mjs';
+import { keepOutSaid } from '../keep-out.mjs';
 import { FILM } from '../scenes.mjs';
 import { formatClock } from '../clock.mjs';
 import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
@@ -269,6 +270,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     // What waits for the person themself is a number here, and never what it says. The one the chat asks about just above is not counted again.
     const wait = helper ? 0 : aside(project, 'How many suggested rules wait', () => ownerRulesOf(store).heardToWait(project, reader).filter((s) => !leans?.ask?.includes(`"${s.id}"`)).length) ?? 0;
     if (wait) rest.push(`${plural(wait, 'suggested rule')} ${wait === 1 ? 'waits' : 'wait'} for their yes or no in cut0, under Settings, Suggested. ${wait === 1 ? 'It does not hold' : 'None of them holds'} until then: tell them once.`);
+    // What stays out of this film, or is asked about first: a list they gave to a chat (keep-out.mjs).
+    const shut = aside(project, 'What stays out of the film', () => keepOutSaid(store, project, reader)); if (shut) rest.push(`${shut.line} Which ones, and why: ${shut.all}`);
     // Somebody in a clip asks that it stays out: before anything is cut (asks-out.mjs).
     const outs = aside(project, 'Who asks to stay out of the video', () => asksOutOf(store, project, reader)) ?? [];
     if (outs.length) rest.push(plain(askedLine(outs, { most: 3 })));

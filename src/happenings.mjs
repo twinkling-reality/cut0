@@ -18,6 +18,7 @@ import { timesOf, timesSteps } from './footage/together.mjs';
 import { FAR_S, partSteps, placeUntimed, scaleOf } from './happenings/group.mjs';
 import { RANK, idFrom, lookedBy, named, personOf, saidBy, saidOf } from './happenings/store.mjs';
 import { overlaps } from './holds.mjs';
+import { KEEP_OUT, neverOf } from './keep-out.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { readerKey } from './reader-key.mjs';
 import { picturesByClip } from './visual-search.mjs';
@@ -216,7 +217,7 @@ const personAs = (state, project, reader) => (k) => { const p = personOf(state, 
 export function readHappenings(store, project, reader = OWNER_READER) {
   const worked_out = groupsOf(store, project); const key = `${store.head?.()?.hash ?? ''}|${readerKey(reader, project)}|${reader.lane ?? ''}`;
   let kept = told.get(worked_out); if (!kept) told.set(worked_out, kept = new Map()); if (kept.has(key)) return kept.get(key);
-  const { groups, state, items } = worked_out; const owner = !!reader.owner;
+  const { groups, state, items } = worked_out; const owner = !!reader.owner; const never = owner ? new Map() : neverOf(store, project);
   const longs = new Map(items.flatMap((x) => x.files.map((f) => [f, x.dur]))); const { lines, stretches } = linesOf(store, project, reader, (a) => longs.get(a) ?? 0);
   const profiles = projectClipProfiles(store, project, reader);
   const person = personAs(state, project, reader);
@@ -232,7 +233,7 @@ export function readHappenings(store, project, reader = OWNER_READER) {
       const what = l ? (l.raw ? withPeople(l.raw, person) : l.what) : model?.what ?? null;
       return withRaw({
         asset: x.id, ...(owner ? { file: x.name } : {}), s: x.type === 'image' ? null : round2(x.dur), what, at_s: l?.at_s ?? null, words: l?.words ?? [], how: l?.how ?? null, wrong: l?.wrong ?? null,
-        ...(what ? { by: l ? l.by : model.by, ...(model?.model ? { model: model.model } : {}) } : {}), ...(l?.who.length || l?.raw ? { who: [...new Set([...(l.who ?? []), ...keysIn(l.raw)].map((k) => personOf(state, k)?.key).filter(Boolean))] } : {}), ...(l?.as ? { as: l.as } : {}), ...(l?.fact ? { fact: l.fact } : {}), ...(held && owner ? { held: held === true ? 'held' : 'in part' } : {}), ...(x.type === 'image' ? { photo: true } : {}), ...(x.start !== null ? { filmed: iso(x.start, x.zone) } : {}),
+        ...(what ? { by: l ? l.by : model.by, ...(model?.model ? { model: model.model } : {}) } : {}), ...(l?.who.length || l?.raw ? { who: [...new Set([...(l.who ?? []), ...keysIn(l.raw)].map((k) => personOf(state, k)?.key).filter(Boolean))] } : {}), ...(l?.as ? { as: l.as } : {}), ...(l?.fact ? { fact: l.fact } : {}), ...(held && owner ? { held: held === true ? 'held' : 'in part' } : {}), ...(x.type === 'image' ? { photo: true } : {}), ...(x.start !== null ? { filmed: iso(x.start, x.zone) } : {}), ...(never.get(x.id) === true ? { never: true } : {}),
       }, { what: l?.raw ?? null });
     });
     const said = (state.said.get(g.id) ?? []).filter((s) => (owner || (reader.seen(project, s.class) && stillOpen(store, s))));
@@ -251,13 +252,15 @@ export function readHappenings(store, project, reader = OWNER_READER) {
       place: words.place ?? most(open.map(({ x }) => placeOf(x.id))), clips,
       seen: last && wrote + byModel.length === clips.length ? 'watched' : last || wrote || byModel.length ? 'part' : 'not yet',
       title: withPeople(words.title, person) ?? null, what: withPeople(words.what, person) ?? null, feels: words.feels ?? null, good_for: words.good_for ?? null, who: keys.map(person).filter(Boolean), comes_back: words.comes_back ?? [],
-      best: bestOf(clips, open, words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null, ...(looked === 'cloud' ? { model: cloud.model } : {}) }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
+      best: bestOf(...usable(clips, open, never), words, profiles), by: { what: looked, name: last?.tool ?? last?.author ?? null, time: last?.time ?? null, ...(looked === 'cloud' ? { model: cloud.model } : {}) }, length_s: Math.round(open.reduce((s, { x }) => s + x.dur, 0)), used: [], held: !owner || !heldNow.length ? null : heldNow.length === all.length && heldNow.every(({ held }) => held === true) ? 'held' : 'in part',
       ...(g.fixed ? { put_together_by: g.by } : {}), ...(theirs.length ? { theirs } : {}),
     }, { title: words.title ?? null, what: words.what ?? null, confirmed, wrote: Object.fromEntries(WORDS.filter((k) => words[k] !== undefined).map((k) => [k, by.person[k] !== undefined ? 'person' : by.agent[k] !== undefined ? 'agent' : 'local'])) }));
   }
   if (kept.size > 12) kept.clear(); const value = { happenings: out, stretches, rest_s: worked_out.rest === null ? null : Math.round(worked_out.rest) }; kept.set(key, value); return value;
 }
 
+// For an agent, without what is never to be used in this film (keep-out.mjs).
+const usable = (clips, open, never) => (never.size ? [clips.filter((c) => !c.never), open.map((o) => { const l = never.get(o.x.id); return Array.isArray(l) && o.held !== true ? { ...o, held: mergeSpans([...(o.held ?? []), ...l]) } : o; })] : [clips, open]);
 // The seconds that stand for a happening: what somebody named, else the clip whose line says most of what the happening
 // is about and that looks best, at the second it is about.
 const plain = (t) => new Set(String(t ?? '').toLowerCase().match(/[\p{L}]{4,}/gu) ?? []);
@@ -302,7 +305,7 @@ const wroteOf = new WeakMap();
 export function wroteOfSeconds(store, project, reader = OWNER_READER) {
   const { happenings } = readHappenings(store, project, reader); const was = wroteOf.get(happenings); if (was) return was;
   const clipOf = new Map(groupsOf(store, project).items.flatMap((x) => x.files.map((f) => [f, x]))); const out = new Map();
-  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN ('question', 'clock', ${KINDS.map(() => '?').join(', ')}) AND NOT (actor_type = 'agent' AND lower(kind) IN ('${WATCHED}', '${MOMENT}')) ORDER BY event`).all(project, ...KINDS);
+  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN ('question', 'clock', '${KEEP_OUT}', ${KINDS.map(() => '?').join(', ')}) AND NOT (actor_type = 'agent' AND lower(kind) IN ('${WATCHED}', '${MOMENT}')) ORDER BY event`).all(project, ...KINDS);
   const claims = store.db.prepare("SELECT asset, in_s AS from_s, out_s AS to_s, COALESCE(owner_value, value) AS what, actor_type, class FROM claims WHERE project = ? AND asset IS NOT NULL AND superseded_by IS NULL AND status != 'rejected' AND actor_type IN ('owner', 'agent') ORDER BY event").all(project).map((r) => ({ ...r, what: parse(r.what) }));
   for (const r of [...labels, ...claims]) {
     const x = clipOf.get(r.asset); if (!x || typeof r.what !== 'string' || !/\S\s+\S/.test(r.what)) continue; const [from_s, to_s] = [r.from_s ?? 0, r.to_s ?? x.dur];
@@ -342,9 +345,10 @@ export function wroteOfClip(store, project, reader = OWNER_READER) {
     const line = files.map((f) => lines.get(f)).filter((x) => lookedBy(x?.by)).sort((a, b) => RANK[b.by] - RANK[a.by] || (a.time < b.time ? 1 : -1))[0]; return line ? { what: line.raw ? withPeople(line.raw, person) : line.what, by: line.by } : null;
   };
 }
-// What nobody looked at yet: the happenings without words, and in the others the clips that came since.
+// What nobody looked at yet: the happenings without words, and in the others the clips that came since. What is never to be used need not be looked at.
+export const toUse = (clips) => clips.filter((c) => !c.never);
 export function leftToLook(happenings) {
-  return happenings.map((h) => ({ h, clips: lookedAt(h) ? h.clips.filter((c) => !c.what || !lookedBy(c.by)) : h.clips })).filter((x) => x.clips.length);
+  return happenings.map((h) => ({ h, clips: toUse(lookedAt(h) ? h.clips.filter((c) => !c.what || !lookedBy(c.by)) : h.clips) })).filter((x) => x.clips.length);
 }
 
 // Counts how many picture shots in a list of asset IDs come from clips nobody looked at (neither agent nor person).

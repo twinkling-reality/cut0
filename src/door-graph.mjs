@@ -10,6 +10,7 @@
 // quoted by text and file; the line is found when the source is shown. The door's filters apply:
 // class P only when the owner turns on share.private for the project, nothing about held media.
 import { withAskedOut } from './asks-out.mjs';
+import { keepOutSaid } from './keep-out.mjs';
 import { readRangeUri } from './time.mjs';
 import fs from 'node:fs';
 import { limitsRead } from './limits.mjs';
@@ -937,9 +938,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const answered = (r) => { const by = replies.get(r.id)?.at(-1); return by ? { ...r, answered: { cut: by.cut, text: by.text } } : r; };
     const keptLine = keepsLine({ kept_shots: kept.kept_shots.length, locked_parts: kept.locked_parts.length });
     const turnedDown = versions.filter((b) => ownerVerdict(b)?.turned_down).length;
-    const unshared = notShared(['records', 'joins'], project);
+    const unshared = notShared(['records', 'joins'], project); const out = keepOutSaid(store, project, briefReader);
     const rawRes = {
-      project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), ...withAskedOut(store, project, briefReader, {}, { always: true }), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
+      project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), ...(out ? { keep_out: out } : {}), ...withAskedOut(store, project, briefReader, {}, { always: true }), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: replies.size ? rules.map(answered) : rules,
       ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
       kept_shots: kept.kept_shots,

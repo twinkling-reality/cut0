@@ -604,7 +604,7 @@ function stillsFacts(scope) {
     const cost = !x.stills ? 'No Cost' : !Number.isFinite(x.usd) ? 'Cost Unknown' : at(x.usd < 0.01 ? 'Under $0.01' : `About ${x.usd < 10 ? dollars(x.usd) : `$${Math.round(x.usd)}`}`);
     if (plan.all.clips !== plan.only_new.clips) facts.push(['Clips', String(x.clips)]);
     facts.push(['Estimate', x.clips ? dots(plural(x.clips, 'Clip'), x.stills ? plural(x.stills, 'Still') : 'No Stills', cost) : dots(plan.described ? 'No Clips Left' : 'No Clips', plan.described && `${plan.described} Described`)]);
-    facts.push(['Left Out', dots(o.held && `${o.held} Held Back`, o.asks_out && `${o.asks_out} ${o.asks_out === 1 ? 'Asks' : 'Ask'} to Stay Out`, o.unheard && `${o.unheard} With Words Not Read Yet`, o.not_here && `${o.not_here} Not on This Mac`, o.unread && `${o.unread} Not Read Yet`, o.declined && `${o.declined} Declined`, o.photos && plural(o.photos, 'Photo'))]);
+    facts.push(['Left Out', dots(o.held && `${o.held} Held Back`, o.asks_out && `${o.asks_out} ${o.asks_out === 1 ? 'Asks' : 'Ask'} to Stay Out`, o.never && `${o.never} Never to Be Used`, o.unheard && `${o.unheard} With Words Not Read Yet`, o.not_here && `${o.not_here} Not on This Mac`, o.unread && `${o.unread} Not Read Yet`, o.declined && `${o.declined} Declined`, o.photos && plural(o.photos, 'Photo'))]);
   }
   return facts;
 }

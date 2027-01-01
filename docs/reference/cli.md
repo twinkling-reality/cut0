@@ -490,6 +490,32 @@ clip in which nothing happens. Columns with other names are not read, and the an
 
 The moments are then at `cut0://turns/<project>?by=agent`, in `cut0 find`, and on the page of `cut0 kit footage`.
 
+## kit keep-out
+
+```sh
+cut0 kit keep-out [<folder>] <list> [<list>...] [--project <id>] [--json]
+cut0 kit keep-out [<folder>]
+```
+
+Takes in, once, what is to stay out of the film ([What stays out of a film](../explanation/media.md#what-stays-out-of-a-film)). The list is a
+text with a tab or a comma between its columns, and their names in the first line:
+
+```text
+clip              from   to   limit      why
+IMG_0412                      never      somebody is asleep
+lake-07.mp4       143.1       never      a letter one can read
+a0123456789abcdef 0      5    ask first  they did not know of it
+```
+
+- `clip` is its id, the name of its file, or a name without an ending. That one counts for every clip that has it in the name of its file, so that a photo and
+  the film beside it both stay out, and the answer names each of them.
+- Without `from` and `to` it is the whole clip, and without `to` it goes to the end.
+- `limit` is `never` or `ask first`. Where a clip is on the list with both, never counts.
+- All of it is written down or nothing. A name that no clip has is said: nothing keeps that one out until the list is handed over again with the footage there.
+- The list is what counts. Handed over again under the same name, what is gone from it may be used again.
+- It says which of them the newest cut has, and when.
+- With no list it says what stands on it, each with its reason.
+
 ## kit stories
 
 ```sh

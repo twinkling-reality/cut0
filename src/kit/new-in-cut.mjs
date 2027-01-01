@@ -14,6 +14,7 @@ import { wordsHeard } from './lay-retime.mjs';
 import { peopleOf } from '../people.mjs';
 import { whoIs } from '../board/label-words.js';
 import { clock, cutOf, otherIn, otherUnder, pairsOf } from './two-cuts.mjs';
+import { keepOutLine, keptOutInFilm } from '../keep-out.mjs';
 import { clipOfRow } from '../sent-films.mjs';
 import { kitFilm, listIn } from './versions.mjs';
 import { voicesIn } from './voices.mjs';
@@ -88,6 +89,8 @@ export async function newInCut(store, project, dir, held) {
     if (people.length) { out.people = people; says.push(`${listed(people.slice(0, 4).map((x) => `${x.who} is seen ${s1(x.seconds)} s in ${plural(x.shots, 'shot')}, ${s1(x.was_s)} s in ${x.was_shots} before`))}${people.length > 4 ? ` and ${people.length - 4} others otherwise too` : ''}`); }
   }
   const asks = know.asksOut(know.files.filter((f) => mine.some((s) => s.media === f.clip.media)).map((f) => ({ media: f.clip.media, file: f.clip.file }))); if (asks?.line) says.push(asks.line.replace(/\.$/, ''));
+  // What is never to be used in this film, or only once the person was asked (keep-out.mjs).
+  const shut = keptOutInFilm(store, project, { shots: mine.map((s) => ({ asset: s.media, src_in_s: s.src, src_out_s: s.src + ((s.to - s.from) / fps) * s.speed, film_in_s: s.from / fps, index: s.id, part: s.part })) }); if (shut.length) { out.keep_out = shut; says.push(keepOutLine(shut, { name: (x) => mine.find((s) => x.ids.includes(s.media))?.clip ?? x.clip }).replace(/\.$/, '')); }
   // What was asked of the whole film.
   const wish = remarksIn(lists.parts.map((p) => p.text)); const whole = []; const was = held.frames.was / fps; const by = total - was;
   whole.push(`The film is ${clock(total)}${Math.abs(by) < 0.02 ? `, as long as ${held.against}` : `, ${s2(Math.abs(by))} s ${by > 0 ? 'longer' : 'shorter'} than ${held.against}`}${wish.most_s === null ? '' : total <= wish.most_s + 0.02 ? `, and may be ${clock(wish.most_s)}` : `: ${s2(total - wish.most_s)} s more than the ${clock(wish.most_s)} it may be`}.`);

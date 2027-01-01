@@ -14,13 +14,14 @@
 // from the files of the songs: how loud a film made outside cut0 plays them nobody says. What is not known is said to be that.
 // A song is there from its first note on and until nothing of it is heard any more: many a file begins and ends with a silence of its own.
 import path from 'node:path';
+import { clockTenths as clock } from './clock.mjs';
 import { beforeIt, countedIn, NOT_LISTENED } from './counted-in.mjs';
 import { soundsAt } from './craft-said.mjs';
 import { isMusicRow } from './edit-table.mjs';
 import { loudIn } from './film-sound.mjs';
 import { wroteOfClip } from './happenings.mjs';
 import { spokenIn } from './known.mjs';
-import { clock, NO_SONGS, STRANGE } from './problems-songs.mjs';
+import { NO_SONGS, STRANGE } from './problems-songs.mjs';
 import { madeOutside, rowsOfPart } from './sent-films.mjs';
 import { levelIn } from './song-cutter.mjs';
 

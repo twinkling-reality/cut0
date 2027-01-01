@@ -34,6 +34,7 @@ import { clipLine, knownLine, knownOf, knownOfClip, sureLine } from '../known.mj
 import { findingClips } from '../kit/files-in.mjs';
 import { countedMark, footageHere } from '../footage-here.mjs';
 import { damagedIn, damagedLine, unbroken, wholly } from '../damaged.mjs';
+import { KEEP_OUT, askFirstAt, leftOf, neverLine, neverOf } from '../keep-out.mjs';
 import { BY_PICTURE, NOBODY, SEEN, WHO, failedMark, notLooked, notLookedLine } from '../not-looked.mjs';
 import { A_MOMENT_S, LITTLE, LOOK_AT_THEM, MORE_COME, NEAR, NOTHING, coverageOf, heardLine, heardOf, lookedLine, nextStep, picturesLine, seenLine, shortEventsLine } from './looked.mjs';
 import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
@@ -90,7 +91,7 @@ function liveFilmUsedAssets(store, project) {
 function storedFacts(store, project, reader) {
   const by = new Map();
   for (const rf of store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 })) {
-    if (rf.kind === 'question') continue; // what somebody asks about a clip is nothing that is in it (clip-questions)
+    if (rf.kind === 'question' || rf.kind === KEEP_OUT) continue; // what somebody asks about a clip, or why it stays out, is nothing that is in it (clip-questions, keep-out.mjs)
     if (rf.checked === 'rejected' || rf.superseded_by) continue;
     if (!canSeeClass(reader, project, rf.class)) continue;
     if (!reader.owner && !recordUnderHold({ in_s: rf.from_s, out_s: rf.to_s }, store.heldOf(rf.asset))) continue;
@@ -261,9 +262,9 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
     return { all, at, free: all ? [] : subtractSpanList([[0, long]], at).filter(([a, b]) => !at.length || b - a >= LEAST_FREE_S) };
   };
   const chosen = { ...among(store, project, prof.clips, view === 'angles' ? { ...opts, asset: null } : bySeconds ? { ...opts, in_film: null } : opts, inFilm), has: inFilm, against, in_film: bySeconds ? opts.in_film ?? null : null };
-  // Nothing of a file that cannot be read is offered, unless that clip is asked for itself.
-  const damaged = damagedIn(store, project); const usable = (c) => !wholly(damaged.get(c.asset.id)) || c.asset.id === opts.asset;
-  if (damaged.size) { const { fits } = chosen; Object.assign(chosen, { fits: (c) => usable(c) && fits(c), clips: chosen.clips.filter(usable), gone: (id) => wholly(damaged.get(id)) && id !== opts.asset }); }
+  // Nothing of a file that cannot be read is offered, and to no agent what is never to be used in this film, unless that clip is asked for itself: then its answer says so (keep-out.mjs).
+  const damaged = damagedIn(store, project); const never = isOwner ? new Map() : neverOf(store, project); const gone = (id) => (wholly(damaged.get(id)) || never.get(id) === true) && id !== opts.asset; const usable = (c) => !gone(c.asset.id);
+  if (damaged.size || never.size) { const { fits } = chosen; Object.assign(chosen, { fits: (c) => usable(c) && fits(c), clips: chosen.clips.filter(usable), gone }); }
   const together = { windowS: opts.window_s ?? 60, diffCameraOnly: opts.diff_camera ?? true, includeInferred: opts.include_inferred ?? true, asset: opts.asset ?? null, limit: opts.limit ?? DEFAULT_LIMIT };
   const coming = (out) => (finding ? { ...out, line: joined(out.line, MORE_COME) } : out);
   if (view === 'takes') return coming(detectTakeGroups(store, project, together, reader, chosen));
@@ -446,7 +447,7 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
     let spans = opts.within ? intersectSpanLists([[0, round6(baseDur)]], [opts.within]) : [[0, round6(baseDur)]];
-    spans = unbroken(spans, damaged.get(aid));
+    spans = unbroken(spans, damaged.get(aid)); if (aid !== opts.asset) spans = leftOf(spans, never.get(aid));
     if (!spans.length) continue;
     if (bySeconds && isSet(opts.in_film)) {
       const { all, at, free } = usedIn(c);
@@ -850,7 +851,7 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
   if (opts.short) finalList = oncePerMoment(store, project, prof.clips, finalList);
   yield; const files = withFile(store);
   const lost = notLooked(store, project, SEEN);
-  const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null });
+  const broken = damagedLine(damaged, { ids: opts.asset ? new Set([opts.asset]) : null }); const shut = isOwner || opts.asset ? null : neverLine(store, project);
   const here = opts.asset ? null : footageHere(store, project, { owner: isOwner });
   const coverage = covered(prof, descriptionsOf, files, lost, opts.asset);
   const close = ways ? new Set(matches.map((m) => m.asset)).size : null;
@@ -873,6 +874,8 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
   const unknown = openLine(film.open, reader);
   const byWhat = (m) => { const how = [...new Set((film.uses.get(m.asset)?.uses ?? []).filter((u) => u.how && u.in_s < m.to_s && u.out_s > m.from_s).map((u) => u.how))].join(', '); return !how ? m : opts.short ? { ...m, in_film_by: how } : { ...m, clip: { ...m.clip, in_film_by: how } }; };
   outMatches.forEach((m, i) => { outMatches[i] = byWhat(m); });
+  // Of what the person is to be asked about first each says so, with the reason.
+  if (!isOwner) outMatches.forEach((m, i) => { const ask = askFirstAt(store, project, reader, m.asset, m.from_s ?? null, m.to_s ?? null); if (ask) outMatches[i] = { ...m, ask_first: ask.why ?? true }; });
 
   const asAsked = !asked ? {} : matches.length || asked.empty ? { ...asked.told } : { ...asked.told, ...asked.emptied() };
   // A word that no label and no description has, and a line of what happens does, was looked for all the same.
@@ -894,7 +897,7 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
       !visualHits && (close ?? finalList.length) < LITTLE ? picturesLeft(store, project, prof, pictures, files, opts.asset) : null,
       opts.speech_q || opts.no_speech || opts.has_speech || (close ?? finalList.length) < LITTLE ? unspoken : null,
     ),
-    ...(here ? { footage_here: here.line } : {}), ...(broken ? { damaged: broken } : {}),
+    ...(here ? { footage_here: here.line } : {}), ...(broken ? { damaged: broken } : {}), ...(shut ? { never_used: shut } : {}),
     ...(missed ? { short_events: missed } : {}), ...(missed && !isOwner ? { next: LOOK_AT_THEM } : finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, finding: finding && !prof.clips.size, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because && mayBeSaid(store, project, prof, opts.asset) })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     // In twelve lines only where it is asked, or where it is not the film as it plays here.

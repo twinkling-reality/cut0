@@ -76,7 +76,10 @@ address holds it. A third of the room for your rules is for those that hold for 
 of its own, and each of them says so ("for every film of theirs"). Once a cut was sent it is one page, under 1,200 tokens
 after 300 notes as after two.
 
-First of what is found in a version stands a clip in which somebody asks that it stays out of the video: the clip, the
+First of what is found in a version stands what is on the list of what stays out of the film, with the reason and the shots it is in: what is never to be
+used with each version that has it, and what you are to be asked about first once ([what stays out of a film](../explanation/media.md#what-stays-out-of-a-film)).
+
+After it stands a clip in which somebody asks that it stays out of the video: the clip, the
 seconds, the shots it is in, and that you are to be asked. It comes with each version that has the clip until you have said
 whether it may be used ([who asks to stay out](../explanation/media.md#somebody-asks-that-it-stays-out)).
 

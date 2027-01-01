@@ -89,7 +89,7 @@ test('what an option means does not hang on the command, and the usage names eve
     for (const k of mine) assert.ok(named.has(k) || shared.includes(k), `the usage does not name --${k} of ${name}`);
   }
   // Of the kit each command by itself: an option that another one of them takes too would hide that it is not named.
-  const kit = Object.fromEntries(part.kit.split(/\n {13}\| |^ {2}kit +/).filter(Boolean).map((s) => [/^[a-z]+/.exec(s)[0], s]));
+  const kit = Object.fromEntries(part.kit.split(/\n {13}\| |^ {2}kit +/).filter(Boolean).map((s) => [/^[a-z][a-z-]*/.exec(s)[0], s]));
   same(Object.keys(kit), Object.keys(COMMANDS.kit.sub));
   for (const [name, c] of Object.entries(COMMANDS.kit.sub)) for (const k of optionsOf(c)) assert.ok(kit[name].includes(`--${k}`) || shared.includes(k), `the usage does not name --${k} of kit ${name}`);
 });

@@ -22,6 +22,7 @@ import { STEP } from './clip-tracks.mjs';
 import { readClip } from './clip-seconds.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 import { overlaps } from './holds.mjs';
+import { neverOf } from './keep-out.mjs';
 import { MOTION, PER_S } from './seen-moving.mjs';
 import { VLM_LOCAL_MODEL, VLM_LOCAL_TOOL, parseVlmJson } from './vlm.mjs';
 
@@ -203,11 +204,12 @@ export async function lookMoving(store, project, asset, { file, stills, ask, sto
 // ---------- which clips, and in which order ----------
 
 // The clips of a film that are still to be looked at: [{ asset, places, worth }], first those in which somebody laughs or something bangs, then
-// those that talk, then those that move. assets: only these. It reads what was measured of every clip, so it lets others go in between.
+// those that talk, then those that move, and none that is never to be used in this film
+// (keep-out.mjs). assets: only these, whatever they are. It reads what was measured of every clip, so it lets others go in between.
 export async function leftMoving(store, project, { assets = null, stop = () => false } = {}) {
-  const only = assets?.length ? new Set(assets) : null; const out = []; let n = 0;
+  const only = assets?.length ? new Set(assets) : null; const never = only ? new Map() : neverOf(store, project); const out = []; let n = 0;
   for (const a of store.listAssets(project)) {
-    if (a.type !== 'video' || (only && !only.has(a.id)) || store.heldOf(a.id) === true) continue;
+    if (a.type !== 'video' || (only && !only.has(a.id)) || never.get(a.id) === true || store.heldOf(a.id) === true) continue;
     if (stop()) break; if (++n % 8 === 0) await new Promise((r) => setImmediate(r));
     const p = toLook(store, project, a.id); if (!p) continue;
     if (!p.left.length && p.known?.project === project) continue;

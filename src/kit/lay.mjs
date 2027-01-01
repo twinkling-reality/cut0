@@ -11,6 +11,7 @@ import { parseRate } from '../frame-rate.mjs';
 import { SPEECH_ASK } from '../speech-switch.mjs';
 import { keysOf, lookOf, r4 } from './lay-rows.mjs';
 import { toldTo } from '../before-laid.mjs';
+import { keepOutLine } from '../keep-out.mjs';
 import { knowledge, namesOf, unheard } from './lay-know.mjs';
 import { filesAt, filesIn, songsBeside } from './files-in.mjs';
 import { rateOfClips } from './init.mjs';
@@ -269,11 +270,13 @@ async function laidOut(know, lists, text, project, short = async () => false) {
   // A clip in which somebody asks to be left out, with the shots it is in: of a change, only where it is in what is new.
   const used = new Map(); for (const x of made.laid.flatMap((l) => [...l.shots, ...l.voices.map((v) => ({ id: v.shot.id, clip: v.clip, changed: v.changed || v.shot.changed }))])) if (x.clip?.media && (!again || x.changed)) used.set(x.clip.media, new Set([...used.get(x.clip.media) ?? [], x.id]));
   const asks = know.asksOut(know.files.filter((f) => used.has(f.asset.id)).map((f) => ({ media: f.clip.media, file: [know.by_id ? null : f.clip.file, ...used.get(f.asset.id)].filter(Boolean).join(', ') })));
+  // What is only to be used once the person was asked, or never and stands in it since before (keep-out.mjs).
+  const fps = made.rate.fps; const mine = (x) => x.clip?.media && (!again || x.changed); const shut = know.keptOut(made.laid.flatMap((l) => l.shots).filter(mine).map((s) => ({ asset: s.clip.media, src_in_s: s.src_in, src_out_s: s.src_out, film_in_s: s.from / s.fps, index: s.id, part: s.part })), made.laid.flatMap((l) => l.voices).filter((v) => v.clip?.media && (!again || v.changed || v.shot.changed)).map((v) => ({ asset: v.clip.media, in_s: v.src_in, at_s: v.from / fps, end_s: v.to / fps })));
   const told = againstIt(made, know);
   return {
     made, again: !!again, note, lines: story.lines, wishes: wide?.film ?? [],
     answer: (kept = []) => {
-      const base = answer({ ...made, note, asks: asks.line, kept });
+      const base = { ...answer({ ...made, note, asks: [shut.length ? keepOutLine(shut, { name: (x) => (know.by_id ? x.clip : path.basename(know.files.find((f) => x.ids.includes(f.asset.id))?.clip.file ?? x.clip)) }) : null, asks.line].filter(Boolean).join('\n') || null, kept }), ...(shut.length ? { keep_out: shut } : {}) };
       return leaning(told ? { ...base, ...(told.unlooked ? { unlooked: told.unlooked } : {}), before: told.before, line: `${base.line}\n${told.line}` } : base, made, know, !!again);
     },
   };
