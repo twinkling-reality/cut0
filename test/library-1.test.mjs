@@ -76,8 +76,8 @@ function noOverlap(boxes, W, H, size) {
   }
 }
 
-// The rows a clip's record should give, from the made-up record itself.
-function expectedRows(lib, id) {
+// The rows a clip's record should give, from the made-up record itself; `open` all that is known.
+function expectedRows(lib, id, open = false) {
   const { obs } = lib.records.get(id);
   const c = lib.clips.find((x) => x.id === id);
   const has = (n) => obs.some((o) => o.name === n);
@@ -88,13 +88,13 @@ function expectedRows(lib, id) {
   const loud = one('loudness.summary')?.integrated;
   const rows = [];
   if (lib.records.get(id).who?.length || one('vision.people')?.max > 0) rows.push('people');
-  if (has('vision.labels')) rows.push('seen');
   if (has('speech.text')) rows.push('said');
   if (has('sound.labels') || loud < -32 || loud > -18) rows.push('sound');
-  if (has('motion.summary')) rows.push('motion');
-  if (c.film) rows.push('used');
+  if (open && has('vision.labels')) rows.push('seen');
+  rows.push(c.film ? 'used' : 'unused');
   if (has('meta.taken')) rows.push('taken');
   rows.push('camera');
+  if (c.label_source !== 'filename') rows.push('from');
   if (copied) rows.push('copies');
   return rows;
 }
@@ -220,7 +220,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       await p.key('f');
       assert.equal(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row=said] .lib-said-line')].length;"), 2, `${size}: F opens the first two lines`);
       assert.match(await p.ev("return document.querySelector('.lib-facts [data-row=said] .lib-pale').textContent;"), /^and \d+ more lines$/);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row);"), expectedRows(lib, target), `${size}: F opens what is said and leaves the rest`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row);"), expectedRows(lib, target, true), `${size}: F opens what is said, and what is seen in it`);
       await p.key('f');
       const moments = lib.records.get(target).obs.filter((o) => o.name === 'segment.moment').length;
       assert.equal(await p.ev("return document.querySelectorAll('.lib-moment').length;"), moments, `${size}: its moments in one row`);
@@ -335,7 +335,7 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
       for (const [w, h] of [[1380, 800], [1440, 900]]) {
         const p = await open(chrome, `${e.url}#code=made-up`, { width: w, height: h });
         await p.library();
-        assert.equal(await p.ev("return document.querySelector('.lib-facts [data-row=motion]');"), null, 'no motion row where none was found');
+        assert.equal(await p.ev("return /held still|moving/.test(document.querySelector('.lib-facts').textContent);"), false, 'nothing on how it moves where none was found');
         // An empty heading carries no count; what is in it says why.
         assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-strip[data-section=people] .grp-count');"), null, 'an empty heading carries no count');
         await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=people]').click();");
@@ -349,6 +349,8 @@ test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, 
     // Clip 0 also has a moment of no length at its very end and one in its middle; every still of
     // clip 3 is refused.
     const lateLib = madeLibrary({ edge: [0] });
+    // Long enough that its moments stand under it.
+    lateLib.clips[0].duration = 9;
     const l2 = await serveLibrary(lateLib, { clipDir, late: 2, none: [1], refuse: [3] });
     try {
       const p = await open(chrome, `${l2.url}#code=made-up`, { width: 1380, height: 800 });
@@ -502,7 +504,7 @@ test('Footage with the reads of what is unused and what is said: best unused, to
         await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${id}'`);
         await p.wait("return !!document.querySelector('.lib-facts [data-row=copies]')");
         const facts = await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((x) => [x.dataset.row, x.textContent]);");
-        const also = ['copies', '1 more copy'];
+        const also = ['copies', '1 more'];
         if (id === held) assert.deepEqual(facts.slice(0, 2), [['held', 'No agent is told about it'], also], `${size}: what he holds back`);
         else assert.deepEqual([facts.filter((x) => x[0] === 'copies'), facts.some((x) => x[0] === 'held')], [[also], false], `${size}: a clip with a copy`);
         await p.shot(`${w}x${h}-m2-${id === held ? 'held' : 'copy'}`);
@@ -536,6 +538,8 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
       for (const [w, h] of [[1100, 700], [1380, 800]]) {
         const size = `${w} by ${h}${filled ? ', with names' : ''}`;
         const lib = madeLibrary({ held: true, filled });
+        // Long enough that its moments stand under it.
+        lib.clips[2].duration = 9;
         const d = await serveLibrary(lib, { clipDir });
         open_.push(d);
         const p = await open(chrome, `${d.url}#code=made-up`, { width: w, height: h });
@@ -585,7 +589,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         assert.deepEqual([await pictures(like), await pictures(held), await play()], [[false, false, false], [false, false, false], ['finder']], `${size}: no picture of a held clip`);
         const told = await rowsNow();
         assert.deepEqual(told.map((x) => x[0]).slice(0, 2), ['held', 'like'], size);
-        assert.deepEqual(told.slice(2).filter((x) => x[0] !== 'taken'), [['folder', 'in Second day/card 2'], ['length', secs(like.duration)], ['size', '48.2 MB']], size);
+        assert.deepEqual(told.slice(2).filter((x) => x[0] !== 'taken'), [['folder', 'Second day/card 2'], ['length', secs(like.duration)], ['size', '48.2 MB']], size);
         assert.ok(await p.ev(`${rectJs} const a = rect(document.querySelector('.lib-words')); const b = rect(document.querySelector('.pg-search')); return Math.abs(a.y - b.y) < 1;`), `${size}: the words stand at the top`);
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-1-like`);
         noOverlap(await p.ev(TEXTS), w, h, size);
@@ -626,7 +630,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         assert.ok(whole[0].moments > 0, size);
         await choose(spoken);
         await p.key('h', { settle: 60 });
-        assert.deepEqual([(await words()).name, (await words()).moments, (await words()).rows.includes('seen')], [spoken.file_name, 0, false], `${size}: at once`);
+        assert.deepEqual([(await words()).name, (await words()).moments, (await words()).rows.includes('said')], [spoken.file_name, 0, false], `${size}: at once`);
         await pause(1200);
         assert.deepEqual(await words(), { name: spoken.file_name, sub: null, moments: 0, rows: ['held', 'folder', 'length', 'taken', 'size'] }, `${size}: which clip it is and no more`);
         const less = await groups();

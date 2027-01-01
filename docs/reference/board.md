@@ -38,10 +38,14 @@ one you chose at the right. On a phone they come one after the other, and the li
 | Said, Sound, Taken | The clips by what is said, by what is heard with the songs the film plays, and by when and where they were taken |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with how many places; then those that only other versions have. With nothing cut yet, those found in the footage. The one in hand says what it is, or what cut0 measured there once you know it, plays with it and without it, and opens how it is done and where to try it |
 
-Under the field stands how well the clips are known, as four counts that say different things ([How well footage is
-known](../explanation/media.md#how-well-footage-is-known)): Seen in Stills, Seen in Motion, Heard Clearly and Confirmed by You, and
-Not Listened To while there are such clips. The clip in hand has its own four among its facts, and a line of it that is not heard
-clearly says Unsure or Not Measured beside it.
+The clip in hand is called what you called it, else what an agent wrote that happens in it, else what is in it, else its number. Under that stand at most
+eight rows, each a word and what it says: People, Said, Sound, In Film, Watched, Filmed, Camera and File, and only those with something
+to say. A sound the Mac was not sure of is left out, and a line that is not heard clearly says Unsure or Not Measured beside it. Watched
+says whether anybody saw it move: Yes, In part, By you, or Not yet, when it is described from stills alone. `F` adds more of what is said
+and what is in view. A clip longer than eight seconds has its moments as small pictures under its name.
+
+Beside the number of clips on the top line stands how many of them were watched. An agent hears more exactly [how well the footage is
+known](../explanation/media.md#how-well-footage-is-known).
 
 The field at the top takes one plain sentence, whichever heading is open, with all of it together: what is seen, said
 and heard, who, where, when, how it moves, and what is not used yet ([how it is
