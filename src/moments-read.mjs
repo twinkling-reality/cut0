@@ -10,7 +10,7 @@
 //   placesOf(clip)                                  where to look in a clip: [{ from_s, to_s, at_s, said, sounds }]
 //   lookMoving(store, project, asset, {...})        looks there and writes it down: { looked, left, moments } or { skipped }
 //   momentsIn(store, project, reader, { asset })    what is known, for who asks
-//   leftMoving(store, project, { assets })          which clips are still to be looked at, those with a laugh first
+//   leftMoving(store, project, { assets, but, inOrder })   which clips are still to be looked at, those with a laugh first
 //
 // A run writes one record of the clip (clip.motion, seen-moving.mjs: which stretches were seen in motion, how many are left) and one
 // moment.turn for each moment. A stretch that was seen with the same words is never looked at again: what it gave is written
@@ -19,12 +19,14 @@ import crypto from 'node:crypto';
 import { extractorActor } from './store.mjs';
 import { OWNER_READER, canSeeSpeech, mergeSpans, safeJson } from './footage/common.mjs';
 import { STEP } from './clip-tracks.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { readClip } from './clip-seconds.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 import { overlaps } from './holds.mjs';
 import { neverOf } from './keep-out.mjs';
 import { MOTION, PER_S } from './seen-moving.mjs';
 import { VLM_LOCAL_MODEL, VLM_LOCAL_TOOL, parseVlmJson } from './vlm.mjs';
+import { watchedByClip } from './watched.mjs';
 
 export const TURN = 'moment.turn';
 export const KINDS = Object.freeze(['joke', 'daring', 'tender', 'wonder', 'trouble', 'ritual']);
@@ -204,18 +206,25 @@ export async function lookMoving(store, project, asset, { file, stills, ask, sto
 // ---------- which clips, and in which order ----------
 
 // The clips of a film that are still to be looked at: [{ asset, places, worth }], first those in which somebody laughs or something bangs, then
-// those that talk, then those that move, and none that is never to be used in this film
-// (keep-out.mjs). assets: only these, whatever they are. It reads what was measured of every clip, so it lets others go in between.
-export async function leftMoving(store, project, { assets = null, stop = () => false } = {}) {
-  const only = assets?.length ? new Set(assets) : null; const never = only ? new Map() : neverOf(store, project); const out = []; let n = 0;
+// those that talk, then those that move, and none that is never to be used in this film (keep-out.mjs). assets: only these, whatever they are.
+// but: none of these, or BY_AGENT for none that an agent watched (watched.mjs), in whichever of its files. inOrder: as assets has them, and not by what
+// is heard in them. It reads what was measured of every clip, so it lets others go in between.
+export async function leftMoving(store, project, { assets = null, but = null, inOrder = false, stop = () => false } = {}) {
+  const only = assets?.length ? new Map(assets.map((id, i) => [id, i])) : null; const never = only ? new Map() : neverOf(store, project); const not = leftAside(store, project, but); const out = []; let n = 0;
   for (const a of store.listAssets(project)) {
-    if (a.type !== 'video' || (only && !only.has(a.id)) || never.get(a.id) === true || store.heldOf(a.id) === true) continue;
+    if (a.type !== 'video' || (only && !only.has(a.id)) || not.has(a.id) || never.get(a.id) === true || store.heldOf(a.id) === true) continue;
     if (stop()) break; if (++n % 8 === 0) await new Promise((r) => setImmediate(r));
     const p = toLook(store, project, a.id); if (!p) continue;
     if (!p.left.length && p.known?.project === project) continue;
     out.push({ asset: a.id, places: p.left.length, worth: p.clip.laughs.length * 3 + p.left.filter((x) => x.sounds.length).length + Math.min(3, p.clip.lines.length) * 0.5 });
   }
-  return out.sort((a, b) => b.worth - a.worth);
+  return out.sort(only && inOrder ? (a, b) => only.get(a.asset) - only.get(b.asset) : (a, b) => b.worth - a.worth);
+}
+// The clips that are not to be looked at, by all the ids they go by: these, or those an agent watched.
+export const BY_AGENT = 'watched';
+export function leftAside(store, project, but) {
+  if (!but || (Array.isArray(but) && !but.length)) return new Set(); const { canonicalOf, siblingsOf } = copyIndexOf(store, project);
+  return new Set([...(but === BY_AGENT ? watchedByClip(store, project).keys() : but)].flatMap((id) => [id, canonicalOf.get(id) ?? id, ...(siblingsOf.get(id) ?? [])]));
 }
 
 // ---------- what is known, for who asks ----------

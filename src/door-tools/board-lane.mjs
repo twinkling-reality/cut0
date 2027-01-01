@@ -23,6 +23,7 @@ import { relayedStory } from './stories.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
 import { SAID_NO, turnedDown } from '../turned-down.mjs';
 import { plural, rulesIn, stillOpen } from './views.mjs';
+import { BY_AGENT } from '../moments-read.mjs';
 import { smallFirstOfMovie } from '../first-minute.mjs';
 import { postAt } from '../links.mjs';
 
@@ -40,7 +41,7 @@ export function createBoardLaneTools({
   // Moments, for the chats of a film the owner lets look for them (agent.moments): which clips, and the stop, and nothing else.
   function mayLookForMoments(ctx, a) {
     need(ctx, 'propose'); store.needProject(a.project);
-    const bad = unknownFields(a, ['project', 'layer', 'assets', 'stop'], { what: 'looking for moments' }); if (bad.length) throw new Refusal(bad);
+    const bad = unknownFields(a, ['project', 'layer', 'assets', 'except', 'in_order', 'stop'], { what: 'looking for moments' }); if (bad.length) throw new Refusal(bad);
     if (store.settingOf(a.project, 'agent.moments') === true) return;
     const said = saidYes?.may(ctx.lane, a.project, 'agent.moments') ?? null; if (said === true) return;
     const AT = 'in cut0: Settings, Permissions, "Find Moments"';
@@ -279,7 +280,7 @@ export function createBoardLaneTools({
       if (described) return describeClips(a);
       const moments = a.layer === 'moments' && !ctx.scopes.includes('ingest') && typeof a.project === 'string' && /^chat-\d+$/.test(ctx.lane ?? '');
       if (moments) mayLookForMoments(ctx, a); else need(ctx, 'ingest');
-      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items', 'stop'], { what: 'ingest' });
+      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'except', 'in_order', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items', 'stop'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
       if (a.layer !== undefined) {
@@ -291,6 +292,10 @@ export function createBoardLaneTools({
         if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) {
           throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
         }
+        for (const k of ['except', 'in_order']) if (a[k] !== undefined && (a.layer !== 'moments' || a.stop !== undefined)) throw new Refusal({ field: k, fix: `${k} is of a look at the clips in motion: give it with layer "moments".` });
+        const but = a.except === undefined || a.except === BY_AGENT ? a.except ?? null : [].concat(a.except);
+        if (Array.isArray(but) && (!but.length || but.length > 2000 || !but.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) throw new Refusal({ field: 'except', fix: `except is a list of 1 to 2000 asset ids, or "${BY_AGENT}" for the clips an agent watched.` });
+        if (a.in_order !== undefined && (typeof a.in_order !== 'boolean' || (a.in_order && !assets))) throw new Refusal({ field: 'in_order', fix: 'in_order is true, with assets in the order they are to be looked at.' });
         if (a.stop !== undefined) {
           if (a.layer !== 'moments' || a.stop !== true) throw new Refusal({ field: 'stop', fix: 'stop is true, with layer "moments": it ends the look at the clips in motion.' });
           const n = ingest.stopMoments(a.project); return { project: a.project, layer: a.layer, stopped: n, line: n ? 'The look at the clips in motion stops: what was seen is kept, and it goes on from there when it is asked for again.' : 'No look at the clips in motion was going.' };
@@ -298,6 +303,8 @@ export function createBoardLaneTools({
         const r = ingest.reanalyseLayer(a.project, a.layer, {
           assets,
           downstream: a.downstream === true,
+          ...(but ? { but } : {}),
+          ...(a.in_order === true ? { in_order: true } : {}),
           ...(a.backend !== undefined ? { backend: a.backend } : {}),
           ...(a.pass !== undefined ? { pass: a.pass } : {}),
           ...(a.cap_usd !== undefined ? { cap_usd: a.cap_usd } : {}),
@@ -309,7 +316,7 @@ export function createBoardLaneTools({
         });
         return {
           ...r,
-          line: r.layer === 'moments' ? `The model on this Mac looks at ${r.queued} clip${r.queued === 1 ? '' : 's'} of ${a.project} in motion, those with a laugh first, ${r.few ? 'before what cut0 still makes up for older clips' : 'when nothing else is to be done'}. What was seen before is not looked at again. Read what it finds at cut0://turns/${a.project}.` : `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
+          line: r.layer === 'moments' ? `The model on this Mac looks at ${r.queued} clip${r.queued === 1 ? '' : 's'} of ${a.project} in motion, ${r.in_order ? 'in the order you named them' : 'those with a laugh first'}, ${r.few ? 'before what cut0 still makes up for older clips' : 'when nothing else is to be done'}.${r.left_out ? ` ${plural(r.left_out, 'clip')} ${r.left_out === 1 ? 'is' : 'are'} left out${a.except === BY_AGENT ? ', as an agent watched them' : ''}.` : ''} What was seen before is not looked at again. Read what it finds at cut0://turns/${a.project}.` : `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
         };
       }
       if (a.retry_failed !== undefined) {

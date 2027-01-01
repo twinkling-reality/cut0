@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMoments } from '../src/ingest/handlers/moments.mjs';
-import { askTurn, cameraOnly, eachOnce, leftMoving, lookMoving, momentFrom, momentsIn, placesOf, toLook } from '../src/moments-read.mjs';
+import { BY_AGENT, askTurn, cameraOnly, eachOnce, leftMoving, lookMoving, momentFrom, momentsIn, placesOf, toLook } from '../src/moments-read.mjs';
 import { parseTurns, tellTurns } from '../src/moments-told.mjs';
 import { readClip } from '../src/clip-seconds.mjs';
 import { movingByClip } from '../src/seen-moving.mjs';
@@ -117,6 +117,19 @@ test('the step looks at the clip with a laugh first, steps back after a clip whe
   back = 'first'; assert.match((await run({ id: 1 })).steppedBack, /nothing else/); assert.equal(up, 0, 'the model is not even begun'); back = null;
   const job = h.queue('trip'); assert.equal(h.queue('trip').id, job.id, 'once at a time'); store.db.prepare("UPDATE main.jobs SET status = 'running' WHERE id = ?").run(job.id); then = () => { back = 'memory'; }; const r = await run({ id: job.id }); then = () => {}; assert.match(r.steppedBack, /memory/); assert.deepEqual(seen, [ids[2]], 'the one with a laugh, and no other yet'); assert.equal(up, down);
   back = null; assert.equal(h.stop('trip'), 1); assert.match((await run({ id: job.id })).note, /^0 clips/); store.db.prepare("UPDATE main.jobs SET status = 'done' WHERE id = ?").run(job.id); const done = await run({ id: 99 }); assert.match(done.note, /2 clips looked at in motion, 0 moments/); assert.deepEqual([...seen].sort(), [...ids].sort(), 'each once'); assert.equal(up, down); store.close();
+});
+
+test('the clips are looked at in the order somebody gives, without those they leave out or an agent watched, and the same asked twice is one', async () => {
+  const { dir, store } = film('turns-order'); const ids = [1, 2, 3, 4].map((n) => madeClip(store, 'trip', { n, long: 12, bursts: [[6, 9]], ...(n === 3 ? { heard: [[6.5, 8, 'laughter', 0.9]] } : {}) })); const left = async (o) => (await leftMoving(store, 'trip', o)).map((x) => x.asset); const named = [ids[3], ids[2], ids[0]];
+  assert.equal((await left({}))[0], ids[2], 'the one with a laugh first'); assert.equal((await left({ assets: named }))[0], ids[2]); assert.deepEqual(await left({ assets: named, inOrder: true }), named);
+  assert.deepEqual((await left({ but: [ids[2], ids[0]] })).sort(), [ids[1], ids[3]].sort()); assert.equal((await left({ but: BY_AGENT })).length, 4, 'nobody watched one yet');
+  // What an agent watches while it waits is left out when it goes on.
+  const models = path.join(dir, 'models', 'qwen3-vl-8b'); fs.mkdirSync(models, { recursive: true }); for (const x of ['Qwen3-VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-F16.gguf']) fs.writeFileSync(path.join(models, x), ''); const seen = [];
+  const h = createMoments({ store, dataDir: dir, dirs: { work: dir }, log() {}, localFile: (_p, id) => `/made/${id}` }, { start: async () => ({ url: 'http://127.0.0.1:1', stop: async () => {} }), stills: async ({ file, timestamps }) => { if (seen.at(-1) !== path.basename(file)) seen.push(path.basename(file)); return { frames: timestamps.map((t) => ({ t, path: '' })), cleanup() {} }; }, call: async () => ({ text: JSON.stringify(NO) }) });
+  const job = h.queue('trip', null, { but: BY_AGENT }); assert.deepEqual(job.data, { but: BY_AGENT }); store.addRangeFact({ actor: 'chat-1', type: 'agent' }, 'trip', { asset: ids[1], from_s: 0, to_s: 12, kind: 'watched', label: 'a pier', value: { how: 'stills, 4 a second', moments: 0 } });
+  const given = h.queue('trip', [ids[3], ids[0]], { inOrder: true }); assert.deepEqual(given.data, { assets: [ids[3], ids[0]], few: true, in_order: true }); assert.match((await h.moments({ ...given, project: 'trip' })).note, /^2 clips looked at/); assert.deepEqual(seen, [ids[3], ids[0]]);
+  store.db.prepare("UPDATE main.jobs SET status = 'done' WHERE id = ?").run(given.id); assert.match((await h.moments({ ...job, project: 'trip' })).note, /^1 clip looked at/); assert.deepEqual(seen, [ids[3], ids[0], ids[2]], 'the one an agent watched is not looked at');
+  const many = Array.from({ length: 40 }, (_, i) => `a${String(i).padStart(16, '0')}`); const [one, two] = ['x', 'y'].map((end) => h.queue('trip', [...many, end])); assert.notEqual(one.id, two.id, 'two lists that begin alike'); assert.equal(h.queue('trip', ['x', ...many]).id, one.id); assert.notEqual(h.queue('trip', ['x', ...many], { inOrder: true }).id, one.id); store.close();
 });
 
 test('a few clips asked for by name go before what is made up for old clips, a whole film behind it, and both behind new footage', async () => {

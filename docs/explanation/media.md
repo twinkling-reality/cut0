@@ -735,7 +735,8 @@ What one has to know first and nobody told is asked of the person ([What only yo
 
 **Asked for, never by itself.** A connected chat may ask once the owner turned on Find Moments for the film (`agent.moments`: Settings, Permissions). `ingest` with `layer: "moments"`, and `assets` for some clips alone, has the model on this Mac look
 ([check your Mac](../how-to/check-your-mac.md)). It runs when nothing else is to be done, clip by clip, those with a laugh or a bang first, and lets go of the model when something
-else comes. Up to 100 clips asked for by name go before what cut0 still makes up for older clips, which can take hours. `"stop": true` ends it. What was seen stays, and it goes on from there. A stretch that was seen with the same words is never looked at again, also when
+else comes. `"in_order": true` looks at the clips of `assets` in the order they are given instead. `except` leaves clips out, by their ids, or `"except": "watched"` those an
+agent watched ([Watched by an agent](happenings.md#watched-by-an-agent)), also one that is watched after it began. Up to 100 clips asked for by name go before what cut0 still makes up for older clips, which can take hours. `"stop": true` ends it. What was seen stays, and it goes on from there. A stretch that was seen with the same words is never looked at again, also when
 the very same file is in another film.
 
 **Where it looks** is measured: around a laugh, a shout or a bang, a sudden movement, somebody who comes or goes, and everything that is said, with three seconds before and

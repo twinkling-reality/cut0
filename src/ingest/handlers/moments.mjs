@@ -3,6 +3,8 @@
 // somebody asked for it (reanalyseLayer 'moments'): it takes about as long as the footage. After each clip it lets go what goes
 // first and waits again; where it goes on is what was not seen yet, so it can be stopped at any time and nothing is looked at twice.
 // A few clips asked for by name go before what is made up for old clips: somebody waits for them, and they are done in minutes.
+// What is left out of it (but) is asked for anew each time it goes on, so a clip an agent watched in the meantime is left out too.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { jobSignalNow } from '../../media.mjs';
@@ -24,8 +26,8 @@ export function createMoments(ctx, { stepBack = () => null, start = startLocalVl
 
   async function moments(job) {
     const { project } = job; if (!here()) return { status: 'skipped', note: NO_LOOK_MODEL };
-    const stopped = () => !!jobSignalNow()?.aborted || isStopped(job.id); const fileOf = fileFor(project); const assets = job.data?.assets ?? null;
-    const list = await leftMoving(store, project, { assets, stop: stopped }); const total = list.reduce((k, x) => k + x.places, 0);
+    const stopped = () => !!jobSignalNow()?.aborted || isStopped(job.id); const fileOf = fileFor(project); const { assets = null, but = null, in_order: inOrder = false } = job.data ?? {};
+    const list = await leftMoving(store, project, { assets, but, inOrder, stop: stopped }); const total = list.reduce((k, x) => k + x.places, 0);
     let server = null; let done = 0; let [clips, found, away, silent] = [0, 0, 0, 0]; const t0 = Date.now(); let seconds = 0;
     const say = (inClip = 0) => store.setJobProgress?.(job.id, { done: done + inClip, total, active: 1, eta_s: done + inClip > 2 ? Math.round(((Date.now() - t0) / 1000 / (done + inClip)) * (total - done - inClip)) : null, note: `Moments: ${n(clips, 'clip')} of ${list.length} looked at in motion, ${n(found, 'moment')}` });
     try {
@@ -41,8 +43,13 @@ export function createMoments(ctx, { stepBack = () => null, start = startLocalVl
     } finally { await server?.stop?.(); }
     return { note: `${n(clips, 'clip')} looked at in motion, ${n(found, 'moment')} found${away ? `; the files of ${n(away, 'clip')} are not here` : ''}${silent ? `; of ${n(silent, 'stretch').replace('stretchs', 'stretches')} the model said nothing` : ''}`, data: { clips, moments: found, seconds: Math.round(seconds), not_here: away, no_answer: silent } };
   }
-  // assets: only these, or null for all that is left. What is asked while it waits or runs is done after it.
-  const queue = (project, assets = null) => (here() ? store.enqueueJob({ project, ref: assets ? `${project} ${[...assets].sort().join(' ').slice(0, 400)}` : project, kind: 'moments', data: assets ? { assets, ...(assets.length <= FEW ? { few: true } : {}) } : {}, later: true }) : null);
+  // assets: only these, or null for all that is left. but: none of these, or BY_AGENT. inOrder: in the order they stand in. What is asked while it waits or runs is done after it,
+  // and the same asked twice is one.
+  const queue = (project, assets = null, { but = null, inOrder = false } = {}) => {
+    if (!here()) return null; const data = { ...(assets ? { assets, ...(assets.length <= FEW ? { few: true } : {}) } : {}), ...(but?.length ? { but } : {}), ...(assets && inOrder ? { in_order: true } : {}) };
+    const which = assets || but?.length ? crypto.createHash('sha256').update(JSON.stringify([assets && (inOrder ? assets : [...assets].sort()), Array.isArray(but) ? [...but].sort() : but, !!(assets && inOrder)])).digest('hex').slice(0, 16) : null;
+    return store.enqueueJob({ project, ref: which ? `${project} ${which}` : project, kind: 'moments', data, later: true });
+  };
   // Ends it, whether it waits or runs: the clip it is at is written down as far as it was seen.
   const isStopped = (id) => store.db.prepare("SELECT json_extract(data, '$.stopped') AS by FROM main.jobs WHERE id = ?").get(id)?.by === 'asked';
   function stop(project) {

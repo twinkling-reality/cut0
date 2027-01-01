@@ -12,6 +12,8 @@ import { SHOTS } from '../clip-cuts.mjs';
 import { MARKS } from '../clip-marks-told.mjs';
 import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
 import { LOOKS, stoppedByMac } from './second-look.mjs';
+import { neverOf } from '../keep-out.mjs';
+import { leftAside } from '../moments-read.mjs';
 
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all. alone: cut0 tries these again
 // by itself, once for each id.
@@ -470,7 +472,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   function reanalyseLayer(project, layer, {
     assets = null, downstream = false, backend = 'local', pass = 'clip',
     cap_usd = null, local_server_url = null, max_frames = null,
-    force = false, again = false, concurrency = 1, items = null, auto_server = undefined,
+    force = false, again = false, concurrency = 1, items = null, auto_server = undefined, but = null, in_order = false,
   } = {}) {
     const allowedTypes = LAYER_TYPES[layer];
     if (!allowedTypes) {
@@ -565,8 +567,11 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     // One step for all of them, which goes on where it was (handlers/moments.mjs).
     if (layer === 'moments') {
       if (!ctx.lookMoving.here()) throw new Refusal({ field: 'layer', fix: `${NO_LOOK_MODEL}.` }, 409);
-      const open = all.filter((a) => store.heldOf(a.id) !== true); const job = open.length ? ctx.lookMoving.queue(project, filterSet ? open.map((a) => a.id) : null) : null; if (job) wakeAll();
-      return { project, layer, queued: open.length, skipped: all.length - open.length, jobs: job ? [job.id] : [], ...(job?.data?.few ? { few: true } : {}), preserves_history: true };
+      // In the order they were named, those that are here.
+      const here = new Map(all.map((a) => [a.id, a])); const mine = filterSet ? [...filterSet].map((id) => here.get(id)).filter(Boolean) : all; const aside = leftAside(store, project, but); const never = filterSet ? new Map() : neverOf(store, project);
+      const may = mine.filter((a) => store.heldOf(a.id) !== true && never.get(a.id) !== true); const open = may.filter((a) => !aside.has(a.id));
+      const job = open.length ? ctx.lookMoving.queue(project, filterSet ? open.map((a) => a.id) : null, { but, inOrder: in_order === true }) : null; if (job) wakeAll();
+      return { project, layer, queued: open.length, skipped: mine.length - open.length, ...(but ? { left_out: may.length - open.length } : {}), jobs: job ? [job.id] : [], ...(job?.data?.few ? { few: true } : {}), ...(job?.data?.in_order ? { in_order: true } : {}), preserves_history: true };
     }
 
     const jobs = [];
