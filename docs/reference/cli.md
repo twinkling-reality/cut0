@@ -479,6 +479,10 @@ it work, their words, how it was made and its address. With the id of one, where
 A chat of another film is told of the file by its place in the film's folder alone, so this is how it opens it: a copy, in its own
 folder. A clip the person keeps to themselves is not named.
 
+With the id of a place of a film, as `loved_and_refused` gives it (`z12`, or `t12` of a word of theirs on it), where it plays: the movie and the seconds, the copy
+cut0 keeps of that place alone, and its pictures on one sheet. Then what happens in it second by second, as an agent wrote it, and what cut0
+[measured there](../explanation/story-records.md#before-something-is-made).
+
 ## call
 
 ```sh

@@ -26,6 +26,9 @@ with mode 700 and every file in it 600. It holds:
   encode again, what it measured, the small parts of the phone copy) and `state.json`, how the film
   stands. Deleting `deliver/<project>/` loses no film: the next one is made from the start, and the
   parts you settled are asked about again.
+- `places/`: a small copy of each place of a film the person loved or turned down, with its pictures on one sheet and what was measured in it
+  ([why](../explanation/story-records.md#before-something-is-made)). Of a film that is there it is made again. Of one that was rendered anew since, the copy is
+  all there is of that place. Those they loved stay. Of those turned down the oldest go when all of them take more than 2 GB.
 - `soundprints/`: what the sound of each clip is known again by, once a made sound was looked into. Deleting it loses nothing: it
   is made again when it is needed.
 - `version-movies/`: the movies cut0 made of versions of a part that had none, to play them on the Film page: 2 GB or 400

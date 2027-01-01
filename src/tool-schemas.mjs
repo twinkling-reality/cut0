@@ -7,6 +7,7 @@ import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { LAY_SHOTS_TOOL } from './door-tools/lay-shots.mjs';
 import { LOOK_TOOL } from './door-tools/look.mjs';
+import { LOVED_TOOL } from './like-before.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { MOST_MEDIA_ITEMS } from './limits.mjs';
 import { MOST_ABOUT } from './question-fields.mjs';
@@ -889,6 +890,7 @@ export const FULL_TOOLS = [
   FRAMES_TOOL,
   PREVIEW_TOOL,
   LAY_SHOTS_TOOL,
+  LOVED_TOOL,
   LOOK_TOOL,
   LISTEN_TOOL,
   DELIVER_TOOL,

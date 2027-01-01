@@ -343,6 +343,22 @@ they loved it is in those words. A try that was no cut is a movie in the folder 
 Without a cut or a movie it is what several of their words have in common. That is the agent's reading, and it is told as such. It becomes
 a rule only when they say so.
 
+### Before something is made
+
+An agent asks `loved_and_refused` with one sentence of what it is about to make (`src/like-before.mjs`). The answer has the loved places it can be
+built like, with what makes them work and what happens in them, and what it comes near of what they turned down. Noes an agent read one
+reason in stand there once, with that reason and how often it was said. Of the others the words that come back are told. How much stands
+behind it is said too: "Of endings in this film they turned down 16, said yes to 1, praised 2." Places are found by where they are in the film and by
+their words. No model is asked, and nothing is held up by it.
+
+Of each place they loved or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
+and the one they spoke of goes. In that copy it measures what happens (`src/place-shape.mjs`): where the camera comes closer and how near it is at the end, where one picture
+turns into another, where it is dark, where the sound comes in, grows, falls away or stops, and what of that falls together. The answer has it beside the
+steps an agent wrote, by the seconds of the place. What was not clear is left out, so a place with no marks says only that nothing was seen there for sure.
+
+The same is told without being asked for: in `brief` and on the page a chat starts with, when a version is begun or proposed, with a question on the
+board, and when a film is laid. There a no whose reason is told stands no more by itself, so the rules have their room.
+
 A place they love goes along into their other films when they say that it is for all of them, or name it in another film
 ([how](../how-to/keep-and-lock.md#by-saying-so)). What an agent writes of it later is told there too. Their words stay theirs.
 

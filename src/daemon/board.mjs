@@ -16,7 +16,7 @@ import { readInTurns } from './in-turns.mjs';
 import { aheadIn } from '../board-ahead.mjs';
 
 export function createBoardRoutes({
-  store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
+  store, ingest, previews, door, batches, craft, versionMovies, placesKept, cutOpened, deliver,
   passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app = false,
   fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
   followedRoute, rulesRoute, viewRoute, whileMeasured,
@@ -224,6 +224,15 @@ export function createBoardRoutes({
       const file = versionMovies.fileOf(url.searchParams.get('id'));
       if (file) await serveFile(req, res, file, 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });
       else sendJson(res, 404, { error: 'no such movie' });
+      return true;
+    }
+
+    // A place they loved or turned down, as it was kept: its movie, its pictures on one sheet, or the one that shows it best (place-copies.mjs).
+    if (p === '/api/board/place') {
+      const what = url.searchParams.get('what') ?? 'movie';
+      const file = placesKept?.fileOf(url.searchParams.get('key'), what);
+      if (file) await serveFile(req, res, file, what === 'movie' ? 'video/mp4' : 'image/jpeg', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });
+      else sendJson(res, 404, { error: 'no such place' });
       return true;
     }
 

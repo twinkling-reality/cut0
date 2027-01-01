@@ -61,6 +61,9 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 - Before you ask them something or build something new, such as a 3D scene or a title, look whether they answered it or said no to
   it: `cut0://so-far/<project>/decided?about=<your question or idea>`. When you ask in the chat, pass the answer on with `relay` and
   your question as `context`: the next chat has both.
+- Before you make an opening, a change from one part to the next, an ending or a whole cut, ask `loved_and_refused` with one sentence
+  of it. Build on what made the loved one work, not on how it looked. Where yours comes near something they turned down, do it otherwise, or
+  say when you show it what is different now. Where they loved nothing of the kind yet, show something small first.
 - Before you make a version of a part, see `cut0://so-far/<project>/tried`: what was tried and why it was dropped. Try with
   `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it. Where they said no to something
   like it, it says so before you change the list, by the words alone. Then try another way, unless they ask for it again.

@@ -25,15 +25,17 @@ import { shotOfNote } from './film-notes.mjs';
 import { keepsOf } from './keeps.mjs';
 import { keptShots } from './kept-in-film.mjs';
 import { heard, hears } from './own-film.mjs';
-import { cutsOf, placeNow, placesOf, rowsOf, samePlace } from './places.mjs';
+import { measuredIn, placeCopy } from './place-copies.mjs';
+import { cutsOf, movieOf, placeNow, placesOf, rowsOf, samePlace } from './places.mjs';
 import { insideFolder, round6 } from './records.mjs';
 import { Refusal, checkProjectId, isStr, requestMeta, unknownFields } from './refusal.mjs';
-import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
+import { inferProjectRoot, readSentFilmTimeline, shotAt } from './sent-films.mjs';
 import { WHERE_WORDS } from './where-in-film.mjs';
 
 const MOST_SAID = 3;
 const MOST_TRIES = 6;
 const MOST_LETTERS = 600;
+const MOST_MEASURED = 6;
 // How near its beginning or its end a shot stands at the start of the film, or at its end.
 const ENDS_S = 10;
 const NO_WORDS = 'They liked it, and said nothing of it.';
@@ -212,7 +214,8 @@ export function watchLoved({ store }) {
 // A reference as whoever asks may have it (levels.mjs: of another film's, what is that film's own is gone from it already), with
 // what makes it work, what they said, how it was made and its file. short: in a list, by its title. null: it was taken back, and is told in no other film.
 export function lovedTold(store, r, { short = false } = {}) {
-  const loved = r && lovedById(store, r.id)?.loved;
+  const row = r ? lovedById(store, r.id) : null;
+  const loved = row?.loved;
   if (!loved) return r;
   // Their first words are its reason, and stand in `said`.
   const { loved: _l, supersedes: _s, request: _q, owner: _o, reason, ...rest } = r;
@@ -220,8 +223,9 @@ export function lovedTold(store, r, { short = false } = {}) {
   if (!here && r.status !== 'standing') return null;
   const [how, works] = [howTo(store, loved.guide), loved.principle ?? null];
   const place = loved.place;
+  const measured = place ? measuredIn(placeCopy(store, row.project, place), MOST_MEASURED) : [];
   return {
-    ...rest, ...(place ? { name: place.name, where: place.where, long_s: round6(place.until_s - place.from_s), ...(place.steps ? { steps: stepsFrom(place) } : {}), ...(loved.with ? { with: loved.with } : {}), ...(here ? { cut: place.cut, movie: place.file, from_s: place.from_s, until_s: place.until_s } : {}) } : {}), principle: works ? { text: works, by: NOT_THEIRS } : null, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), ...(loved.tries?.length ? { tries: loved.tries.map((x) => x.text) } : {}),
+    ...rest, ...(place ? { name: place.name, where: place.where, long_s: round6(place.until_s - place.from_s), ...(place.steps ? { steps: stepsFrom(place) } : {}), ...(measured.length ? { measured } : {}), ...(loved.with ? { with: loved.with } : {}), ...(here ? { cut: place.cut, movie: place.file, from_s: place.from_s, until_s: place.until_s } : {}) } : {}), principle: works ? { text: works, by: NOT_THEIRS } : null, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), ...(loved.tries?.length ? { tries: loved.tries.map((x) => x.text) } : {}),
     at: AT[loved.at] ?? null, how: short ? how?.title ?? null : how, file: loved.file, ...(here && loved.guide ? { guide: loved.guide } : {}), ...(short || (here && heard()) ? {} : { use: USE(r.id, works) }),
   };
 }
@@ -283,14 +287,8 @@ export function lovedFor(store, ways, { project = null } = {}) {
 // ---------- on this Mac ----------
 
 const clockOf = (s) => formatClock(s, { hours: true, floor: true });
-// The movie a place is in, as far as it is still there: one in the folder of its film, or the cut they were sent.
-export function movieOf(store, project, place) {
-  if (!place.file) { try { return resolveSentFilmMedia(store, project, place.cut, { clean: true })?.path ?? null; } catch { return null; } }
-  const root = inferProjectRoot(store, project);
-  return root ? path.join(root, place.file) : null;
-}
-
-// For the command there: what is kept, or where the file and the clip of one lie: { id?, file?, clip?, items?, line }.
+// For the command there: what is kept, or where the file and the clip of one lie, and the same of a place of a film that they loved or
+// turned down: { id?, file?, clip?, movie?, copy?, items?, line }.
 export function lovedOnMac(store, id = null) {
   const all = keptForAll(store);
   if (id === null) {
@@ -298,30 +296,62 @@ export function lovedOnMac(store, id = null) {
     return { items, line: items.length ? [...items.map((x) => x.line), 'Where the file and the clip of one lie: cut0 kit loved <id>'].join('\n') : 'They keep nothing for all their films yet. One press does it, on a shot they like on the Film page: Keep for All Films.' };
   }
   const r = all.find((x) => x.id === id);
-  if (!r) throw new Refusal({ field: 'id', fix: `${id} is nothing they keep for all their films: cut0 kit loved lists what is.` }, 404);
-  const at = (p) => (p ? { path: p, there: fs.existsSync(p) } : null);
-  const said = (what, x, more = '') => (x ? `${what}: ${x.path}${more}${x.there ? '' : ', not there now'}` : null);
+  if (!r) return placeOnMac(store, id);
   const root = r.loved.file ? inferProjectRoot(store, r.project) : null;
-  const file = root ? at(path.join(root, r.loved.file)) : null;
-  const what = file?.there && fs.statSync(file.path).isDirectory() ? 'folder' : 'file';
-  const copy = `${file ? `Copy the ${what} into the folder of your own film before you change it. ` : ''}Make something of the same kind out of what your film has.`;
-  const made = said(`Its ${what}`, file) ?? (r.loved.file ? `Its file was ${r.loved.file} in the folder of its film, which cut0 no longer finds.` : 'No file was written down with how it was made.');
-  const { place } = r.loved;
-  if (place) {
-    const movie = at(movieOf(store, r.project, place));
-    const steps = (place.steps ?? []).map((x) => `  ${clockOf(x.t)} ${x.what}`);
-    return {
-      id: r.id, file, movie: movie && { ...movie, from_s: place.from_s, to_s: place.until_s },
-      line: [lineOf(store, r, asItIs), said('Watch it', movie, `, ${clockOf(place.from_s)} to ${clockOf(Math.ceil(place.until_s))}`) ?? 'The movie it is in is not on this Mac any more.', ...(steps.length ? ['What happens in it, by the clock of that movie:', ...steps] : []), made, copy].join('\n'),
-    };
+  const file = root ? onMac(path.join(root, r.loved.file)) : null;
+  const copy = `${file ? `Copy the ${kindOf(file)} into the folder of your own film before you change it. ` : ''}Make something of the same kind out of what your film has.`;
+  const made = lies(`Its ${kindOf(file)}`, file) ?? (r.loved.file ? `Its file was ${r.loved.file} in the folder of its film, which cut0 no longer finds.` : 'No file was written down with how it was made.');
+  if (r.loved.place) {
+    const { lines, ...at } = watched(store, r.project, r.loved.place);
+    return { id: r.id, file, ...at, line: [lineOf(store, r, asItIs), ...lines, made, copy].join('\n') };
   }
   // An agent types this: a clip they keep to themselves is not named.
   const hold = store.heldOf(r.asset);
   const theirs = hold === true || (Array.isArray(hold) && hold.some(([s, e]) => s < r.range.out && e > r.range.in));
-  const clip = theirs ? null : at(store.assetPaths(r.asset, r.project)[0]?.path ?? null);
+  const clip = theirs ? null : onMac(store.assetPaths(r.asset, r.project)[0]?.path ?? null);
   return {
     id: r.id, file, clip: clip && { ...clip, from_s: r.range.in, to_s: r.range.out },
-    line: [lineOf(store, r, asItIs), made, theirs ? 'The person keeps its clip to themselves.' : said('Its clip', clip, `, ${r.range.in} to ${r.range.out} s`), copy].filter(Boolean).join('\n'),
+    line: [lineOf(store, r, asItIs), made, theirs ? 'The person keeps its clip to themselves.' : lies('Its clip', clip, `, ${r.range.in} to ${r.range.out} s`), copy].filter(Boolean).join('\n'),
+  };
+}
+const onMac = (p) => (p ? { path: p, there: fs.existsSync(p) } : null);
+const lies = (what, x, more = '') => (x ? `${what}: ${x.path}${more}${x.there ? '' : ', not there now'}` : null);
+const kindOf = (file) => (file?.there && fs.statSync(file.path).isDirectory() ? 'folder' : 'file');
+// Where a place plays, what happens in it and what was measured there, by the clock of its movie. The movie goes as its film is rendered anew,
+// and the copy of the place alone stays (place-copies.mjs).
+function watched(store, project, place) {
+  const [movie, copy] = [onMac(movieOf(store, project, place)), placeCopy(store, project, place)];
+  const long = `${clockOf(place.from_s)} to ${clockOf(Math.ceil(place.until_s))}`;
+  const at = (t) => clockOf(place.from_s + t);
+  const marks = measuredIn(copy);
+  return {
+    movie: movie && { ...movie, from_s: place.from_s, to_s: place.until_s }, copy: copy ? { path: copy.movie, sheet: copy.sheet.file, long_s: copy.long_s } : null,
+    lines: [
+      movie?.there || !copy ? lies('Watch it', movie, `, ${long}`) ?? 'The movie it is in is not on this Mac any more.' : `The movie it was in is not on this Mac any more. It was at ${long} there.`,
+      copy ? `The place alone: ${copy.movie}, ${Math.round(copy.long_s * 10) / 10} s, and its pictures on one sheet, one each ${copy.sheet.every_s} s: ${copy.sheet.file}` : null,
+      ...(place.steps ? ['What happens in it, by the clock of that movie:', ...place.steps.map((x) => `  ${clockOf(x.t)} ${x.what}`)] : []),
+      ...(marks.length ? ['Measured in it by cut0, by the same clock:', ...marks.map((m) => `  ${at(m.after_s)}${m.until_s === undefined ? '' : ` to ${at(m.until_s)}`} ${m.what}`)] : []),
+    ].filter(Boolean),
+  };
+}
+// A place of a film by its id, or by that of a word of theirs on it: loved, or turned down. What they keep to themselves is none.
+function placeOnMac(store, id) {
+  const no = () => new Refusal({ field: 'id', fix: `${id} is no place of a film that they loved or turned down, and nothing they keep for all their films: cut0 kit loved lists what is kept.` }, 404);
+  const project = typeof id !== 'string' ? null : /^t\d+$/.test(id) ? store.getPrecedent(id)?.project : /^z\d+$/.test(id) ? store.getLevelRecord('reference', id)?.project : null;
+  const now = placeNow(store, id);
+  const p = project ? placesOf(store, project, { reader: { owner: false, seen: (_, c) => c === 'D', shown: () => false } }).find((x) => !x.common && (x.id === now || x.said.some((w) => w.id === id))) : null;
+  if (!p) throw no();
+  const root = p.made?.file ? inferProjectRoot(store, project) : null;
+  const file = root ? onMac(path.join(root, p.made.file)) : null;
+  const { lines, ...at } = watched(store, project, p);
+  const said = p.said.slice(0, MOST_SAID).map((w) => `"${cut(w.text, 200)}"`).join(' and ');
+  return {
+    id: p.id, loved: p.loved, file, ...at,
+    line: [
+      `${p.id}${p.name ? ` "${p.name}"` : ''}, ${WHERE_WORDS[p.where]} they ${p.loved ? 'loved' : 'turned down'}. They said ${said}.`,
+      p.by ? `${p.loved ? 'What makes it work' : 'Why not'}, as an agent read it: ${p.why}` : null,
+      ...lines, lies(`Its ${kindOf(file)}`, file), p.made?.with ? `Made with ${p.made.with}.` : null,
+    ].filter(Boolean).join('\n'),
   };
 }
 

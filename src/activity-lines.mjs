@@ -146,6 +146,7 @@ const CUT0 = {
     : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}`,
   lay_shots: () => 'Laid out shots from a story',
+  loved_and_refused: (a) => `Looked up what you loved and turned down before${{ opening: ' for an opening', change: ' for a change between parts', ending: ' for an ending' }[a?.where] ?? ''}`,
   look_at_happenings: (a) => (a?.form ? 'Wrote down what happens in the footage' : 'Looked for footage nobody looked at yet'),
   relay: () => 'Relayed the owner\'s words',
   listen: (a) => (a.id !== undefined && a.url === undefined ? 'Checked a listen'

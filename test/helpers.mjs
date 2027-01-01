@@ -75,8 +75,9 @@ export async function startTestDaemon(name, opts = {}) {
   // in a reading (heavy.gate.memory, and pressure for the analysis), so results never depend on how busy the machine is.
   // Its media tools run behind the apps in front and on every core that is free: held to the few cores a busy
   // Mac leaves for later work, one step takes minutes. A test about those levels asks for them: qos: 'tier'.
-  // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs.
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, readerMs: null, pollMs: 100, loadLimit: Infinity, qos: null, pressure: async () => 1, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
+  // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs. It keeps no copy of a place of a film
+  // (places-kept.mjs) unless the test says how soon: placesMs.
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, readerMs: null, placesMs: null, pollMs: 100, loadLimit: Infinity, qos: null, pressure: async () => 1, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).

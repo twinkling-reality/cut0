@@ -21,6 +21,7 @@ import { safeWords } from '../agent-loop/words.mjs';
 import { relayBatchVerdicts } from './relay-verdicts.mjs';
 import { relayedStory } from './stories.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
+import { besideOf } from '../like-before.mjs';
 import { SAID_NO, turnedDown } from '../turned-down.mjs';
 import { plural, rulesIn, stillOpen } from './views.mjs';
 import { smallFirstOfMovie } from '../first-minute.mjs';
@@ -145,7 +146,8 @@ export function createBoardLaneTools({
       const before = p.kind === 'decision' ? loop.saidBefore(p.project, p.detail?.question ?? p.title) : [];
       const nos = p.kind !== 'decision' ? [] : turnedDown(store, p.project, [p.title, p.detail?.question, ...(p.detail?.options ?? []).map((o) => o.label)].join('. '), { seen: (cls) => graph.reader().seen(p.project, cls), quote: safeWords(carries).quoted })
         .filter((x) => !before.some((b) => b.startsWith(`${x.id}: `))).map((x) => x.line);
-      return { id: post.id, url: postAt(origin, post.id), ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), ...(nos.length ? { turned_down: nos } : {}), ...(small ? { first_minute: small } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}${nos.length ? ` ${SAID_NO}: ${nos[0]}. Leave it out, or say in the question what is different now.` : ''}${small ? `\n${small}` : ''}` };
+      const like = p.kind !== 'decision' ? [] : besideOf(store, p.project, [p.title, p.detail?.question, ...(p.detail?.options ?? []).map((o) => o.label)].join('. '), { reader: graph.reader(), quoted: safeWords(carries).quoted });
+      return { id: post.id, url: postAt(origin, post.id), ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), ...(nos.length ? { turned_down: nos } : {}), ...(like.length ? { loved_and_refused: like } : {}), ...(small ? { first_minute: small } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}${nos.length ? ` ${SAID_NO}: ${nos[0]}. Leave it out, or say in the question what is different now.` : ''}${small ? `\n${small}` : ''}` };
     },
 
     board_inbox(ctx, a = {}) {

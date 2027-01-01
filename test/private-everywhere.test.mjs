@@ -72,7 +72,7 @@ const NO_WORDS = new Set([
   // A song starts at a time; a step is done at a place on the screen, in words.
   'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.guides[].made.clips[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
-  ...['scope', 'words_kind', 'topics', 't', 'lets_go'].map((k) => `relay.verdicts[].${k}`),
+  ...['scope', 'words_kind', 'topics', 't', 'lets_go', 'place', 'film'].map((k) => `relay.verdicts[].${k}`),
   'keep', 'keep.moment',
 ]);
 // The name of a file somebody worked in says what it is.

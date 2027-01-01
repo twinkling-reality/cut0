@@ -8,6 +8,8 @@ import { createAgentLoop } from './agent-loop/loop.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { layShots } from './door-tools/lay-shots.mjs';
 import { lookAtHappenings } from './door-tools/look.mjs';
+import { lovedAndRefused } from './like-before.mjs';
+import { safeWords } from './agent-loop/words.mjs';
 import { short, createDoorViews } from './door-tools/views.mjs';
 import { createUriReader } from './door-tools/read-uri.mjs';
 import { createProposeTools } from './door-tools/propose.mjs';
@@ -89,6 +91,7 @@ export function createDoorTools({
 
     look_at_happenings(ctx, a = {}) { need(ctx, 'propose'); return lookAtHappenings(a, { store, env: env(ctx), reader: graph.reader() }); },
     lay_shots(ctx, a = {}) { need(ctx, 'read'); return layShots(a, { store, reader: graph.reader() }); },
+    loved_and_refused(ctx, a = {}) { need(ctx, 'read'); return guard(lovedAndRefused(a, { store, reader: graph.reader(), quoted: safeWords(carries).quoted })); },
 
     async frame_lookup(ctx, a = {}) {
       need(ctx, 'read');

@@ -23,7 +23,7 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { insideFolder, round6 } from './records.mjs';
 import { Refusal, isObj, isStr, singleLine, unknownFields } from './refusal.mjs';
 import { parseTimecode } from './resolve.mjs';
-import { inferProjectRoot, readSentFilmTimeline, shotAt } from './sent-films.mjs';
+import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
 import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
 
 const FIELDS = ['name', 'cut', 'file', 'from', 'to', 'said', 'where', 'loved', 'steps', 'made', 'after', 'idea'];
@@ -204,7 +204,8 @@ export function placesOf(store, project, { reader = OWNER_READER, cuts = cutsOf(
     return said.length ? [{ id: r.id, ...at, said: said.map(told), why: r.reason, ai_made: r.ai_made, event: r.event, time: r.time, by: r.author }] : [];
   });
   // A yes or a no with a time that no agent wrote anything about yet; several of one kind at one place are one.
-  const named = new Set(rows.flatMap((r) => r.place.said));
+  // What several of them have in common takes none of them its place.
+  const named = new Set(rows.filter((r) => !r.place.common).flatMap((r) => r.place.said));
   for (const p of words.values()) {
     if (named.has(p.id)) continue;
     // Of a place by its id: one of a movie that was no cut.
@@ -232,4 +233,10 @@ export function stretchOf(tl, { t, until }) {
   const shot = tl ? shotAt(tl.shots, t) : null;
   const end = tl?.duration_s ?? Infinity;
   return { from_s: round6(Math.max(0, Math.min(shot?.film_in_s ?? t, t - AROUND.before))), until_s: round6(Math.min(end, Math.max(shot?.film_out_s ?? t, t + AROUND.after))) };
+}
+// The movie a place is in, as far as it is still there: one in the folder of its film, or the cut they were sent.
+export function movieOf(store, project, place) {
+  if (!place.file) { try { return resolveSentFilmMedia(store, project, place.cut, { clean: true })?.path ?? null; } catch { return null; } }
+  const root = inferProjectRoot(store, project);
+  return root ? path.join(root, place.file) : null;
 }

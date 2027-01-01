@@ -102,6 +102,7 @@ import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
+import { ASK_FIRST, forBrief } from './like-before.mjs';
 import { readRule, atOdds } from './rule-parse.mjs';
 import { dedupeStanding, annotateConflicts, rankStanding, effectiveAlwaysTold } from './taste-rank.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
@@ -891,7 +892,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const work = w?.project === project ? { ...(w.scene ? { scene: w.scene } : { thread: w.thread }), scenes: [...w.scenes] } : null;
     const scene = d.scene ?? work?.scene ?? null;
     const levels = levelsView(project);
-    const { list: rules, left: rulesLeft } = scene || work || d.topics?.length
+    const { list: every, left: rulesLeft } = scene || work || d.topics?.length
       ? standing(project, d, { conflicts: levels.conflicts })
       : { list: standingAll(project, { conflicts: levels.conflicts }), left: null };
     // A scene no record has made yet holds nothing.
@@ -920,6 +921,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
+    // A no whose reason stands with what they loved and turned down by its place in the film is told there, and not one by one in front of the rules.
+    const judged = none || outOfScope ? null : forBrief(store, project, { reader: briefReader });
+    const rules = judged ? every.filter((r) => !(r.kind === 'rejection' && r.scope === 'item' && judged.by_reason.has(r.id))) : every;
+    const byReason = every.length - rules.length;
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
     const reportedScene = !scene && laneNow ? (() => {
@@ -941,6 +946,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), ...withAskedOut(store, project, briefReader, {}, { always: true }), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: replies.size ? rules.map(answered) : rules,
       ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
+      ...(judged ? { loved_and_turned_down: { ask_first: ASK_FIRST(project), ...(byReason ? { line: `${byReason} of their noes ${byReason === 1 ? 'is' : 'are'} told here by the reason they have in common, and not again in standing: cut0://precedent/<id>.` } : {}), places: judged.places } } : {}),
       kept_shots: kept.kept_shots,
       locked_parts: kept.locked_parts,
       ...(whole.length ? { not_to_touch: whole } : {}),

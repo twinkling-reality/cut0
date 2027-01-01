@@ -46,6 +46,7 @@ import { createRunner } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
+import { createPlaceCopies } from './places-kept.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { startLine } from './agent-loop/lines.mjs';
@@ -267,11 +268,12 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
   let loop = null;
+  let placesKept = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
     onStep: (...a) => { at = a; count.step(...a); meter?.step(...a); servers.apart?.at(a, count); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
-    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
+    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); placesKept?.soon(); } },
     log, asItIs: opts.acceptLog === true, checksNext: true, asLeftFrom: opts.partsFrom ?? PARTS_FROM,
   });
   const leaveRoom = keepRoom(store.db, { log });
@@ -607,6 +609,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const filmShape = createFilmShape({ store, filmCut, dataDir: realData, heavy, log });
   const madeWork = opts.madePieces === false ? null : createMadeWork({ store, extractor, dataDir: realData, sourceOf: ingest.sourceOf, heavy, log });
   const clockWork = opts.clocks === false ? null : createClockWork({ store, heavy, log });
+  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, heavy, log, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
   const sentViews = {
     route(p, q) {
       if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
@@ -729,7 +732,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   });
   const whileMeasured = createWhileMeasured({ store, mark: (project) => filmMark(store, project, workFolders.story) });
   const boardRoutes = createBoardRoutes({
-    store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
+    store, ingest, previews, door, batches, craft, versionMovies, placesKept, cutOpened, deliver,
     passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app,
     fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
     followedRoute: (p, q) => workFolders.route(p, q) ?? every.route(p, q) ?? profiles.route(p, q) ?? chats.route(p, q) ?? agentWork.route(p, q) ?? chatView.route(p, q) ?? links.route(p, q) ?? offers.route(p, q) ?? frames.route(p, q),
@@ -815,6 +818,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await folderSongs.stop();
     await madeWork?.close();
     await clockWork?.close();
+    await placesKept?.close();
     await ingest.stop();
     extractor.closeWorkers?.();
     closeVisualWorkers();
@@ -861,6 +865,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     clockWork?.ahead(opts.clockMs ?? 90000);
+    placesKept?.soon(opts.placesMs ?? 45000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
@@ -879,7 +884,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, folderSongs, madeWork, clockWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, folderSongs, madeWork, clockWork, placesKept, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
     get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, small, passkeys,
     get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),

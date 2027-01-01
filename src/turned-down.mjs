@@ -8,9 +8,9 @@ import { terms } from './graph/schema.mjs';
 import { parseNoteOrigin } from './note-origin.mjs';
 
 // Words that say nothing of an idea, and those that any idea may have, which alone make no two alike.
-const EMPTY = new Set('no not never don doesn isn should shall may might must again please only very really much want need think know see show put go get come thing things way look looks feel feels film video movie cut shot clip part scene version idea kind'.split(' '));
+const EMPTY = new Set('no not never don doesn isn should shall may might must again please only very really much want need think know see show put go get come back thing things way look looks feel feels film video movie cut shot clip part scene version idea kind'.split(' '));
 const ANY = new Set('open begin start first end close last middle music song sound title text'.split(' ').map(stem));
-const themes = (text) => [...new Set(terms(text).filter((w) => !EMPTY.has(w)).map(stem))];
+export const themes = (text) => [...new Set(terms(text).filter((w) => !EMPTY.has(w)).map(stem))];
 const clauses = (text) => String(text ?? '').split(/[.!?;,:\n]+|\s[-\u2013]\s|\b(?:and|but|because|though)\b/i);
 
 // [{ id, line }], the nearest first and at most three. seen: whether the reader may have what is of a class. whys: what each version was to
