@@ -68,6 +68,8 @@ test('a song is there from its first note on: the silence its file begins and en
   assert.match(lines[1], /^It comes in 22 dB louder than the second before it/); assert.match(lines.at(-1), /The picture changes with its first note\.$/);
   // Softly is not silent: a song that begins far under how it goes on has begun where it is heard at all.
   const soft = song(); soft.heard.mix = soft.heard.mix.map((_, i) => (i * 0.05 < 2 ? -40 : -16)); assert.equal(changesIn({ played: [plays('boats', 0, 18, 30), plays('street', 20, 40, 0)], known: new Map([['boats', song()], ['street', soft]]) }).changes[0].at_s, 20);
+  // One that is heard at once begins where its row begins, and one that is heard to the last is over where its row is, also between two steps of what was measured.
+  const [d] = changesIn({ played: [plays('boats', 0, 18.02, 30), plays('street', 20, 40, 0.48)], known }).changes; assert.deepEqual([d.at_s, d.row_s, d.left_s], [20, undefined, 18.02]);
 });
 
 test('what begins in the gap is held against the beat of the song that comes, run backwards, and said with how many would lie there by chance', () => {

@@ -48,15 +48,15 @@ function runsOf(played) {
   return runs;
 }
 
-// Where its first note is heard in the film, and its last sound.
+// Where its first note is heard in the film, and its last sound. Less than one step of what was measured is none: then it is where its row begins or ends.
 function firstNote(x, song) {
   const h = song?.heard; if (!h) return x.heard_from_s; const [a, b] = [x.src(x.heard_from_s), x.src(x.heard_to_s)];
-  for (let i = Math.round(a / h.step); i * h.step < b - h.step; i++) { const s = i * h.step; const l = levelIn(h, s, s + h.step); if (l === null || l >= Math.max(NO_NOTE, (levelIn(h, s, s + 2) ?? l) - UNDER_DB)) return x.heard_from_s + Math.max(0, s - a) / x.speed; }
+  for (let i = Math.round(a / h.step); i * h.step < b - h.step; i++) { const s = i * h.step; const l = levelIn(h, s, s + h.step); if (l === null || l >= Math.max(NO_NOTE, (levelIn(h, s, s + 2) ?? l) - UNDER_DB)) return x.heard_from_s + (s - a < h.step ? 0 : s - a) / x.speed; }
   return x.heard_from_s;
 }
 function lastSound(x, song) {
-  const h = song?.heard; if (!h) return x.heard_to_s; const [a, b] = [x.src(x.heard_from_s), Math.min(x.src(x.heard_to_s), h.mix.length * h.step)]; if (b <= a) return x.heard_to_s;
-  for (let i = Math.round(b / h.step) - 1; i * h.step > a; i--) { const s = i * h.step; const l = levelIn(h, s, s + h.step); if (l === null || l >= NO_NOTE) return Math.min(x.heard_to_s, x.heard_from_s + (s + h.step - a) / x.speed); }
+  const h = song?.heard; if (!h) return x.heard_to_s; const [a, all] = [x.src(x.heard_from_s), x.src(x.heard_to_s)]; const b = Math.min(all, h.mix.length * h.step); if (b <= a) return x.heard_to_s;
+  for (let i = Math.round(b / h.step) - 1; i * h.step > a; i--) { const s = i * h.step; const l = levelIn(h, s, s + h.step); if (l === null || l >= NO_NOTE) return all - s - h.step < h.step ? x.heard_to_s : x.heard_from_s + (s + h.step - a) / x.speed; }
   return x.heard_to_s;
 }
 // Every place where another song begins, or the same one after a while: { run, t: its first note, row_s: where its row begins, before: what played last, left: its last sound }.
