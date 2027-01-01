@@ -455,6 +455,41 @@ begins by saying how much there is and about how many tokens that is: 400 clips 
   `move A2 to hp..`, `take back A` or `take back A3`. What the person wrote or put together, an agent does not change.
 - What is held back is on no page. Whether an agent looks at stills is the person's to say, and the page has the sentence to ask them.
 
+## kit watched
+
+```sh
+cut0 kit watched [<folder>] <list> [<list>...] [--how "stills, 4 a second, no sound"] [--project <id>] [--json]
+cut0 kit watched [<folder>]
+```
+
+Takes in, once, what agents wrote who watched the clips one after the other ([Watched by an agent](../explanation/happenings.md#watched-by-an-agent)).
+A list is a text with a tab or a comma between its columns, and their names in the first line:
+
+| Column | What it says |
+|---|---|
+| `id` or `file` | the clip: its id, the first six or more letters of it where only one clip has them, or the name of its file where only one clip has it |
+| `start`, `end` | where the moment begins and is over, in seconds of the clip. A line without them says that nothing happens in the clip |
+| `peak` | the second at which it is at its height |
+| `what` | what happens, or, where nothing does, what the clip is |
+| `why`, `kind`, `score`, `who`, `place` | why it matters, one word for what it is, how good it is as a number, who is in it and where |
+| `set_up_by`, `pays_off`, or both in `setup_payoff` | what could come before it or after it |
+| `first_second`, `last_second` | what is seen there: what a change from one place to another is built on |
+| `against` | what speaks against it |
+
+Only the clip and `what` have to be there. A list without names in its first line is read as the clip, its file and what it is, one line for each
+clip in which nothing happens. Columns with other names are not read, and the answer names them.
+
+- All of it is written down or nothing: where a line cannot be right (a second after the end of the clip, a peak outside of its moment, the same seconds twice in
+  other words, a clip in which something happens and nothing does), the answer names each such line.
+- The list is what counts. Handed over again under the same name, what stands in it stays, other words at the same seconds take the place of the old ones,
+  and what is gone from it is taken back. What another list said stands.
+- A clip that is there in several files counts once.
+- A clip that cut0 has not got is left out and named. Of what the person holds back nothing is written down, and the answer says how many lines that were.
+- `--how` says how they were watched, in a few words. Whoever reads the moments is told it.
+- With no list it says how many of the videos an agent watched, and which ones none did.
+
+The moments are then at `cut0://turns/<project>?by=agent`, in `cut0 find`, and on the page of `cut0 kit footage`.
+
 ## kit stories
 
 ```sh

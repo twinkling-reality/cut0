@@ -251,14 +251,14 @@ function knownMarks() {
   const k = L?.known; if (!k?.clips) return null;
   const videos = k.clips - (k.photos ?? 0); const of = (n, all) => `${num(n)} of ${num(all)}`;
   const words = k.talk ? (k.words_not_measured === k.talk ? 'Not Measured' : `${of(k.heard_clearly, k.lines)} Lines`) : k.not_listened ? 'Not Known Yet' : 'No Speech';
-  const rows = [['stills', 'Seen in Stills', of(k.seen_in_stills, k.clips)], ...(videos ? [['motion', 'Seen in Motion', of(k.seen_in_motion, videos)], ['words', 'Heard Clearly', words]] : []), ['person', 'Confirmed by You', of(k.confirmed_by_person, k.clips)], ...(k.not_listened ? [['left', 'Not Listened To', of(k.not_listened, videos)]] : [])];
+  const rows = [['stills', 'Seen in Stills', of(k.seen_in_stills, k.clips)], ...(videos ? [['motion', 'Seen in Motion', of(k.seen_in_motion, videos)], ...(k.watched_by_agent ? [['watched', 'Watched by Agent', of(k.watched_by_agent, k.clips)]] : []), ['words', 'Heard Clearly', words]] : []), ['person', 'Confirmed by You', of(k.confirmed_by_person, k.clips)], ...(k.not_listened ? [['left', 'Not Listened To', of(k.not_listened, videos)]] : [])];
   return h('ul', { class: 'lib-known', role: 'list', 'aria-label': 'Footage Known' }, ...rows.map(([id, name, value]) => h('li', { 'data-mark': id }, `${name} `, h('b', { text: value }))));
 }
 const num = (n) => n.toLocaleString('en-US');
-// The same four of the clip in hand, each as it stands.
+// The same of the clip in hand, each as it stands.
 const MOTION_SAID = { seen: 'Seen in Motion', partly: 'Partly Seen in Motion', nothing_measured: 'No Motion Measured', not_looked: 'Not Seen in Motion' };
 const WORDS_SAID = { clear: 'Heard Clearly', unsure: 'Words Unsure', not_measured: 'Words Not Measured', nobody: 'No Speech', no_words: 'Voice Without Words', not_listened: 'Speech Not Read', not_readable: 'Speech Not Readable' };
-const ownMarks = (k) => k && !k.sound && [k.stills ? 'Seen in Stills' : 'Not Seen in Stills', MOTION_SAID[k.motion], WORDS_SAID[k.words], k.person ? 'Confirmed by You' : 'Not Confirmed'].filter(Boolean).map((t) => t.replaceAll(' ', '\u00a0')).join(' \u00b7 ');
+const ownMarks = (k) => k && !k.sound && [k.stills ? 'Seen in Stills' : 'Not Seen in Stills', MOTION_SAID[k.motion], k.watched_by_agent && 'Watched by Agent', WORDS_SAID[k.words], k.person ? 'Confirmed by You' : 'Not Confirmed'].filter(Boolean).map((t) => t.replaceAll(' ', '\u00a0')).join(' \u00b7 ');
 
 // Every clip in a short row, page after page.
 async function readClips(me) {

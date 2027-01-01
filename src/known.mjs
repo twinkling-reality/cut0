@@ -1,17 +1,23 @@
-// How well footage is known, as four marks that say different things and are never made into one number:
+// How well footage is known, as marks that say different things and are never made into one number:
 //
-//   seen in stills         somebody or a model wrote what is in the clip, from stills that stand seconds apart (seenByClip)
+//   seen in stills         somebody or a model wrote what is in the clip, from stills that stand seconds apart, or from closer ones an agent
+//                          who watched it (seenByClip)
 //   seen in motion         every place of it where something happens was looked at in motion (seen-moving.mjs)
 //   heard clearly          of the lines somebody says, those heard clearly (footage/doubt.mjs), which does not say that the words are right.
 //                          In lines and not in clips: a clip with one line lost in the wind and nine clear ones is neither clear nor unsure
 //   confirmed by a person  a person, and no agent or model, said what happens in it (happenings/theirs.mjs), or answered what cut0 could
 //                          not know of it (clip-questions). Who somebody is says nothing of what happens, and does not count
 //
+// and a fifth only where there is such a clip, as most films have none:
+//
+//   watched by an agent    an agent says it watched the clip, and how (watched.mjs). It is no "seen in motion", which is the work of the model on
+//                          this Mac, and no word of a person
+//
 // "950 of 951 looked at" was once taken for "understood", and two films were made of it that fell through: the clips had been
 // described from stills, nobody had seen them move, and most of what is said was unsure. So every answer that says how much of a
-// film was searched or described says these four, each with what it is out of, and what nobody measured is told as that.
+// film was searched or described says these, each with what it is out of, and what nobody measured is told as that.
 //
-//   knownOfClip(store, project, asset, reader)   { stills, motion, words, lines?, unsure?, person } of one clip, or null
+//   knownOfClip(store, project, asset, reader)   { stills, motion, words, lines?, unsure?, person, watched_by_agent? } of one clip, or null
 //   knownOfHappenings(store, project, reader)    Map(a happening's name -> the counts of its clips, with person: whether they said what happens)
 //   knownOf(store, project, reader, among)       the counts of these clips (a Set of files), or of the film
 //   spokenIn(store, project, reader)             (file) -> where words are heard in it, or null where nobody listened
@@ -28,6 +34,7 @@ import { heardRange, overlaps } from './holds.mjs';
 import { answeredClips } from './clip-questions/answers.mjs';
 import { forgettable } from './newest.mjs';
 import { movingByClip } from './seen-moving.mjs';
+import { howSaid, watchedByClip } from './watched.mjs';
 import { wordsByClip } from './words-read.mjs';
 
 const num = (n) => n.toLocaleString('en-US');
@@ -68,14 +75,14 @@ function all(store, project, reader) {
   const { happenings } = readHappenings(store, project, reader); const words = wordsByClip(store, project, { owner: !!reader.owner }); const hash = store.head?.()?.hash ?? null;
   const was = kept.get(happenings); if (was && was.words === words && was.hash === hash && hash !== null) return was;
   const seen = seenByClip(store, project, reader); const moved = movingByClip(store, project); const files = new Map(groupsOf(store, project).items.map((x) => [x.id, x.files])); const talk = newest(store, project, 'speech.text');
-  const sure = sureness(store, project, { talk, sound: newest(store, project, 'sound.windows') }); const answered = answeredClips(store); const out = { words, hash, clips: [], of: new Map(), happenings: new Map(), sure };
+  const sure = sureness(store, project, { talk, sound: newest(store, project, 'sound.windows') }); const answered = answeredClips(store); const watched = watchedByClip(store, project, reader); const out = { words, hash, clips: [], of: new Map(), happenings: new Map(), sure };
   for (const h of happenings) {
     const mine = [];
     for (const c of h.clips) {
-      if (c.held === 'held') continue; const its = files.get(c.asset) ?? [c.asset]; const best = Math.max(-1, ...its.map((f) => MOVED.indexOf(moved.get(f)?.state)));
+      if (c.held === 'held') continue; const its = files.get(c.asset) ?? [c.asset]; const by = its.map((f) => watched.get(f)).find(Boolean); const best = Math.max(-1, ...its.map((f) => MOVED.indexOf(moved.get(f)?.state)));
       const k = {
         asset: c.asset, stills: seen.has(c.asset), motion: c.photo ? 'photo' : MOVED[best] ?? 'not_looked', ...(c.photo ? { words: 'photo' } : wordsKnown(its, words, sure)),
-        person: (c.by === 'person' && !!c.what) || its.some((f) => h.raw.confirmed.has(f) || answered.has(f)),
+        person: (c.by === 'person' && !!c.what) || its.some((f) => h.raw.confirmed.has(f) || answered.has(f)), ...(by ? { watched_by_agent: by.how ?? true } : {}),
       };
       mine.push(k); out.clips.push(k); for (const f of its) out.of.set(f, k);
     }
@@ -93,9 +100,10 @@ function wordsKnown(files, words, sure) {
 
 function counted(clips) {
   const n = (test) => clips.filter(test).length; const sum = (of) => clips.reduce((x, k) => x + (k.lines ? of(k) : 0), 0); const photos = n((k) => k.motion === 'photo'); const by = (key, ...l) => n((k) => l.includes(k[key]));
+  const watched = clips.filter((k) => k.watched_by_agent); const how = howSaid(watched.map((k) => ({ how: typeof k.watched_by_agent === 'string' ? k.watched_by_agent : null })));
   const more = { motion_partly: by('motion', 'partly'), motion_nothing_measured: by('motion', 'nothing_measured'), words_not_measured: by('words', 'not_measured'), not_listened: by('words', 'not_listened'), not_readable: by('words', 'not_readable'), voice_without_words: by('words', 'no_words') };
   return {
-    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), lines: sum((k) => k.lines), heard_clearly: sum((k) => k.lines - k.unsure), confirmed_by_person: n((k) => k.person),
+    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), lines: sum((k) => k.lines), heard_clearly: sum((k) => k.lines - k.unsure), confirmed_by_person: n((k) => k.person), ...(watched.length ? { watched_by_agent: watched.length, ...(how ? { watched_how: how } : {}) } : {}),
     ...Object.fromEntries(Object.entries(more).filter(([, x]) => x)),
   };
 }
@@ -140,7 +148,7 @@ export function sureLine(k) { const line = k.talk ? wordsPart(k, false) : null; 
 export function knownLine(k) {
   if (!k?.clips) return null; const videos = k.clips - (k.photos ?? 0);
   return `Known of ${num(k.clips)} clip${k.clips === 1 ? '' : 's'}: ${[
-    `seen in stills ${num(k.seen_in_stills)}`, videos ? `seen in motion ${num(k.seen_in_motion)}${k.photos ? ` of ${num(videos)} videos` : ''}${aside([count(k.motion_partly, 'more in part')])}` : null,
+    `seen in stills ${num(k.seen_in_stills)}`, videos ? `seen in motion ${num(k.seen_in_motion)}${k.photos ? ` of ${num(videos)} videos` : ''}${aside([count(k.motion_partly, 'more in part')])}` : null, k.watched_by_agent ? `watched by an agent ${num(k.watched_by_agent)}${aside([k.watched_how])}` : null,
     videos ? wordsPart(k) : null, `confirmed by a person ${num(k.confirmed_by_person)}`].filter(Boolean).join(', ')}.`;
 }
 const MOTION = { seen: 'seen in motion', partly: 'seen in motion only in part', nothing_measured: 'not seen in motion (nothing was measured to happen)', not_looked: 'not seen in motion' };
@@ -148,11 +156,11 @@ const SAID = {
   clear: () => 'words heard clearly', unsure: (k) => (k.unsure ? `words unsure in ${num(k.unsure)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'}` : 'words probably not all written down'), not_measured: () => 'words not measured', nobody: () => 'nobody talks', no_words: () => 'a voice, and no words written down',
   not_listened: () => 'not listened to yet', not_readable: () => 'words could not be read',
 };
-// The same of one clip. said: the four alone, for a place that has a name over them.
+// The same of one clip. said: the marks alone, for a place that has a name over them.
 export const clipSaid = (k) => clipLine(k)?.replace(/^Known of this \w+: |\.$/g, '') ?? null;
 export function clipLine(k) {
   if (!k) return null; if (k.sound) return `Known of this sound: ${SAID[k.words](k)}.`;
-  return `Known of this ${k.motion === 'photo' ? 'photo' : 'clip'}: ${[k.stills ? 'seen in stills' : 'not seen in stills', MOTION[k.motion], SAID[k.words]?.(k), k.person ? 'confirmed by a person' : 'not confirmed by a person'].filter(Boolean).join(', ')}.`;
+  return `Known of this ${k.motion === 'photo' ? 'photo' : 'clip'}: ${[k.stills ? 'seen in stills' : 'not seen in stills', MOTION[k.motion], k.watched_by_agent ? `watched by an agent${aside([typeof k.watched_by_agent === 'string' ? k.watched_by_agent : null])}` : null, SAID[k.words]?.(k), k.person ? 'confirmed by a person' : 'not confirmed by a person'].filter(Boolean).join(', ')}.`;
 }
 // One clip in fields, with no name but its marks.
 export const clipTold = (k) => (k ? Object.fromEntries(Object.entries(k).filter(([key]) => key !== 'asset')) : null);
@@ -160,7 +168,7 @@ export const clipTold = (k) => (k ? Object.fromEntries(Object.entries(k).filter(
 export function shortLine(k) {
   const videos = k.clips - (k.photos ?? 0); const left = k.not_listened ? `, ${num(k.not_listened)} not listened to` : '';
   const words = !videos ? null : k.talk ? `${k.words_not_measured === k.talk ? 'words not measured' : `heard clearly ${num(k.heard_clearly)} of ${num(k.lines)} line${k.lines === 1 ? '' : 's'}`}${left}` : k.not_listened ? 'words not listened to' : k.not_readable ? 'words not readable' : k.voice_without_words ? 'a voice, no words' : 'nobody talks';
-  return [`stills ${num(k.seen_in_stills)} of ${num(k.clips)}`, videos ? `motion ${num(k.seen_in_motion)} of ${num(videos)}` : null, words, `person ${k.person ? 'yes' : k.confirmed_by_person ? `${num(k.confirmed_by_person)} of ${num(k.clips)} clips` : 'no'}`].filter(Boolean).join(', ');
+  return [`stills ${num(k.seen_in_stills)} of ${num(k.clips)}`, videos ? `motion ${num(k.seen_in_motion)} of ${num(videos)}` : null, k.watched_by_agent ? `watched by an agent ${num(k.watched_by_agent)}` : null, words, `person ${k.person ? 'yes' : k.confirmed_by_person ? `${num(k.confirmed_by_person)} of ${num(k.clips)} clips` : 'no'}`].filter(Boolean).join(', ');
 }
 // The same in signs, for a film with so many happenings that a line of each is too long. TINY says once how to read it; a ? is what nobody
 // measured or listened to, and a dash that there is nothing of it.

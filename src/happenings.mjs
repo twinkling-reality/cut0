@@ -21,6 +21,7 @@ import { overlaps } from './holds.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { readerKey } from './reader-key.mjs';
 import { picturesByClip } from './visual-search.mjs';
+import { MOMENT, WATCHED, edgesOf, momentsWatched, writtenByWatchers } from './watched.mjs';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const isReel = (p) => p.startsWith('fcp://');
@@ -173,8 +174,11 @@ function modelled(vlm) {
 }
 // The line of each clip: { file of a clip -> { what, raw, at_s, how, words, wrong, who, of, by, author, tool, time, fact, from_s, to_s } }, the person's before
 // an agent's before this Mac's, then the newest. Only what this reader may be told. stretches: what was written of one part of a clip alone.
+// What an agent wrote who watched a clip (watched.mjs) is its line where nobody else who looked wrote one, and each of its moments is a stretch:
+// with no fact, as nobody takes such a line back or writes another over it in a form.
 function linesOf(store, project, reader, seconds) {
-  const out = new Map(); const stretches = new Map(); const asked = !!reader.owner;
+  const out = new Map(); const asked = !!reader.owner; const watchers = writtenByWatchers(store, project, reader); const stretches = new Map([...watchers.stretches].map(([id, l]) => [id, l.map(({ id: _, asset, ...m }) => ({ ...m, by: 'agent', watched: true }))]));
+  for (const [id, l] of watchers.lines) out.set(id, { what: l.what, raw: null, at_s: l.at_s, how: null, words: [], wrong: null, who: [], as: null, of: null, by: 'agent', time: '' });
   for (const r of store.db.prepare(`SELECT id, event, time, asset, author, actor_type, analyzer, kind, label, value, raw, source, checked, from_s, to_s, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND lower(kind) IN (${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS)) {
     if (!r.label) continue; const long = seconds(r.asset); const v = parse(r.value) ?? {}; const looked = typeof v.happening === 'string';
     if (!asked && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: r.from_s, out_s: r.to_s }))) continue;
@@ -276,7 +280,8 @@ function bestOf(clips, open, words, profiles) {
 
 export const lookedAt = (h) => lookedBy(h.by.what);
 // What is seen in each clip, by every file of it, for whoever hands out clips or seconds of them: { what, at_s, by, model, wrong, does, parts }.
-// does: what is done in it, as a model put it apart. parts: what was written of one stretch of it alone, each { from_s, to_s, what, by, model, does }.
+// does: what is done in it, as a model put it apart. parts: what was written of one stretch of it alone, each { from_s, to_s, what, by, model, does },
+// a moment of an agent who watched the clip with watched: true and what else it wrote of it (watched.mjs).
 // A clip nobody wrote anything of is not there.
 const WHOLE = 0.8; const seenOf = new WeakMap();
 export function seenByClip(store, project, reader = OWNER_READER) {
@@ -297,13 +302,15 @@ const wroteOf = new WeakMap();
 export function wroteOfSeconds(store, project, reader = OWNER_READER) {
   const { happenings } = readHappenings(store, project, reader); const was = wroteOf.get(happenings); if (was) return was;
   const clipOf = new Map(groupsOf(store, project).items.flatMap((x) => x.files.map((f) => [f, x]))); const out = new Map();
-  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN ('question', 'clock', ${KINDS.map(() => '?').join(', ')}) ORDER BY event`).all(project, ...KINDS);
+  const labels = store.db.prepare(`SELECT asset, from_s, to_s, label AS what, actor_type, class FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND actor_type IN ('owner', 'agent') AND lower(kind) NOT IN ('question', 'clock', ${KINDS.map(() => '?').join(', ')}) AND NOT (actor_type = 'agent' AND lower(kind) IN ('${WATCHED}', '${MOMENT}')) ORDER BY event`).all(project, ...KINDS);
   const claims = store.db.prepare("SELECT asset, in_s AS from_s, out_s AS to_s, COALESCE(owner_value, value) AS what, actor_type, class FROM claims WHERE project = ? AND asset IS NOT NULL AND superseded_by IS NULL AND status != 'rejected' AND actor_type IN ('owner', 'agent') ORDER BY event").all(project).map((r) => ({ ...r, what: parse(r.what) }));
   for (const r of [...labels, ...claims]) {
     const x = clipOf.get(r.asset); if (!x || typeof r.what !== 'string' || !/\S\s+\S/.test(r.what)) continue; const [from_s, to_s] = [r.from_s ?? 0, r.to_s ?? x.dur];
     if (!reader.owner && (!reader.seen(project, r.class) || !reader.shown({ asset: r.asset, in_s: from_s, out_s: to_s }))) continue;
     const all = [...(out.get(x.id) ?? []), { from_s, to_s, what: r.what, by: r.actor_type === 'owner' ? 'person' : 'agent' }]; for (const f of x.files) out.set(f, all);
   }
+  // What the first and the last second of a moment show, which a change from one place to another is built on. The moment itself is a part of the clip (seenByClip).
+  for (const m of momentsWatched(store, project, reader)) { const x = clipOf.get(m.asset); const edges = x ? edgesOf(m) : []; if (!edges.length) continue; const all = [...(out.get(x.id) ?? []), ...edges.map((e) => ({ ...e, by: 'agent' }))]; for (const f of x.files) out.set(f, all); }
   // What they answered of a clip, in whichever film: not asked again, and found by its words. Who somebody is stands in every line of theirs.
   for (const x of new Set([...standing(store).of.keys()].map((id) => clipOf.get(id)).filter(Boolean))) for (const a of answersOf(store, project, x.id, reader)) {
     if (!a.said || a.kind === 'person') continue; const all = [...(out.get(x.id) ?? []), { from_s: a.in_s, to_s: a.out_s, what: answerLine(a), by: 'person' }]; for (const f of x.files) out.set(f, all);

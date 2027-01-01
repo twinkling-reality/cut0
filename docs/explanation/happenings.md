@@ -55,6 +55,25 @@ wrong. An agent without a shell uses the tool `look_at_happenings`. Every chat a
   "slips off the jetty and lands in the lake" ([Asking the footage](media.md#asking-the-footage)). A label or a claim that says in words what
   happens at some seconds is read with them.
 
+## Watched by an agent
+
+Looked at once gives each clip one line, from stills that stand seconds apart. Where agents watched the clips one after the other and wrote
+down what happens in each, [`cut0 kit watched`](../reference/cli.md#kit-watched) takes in their lists as they are (`src/watched.mjs`). For each moment such a list
+says from which second to which it goes and where it is at its height, what happens, and as far as they wrote it why it matters, its kind,
+how good it is, who and where, what it could be set up by or pay off, what its first and its last second look like, and what speaks against it.
+Of a clip in which nothing happens it says that.
+
+- It is the word of an agent and says so. Such a clip has a mark of its own, `watched by an agent`, with how it was watched ("stills, 4 a second, no
+  sound"). That is no `seen in motion`, which the model on this Mac does and which is counted by itself, and a person confirmed nothing by it.
+- `cut0://turns/<project>?by=agent` has these moments, the best first. The moments the model on this Mac found stay apart
+  ([Moments](media.md#moments)).
+- The search finds a clip by what happens in such a moment, by its kind, its place and who is in it, by why it matters, and by what its first and its
+  last second show. What it could be set up by or pay off speaks of other clips and is not searched. Where two fit alike, the one with the higher score goes first.
+- The line of a clip is what an agent or the person wrote of it. Where nobody did, it is what happens in its best moment, and before that
+  of the model on this Mac.
+- What nobody wrote is left out, and nothing is put in its place.
+- Of what is held back nothing is written down, and what is held back later is in no answer.
+
 ## Where nobody looks
 
 With `look.here` on (Settings, This Mac, "Describe on This Mac"), the model on this Mac fills the same form: the

@@ -33,6 +33,7 @@ import { round6 } from './records.mjs';
 import { joinsOf } from './story-links.mjs';
 import { seconds } from './time.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { watchedByClip } from './watched.mjs';
 
 const ON_S = 0.2; // a clip that goes on so near to where it stopped is one shot in two pieces
 const MOST = 3; // so many are named in a line of an answer
@@ -71,13 +72,14 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
   const lazy = (make) => { let is; let done = false; return () => { if (!done) { is = make(); done = true; } return is; }; };
   const linked = lazy(() => linkedIn(store, project, reader)); const looked = lazy(() => unlookedChecker(store, project, reader));
   const moments = lazy(() => Map.groupBy(momentsFound(store, project, reader), (m) => one(m.asset)));
-  // What was seen of a clip in motion, in any of its files.
+  // What was seen of a clip in motion, in any of its files, and the clips an agent says it watched (watched.mjs).
+  const watched = lazy(() => new Set([...watchedByClip(store, project, reader).keys()].map(one)));
   const moving = lazy(() => { const all = new Map(); for (const [id, m] of movingByClip(store, project)) { const k = one(id); const was = all.get(k); all.set(k, { seen: was?.seen || m.state === 'seen', spans: [...was?.spans ?? [], ...m.spans] }); } return all; });
   const types = new Map(); const typeOf = (id) => { if (!types.has(id)) types.set(id, store.getAsset(id)?.type ?? null); return types.get(id); };
   const songsSaid = new Map(); const moment = lazy(() => standingOf(store, project));
   const noes = lazy(() => versionsTurnedDown(store, project, reader, { cutOf, one }));
 
-  const inMotion = (s) => { const m = moving().get(one(s.asset)); return !!m && (m.seen || m.spans.some(([a, b]) => Math.min(b, s.out_s) - Math.max(a, s.in_s) > 0)); };
+  const inMotion = (s) => { if (watched().has(one(s.asset))) return true; const m = moving().get(one(s.asset)); return !!m && (m.seen || m.spans.some(([a, b]) => Math.min(b, s.out_s) - Math.max(a, s.in_s) > 0)); };
   const oneMoment = (a, b) => (one(a.asset) !== one(b.asset) ? null : moments().get(one(a.asset))?.find((m) => [a, b].every((s) => Math.min(m.after.to_s, s.out_s) - Math.max(m.before.from_s, s.in_s) > 0)) ?? null);
   const goesOn = (a, b) => one(a.asset) === one(b.asset) && Math.abs(b.in_s - a.out_s) <= ON_S;
 

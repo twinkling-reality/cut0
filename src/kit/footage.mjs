@@ -124,7 +124,7 @@ export function told(x, k) {
   const { day, clock } = x.filmed;
   // What happens in it and its moments, each with who wrote it.
   const line = k.lines.get(a.id) ?? null; const by = (y) => ({ agent: 'an agent', person: 'the person', local: 'this Mac' })[y.by] ?? saidBy(y);
-  const moments = (line?.parts ?? []).map((p) => ({ from_s: s2(p.from_s), to_s: s2(p.to_s), what: p.what, by: by(p) }));
+  const moments = (line?.parts ?? []).map((p) => ({ from_s: s2(p.from_s), to_s: s2(p.to_s), what: p.what, by: p.watched ? WATCHER : by(p), ...Object.fromEntries(['peak_s', 'kind', 'score'].filter((n) => p[n] !== undefined).map((n) => [n, p[n]])) }));
   return {
     ...clip, ...(k.happens?.(a.id) ? { happening: k.happens(a.id).id } : {}), ...(line?.what ? { what_happens: { what: line.what, ...(Number.isFinite(line.at_s) ? { at_s: s2(line.at_s) } : {}), by: by(line), ...(line.wrong ? { wrong: line.wrong } : {}) } } : {}), ...(moments.length ? { moments } : {}), ...(a.width && a.height > a.width ? { upright: true } : {}), ...(Array.isArray(hold) ? { held_back: hold } : {}), ...(day ? { day } : {}), ...(clock ? { clock, taken: c.taken_time } : {}), ...(c.taken_source === 'container.created' ? { taken_by: 'the file' } : {}),
     ...(k.film?.uses.has(a.id) ? { film_has: k.film.uses.get(a.id).ranges.map((r) => r.map(s2)) } : {}),
@@ -145,6 +145,8 @@ export function wordless({ words, held_back: held }) {
   return { not_read: 'not read yet', failed: `could not be read: ${words?.why}`, ...(held ? {} : { nobody: 'nobody talks', unclear: 'a voice, and no word of it was understood' }) }[words?.state] ?? null;
 }
 
+// What an agent wrote of a clip who watched it stands apart from what was written from stills.
+const WATCHER = 'an agent who watched it';
 // A few lines under one, and where the rest of them is.
 const rows = (list, n, said, rest) => [...list.slice(0, n).map((x) => `    ${said(x)}`), ...(list.length > n ? [`    and ${list.length - n} more: ${rest}`] : [])];
 
@@ -163,7 +165,7 @@ function clipLines(c, project) {
     ...line('held back', c.held_back ? `${spans(c.held_back)}. The person keeps that part to themselves: no shot may show it. What was measured of the clip as a whole, as when it was filmed and how loud it is, is not told either` : ''),
     ...line('same footage', (c.same_footage ?? []).join(', ')),
     ...line('same moment', (c.same_moment ?? []).map((m) => `${m.file} ${spans([[m.from_s, m.to_s]])}, here ${spans([[m.here_from_s, m.here_to_s]])}${m.told_by === 'own clocks' ? ' (by their own clocks, which may be off)' : ''}`).join('; ')),
-    ...line('seen', (c.seen ?? []).join(', ')), ...rows(c.described ?? [], MOST.described, (d) => `${spans([[d.from_s, d.to_s]])}  ${d.text}`, `cut0://asset/${c.media}`),
+    ...line('seen', (c.seen ?? []).join(', ')), ...rows(c.described ?? [], MOST.described, (d) => `${spans([[d.from_s, d.to_s]])}  ${d.text}`, `cut0://asset/${c.media}`), ...watchedLines((c.moments ?? []).filter((m) => m.by === WATCHER), c, project),
     ...line('damaged', c.damaged ?? ''), ...line('not looked at', c.not_looked_at ? `what is seen in it is not known, as ${c.not_looked_at}` : ''), ...line('who is in it', c.who_not_looked_at ? `not known, as ${c.who_not_looked_at}` : ''),
     ...line('people', c.people ? peopleSaid(c.people, lasts) : ''),
     ...line('camera', (c.camera ?? []).map((m) => `${m.does}${when(m.ranges, lasts)}`).join('; ')),
@@ -173,6 +175,8 @@ function clipLines(c, project) {
     ...line('the person says', c.person_says?.join(' ')), ...line('known', clipSaid(c.known)), ...line('people talk', c.talk ? spans(c.talk) : ''), ...line('what is said', wordless(c)),
     ...(c.says ? ['  says:', ...rows(c.says, MOST.lines, (l) => `${spans([[l.in_s, l.out_s]])}  ${speakers && l.speaker ? `${l.speaker}: ` : ''}${l.text}${l.doubtful ? ` (doubtful: ${l.doubtful})` : l.unsure ? ` (unsure: ${l.unsure})` : ''}`, `cut0://speech/${encodeURIComponent(project)}?asset=${c.media}&limit=${c.says.length}`)] : [])];
 }
+
+const watchedLines = (list, c, project) => (list.length ? [`  ${WATCHER}:`, ...rows(list, MOST.described, (m) => `${spans([[m.from_s, m.to_s]])}  ${m.what}${[m.kind, m.score].some((x) => x !== undefined) ? ` (${[m.kind, m.score].filter((x) => x !== undefined).join(', ')})` : ''}`, `cut0://turns/${encodeURIComponent(project)}?by=agent&asset=${c.media}`)] : []);
 
 // Which files hold the same footage, and which show one moment from another side, by the names they have here.
 function besides(store, project, reader, files) {

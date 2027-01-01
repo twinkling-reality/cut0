@@ -78,7 +78,8 @@ Nothing is held up by it.
   words that say more than "next" or "transition"; where one moment that was found in a clip holds both shots; where a [link](../explanation/media.md#links-between-moments)
   that is more likely than not says that the second comes of the first or answers it; or where the clip goes on where it stopped. `V5: | she heard the bark` gives one to a shot that is laid, and moves nothing. The first shot follows none and needs none.
 - **Never seen in motion** counts the videos of which nobody looked at the seconds that play with four pictures a second or more
-  ([Seen in motion](../explanation/media.md)). A photo is not counted.
+  ([Seen in motion](../explanation/media.md)). A photo is not counted, and neither is a clip that an agent says it watched
+  ([Watched by an agent](../explanation/happenings.md#watched-by-an-agent)).
 - **Turned down or doubted**: songs, by the name or the file, moments, by the same seconds of the same clip, and whole versions and cuts, where half or
   more of their shots are here again by the same seconds. Each has their own words and the day. What only sounds alike is not counted.
 - **Comes back**: a clip that stands three times or more within 6 seconds, with other shots between (`src/clip-comes-again.mjs`): "This clip comes back at 1:02, 1:04 and 1:07".

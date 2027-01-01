@@ -222,11 +222,13 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
     emit(a, out); return 0;
   }
 
+  // Its lists follow the folder, which may be left out as for every other command.
+  if (sub === 'watched' && args[0] && fs.statSync(path.resolve(args[0]), { throwIfNoEntry: false })?.isFile()) args.unshift('.');
   // They stand in the folder that is on, and the film is made in one inside it.
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -253,6 +255,11 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
       if (file) { try { form = fs.readFileSync(file === '-' ? 0 : path.resolve(file), 'utf8'); } catch { throw new Said(`${file} is not there, or cannot be read. Nothing was written.`); } }
       emit(a, await lookIn(store, project, args[0] ?? '.', { keyDir, form, from: text('from'), to: text('to'), again: text('happening')?.split(/[\s,]+/).filter(Boolean) ?? null, ...(a.shares === undefined ? {} : { shares: Number(a.shares) }), ...(a.pages === undefined ? {} : { pages: Number(a.pages) }), cut0: keyDir ? own(keyDir) : 'cut0' }));
       return 0;
+    }
+
+    if (sub === 'watched') {
+      if (!store) throw new Said(whichFilm(films, 'cut0 kit watched . <list> --project <id>')); if (a.how === true || a.how === '') throw new Said('Say how they were watched: --how "stills, 4 a second, no sound".');
+      const { watchedIn } = await import('./watched.mjs'); emit(a, await watchedIn(store, project, args[0] ?? '.', { lists: args.slice(1), how: a.how ?? null, keyDir })); return 0;
     }
 
     if (sub === 'stories') {

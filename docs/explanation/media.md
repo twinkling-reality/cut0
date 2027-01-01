@@ -862,13 +862,14 @@ wind, and holds what is told of each against that.
 ## How well footage is known
 
 That a clip was looked at does not say that anybody knows what happens in it. Its description may come from stills that stand seconds
-apart, and its words may be a guess. So cut0 counts four things and never makes one number of them (`src/known.mjs`):
+apart, and its words may be a guess. So cut0 counts these things and never makes one number of them (`src/known.mjs`):
 
 | Mark | A clip has it when | Out of |
 |---|---|---|
 | Seen in stills | an agent, a person or a model wrote what is in it, from stills | all clips and photos |
 | Seen in motion | every place of it where something happens, by what was measured, was looked at with four pictures a second or more. In part does not count, and neither does a clip in which nothing was measured to happen: both are told apart | all clips but photos |
 | Heard clearly | every line of it is heard clearly, and probably no line is missing (`partly`). It does not say that the words are right | all lines that were written down, so that one line lost in the wind does not hide nine clear ones. In how many clips they are, and how many nobody listened to yet, stands beside it |
+| Watched by an agent | an agent says that it watched it, and how ([`cut0 kit watched`](../reference/cli.md#kit-watched)). It is only there where there is such a clip, and is neither seen in motion, which this Mac does, nor confirmed by a person | all clips and photos |
 | Confirmed by a person | the person said what happens in it, or in the whole happening it was part of then. A title alone does not count, and an agent or a model never does | all clips and photos |
 
 An agent gets them in one line wherever it is told how much was searched or described:
@@ -879,7 +880,7 @@ Known of 951 clips: seen in stills 950, seen in motion 0, heard clearly 1,240 of
 
 A clip with several files counts once, with the best that is known of any of them. A clip that is held back whole is in no count, and
 of one held in part only the lines outside of that count. A file that is sound alone is not counted; read by itself it says how clearly its
-words are heard. The person has the same counts on Footage, under the field, and the four of the clip in hand beside it.
+words are heard. The person has the same counts on Footage, under the field, and those of the clip in hand beside it.
 
 ## A quiet voice
 
