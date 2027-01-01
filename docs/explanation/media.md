@@ -180,7 +180,7 @@ typed. It is read on this Mac by written rules (`src/footage/sentence.mjs`), wit
 | --- | --- | --- |
 | used | "not used yet", "already in the film" | the film as it plays |
 | people | "nobody", "two people", "a crowd", "Mia", "without Jon" | the people counted in the pictures, and the names the owner gave |
-| place, day, time | "at Alder Lake", "the second day", "in the evening", "the last evening", "on 14 June" | the names of the places, and the camera's clock. The last evening is that of the last day that has clips in the evening |
+| place, day, time | "at Alder Lake", "the second day", "in the evening", "the last evening", "on 14 June" | the names of the places, yours and those that were handed over ([Places by name](#places-by-name)), and the camera's clock. The last evening is that of the last day that has clips in the evening |
 | sound, feel, light | "quiet", "loud", "calm", "wild", "golden light", "dark" | the rest of this footage: more than most is on that side of three fifths of its seconds. Under 3 LUFS tells nothing apart, and where nearly all of it is alike, what is as quiet as any is what is quiet |
 | camera, framing | "the camera pans left", "shaky", "from a drone", "close up" | how the camera moves and how near it is |
 | shape | "upright", "horizontal" | how high and how wide the clip is |
@@ -997,6 +997,21 @@ read, two people do not know that they were filmed. A chat that knows of them ha
 It is no hold. What you hold back is hidden from every agent in every film, and only you let it go. This list is what an agent wrote down of
 what you said, for one film. You find and see all of it as before, and the list is put right by handing it over again. Where you
 hold something back as well, no agent is told that it stood on the list.
+
+## Places by name
+
+A name you gave to a spot on the map counts for every film. The places of one film have names as well: a house, a room, a beach. A chat hands them
+over once, as a list of which clip was filmed where, with [`cut0 kit places`](../reference/cli.md#kit-places) (`src/places-named.mjs`).
+
+- A search takes such a name as one thing and not as its words: "a boat at Salt House" looks for a boat, and only in what was filmed at Salt House. It
+  goes by each name the place has, whole, so that a white house is no Salt House.
+- What somebody wrote who looked counts as well, where the name stands in it: a moment that an agent wrote down, and what a happening was called. The answer
+  then says `as was written of it`.
+- A clip nobody named may still be there. One that was filmed in one go with one that is there comes under `near`, and says both: with what
+  it was filmed, and that nobody says it of this one. Of all others cut0 says that nobody wrote where they are, and never that they are elsewhere.
+  That a clip is the next one in time says nothing here: it may be from hours later.
+
+What your camera wrote down about where it stood is not used for this. It is yours alone, and no agent is told of it.
 
 ## Previews
 

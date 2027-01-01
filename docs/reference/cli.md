@@ -516,6 +516,31 @@ a0123456789abcdef 0      5    ask first  they did not know of it
 - It says which of them the newest cut has, and when.
 - With no list it says what stands on it, each with its reason.
 
+## kit places
+
+```sh
+cut0 kit places [<folder>] <list> [<list>...] [--project <id>] [--json]
+cut0 kit places [<folder>]
+```
+
+Takes in, once, which clips were filmed at which place, by the names the places have ([Places by name](../explanation/media.md#places-by-name)). The
+list is a text with a tab or a comma between its columns, and their names in the first line:
+
+```text
+place        clip               from  to   also
+Salt House   IMG_0412.MOV                  SH; the white house
+Salt House   a0123456789abcdef  12    20
+North Pier   lake-07.mp4
+```
+
+- `clip` is its id, the first six or more letters of it where only one clip has them, or the name of its file where only one clip has it.
+- Without `from` and `to` it is the whole clip.
+- `also` has the other names of that place, with `;` between them. One line of it is enough for all its clips. A name is one place's only.
+- All of it is written down or nothing, and the answer names each line that cannot be right.
+- The list is what counts. Handed over again under the same name, what is gone from it has no name any more.
+- It says of each place how many clips were filmed in one go with them and have no name yet, and for how many more somebody wrote that they are there.
+- With no list it says which places have a name.
+
 ## kit stories
 
 ```sh

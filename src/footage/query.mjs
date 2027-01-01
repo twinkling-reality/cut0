@@ -27,6 +27,7 @@ import { seenByClip, seenTold, wroteOfSeconds } from '../happenings.mjs';
 import { lookedBy, saidBy } from '../happenings/store.mjs';
 import { picturesLike, tellApart, wanting, withPictureWords } from './picture-words.mjs';
 import { projectPlaces } from '../places-infer.mjs';
+import { placesNamed } from '../places-named.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
 import { doubtsOf, unsureOf } from './doubt.mjs';
@@ -343,6 +344,7 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
     speechBecause: reader.unread?.(project) ?? null, personWanted: (name) => personWanted(store, project, name),
     forPage: opts.for_page === true,
     pictured: pictures?.size ? picturesLike(store, project, reader, { dataDir, asset: opts.asset ?? null, wanted }) : null,
+    spots: placesNamed(store, project, reader),
     placeNames: [...(store.placeNameMap?.(project)?.values() ?? [])].filter((x) => x.name && canSeeClass(reader, project, x.class)).map((x) => x.name),
   }) : null;
   yield;
@@ -905,7 +907,7 @@ export function* querySteps(store, project, opts = {}, reader = OWNER_READER, { 
     ...(unknown ? { film_not_known: unknown } : {}),
     matches: outMatches,
     ...(nearby.length ? { near: told(nearby), near_clips: comeNear } : {}),
-    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set((opts.short ? finalList : matches).map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asked?.told.could_not_use?.length ? ` Without ${asked.told.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
+    line: `${outMatches.length} of ${finalList.length} matching ${view === 'clips' ? 'clips' : 'ranges'} in ${new Set((opts.short ? finalList : matches).map((m) => m.asset)).size} clips.${against ? ` Held against ${against.said}.` : ''}${nearby.length && !matches.length ? ' Nothing fits all of it: near holds what comes nearest, each with what it lacks.' : nearby.length ? ' Under them near holds what fits in part, with what it lacks.' : ''}${asAsked.emptied_by ? ` ${emptiedLine(asAsked)}` : ''}${missed ? ` ${missed}` : ''}${asAsked.could_not_use?.length ? ` Without ${asAsked.could_not_use.map((x) => `"${x.said}"`).join(', ')}, which could not be looked for.` : ''}${asked && !asked.asks ? ' q held no word to look for.' : ''}${apartLine(apart)}${broken ? ` ${broken}` : ''}`,
   };
   wanting(out, wanted);
   if (head && qfKey) {

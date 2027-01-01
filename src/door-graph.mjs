@@ -60,6 +60,7 @@ import { speechMetaOfProject, parseSpeechMetaQuery } from './speech-meta.mjs';
 import { fusionOfProject, parseFusionQuery } from './signal-fusion.mjs';
 import { projectFlagProposals, parseFlagsQuery } from './flag-proposals.mjs';
 import { projectPlaces, parsePlacesQuery } from './places-infer.mjs';
+import { placesNamed } from './places-named.mjs';
 import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
 import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
@@ -1338,7 +1339,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(plm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>.' }); }
       // Asked without a limit, the clips of each place are counted over the whole film, then shortened.
-      const where = { uri, ...projectPlaces(store, proj, { ...parsePlacesQuery(query), ...(query.has('limit') ? {} : { limit: Infinity }) }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      // named: the places that somebody gave a name, with how many clips each has (places-named.mjs).
+      const as = { owner: false, seen, shown, lane: calling.getStore() ?? null }; const named = placesNamed(store, proj, as).names; const where = { uri, ...(named.length ? { named } : {}), ...projectPlaces(store, proj, { ...parsePlacesQuery(query), ...(query.has('limit') ? {} : { limit: Infinity }) }, as) };
       return query.has('limit') ? where : placesForAgent(where, { project: proj, query: query.toString(), rest });
     }
     if (uri.startsWith('cut0://song-maps/')) {

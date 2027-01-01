@@ -285,11 +285,17 @@ const LOOK = {
     return at.length ? yes(1, p.value, { spans: at }) : no(`${p.value} is not seen in it`);
   },
   place(p, c, k) {
+    const spot = k.spots?.at(p.value, c.asset.id); const silent = `nobody says that it is at ${p.value}`; const along = `filmed in one go with a clip that is at ${p.value}`;
+    if (spot?.at) return yes(1, `at ${p.value}${spot.wrote ? ', as was written of it' : ''}`, spot.at === true ? {} : { spans: spot.at });
     const want = p.value.toLowerCase();
     const told = k.placesOf().get(c.asset.id);
     if (k.isOwner && c.place_name?.toLowerCase().includes(want)) return yes(1, c.place_name);
-    if (told?.place?.toLowerCase().includes(want)) return yes(told.inferred ? 0.9 : 1, told.inferred ? `${told.place}, by the clips filmed near it in time` : told.place);
+    // At a place somebody named for this film a clip is not for being the next one in time: that may be one of hours later. What was filmed in one go is another thing, below.
+    if (told?.place?.toLowerCase().includes(want) && !(spot && told.inferred)) return yes(told.inferred ? 0.9 : 1, told.inferred ? `${told.place}, by the clips filmed near it in time` : told.place);
     if (k.factsOf(c).some((f) => (['place', 'location', 'setting', 'landmark'].includes(f.kind) && String(f.label).toLowerCase().includes(want)) || (f.kind === 'vlm_shot' && String(f.raw?.place_setting ?? '').toLowerCase().includes(want)))) return yes(0.9, p.value);
+    // One that somebody named for this film. A clip at another of them can be at this one too, as a house is in a town: nobody named it here, and that is all.
+    if (spot?.go) return p.not ? unknown(along) : { is: 'perhaps', s: 0.5, has: along, why: silent };
+    if (spot) return p.not ? no(silent) : unknown(silent);
     return told?.place || c.place_name ? no(`filmed at ${told?.place ?? c.place_name}`) : unknown('nothing says where it was filmed');
   },
   day(p, c, k) {
@@ -503,7 +509,7 @@ export function askedOf({ ways, given = null, skip = [], ...k }) {
   // The days that have a clip of that part of a day. What is filmed after midnight is of the night before.
   const parts = new Map();
   const daysWith = (part) => { if (!parts.has(part)) parts.set(part, [...new Set([...k.prof.clips.values()].flatMap((c) => { const t = ['video', 'image'].includes(c.asset.type) && c.day && clockOf(c); return t && within(t, hoursOf(part)) ? [part === 'night' && Number(t[1]) < 5 ? before(c.day) : c.day] : []; }))].sort()); return parts.get(part); };
-  const known = { daysWith, people: k.prof.people.map((p) => p.name).filter(Boolean), places: k.placeNames, days: footage.days, words: footage.words };
+  const known = { daysWith, people: k.prof.people.map((p) => p.name).filter(Boolean), places: k.placeNames, spots: k.spots?.names.map(({ name, also }) => ({ name, as: [name, ...also] })), days: footage.days, words: footage.words };
   const own = piecesGiven(given).map((p) => meant(p, askedAs(p.said)));
   const fixed = [];
   const aside = new Set();

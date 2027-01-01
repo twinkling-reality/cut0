@@ -225,12 +225,12 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   }
 
   // Its lists follow the folder, which may be left out as for every other command.
-  if (['watched', 'keep-out'].includes(sub) && args[0] && fs.statSync(path.resolve(args[0]), { throwIfNoEntry: false })?.isFile()) args.unshift('.');
+  if (['watched', 'keep-out', 'places'].includes(sub) && args[0] && fs.statSync(path.resolve(args[0]), { throwIfNoEntry: false })?.isFile()) args.unshift('.');
   // They stand in the folder that is on, and the film is made in one inside it.
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'places', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -266,6 +266,10 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
 
     if (sub === 'keep-out') {
       if (!store) throw new Said(whichFilm(films, 'cut0 kit keep-out . <list> --project <id>')); const { keepOutIn } = await import('./keep-out.mjs'); emit(a, await keepOutIn(store, project, args[0] ?? '.', { lists: args.slice(1), keyDir })); return 0;
+    }
+
+    if (sub === 'places') {
+      if (!store) throw new Said(whichFilm(films, 'cut0 kit places . <list> --project <id>')); const { placesIn } = await import('./places.mjs'); emit(a, await placesIn(store, project, args[0] ?? '.', { lists: args.slice(1), keyDir })); return 0;
     }
 
     if (sub === 'stories') {

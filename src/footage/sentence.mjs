@@ -239,12 +239,14 @@ function meant(w, here) {
 // ---------- the sentence ----------
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// known: what this film has names for: { people: [name], places: [name], days: [iso] in order, words: a Set of stems, with every
+// The words of a name with whatever somebody types between them: Salt-House, salt house.
+const asName = (s) => wordsIn(clean(s)).map(esc).join('[^\\p{L}\\p{N}|]+');
+// known: what this film has names for: { people: [name], places: [name], spots: [{ name, as: [each name it goes by] }], days: [iso] in order, words: a Set of stems, with every
 // word itself in words.words }. Gives { pieces, fixed: [[typed, meant]], aside: [what it is for] }.
 export function readSentence(text, known = {}) {
   const pieces = [];
   const here = known.words ?? Object.assign(new Set(), { words: [] });
-  const named = [...(known.people ?? []), ...(known.places ?? [])].flatMap((x) => wordsIn(x));
+  const named = [...(known.people ?? []), ...(known.places ?? []), ...(known.spots ?? []).flatMap((x) => x.as)].flatMap((x) => wordsIn(x));
   const all = Object.assign(new Set([...here, ...named]), { words: [...(here.words ?? []), ...named] });
   const fixed = [];
   let rest = ` ${clean(text).split(' ').map((typed) => { const w = typed.replace(/'s?$/, (x) => (typed.length > 3 && !/^(?:it|he|she|that|what|who|there|let)'s$/.test(typed) ? '' : x)); const to = /^[a-z]+$/.test(w) ? meant(w, all) : null; if (to) fixed.push([w, to]); return to ?? w; }).join(' ')} `;
@@ -269,6 +271,8 @@ export function readSentence(text, known = {}) {
     const before = is === 'person' ? '(without |no |not )?' : '(not (?:at|in) )?';
     take(new RegExp(`${before}(?<![\\p{L}])(?:at |in |near |by |with )?(?:the )?(?:${way})(?:'s)?(?![\\p{L}])`, 'gu'), (m) => ({ is, value: name, not: !!m[1] }));
   };
+  // A place somebody named (places-named.mjs) by one of its whole names, the longest first, and never by a word of one: a house by the sea is no Salt House.
+  for (const [own, name] of (known.spots ?? []).flatMap((x) => x.as.map((as) => [asName(as), x.name])).filter(([own]) => own).sort((a, b) => b[0].length - a[0].length)) take(new RegExp(`(not (?:at|in) )?(?<![\\p{L}\\p{N}])(?:(?:at|in|of|near|by|inside|outside) )?(?:the )?${own}(?:'s)?(?![\\p{L}\\p{N}])`, 'gu'), (m) => ({ is: 'place', value: name, not: !!m[1] }));
   for (const p of known.places ?? []) byName(p, 'place');
   for (const p of known.people ?? []) byName(p, 'person');
   const aside = [];

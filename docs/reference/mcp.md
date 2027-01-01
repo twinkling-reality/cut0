@@ -361,6 +361,11 @@ the kind `clock` whose `value` is `{"filmed": "2024-06-02T14:05:10"}`, the time 
 `{"same": {"asset": "<another clip>", "at_s": 12.4}}`, where the first second of the fact is that second of a clip of
 another camera. One clip is enough, and nothing moves before they say yes.
 
+A place of this film gets its name ([Places by name](../explanation/media.md#places-by-name)) from a range fact of the kind `place` on a clip that was filmed
+there, or on some seconds of it. Its `label` is the name, and its `value` may have `also`, a list of the other names it goes by. `cut0 kit places` writes them for
+a whole list of clips. `cut0://places/<project>` has the names there are as `named`, each with `also`, `clips` (how many were given that name), `said` (how
+many more somebody wrote it of) and `in_go` (how many more were filmed in one go with these, and nobody named them).
+
 | `view=` | What it gives |
 | --- | --- |
 | `takes` | The pairs of clips two cameras filmed at the same moment or within `window_s` of each other, those that were heard to fit first, with `clocks`, and the first of the two below. `offset_s` is the second of the first clip at which the second one begins. `told_by` says what a pair goes by: `sound` (the two were heard to fit, to about a tenth of a second; `audio_sync` has how alike they are there, `correlation`, and at the next best place, `next_best`), `clocks` (both clocks agree or were put right, to about a second) or `own clocks` (nothing speaks for it but what the cameras wrote). |
