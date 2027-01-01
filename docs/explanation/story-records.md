@@ -330,6 +330,22 @@ where it is published, such as a YouTube channel.
 - References sit in the owner's swipe file, an identity's look book or a work's lookbook, each use
   with its own reason, and each says whether it was made by AI.
 
+## Places: what they loved and what they turned down
+
+A yes or a no with a time of a cut is a place of the film: its opening, a change from one part to the next, its ending, or any other
+moment. Which of these it is cut0 reads in their words, and where those do not say it, in the seconds. Praise typed under a shot is a yes,
+unless it asks for something to be different.
+
+An agent adds what it understood, as a reference of the work with `place`: what they call it, in one sentence what makes it work or why it
+does not, what happens in it second by second, how it was made, and which try it came out of. It names the words it stands on, and whether
+they loved it is in those words. A try that was no cut is a movie in the folder of the film.
+
+Without a cut or a movie it is what several of their words have in common. That is the agent's reading, and it is told as such. It becomes
+a rule only when they say so.
+
+A place they love goes along into their other films when they say that it is for all of them, or name it in another film
+([how](../how-to/keep-and-lock.md#by-saying-so)). What an agent writes of it later is told there too. Their words stay theirs.
+
 ## Checks, counters and suggestions
 
 A rule the owner states that a detector can measure (integrated loudness, the shortest and longest

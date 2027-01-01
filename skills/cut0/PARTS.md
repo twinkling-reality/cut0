@@ -244,6 +244,14 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 "Keep this shot" is a yes: the shot stays, anywhere. "Don't touch it" is `verdict: "lock"`: the stretch stays whole, as it is
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
+What they love is passed on as much as what they turn down, at its time. The answer then has `ask`: one question for them, whether it is for
+all their films. Ask it once, as you next write to them, and pass on what they say: `{"place": "<id>", "for": "all_films" | "this_film",
+"text"}`. Where they name another film ("start it like The harbour"), give `{"film": "The harbour", "verdict": "yes", "text", "topics"}`: cut0
+finds the place, and the address in the answer has what made it work there.
+Then write down what you understood, once, with `references` in `propose`: `{"level": "work", "reason": "<what makes it work, or why it does
+not>", "ai_made", "place": {"name", "cut" | "file", "from", "to", "said": ["<id of their words>"], "steps", "made", "after"}}`. A try they
+turned down is worth as much: `file` is its movie in the folder of the film, `after` the try before it. Several noes with one reason
+behind them: the same without `cut` and `file`, with all their ids in `said`. Say what it is about, not what it looked like.
 After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
 Their answer to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, with the reason in their
 words, and one for each clip where they answer several at once. `yes` is kept for the film and may be trimmed, `no` is left out, and

@@ -12,6 +12,8 @@ import { answerTo } from '../moments-said.mjs';
 import { askLine, outgrown, plainYes, suggestionsIn, takenBySaying } from '../learned.mjs';
 import { OWNER_READER } from '../continuity/context.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
+import { cutsOf } from '../places.mjs';
+import { answerNote, askFor, calledPlace, farChecked, filmMeant, keepPlace, placeFirst, placeMeant, placeThere, praises, whereItStands, worthWriting } from '../place-said.mjs';
 
 const KIND_MAP = Object.freeze({
   yes: 'pick',
@@ -60,6 +62,34 @@ function saidBack(at, kind, held, { lock = null, let_go = null, sound = null } =
   return `${at.clock}: ${name}${at.or ? ` (or ${at.or.name}: a cut falls in that second)` : ''}${then}`;
 }
 
+// What a verdict says of a place by its id, or of a place of another film by that film's name (place-said.mjs): { v, p, kept, answer, film,
+// there }, v: the verdict as the rest of this reads it. answer: it says how far a place goes, and nothing else.
+function ofPlace(store, project, v, i, { reader, cuts }) {
+  const f = (k) => `verdicts[${i}].${k}`;
+  const given = (k) => v[k] !== undefined && v[k] !== null;
+  if (given('for') && !given('place') && !given('t')) throw new Refusal({ field: f('for'), fix: 'for goes with a place they love: give place, its id, or t, its time in the cut.' });
+  if (!given('place') && !given('film')) return { v };
+  const also = [...(given('place') ? ['film', 't', 'version'] : []), 'clip', 'origin'].find(given);
+  if (also) throw new Refusal({ field: f(also), fix: `leave ${also} out where ${given('place') ? 'place' : 'film'} is given.` });
+  const { place, film, for: far, ...rest } = v;
+  if (given('place')) {
+    const of = isStr(place) ? placeMeant(store, project, place, { reader, cuts }) : null;
+    if (!of) throw new Refusal({ field: f('place'), fix: `${JSON.stringify(place)} is no place of ${project} that they loved or turned down, and nothing they keep for all their films.` });
+    if (far !== undefined && of.kept) throw new Refusal({ field: f('for'), fix: `${of.kept.id} is kept for all their films already. They take it back themselves, under Loved.` });
+    if (far !== undefined && !(KIND_MAP[String(v.verdict ?? '').toLowerCase()] === 'pick' && praises(v.text))) return { v: rest, ...of, answer: far };
+    return { v: { ...rest, ...whereItStands(store, of), ...(far === undefined ? {} : { for: far }) }, ...of };
+  }
+  if (far !== undefined) throw new Refusal({ field: f('for'), fix: 'leave for out: what they love in another film and name here goes along into all of them.' });
+  const other = isStr(film) ? filmMeant(store, film, { but: project }) : null;
+  if (!other) throw new Refusal({ field: f('film'), fix: `cut0 has no other film called ${JSON.stringify(film)} with a cut or with words of theirs in it. Ask them for its title as it stands under Films.` });
+  if (!other.alone) throw new Refusal({ field: f('film'), fix: `more than one film fits ${JSON.stringify(film)}: ask them for its whole title.` });
+  const { t, version, ...words } = rest;
+  const at = t === undefined || t === null ? null : placeNote(store, other.film.id, { film: version ?? null, t, field: f('t') });
+  const there = placeThere(store, other, { text: v.text, topics: Array.isArray(v.topics) ? v.topics : [], name: film, version: version ?? null, at });
+  if (!there && KIND_MAP[String(v.verdict ?? '').toLowerCase()] === 'pick') throw new Refusal({ field: f('film'), fix: 'these words do not say which place of that film they mean. Ask them, and give it as t, by the clock of that film, or in topics: "opening", "transition" or "ending".' });
+  return { v: { ...words, origin: `film:${other.film.id}${there?.id ? `:${there.id}` : ''}` }, film: other.film.id, there };
+}
+
 // All of them or none: were the ones before a refused one kept, they would be there twice when all are sent again.
 export const relayBatchVerdicts = (of) => of.store.atomic(() => relayAll(of));
 function relayAll({ store, voice, project, verdicts: given, defaultVersion = null, checkShape, hears = {} }) {
@@ -72,6 +102,9 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   // What they said is taken as they said it; the rest is the agent's, who names no file.
   verdicts = verdicts.map((v, i) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: theirWords(v.text, `verdicts[${i}].text`, clipsOfFilm(store, project)) } : v));
   checkShape(verdicts.map((v) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: undefined } : v)), 'verdicts');
+  const cuts = cutsOf(store, project);
+  const meant = verdicts.map((v, i) => (v && typeof v === 'object' && !Array.isArray(v) ? ofPlace(store, project, v, i, { reader: hears.reader ?? OWNER_READER, cuts }) : { v }));
+  verdicts = meant.map((m) => m.v);
   // What they say of a moment of a clip, by its seconds (moments-said.mjs), or of a clip in which somebody asks that it stays out of
   // the video (asks-out.mjs).
   const clips = verdicts.map((v, i) => {
@@ -145,13 +178,23 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   for (let i = 0; i < verdicts.length; i++) {
     const v = verdicts[i];
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
-      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?, "words_kind"?: "verbatim" or, where the words are yours, "paraphrase"}.' });
+      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "place"?, "film"?, "for"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?, "words_kind"?: "verbatim" or, where the words are yours, "paraphrase"}.' });
     }
     const vBad = unknownFields(v, [
       'text', 'verdict', 'version', 'scene', 'part', 'scope', 'kind_of', 'topics',
-      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'in', 'out', 'lets_go', 'suggestion',
+      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'in', 'out', 'lets_go', 'suggestion', 'for',
     ], { prefix: `verdicts[${i}]`, what: 'verdict' });
     if (vBad.length) throw new Refusal(vBad);
+    // Whether a place they love is for all their films: their answer, and nothing else.
+    if (meant[i].answer) {
+      const { p } = meant[i];
+      const far = farChecked(store, project, { ...v, for: meant[i].answer }, p, { field: `verdicts[${i}]`, answer: true, hears });
+      const r = store.addPrecedent(voice, project, answerNote(v, p, far));
+      const kept = far === 'all' ? keepPlace(store, voice, project, p.id, { cuts }) : null;
+      if (r.duplicate) duplicates++; else recorded++;
+      items.push({ id: r.id, kind: 'note', scope: 'item', place: p.id, for: meant[i].answer, duplicate: r.duplicate, ...(kept ? { kept: kept.id } : {}), line: far === 'all' ? `${placeFirst({ p })} goes along into all their films as ${kept.id}: chats of other films are told what makes it work, and not where it is from. They take it back under Loved.` : `${placeFirst({ p })} stays with this film, and they are not asked again.` });
+      continue;
+    }
     const kind = sounds[i] ? 'note' : KIND_MAP[String(v.verdict || 'note').toLowerCase()];
     if (!kind) {
       throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'verdict is one of yes, lock, no, unsure, note, rule, correction, reversal.' });
@@ -176,11 +219,13 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       const newest = hears.newestPieces?.(project) ?? [];
       throw new Refusal({ field: `verdicts[${i}].version`, fix: `this yes does not say to what. Where this chat does not know it, ask the person which piece they mean, then give it as version, or as t its time in a cut they were sent.${newest.length ? ` The newest here: ${newest.join(', ')}.` : ''}` });
     }
+    const far = v.for === undefined ? null : kind === 'pick' && (places[i] || meant[i].p) ? farChecked(store, project, v, { loved: true, said: [] }, { field: `verdicts[${i}]`, answer: false, hears }) : (() => { throw new Refusal({ field: `verdicts[${i}].for`, fix: 'for goes with a yes: what they love at that place.' }); })();
     const wordsKind = v.words_kind ?? 'verbatim';
     const at = places[i];
     const ver = at?.film ?? v.version ?? defaultVersion ?? null;
     const of = clips[i];
-    const thing = at ? `${at.name} at ${at.clock} in ${at.film}` : of?.thing ?? null;
+    const there = meant[i].there ?? null;
+    const thing = at ? `${at.name} at ${at.clock} in ${at.film}` : of?.thing ?? (meant[i].p || meant[i].kept ? calledPlace(meant[i]) : there ? `${calledPlace({ p: there })}, of another film of theirs` : null);
     if (at) {
       if (v.origin) throw new Refusal({ field: `verdicts[${i}].origin`, fix: 'leave origin out where t is given: cut0 writes it.' });
       // What is kept now is let go, however often they said so before.
@@ -217,6 +262,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       ...(at || of ? { origin: (at ?? of).origin } : v.origin ? { origin: v.origin } : sent.has(ver) ? { origin: ofCut(ver) } : {}),
       ...(locks[i] ? { as_is: true } : {}),
       ...(sounds[i] ? { frees: 'sound' } : {}),
+      ...(far ? { for_films: far } : {}),
       ...(v.said_at ? { said_at: v.said_at } : v.chat_time ? { chat_time: v.chat_time } : {}),
       ...(v.context || ver || thing ? { context: [thing ? `About ${thing}` : ver ? `About ${ver}` : null, v.context || null].filter(Boolean).join(': ') } : {}),
       ...(v.class ? { class: v.class } : {}),
@@ -224,7 +270,10 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     const r = store.addPrecedent({ ...voice, newest_cut: newest }, project, prec);
     if (r.duplicate) duplicates++;
     else recorded++;
-    items.push({ id: r.id, kind, scope, class: v.class ?? 'D', duplicate: r.duplicate, ...(of ? { clip: of.clip, said_back: of.said_back } : {}), ...(at ? { at: outOf(at), said_back: saidBack(at, kind, held[i], { lock: locks[i], let_go: free[i], sound: sounds[i] ? stretchesOf(store).clockIn(project, free[i][0].id, at.film, { origin: at.origin }) : null }) } : {}), ...(sounds[i] ? { frees: 'sound' } : {}) });
+    // What they love in another film and name here, and what they say is for all of them, goes along into every film.
+    const kept = there && kind === 'pick' ? keepPlace(store, voice, meant[i].film, there, { more: [{ id: r.id, text: v.text, ...(v.class && v.class !== 'D' ? { private: true } : {}) }] })
+      : far === 'all' ? keepPlace(store, voice, project, placeMeant(store, project, r.id, { cuts }).p.id, { cuts }) : null;
+    items.push({ id: r.id, kind, scope, class: v.class ?? 'D', duplicate: r.duplicate, ...(kept ? { kept: kept.id, line: there ? `They mean ${calledPlace({ p: there })}: cut0://reference/${kept.id} has what makes it work and how it was made, as far as anybody wrote it down. Show it to them, so that it is the one they mean.` : `It goes along into all their films as ${kept.id}. They take it back under Loved.` } : {}), ...(of ? { clip: of.clip, said_back: of.said_back } : {}), ...(at ? { at: outOf(at), said_back: saidBack(at, kind, held[i], { lock: locks[i], let_go: free[i], sound: sounds[i] ? stretchesOf(store).clockIn(project, free[i][0].id, at.film, { origin: at.origin }) : null }) } : {}), ...(sounds[i] ? { frees: 'sound' } : {}) });
   }
   // What of this goes against what they said before: for the agent alone.
   const pulls = items.flatMap((x, i) => {
@@ -236,7 +285,11 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const mine = new Set(items.filter((x) => !x.duplicate && !x.suggestion).map((x) => x.id));
   const how = { plain: hears.plain, quoted: hears.quoted };
   const learnt = (what, f) => { try { return f(); } catch (e) { if (hears.log) hears.log(`${what}: ${e.message}`); return []; } };
-  const ask = mine.size ? learnt('What they ask for again and again', () => suggestionsIn(store, project, hears.reader ?? OWNER_READER, { ...how, newly: mine }))[0] : null;
+  const said_now = items.flatMap((x, i) => (mine.has(x.id) && verdicts[i].text && x.for === undefined ? [{ id: x.id, text: verdicts[i].text, kind: x.kind, at: Boolean(places[i] || clips[i] || verdicts[i].origin) }] : []));
+  // One question at a time, and what they love comes first.
+  const loves = said_now.length ? learnt('Whether what they love is for all their films', () => [askFor(store, project, said_now.filter((x) => ['pick', 'note'].includes(x.kind) && x.at), { reader: hears.reader ?? OWNER_READER, cuts, ...how })].filter(Boolean))[0] : null;
+  const ask = mine.size && !loves ? learnt('What they ask for again and again', () => suggestionsIn(store, project, hears.reader ?? OWNER_READER, { ...how, newly: mine }))[0] : null;
+  const toWrite = said_now.length ? learnt('What they love and nobody took apart', () => [worthWriting(store, project, said_now, { reader: hears.reader ?? OWNER_READER, cuts })].filter(Boolean))[0] : null;
   for (const x of mine.size ? learnt('What they did against a rule since', () => outgrown(store, project, hears.reader ?? OWNER_READER, { ...how, who: 'they' })) : []) if (x.on.some((o) => mine.has(o.id))) pulls.push(`Their rule ${x.rule}, ${(how.quoted ?? ((s) => `"${s}"`))(x.text)}. ${x.line} Ask them whether it still holds.`);
   const back = items.filter((x) => x.said_back);
   // A no to a cut, and not the first in a row: the chat hears now what comes next, as it makes the next one before a new chat would read it.
@@ -250,7 +303,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     items,
     ...(back.length ? { say_back: back.map((x) => x.said_back) } : {}),
     ...(pulls.length ? { against: pulls } : {}),
-    ...(ask ? { ask: askLine(ask, how) } : {}),
-    line: `${items.filter((x) => x.suggestion).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}`,
+    ...(loves ? { ask: loves.line } : ask ? { ask: askLine(ask, how) } : {}),
+    line: `${items.filter((x) => x.line).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}${toWrite ? ` ${toWrite}` : ''}`,
   };
 }

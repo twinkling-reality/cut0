@@ -36,7 +36,7 @@ const WORDS = {
 };
 const ALL_FILMS = 'all-films';
 // What he keeps for all his films as one of the lists: each with the film it is from.
-const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
+const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.filter((x) => x.clip).map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
 // The card in Learned's row: four of its moments, so that it is seen to hold several.
 const CARD_W = 216;
 const STRIP = 30;

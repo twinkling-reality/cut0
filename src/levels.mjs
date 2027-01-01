@@ -184,8 +184,10 @@ const voiced = (env) => ['owner', 'relayed'].includes(env.actor);
 const relayedBy = (env) => (env.relayed_by ? { relayed_by: env.relayed_by } : {});
 
 // proposeCheck(project, input, fail): the payload of a lane's check proposal (learning.mjs,
-// checkProposalDraft), given by the store so that levels does not import learning.
-export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck }) {
+// checkProposalDraft), given by the store so that levels does not import learning. The same of a place of
+// a film (places.mjs): placeIn(project, place, fail), and placeHad(project, place, but), the one that is
+// written down already where it is.
+export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck, placeIn, placeHad }) {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const identityRow = (id) => (typeof id === 'string' ? get('SELECT * FROM identities WHERE id = ?', id) : null);
@@ -484,8 +486,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       };
     },
     reference(env, a = {}) {
-      needObj(a, 'reference', 'reference is {"level", "asset" | "url" | "uses", "reason", "ai_made", ...} or {"retire"}.');
-      rejectExtra(env, a, a.retire !== undefined ? ['retire'] : ['level', 'project', 'identity', 'asset', 'url', 'uses', 'reason', 'in', 'out', 'ai_made', 'source'], 'reference');
+      needObj(a, 'reference', 'reference is {"level", "asset" | "url" | "uses" | "place", "reason", "ai_made", ...} or {"retire"}.');
+      rejectExtra(env, a, a.retire !== undefined ? ['retire'] : ['level', 'project', 'identity', 'asset', 'url', 'uses', 'place', 'reason', 'in', 'out', 'ai_made', 'source', 'supersedes'], 'reference');
       const c = checker();
       if (a.retire !== undefined) return retireDraft(env, 'reference', a.retire, c);
       const level = ['person', 'identity', 'work'].includes(a.level) ? a.level : c.fail('level', 'level is "person" (the swipe file), "identity" (its look book) or "work" (this work\'s lookbook).');
@@ -497,8 +499,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
         identity = a.identity ?? (a.project ? at(a.project)?.identity : undefined);
         if (!identityRow(identity)) c.fail('identity', 'a look book reference names its identity, or a placed work ("project").');
       }
-      const given = ['asset', 'url', 'uses'].filter((k) => a[k] !== undefined);
-      if (given.length !== 1) c.fail('asset', 'a reference is one of: "asset" (an asset id), "url" (where it is online) or "uses" (a reference from the swipe file or look book).');
+      const given = ['asset', 'url', 'uses', 'place'].filter((k) => a[k] !== undefined);
+      if (given.length !== 1) c.fail('asset', 'a reference is one of: "asset" (an asset id), "url" (where it is online), "uses" (a reference from the swipe file or look book) or "place" (a place of this film that the person loved or turned down).');
       let used = null;
       if (a.asset !== undefined && !(typeof a.asset === 'string' && get('SELECT id FROM assets WHERE id = ?', a.asset))) c.fail('asset', `asset ${JSON.stringify(a.asset)} is not known to cut0.`);
       if (a.url !== undefined && !(typeof a.url === 'string' && URL_RE.test(a.url))) c.fail('url', 'url is an http or https address.');
@@ -508,16 +510,25 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
           && (used.level === 'person' || (used.level === 'identity' && used.identity === identity));
         if (!ok) c.fail('uses', `${JSON.stringify(a.uses)} is not a standing reference from the swipe file or this identity's look book.`);
       }
-      const reason = c.text(a.reason, 'reason', { required: true, max: 2000, fix: 'add reason: why this reference, for this use.' });
+      let place = null;
+      if (a.place !== undefined) {
+        if (level && level !== 'work') c.fail('place', 'a place is written down in the film it is in ("level": "work"). For all their films the person keeps it.');
+        else if (project) place = placeIn(project, a.place, c.fail) ?? null;
+      }
+      const supersedes = supersedesOf('reference', a.supersedes, (r) => !!place && r.project === project && !!JSON.parse(r.data).place, c);
+      const had = place && !c.problems.length ? placeHad(project, place, supersedes ?? null) : null;
+      if (had) c.fail('place', `${had.id} is that place already: give "supersedes": "${had.id}" beside place to write it anew.`);
+      const reason = c.text(a.reason, 'reason', { required: true, max: 2000, fix: a.place === undefined ? 'add reason: why this reference, for this use.' : 'add reason: in one sentence what makes it work, or why it does not.' });
       let range;
       if (a.in !== undefined || a.out !== undefined) {
         const ok = [a.in, a.out].every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) && a.in < a.out;
-        if (!ok) c.fail('in', 'in and out are seconds into the reference, in before out.');
+        if (place) c.fail('in', 'a place has its seconds in itself: give from and to in place.');
+        else if (!ok) c.fail('in', 'in and out are seconds into the reference, in before out.');
         else range = { in: a.in, out: a.out };
       }
       let aiMade = a.ai_made;
       if (aiMade === undefined && used) aiMade = JSON.parse(used.data).ai_made;
-      if (typeof aiMade !== 'boolean' && !(used && aiMade === null)) c.fail('ai_made', 'say whether the reference was made by AI: "ai_made": true or false. Nothing goes in unmarked.');
+      if (typeof aiMade !== 'boolean' && !(used && aiMade === null) && !place?.common) c.fail('ai_made', 'say whether the reference was made by AI: "ai_made": true or false. Nothing goes in unmarked.');
       const source = c.text(a.source, 'source', { max: 500 });
       c.done();
       const base = used ? JSON.parse(used.data) : {};
@@ -525,7 +536,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
         kind: 'reference', project, ref_prefix: PREFIX.reference, class: 'D',
         payload: {
           level, ...(identity ? { identity } : {}), ...(a.asset ? { asset: a.asset } : base.asset && !base.loved ? { asset: base.asset } : {}), ...(a.url ? { url: a.url } : base.url ? { url: base.url } : {}),
-          ...(used ? { uses: used.id } : {}), reason, ...(range ? { range } : {}), ai_made: aiMade, ...(source ? { source } : {}), ...relayedBy(env),
+          ...(used ? { uses: used.id } : {}), ...(place ? { place } : {}), reason, ...(range ? { range } : {}), ...(place?.common ? {} : { ai_made: aiMade }), ...(source ? { source } : {}), ...(supersedes ? { supersedes } : {}), ...relayedBy(env),
         },
       };
     },
@@ -600,6 +611,12 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     });
   }
 
+  // What the person keeps for all their films, as loved.mjs puts it together: theirs, or as they said so in a chat (place-said.mjs).
+  function keepForAll(env, project, payload) {
+    if (!voiced(env) || payload.level !== 'person' || !payload.loved) throw new Refusal({ field: 'loved', fix: 'only what the person said or pressed keeps something for all their films.' }, 403);
+    return tx(() => { const ev = append({ ...env, project, ref: (id) => `${PREFIX.reference}${id}`, class: 'D' }, 'reference', { ...payload, ...relayedBy(env) }); return { id: ev.ref, event: ev.id }; });
+  }
+
   // ---------- reading ----------
 
   const recordOut = (row) => {
@@ -615,7 +632,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
   const hearsClip = (asset) => !asset || !heard() || heard().some((film) => !!assetIn(film, asset));
   const asHeard = (r) => {
     if (hears(r?.project) && (r?.project || hearsClip(r?.asset))) return r;
-    const { project: _p, asset: _a, range: _r, loved: _l, ...rest } = r;
+    const { project: _p, asset: _a, range: _r, loved: _l, place: _t, ...rest } = r;
     return rest;
   };
   const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ${['setup', 'payoff'].includes(kind) ? `AND ${STAYS('level_records')}` : ''} ORDER BY event`, kind, ...args)
@@ -692,7 +709,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     return {
       person: records('reference', "AND level = 'person' AND status = 'standing'"),
       identity: identity ? records('reference', "AND level = 'identity' AND identity = ? AND status = 'standing'", identity) : [],
-      work: records('reference', "AND level = 'work' AND project = ? AND status = 'standing'", project),
+      // A place of the film itself is told where what they love and turn down is (like-before.mjs).
+      work: records('reference', "AND level = 'work' AND project = ? AND status = 'standing' AND json_extract(data, '$.place') IS NULL", project),
     };
   }
 
@@ -792,7 +810,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
 
   return {
     levelDraft: (env, kind, input) => drafts[kind](env, input),
-    addLevel,
+    addLevel, keepForAll,
     placementOf: (project) => at(project),
     // Whether a rule placed above its film reaches another.
     reachesFilm: (project, lv) => reaches(db, project, lv),
