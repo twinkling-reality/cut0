@@ -541,6 +541,24 @@ North Pier   lake-07.mp4
 - It says of each place how many clips were filmed in one go with them and have no name yet, and for how many more somebody wrote that they are there.
 - With no list it says which places have a name.
 
+## kit compare
+
+```sh
+cut0 kit compare [<folder>] --made <picture> --real <picture> [--real <picture>...] [--project <id>] [--json]
+```
+
+How far the colours and the light of a picture that was built lie outside of those of real pictures of the same thing ([Pictures that look made](../explanation/media.md#pictures-that-look-made)):
+
+```sh
+cut0 kit compare . --made renders/tree.mp4:8 --real IMG_0412.HEIC --real IMG_0413.HEIC --real lake-07.mp4:2.5
+```
+
+- A picture is a file, or, for `--real`, also a clip by its id or the name of its file. `:8` is its second 8. Without one it is the middle of a film.
+- `@0.2,0.1,0.8,0.9` behind it is a part of it: left, top, right and bottom, in shares of its width and height. Name the thing itself where the pictures have other things round it.
+- Two or three real ones say more than one: what lies among them is not told as other.
+- What was filmed in HDR is measured in the ordinary colours it has in every film that is made of it.
+- Of what the person holds back nothing is measured, and a file that only iCloud has is not fetched. Nothing is written down.
+
 ## kit stories
 
 ```sh

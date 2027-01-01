@@ -230,7 +230,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'places', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'places', 'compare', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -270,6 +270,10 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
 
     if (sub === 'places') {
       if (!store) throw new Said(whichFilm(films, 'cut0 kit places . <list> --project <id>')); const { placesIn } = await import('./places.mjs'); emit(a, await placesIn(store, project, args[0] ?? '.', { lists: args.slice(1), keyDir })); return 0;
+    }
+
+    if (sub === 'compare') {
+      const { compareIn } = await import('./compare.mjs'); emit(a, await compareIn(store, project, args[0] ?? '.', { made: typeof a.made === 'string' ? a.made : null, real: a.real.filter((x) => typeof x === 'string') })); return 0;
     }
 
     if (sub === 'stories') {

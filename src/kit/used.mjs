@@ -1,14 +1,17 @@
 // `cut0 kit used`: which seconds of which clip a film plays that was made outside cut0, and which song plays from when to when, handed
 // over by whoever made it. Kept beside that cut among those that were sent (work-folders/used-list.mjs), where cut0 reads it as the
 // shots of a version of the whole film: so whatever asks what is in the film, and what is not used yet, goes by it. Where its songs are
-// known, each place where one gives way to another is measured at once (song-changes.mjs).
+// known, each place where one gives way to another is measured at once (song-changes.mjs), and where the finished film is there, whether each clip is as wide
+// in it as it was filmed (picture-width.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { clockTenths } from '../clock.mjs';
 import { beginsOf } from '../counted-in.mjs';
 import { createGraphDoor } from '../door-graph.mjs';
 import { isPartTableFile } from '../edit-table-parse.mjs';
 import { SOUND_FILE, loudOf, readSound, writeSound } from '../film-sound.mjs';
 import { keepOutLine, keptOutInFilm } from '../keep-out.mjs';
+import { LATER, keepWidths, widthWords, widthsIn, widthsKept } from '../picture-width.mjs';
 import { songsOfCut } from '../problems-cut.mjs';
 import { STRANGE } from '../problems-songs.mjs';
 import { readSentFilmTimeline, resolveSentFilmMediaInRoot } from '../sent-films.mjs';
@@ -18,12 +21,13 @@ import { versionShotsOf } from '../version-shots.mjs';
 import { USED_LIST } from '../work-folders/edit-names.mjs';
 import { SENT_NOTE, listSentFilms, readFilmManifest, readProjectFormat, cutSentAt } from '../work-folders/project-format.mjs';
 import { SONGS_ARE, USED_IS, readSongs, readUsed, usedTable } from '../work-folders/used-list.mjs';
+import { mediaOf, onThisMac } from './close.mjs';
 import { cutsFrom } from './film-here.mjs';
 import { probeMedia } from './render-part.mjs';
 
 const MOST_NAMED = 20;
 const some = (list) => `${list.slice(0, MOST_NAMED).join(', ')}${list.length > MOST_NAMED ? ` and ${list.length - MOST_NAMED} more` : ''}`;
-const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
+const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`; const num = (k) => k.toLocaleString('en-US');
 const were = (k) => (k === 1 ? 'was' : 'were');
 const leftOut = (wrong, of) => (wrong.length ? `${count(wrong.length, 'line')} ${of}${were(wrong.length)} left out: ${some(wrong.map((w) => `line ${w.line}, ${w.why}`))}.` : null);
 
@@ -84,10 +88,11 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   const names = [...new Set(unknown)]; const near = clipOf ? names.map((n) => [n, versionShotsOf(store).nearNames(project, n)]).filter(([, l]) => l.length) : []; const twice = [...new Set(several)];
   const inCut0 = store && project ? cutsFrom(store, project, root) : { in_cut0: null };
   const played = read.songs.length && clipOf ? await songsOf(store, project, { root, cut, at, file }) : null;
+  const wide = placed && clipOf && file ? await widthsOf(store, project, { root, cut, at, file, called }) : null;
   const longest = [...into].sort((a, b) => b.s - a.s)[0]; const songFiles = [...new Set(read.songs.map((s) => path.basename(s.file)))];
   return {
     cut, list: to, pieces: read.rows.length, clips: clips.size, placed, ...(into.length ? { cross_fades: into } : {}), ...(over ? { over_others: over } : {}), unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, ...(out.length ? { keep_out: out } : {}), unreadable: read.wrong, past_the_end: past,
-    songs: read.songs.length, ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
+    songs: read.songs.length, ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(wide ? { widths: wide.found } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
     line: [
       `${cut} has its list: ${count(read.rows.length, 'piece')}${clipOf ? ` of ${count(clips.size, 'clip')} cut0 knows` : ''}${read.songs.length ? `, and ${count(read.songs.length, 'stretch').replace('stretchs', 'stretches')} of ${count(songFiles.length, 'song')}${before ? ', as they were handed over before' : ''}` : ''}.`,
       names.length ? `cut0 has no clip of this name in the film, so ${count(unknown.length, 'piece')} ${were(unknown.length)} not counted: ${some(names)}.` : null,
@@ -99,12 +104,32 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
       clipOf ? null : 'cut0\'s records were not read, so whether it knows these files is not said.',
       placed ? null : 'It does not say where each piece plays in the film, so no time in the film is said of them.',
       into.length ? `${count(into.length, 'piece')} ${into.length === 1 ? 'runs' : 'run'} into the next one, over up to ${Math.round(longest.s * 10) / 10} s (at ${Math.round(longest.at_s * 10) / 10} s of the film): that is taken for a cross-fade, and cut in its middle.` : null,
-      outLine, over ? `${count(over, 'piece')} ${over === 1 ? 'lies' : 'lie'} inside the time of another one, and ${over === 1 ? 'is' : 'are'} taken to lie over it.` : null,
+      outLine, wide?.line, over ? `${count(over, 'piece')} ${over === 1 ? 'lies' : 'lie'} inside the time of another one, and ${over === 1 ? 'is' : 'are'} taken to lie over it.` : null,
       later.length ? `${later.at(-1)} was sent after it, so what is in the film is said of that one.` : `What is in the film, and what is not used yet, is said of ${cut} from now on.`,
       inCut0.in_cut0 === false ? `cut0 does not look in this folder for the film${inCut0.film_folder ? `, but in ${inCut0.film_folder}` : ''}, so it has not got the list yet.` : null,
     ].filter(Boolean).join('\n'),
     ...(played ? { songs_line: played.line } : {}),
   };
+}
+
+// Whether each clip is as wide in the film as it was filmed. What was found is kept beside the list, for whoever asks what is wrong with the cut, and what one call has no time for
+// the next one goes on with. A clip that only iCloud has is not opened, as that would fetch it.
+const WIDTHS_S = 45;
+async function widthsOf(store, project, { root, cut, at, file, called }) {
+  let found = widthsKept(at, file);
+  if (!found || found.left) {
+    const tl = readSentFilmTimeline(store, project, { name: cut, root, lists: true }); const clips = mediaOf(store, project, root); const open = (id) => { const m = clips.media(id); return m && onThisMac(m.input) ? { input: m.input, hold: m.hold, still: store.getAsset(id)?.type === 'image' } : null; };
+    const pieces = tl.shots.filter((s) => s.kind === 'pic' && s.asset && s.film_out_s - s.film_in_s > 0.05).map((s) => ({ at_s: s.film_in_s, to_s: s.film_out_s, asset: s.asset, in_s: s.src_in_s, out_s: s.src_out_s })); if (!pieces.length) return null;
+    const key = (x) => `${x.asset} ${x.at_s} ${x.in_s}`; const had = new Map((found?.pieces ?? []).filter((x) => x.why !== LATER).map((x) => [key(x), x])); const todo = pieces.filter((x) => !had.has(key(x)));
+    try { for (const x of await widthsIn(file, todo, { open, until: performance.now() + WIDTHS_S * 1000 })) had.set(key(x), x); found = keepWidths(at, file, pieces.map((x) => had.get(key(x)))); } catch (e) { return { found: null, line: `Whether each clip is as wide as it was filmed was not looked at: ${String(e?.message ?? e).split('\n')[0].slice(0, 160)}.` }; } if (!found) return null;
+  }
+  const { other, as_filmed: as, not_known: dim, no_file: shut, left } = found; const name = (id) => called.get(id) ?? id; const many = other.length; const are = (n) => (n === 1 ? 'is' : 'are'); const joined = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')}, and ${l.at(-1)}` : l[0]);
+  const rest = [dim && `${num(dim)} ${are(dim)} too dark, covered or changed to tell`, shut && `of ${num(shut)} cut0 has no file here that it can open`].filter(Boolean); const wait = left ? ` ${count(left, 'piece')} ${were(left)} not looked at yet: the same command again goes on with ${left === 1 ? 'it' : 'them'}.` : '';
+  return { found: { as_filmed: as, not_known: dim, no_file: shut, left, other }, line: [
+    many ? `${count(many, 'piece')} ${are(many)} not as wide as ${many === 1 ? 'it was' : 'they were'} filmed:` : `Held against the clips, ${joined([as ? `${count(as, 'piece')} ${are(as)} as wide as ${as === 1 ? 'it was' : 'they were'} filmed` : 'no piece could be told', ...rest])}.${wait}`,
+    ...other.map((x) => `  ${clockTenths(x.at_s)} to ${clockTenths(x.to_s)}, ${name(x.asset)}: ${widthWords(x.times)}.`),
+    many ? `  ${joined([as ? `${count(as, 'other')} ${are(as)} as wide as filmed` : 'No other could be told to be as wide as filmed', ...rest])}.${wait}` : null,
+  ].filter(Boolean).join('\n') };
 }
 
 // What is heard where one song of it gives way to another, with the names of the files, which only the kit says. The film is listened to

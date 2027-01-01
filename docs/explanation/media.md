@@ -1013,6 +1013,22 @@ over once, as a list of which clip was filmed where, with [`cut0 kit places`](..
 
 What your camera wrote down about where it stood is not used for this. It is yours alone, and no agent is told of it.
 
+## Pictures that look made
+
+Two things that whoever works on a film for long no longer sees, and that a measure says at once.
+
+**A clip that was pulled wide or pressed together.** In a film that was put together elsewhere a clip can stand there wider for its height than it was filmed, most often one
+that stands on end and fills a wide picture. When the list of such a film is handed over
+([`cut0 kit used`](../reference/list-of-shots.md)), up to three moments of each piece are held against the same seconds of its clip (`src/picture-width.mjs`): where the crop lies is looked for, and its four
+sides are moved until the two are most alike, so the width is measured. It is told where the moments agree on another width, with the time in the film and about how many
+times. A crop, a punch in, a grade, another speed and bars at the sides are no such thing. A piece that is less than an eighth too wide or too narrow is not told. Where the picture is too dark, covered or changed
+too much to hold it against the clip, nothing is claimed, and the answer says how many pieces that are. What was found stays beside the list of the cut, and `cut0://problems/<film>/<cut>` has it as
+`picture_width`. Cuts that cut0 makes itself keep the shape of every clip.
+
+**A picture that was built, beside real ones of the same thing.** [`cut0 kit compare`](../reference/cli.md#kit-compare) measures both alike (`src/picture-against.mjs`): how saturated each colour is, and how
+dark the darkest and how light the brightest tenth of the picture is. It says what lies outside of all the real ones, and how far: greens at 54 of 100 where four photos have 15 to 29. It is a measure of these two
+things and no verdict. What lies among the real ones in both can still look made, by leaves that are all alike or an empty room.
+
 ## Previews
 
 Previews are short MP4 clips for the owner, made with ffmpeg on demand from the files cut0 serves

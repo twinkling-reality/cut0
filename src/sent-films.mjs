@@ -517,7 +517,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
     video_url: media ? `/api/board/sent-films/video?project=${encodeURIComponent(project)}&name=${encodeURIComponent(targetName)}` : null,
     phone_size_bytes: media?.size_bytes ?? null,
     parts: partsOut,
-    ...(lists ? { rate, clip_of: assetOf, voices } : {}),
+    ...(lists ? { rate, clip_of: assetOf, voices, dir: ownDir } : {}),
     shots,
     pins: targetName ? sentFilmWatchPins(store, project, targetName) : [],
     ...(at ? { at } : {}),

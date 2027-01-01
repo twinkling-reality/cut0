@@ -62,7 +62,7 @@ export function mediaOf(store, project, dir, { alone = false } = {}) {
 // The clip a name, a number or an id means: { id }, or { fault }. By the same rules as createNamedClips (named-clips.mjs), read of the paths
 // alone: a whole path, a file name with or without its ending, else that name with another ending of the same kind. Two files of one
 // clip are one, and one that is held back is not there.
-function clipSaid(store, project, dir, said, { heldOf, filesOf }) {
+export function clipSaid(store, project, dir, said, { heldOf, filesOf }) {
   const none = { fault: `No clip of this film is called ${said}. cut0 kit clips ${word(dir)} lists their names.` };
   if (ASSET_ID.test(said)) return store.inProject(project, said) ? { id: said } : none;
   const n = readNumber(said); if (n !== null) { const id = clipNumbered(store, project, n); return id ? { id } : none; }
@@ -76,6 +76,9 @@ function clipSaid(store, project, dir, said, { heldOf, filesOf }) {
   // Where there are copies of it, the one that stands for all of them, as everywhere.
   return { id: filesOf(id).length > 1 ? copyIndexOf(store, project).canonicalOf.get(id) ?? id : id };
 }
+
+// Whether a file lies on this Mac: one that only iCloud has is a name with no byte on the disk, and opening it would fetch it.
+export const onThisMac = (file) => { try { const st = fs.statSync(file); return st.isFile() && !(st.size > 0 && st.blocks === 0); } catch { return false; } };
 
 // ---------- what is in a file ----------
 

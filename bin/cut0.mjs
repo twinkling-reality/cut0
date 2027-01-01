@@ -145,6 +145,7 @@ const USAGE = `usage: cut0 <command> [options]
              | watched <dir> [<list>...] [--how <text>] [--project <id>]   (what agents wrote who watched the clips, taken in once; with no list, how far the watching is)
              | keep-out <dir> [<list>...] [--project <id>]   (what is never to be used in the film, and what the person is asked about first, handed over once; with no list, what stands on it)
              | places <dir> [<list>...] [--project <id>]   (which clips were filmed at which place, by its name, taken in once; with no list, which places have a name)
+             | compare <dir> --made <picture> --real <picture>... [--project <id>]   (how far the colours and the light of a picture that was built lie outside of those of real ones)
              | song <dir> --names | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)

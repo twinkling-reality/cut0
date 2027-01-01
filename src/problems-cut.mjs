@@ -26,6 +26,7 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
+import { widthWords, widthsKept } from './picture-width.mjs';
 import { songProblems, songsHeard } from './problems-songs.mjs';
 import { beforeSongs, changesTold, songChanges } from './song-changes.mjs';
 
@@ -173,6 +174,13 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     const heard = await songsOfCut(tl, reader, { project, ears: songs, loud, name });
     const wrong = songProblems(tl, heard); for (const x of wrong.found) add(x); checked.songs = wrong.checked;
     const at = songChanges(store, project, tl, reader, heard); changes = changesTold(at); checked['song changes'] = at.checked;
+  }
+
+  // Of a film that was made outside cut0, whether each clip is as wide in it as it was filmed: looked at when its list was handed over (cut0 kit used).
+  const wide = tl.dir ? widthsKept(tl.dir) : null;
+  if (wide) {
+    for (const x of wide.other) if (reader.shown({ asset: x.asset, in_s: x.in_s, out_s: x.out_s })) add({ source: 'cut', check: 'picture_width', at_s: x.at_s, part: partAt(parts, x.at_s)?.name ?? null, says: `The picture of ${x.asset} is ${widthWords(x.times)}.`, clips: [x.asset] });
+    const less = wide.not_known + wide.no_file; const why = [wide.left && `${plural(wide.left, 'piece')} ${wide.left === 1 ? 'was' : 'were'} not looked at yet, and cut0 kit used goes on with ${wide.left === 1 ? 'it' : 'them'}`, less && `${plural(less, 'piece')} could not be held against ${less === 1 ? 'its clip' : 'their clips'}`].filter(Boolean); checked['picture widths'] = why.length ? `in part: ${why.join(', and ')}` : 'checked';
   }
 
   // What was measured and nobody asked to be otherwise.

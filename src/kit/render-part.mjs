@@ -100,8 +100,8 @@ const looksAs = (color, codec) => {
 // and an ordinary clip or a still in a film made as HLG, by the Mac's own converter, as every copy cut0 makes to play is. A still,
 // a clip of an older camera (Rec. 601) and one in full range are first written in the numbers of an ordinary film: else a red
 // would be another red. info: what probeFile says. The filters; none where the clip is as the film.
-const MAC = ['-init_hw_device', 'videotoolbox=mac', '-filter_hw_device', 'mac'];
-function broughtTo(color, { light, isImage, matrix, range }) {
+export const MAC = ['-init_hw_device', 'videotoolbox=mac', '-filter_hw_device', 'mac'];
+export function broughtTo(color, { light, isImage, matrix, range }) {
   const old = ['smpte170m', 'bt470bg'].includes(matrix);
   const plain = isImage ? ['scale=out_color_matrix=bt709:out_range=tv', 'format=yuv444p'] : old || range === 'pc' ? [`scale=in_color_matrix=${old ? 'bt601' : 'bt709'}:out_color_matrix=bt709:out_range=tv`] : [];
   if (light === color) return light === 'sdr' ? plain : [];
@@ -159,7 +159,7 @@ function buildVideoFilter(row, { width, height, rate, color = 'sdr', codec = 'h2
 // What is known of a file before it is cut from: a still, whether it has sound, its light and its
 // colours (as it says of itself), how long it is and how long one of its
 // pictures stands, in seconds, and how wide it is for its height as it is seen (null where that is not said).
-async function probeFile(filePath) {
+export async function probeFile(filePath) {
   const none = { isImage: false, hasAudio: false, light: 'sdr', matrix: null, range: null, long: null, one: null, shape: null };
   const isImage = IMAGE_EXTS.has(path.extname(filePath).toLowerCase());
   try {

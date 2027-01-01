@@ -98,7 +98,7 @@ function partings(like, [a, b]) {
 // How a made picture lies in a clip's: the size of the window (1 the most of the clip's picture that has its shape) and
 // its corner, in shares of the clip's picture; and how alike they are there.
 const windowOf = (shape, of, size) => (shape >= of ? [size, size * of / shape] : [size * shape / of, size]);
-function placed(made, shape, clip, { sizes = SIZES, near = null, step = 1 } = {}) {
+export function placed(made, shape, clip, { sizes = SIZES, near = null, step = 1 } = {}) {
   let best = null; // step 2: a quarter of the points, for a look over many places
   for (const size of sizes) {
     const [fw, fh] = windowOf(shape, clip.w / clip.h, size); const W = Math.max(6, Math.round(fw * clip.w)); const H = Math.max(6, Math.round(fh * clip.h)); const m = made.at(W, H); if (!m) continue;
@@ -112,11 +112,11 @@ function placed(made, shape, clip, { sizes = SIZES, near = null, step = 1 } = {}
   return best;
 }
 // A made picture, ready to be laid over others at any size.
-function layer(p, w, h, box) {
+export function layer(p, w, h, box) {
   const by = new Map(); const r = (H) => Math.max(2, H / 6);
   return { at(W, H, tall = null) { const k = `${W} ${H} ${tall}`; if (!by.has(k)) { const e = edgesOf(resized(p, w, h, W, H, box), W, H, tall ? r(tall) : r(H)); if (e) { const m = e.reduce((a, b) => a + b, 0) / e.length; let sq = 0; for (let i = 0; i < e.length; i++) { e[i] -= m; sq += e[i] ** 2; } const q = 1 / Math.sqrt(sq || 1); for (let i = 0; i < e.length; i++) e[i] *= q; } by.set(k, e); } return by.get(k); } };
 }
-const edged = (p, w, h) => ({ w, h, edges: edgesOf(p, w, h) });
+export const edged = (p, w, h) => ({ w, h, edges: edgesOf(p, w, h) });
 
 // ---------- a shot of a made movie beside a clip ----------
 

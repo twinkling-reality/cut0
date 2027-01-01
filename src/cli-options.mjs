@@ -81,6 +81,7 @@ export const COMMANDS = {
       watched: takes({ values: 'how data keys project', flags: 'json', count: Infinity }),
       'keep-out': takes({ values: 'data keys project', flags: 'json', count: Infinity }),
       places: takes({ values: 'data keys project', flags: 'json', count: Infinity }),
+      compare: takes({ values: 'made data keys project', lists: 'real', flags: 'json', count: 1 }),
       song: takes({ values: 'song length within big-at big ends start data keys project', lists: 'keep without use', flags: 'json names', count: 1 }),
       stories: takes({ values: 'data keys project', flags: 'json', count: 2 }),
       loved: takes({ values: 'data keys', flags: 'json', count: 1 }),

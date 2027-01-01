@@ -67,6 +67,9 @@ With its songs the answer says for each place where one gives way to another ([W
 the old song was left, what else is heard there, whether a real sound before it lies on its beat, and which pictures stand before and after it. `cut0 check lake-v2` and
 `cut0://problems/<film>/lake-v2` say it again, with the ids of songs and clips in place of their names.
 
+Where the finished film is there and the list says when each piece plays, each piece is also held against its clip, and the answer names those that are not as wide for their height as they were filmed
+([Pictures that look made](../explanation/media.md#pictures-that-look-made)). That is done once for each film and list, and takes at most 45 seconds of a call: what is left the same command goes on with. A clip that only iCloud has is not fetched for it.
+
 `cut0 kit used . --name lake-v2 --list used.tsv` keeps it as `film/v1/sent/lake-v2/USED.tsv`, and cut0 reads that as the version
 of the whole film. The movie is found by its name in the folder for previews, else say it with `--file`. The answer names the version, the files
 cut0 has no clip of, the lines it left out and why, and a cut that was sent later. The rest of the list is taken. The same command again
