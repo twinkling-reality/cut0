@@ -26,7 +26,8 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { unanswered, undoneIn } from './undone.mjs';
 import { asBeforeRead } from './as-before-told.mjs';
-import { songProblems } from './problems-songs.mjs';
+import { songProblems, songsHeard } from './problems-songs.mjs';
+import { changesTold, songChanges } from './song-changes.mjs';
 
 const OF_FILM = new Set(['owner note', 'kept shot']);
 const MOST_NOTES = 25;
@@ -64,9 +65,25 @@ function checkedIn(parts) {
   }));
 }
 
+// The songs of a cut with what is known of each and how loud the film is, or why that is not known. Whoever asks waits no longer for it than
+// for its shape; wait: as long as it takes.
+export async function songsOfCut(tl, reader, { project, ears, loud = null, name, wait = false }) {
+  let timer; const late = new Promise((go) => { if (!wait) timer = setTimeout(() => go({ why: 'the film is still being listened to: ask again in half a minute' }), SHAPE_MS); }); let film = { why: 'its film was not listened to' };
+  try { if (loud) film = await Promise.race([loud(name), late]); } catch (e) { if (!(e instanceof Refusal)) throw e; film = { why: 'its film could not be read' }; } finally { clearTimeout(timer); }
+  return { ...await songsHeard(tl, reader, { project, ears, loud: film.loud ?? null }), loud: film.loud ?? null, why: film.why ?? null };
+}
+
+// What is heard and seen where one song of a cut gives way to another: { song_changes, checked }, for a version that is the list of a film made
+// outside cut0 (cut0 kit used), beside what is wrong with that.
+export async function songChangesOf(store, project, name, { reader, songs, loud = null }) {
+  const tl = readSentFilmTimeline(store, project, { name, lists: true }); const at = songChanges(store, project, tl, reader, await songsOfCut(tl, reader, { project, ears: songs, loud, name }));
+  return { song_changes: changesTold(at), checked: at.checked };
+}
+
 // cut: { name, parent, root, parts: [{ name, from_s, to_s, made }] } (film-cut.mjs playing), made being the versions that
-// play what that part of the cut plays. shape: gives its shape as an agent reads it (film-shape-read.mjs), or null.
-export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null, songs = null } = {}) {
+// play what that part of the cut plays. shape: gives its shape as an agent reads it (film-shape-read.mjs), or null; loud: how loud it is
+// along its length, { loud } or { why }.
+export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null, songs = null, loud = null } = {}) {
   const { name, root } = cut;
   const seen = (cls) => reader.seen(project, cls ?? 'D');
   const tl = readSentFilmTimeline(store, project, { name, root, lists: true });
@@ -145,7 +162,13 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     add({ source: 'owner note', check: 'unanswered_owner_note', at_s: here, part: here === null ? null : partAt(parts, here)?.name ?? null, says: `The owner said${on?.cut && here === null ? ` of ${on.cut}${on.at ? `, at ${on.at}` : ''}` : ''}, and nobody answered yet: "${n.text.length > 160 ? `${n.text.slice(0, 157).trimEnd()}...` : n.text}"`, id: n.id });
   }
 
-  if (songs) { const heard = await songProblems(tl, reader, { project, ears: songs }); for (const x of heard.found) add(x); checked.songs = heard.checked; }
+  // Its songs: what is wrong with where they are cut, and what is heard and seen at each place where one gives way to another.
+  let changes = [];
+  if (songs) {
+    const heard = await songsOfCut(tl, reader, { project, ears: songs, loud, name });
+    const wrong = songProblems(tl, heard); for (const x of wrong.found) add(x); checked.songs = wrong.checked;
+    const at = songChanges(store, project, tl, reader, heard); changes = changesTold(at); checked['song changes'] = at.checked;
+  }
 
   // What was measured and nobody asked to be otherwise.
   const measured = [];
@@ -176,7 +199,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   return {
     uri: problemsAt(project, name), project, version: name, parts: parts.map(({ name: n, from_s, to_s, version }) => ({ name: n, from_s, to_s, version })), blocking, advisory: found.length - blocking, by_check, checked, measured,
     ...(cut.parent ? { changed: `cut0://sent-compare/${project}/${cut.parent}/${name}` } : {}), ...(was ? { as_before: was.told } : {}),
-    problems: limit ? found.slice(0, limit) : found,
+    ...(changes.length ? { song_changes: changes } : {}), problems: limit ? found.slice(0, limit) : found,
     line: `${name}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at${was && found.some((f) => f.new) ? `, ${found.filter((f) => f.new).length} of them in what is new since ${was.against}` : ''}` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}${words ? inPart(checked, ['owner rules']) : ''}. Nothing here stops you: the owner decides.`,
   };
 }

@@ -25,7 +25,7 @@ import { copyIndexOf } from './copies.mjs';
 import { clipNumbers } from './clip-numbers.mjs';
 import { readNumber } from './number-log.mjs';
 import { keptTurn } from './newest.mjs';
-import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
+import { AUDIO_EXT, STILL_EXT, VIDEO_EXT, goproTwins } from './media.mjs';
 import { nameKey, stemOf } from './work-folders/version-file.mjs';
 import { saysVersion } from './work-folders/edit-names.mjs';
 import { createFilms, filmNow } from './work-folders/films.mjs';
@@ -273,10 +273,8 @@ function createVersionShots(store) {
     }
     return starts.get(base);
   }
-  // A GoPro writes one recording twice under one number: GX010532.MP4, or GH, and beside it a small one, GL010532. Where cut0 holds
-  // the one and a shot names the other it is the same clip, second for second.
-  const GOPRO_TWIN = /^g([xhl])(\d{6})$/;
-  const twinsOf = (stem, called) => { const m = GOPRO_TWIN.exec(stem); return m ? ['x', 'h', 'l'].filter((k) => k !== m[1]).flatMap((k) => (called.get(`g${k}${m[2]}`) ?? []).map((c) => ({ ...c, named: `G${m[1].toUpperCase()}`, as: `G${k.toUpperCase()}` }))) : []; };
+  // Where cut0 holds the one of a GoPro's two files and a shot names the other it is the same clip, second for second.
+  const twinsOf = (stem, called) => goproTwins(stem).flatMap((as) => (called.get(as) ?? []).map((c) => ({ ...c, named: stem.slice(0, 2).toUpperCase(), as: as.slice(0, 2).toUpperCase() })));
   // The clips that have a file's name under another type of file of the same kind: a camera's original,
   // x.mov, that cut0 holds as x.mp4, converted for the edit. [{ own, asset, held, end }] as clipsCalled gives
   // them, with the type cut0 has and the last second a range of it may have.
@@ -301,7 +299,7 @@ function createVersionShots(store) {
   // something before or after it. Only what to look at: nothing is matched by it. [path], for a person's own folder.
   function nearNames(project, name, most = 3) {
     const { called } = clipsOf(project); const stem = stemOf(path.basename(String(name).trim()).toLowerCase().normalize('NFC')); const core = /[a-z]{2,5}[_-]?\d{4,8}/.exec(stem)?.[0]; if (!core) return [];
-    const g = GOPRO_TWIN.exec(core); const cores = g ? ['x', 'h', 'l'].map((k) => `g${k}${g[2]}`) : [core]; const out = new Map();
+    const cores = [core, ...goproTwins(core)]; const out = new Map();
     for (const list of called.values()) for (const c of list) { const s = stemOf(path.basename(c.path).toLowerCase().normalize('NFC')); if (!out.has(c.asset) && cores.some((k) => new RegExp(`(?:^|[^a-z0-9])${k}(?![0-9])`).test(s))) out.set(c.asset, c.path); }
     return [...out.values()].slice(0, most);
   }

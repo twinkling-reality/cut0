@@ -14,10 +14,10 @@ import { round6 } from './records.mjs';
 import { listKey } from './work-folders/version-file.mjs';
 import { USED_LIST } from './work-folders/edit-names.mjs';
 import { readUsed, usedTable } from './work-folders/used-list.mjs';
-import { inside } from './media.mjs';
+import { goproTwins, inside } from './media.mjs';
 import { formatClock as formatClockBase } from './clock.mjs';
 import { ofCut, parseNoteOrigin } from './note-origin.mjs';
-import { DEFAULT_FPS } from './frame-rate.mjs';
+import { DEFAULT_FPS, DEFAULT_FPS_RATE } from './frame-rate.mjs';
 
 export const SENT_FILM_OBS = 'sent.film';
 const PICTURE = /^\.(?:jpe?g|png|heic|heif|tiff?|webp|gif|dng)$/;
@@ -332,8 +332,8 @@ export function shotAt(shots, t) {
 }
 
 // The clip of a row: by its whole path, else by its file name where one clip alone has it, else, for a copy
-// made to cut with (00012.mov of 00012.mts), by the name without its ending. Two cameras both write
-// IMG_0001, and the wrong one of them is worse than none.
+// made to cut with (00012.mov of 00012.mts), by the name without its ending, and for a GoPro's by the name its other
+// file has. Two cameras both write IMG_0001, and the wrong one of them is worse than none.
 export function clipOfRow(store, project, root) {
   const assetByPath = new Map();
   const assetsByName = new Map();
@@ -344,7 +344,9 @@ export function clipOfRow(store, project, root) {
   }
   const oneNamed = (name) => {
     const s = assetsByName.get(path.basename(name).toLowerCase()) ?? assetsByName.get(stem(name));
-    return s?.size === 1 ? [...s][0] : null;
+    if (s) return s.size === 1 ? [...s][0] : null;
+    const twins = new Set(goproTwins(path.parse(path.basename(name).toLowerCase()).name).flatMap((n) => [...assetsByName.get(`movie:${n}`) ?? []]));
+    return twins.size === 1 ? [...twins][0] : null;
   };
   return (file, media) => (file && (assetByPath.get((root ? path.resolve(root, file) : file).toLowerCase()) ?? oneNamed(file)))
     || (media && oneNamed(media)) || null;
@@ -363,6 +365,16 @@ export function partsTold(store, project) {
 // read again as soon as one more is kept back.
 export const partsKept = (store, project) => (store.seesPrivateNames(project) ? '' : store.sceneRows(project).filter((r) => r.class !== 'D').map((r) => `${r.id} ${r.status} ${r.name}`).join('\n'));
 
+// The rows of a part of a cut ({ name, list } of a cut read with `lists`), in frames of the film. The list of the pieces that a film made
+// outside cut0 plays is read as one of cut0's own, however its columns are called (cut0 kit used).
+export function rowsOfPart(part, { rate = null } = {}) {
+  if (!part.list || !fs.existsSync(part.list)) return [];
+  const text = fs.readFileSync(part.list, 'utf8'); const used = madeOutside(part) ? readUsed(text, { rate }) : null;
+  return parseEditTableTsv(used ? usedTable({ ...used, rate: rate ?? used.rate }).text : text, { part: part.name }).rows;
+}
+// Whether a part is such a film, of which its list says only what it plays and when: not how loud, nor what is faded.
+export const madeOutside = (part) => !!part.list && path.basename(part.list) === USED_LIST;
+
 // working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
 // lists: also the file of each part's list, voices, where the sound of a clip is laid beside the pictures, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
 export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null, over = false } = {}) {
@@ -373,7 +385,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
   const ledger = readSentLedger(store, project, { root, format: fmt, reader: { owner: true }, words: false });
   const targetName = name || ledger.current;
   const film = working ? null : ledger.films.find((f) => f.name === targetName) ?? null;
-  const fps = manifest?.fps || DEFAULT_FPS;
+  const fps = manifest?.fps || fmt?.fps || DEFAULT_FPS; const rate = manifest?.rate ?? fmt?.fps_rate ?? DEFAULT_FPS_RATE;
 
   const assetOf = clipOfRow(store, project, root);
 
@@ -422,9 +434,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
       const partStartFrames = Number.isFinite(part.starts) ? part.starts : cursorFrames;
       let maxRecOut = 0;
       if (part.file && fs.existsSync(part.file)) {
-        const text = fs.readFileSync(part.file, 'utf8'); const used = outside ? readUsed(text, { rate: manifest?.rate }) : null;
-        const parsed = parseEditTableTsv(used ? usedTable(used).text : text, { part: part.name });
-        for (const r of parsed.rows) {
+        for (const r of rowsOfPart({ name: part.name, list: part.file }, { rate })) {
           if (lists && r.kind === 'snd' && r.role !== 'music' && r.rec_out > r.rec_in && Number.isFinite(r.src_in) && r.level_db !== 'mute' && !(r.level_db <= -90)) { const asset = assetOf(r.file || '', r.media || ''); if (asset) voices.push({ asset, in_s: r.src_in, at_s: round6((partStartFrames + r.rec_in) / fps), end_s: round6((partStartFrames + r.rec_out) / fps) }); }
           if (r.kind !== 'pic' && r.kind !== 'title' && r.kind !== 'gap') continue;
           if (r.lane && r.lane !== 0 && !(over && r.kind === 'pic')) continue;
@@ -507,7 +517,7 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
     video_url: media ? `/api/board/sent-films/video?project=${encodeURIComponent(project)}&name=${encodeURIComponent(targetName)}` : null,
     phone_size_bytes: media?.size_bytes ?? null,
     parts: partsOut,
-    ...(lists ? { clip_of: assetOf, voices } : {}),
+    ...(lists ? { rate, clip_of: assetOf, voices } : {}),
     shots,
     pins: targetName ? sentFilmWatchPins(store, project, targetName) : [],
     ...(at ? { at } : {}),

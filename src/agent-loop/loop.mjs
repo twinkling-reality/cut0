@@ -20,10 +20,13 @@ import { createBrief } from './brief.mjs';
 import { createStands } from './stands.mjs';
 import { createWakes } from './wakes.mjs';
 import { createHandOver } from './hand-over.mjs';
+import { cutSays } from './cut-told.mjs';
 import { fitting, listed, plural, safeWords } from './words.mjs';
 import { moreLine } from './ask.mjs';
 import { hearsByItself, toldBeside } from './connection.mjs';
 import { idsOf } from '../links.mjs';
+import { problemsAt } from '../problems.mjs';
+import { cutUsed } from '../work-folders/edit-names.mjs';
 import { SIGN_IN_LINE } from './lines.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 
@@ -65,7 +68,7 @@ export const LOOP_TOOLS = Object.freeze(['turn_news', 'version_faults', 'session
 // Such a call as the activity log keeps it: no path of a file, and no id of a session.
 export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
   ...(a.helper ? { helper: true } : {}), ...(Array.isArray(a.files) ? { files: a.files.length } : {}),
-  ...(typeof a.version === 'string' ? { version: a.version.slice(0, 40) } : {}), ...(typeof a.at === 'string' ? { at: a.at.slice(0, 10) } : {}), ...(a.wait === true ? { wait: true } : {}),
+  ...(typeof a.version === 'string' ? { version: a.version.slice(0, 40) } : {}), ...(typeof a.cut === 'string' ? { cut: true } : {}), ...(typeof a.at === 'string' ? { at: a.at.slice(0, 10) } : {}), ...(a.wait === true ? { wait: true } : {}),
 } : {});
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
@@ -448,7 +451,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     // that stands in its answer already. beside: it goes with the answer of another tool, for a chat that does
     // not hear by itself: for one that does there is nothing.
     version_faults(ctx, a = {}) {
-      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at', 'said', 'beside'], { what: 'version_faults' });
+      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cut', 'cwd', 'at', 'said', 'beside'], { what: 'version_faults' });
       if (bad.length) throw new Refusal(bad);
       if (a.beside !== undefined && typeof a.beside !== 'boolean') throw new Refusal({ field: 'beside', fix: 'beside is true or left out.' });
       ran(ctx, a);
@@ -462,11 +465,13 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (a.files !== undefined && !(Array.isArray(a.files) && a.files.length <= MOST_FILES && a.files.every(text))) throw new Refusal({ field: 'files', fix: `files is a list of up to ${MOST_FILES} file paths.` });
       if (a.cwd !== undefined && !text(a.cwd)) throw new Refusal({ field: 'cwd', fix: 'cwd is the folder the agent works in.' });
       if (a.version !== undefined && !/^b\d+$/.test(a.version)) throw new Refusal({ field: 'version', fix: 'version is the id of a version, such as b12.' });
+      if (a.cut !== undefined && !(text(a.cut) && a.cut.length <= 200 && a.at === undefined)) throw new Refusal({ field: 'cut', fix: 'cut is the name of a whole cut that was sent, and goes without at.' });
       if (a.at !== undefined && !['step', 'helper', 'end'].includes(a.at)) throw new Refusal({ field: 'at', fix: 'at is "step", "helper" or "end", or left out.' });
       if (a.said !== undefined && !(typeof a.said === 'string' && a.said.length <= 200)) throw new Refusal({ field: 'said', fix: 'said is the ids of the cut0 address in your answer to the person, such as b3-b4, and film for the address of the film.' });
       const w = who(ctx, a);
       if (!w) return a.at ? QUIET : { text: 'cut0 does not know which film this is about: no film is given to this key yet.' };
       if (a.session) wakes.began(w.lane, w.session);
+      if (a.cut) return Promise.resolve(graph.read(problemsAt(encodeURIComponent(w.project), encodeURIComponent(a.cut)), null, true)).then((r) => ({ text: clean(cutSays(w.project, r)) }));
       const looked = (a.files ?? []).map((f) => outside(() => follows?.look?.(w.project, f) ?? null));
       if (a.at) saveApart(w, a.files ?? [], looked, a.cwd);
       const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
@@ -485,8 +490,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const c = checked(w, named, { asked: true });
         wrong.push(...[...downAmong(w.project, named)].map(([id, x]) => stands.downLine(id, x)));
         wrong.push(apart(w, named, true).text);
+        // Of a film made outside cut0 what its songs do, and what is found in the whole of it, stands at its cut.
+        const cuts = [...new Set(named.map((id) => cutUsed(follows?.fileOf?.(w.project, id)?.file ?? '')).filter(Boolean))].map((name) => `The whole of it, with each place where one song gives way to another: ${problemsAt(encodeURIComponent(w.project), encodeURIComponent(name))}`);
         const none = !c.text && !wrong.some(Boolean);
-        return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text), c.heard);
+        return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text, ...cuts), c.heard);
       }
       // A chat cut0 was joined to while it ran, and a helper nobody briefed: what it starts with, now.
       const gave = handed(w);

@@ -9,16 +9,16 @@
 //
 // Only what was measured is said. A clip in which nobody listened for words yet can hold some, so a wait over its sound is not said to be
 // one; a clip in which no face was looked for has none that is counted. `checked` says which of it is left out for that.
-import fs from 'node:fs';
 import { copyIndexOf } from './copies.mjs';
 import { formatClock } from './clock.mjs';
-import { parseEditTableTsv } from './edit-table-parse.mjs';
+import { isMusicRow } from './edit-table.mjs';
 import { facesOfFrame } from './face-box.mjs';
 import { laughsOfFilm } from './footage/laughs.mjs';
 import { projectClipProfiles } from './footage/profile-cache.mjs';
-import { knownOfClip } from './known.mjs';
+import { spokenIn } from './known.mjs';
 import { markAt, marksOf } from './loudness-marks.mjs';
 import { momentsIn } from './moments-read.mjs';
+import { rowsOfPart } from './sent-films.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { clipSignals } from './shot-signals.mjs';
 
@@ -37,10 +37,11 @@ export function sceneProblems(store, project, tl, reader, { size = { width: 1920
   const { canonicalOf } = copyIndexOf(store, project); const one = (id) => canonicalOf.get(id) ?? id; const found = []; const less = [];
   const partAt = (s) => tl.parts.find((p) => s >= p.start_s - 1e-6 && s < p.end_s - 1e-6)?.name ?? null;
   const say = (check, at_s, says, clips = []) => found.push({ source: 'scene', check, at_s, part: partAt(at_s), says, clips: [...new Set(clips)] });
-  const rows = tl.parts.filter((p) => p.list && fs.existsSync(p.list)).flatMap((p) => parseEditTableTsv(fs.readFileSync(p.list, 'utf8')).rows.filter((r) => ['pic', 'snd'].includes(r.kind) && r.rec_out > r.rec_in && r.src_out > r.src_in).map((r) => {
+  const rows = tl.parts.flatMap((p) => rowsOfPart(p, tl).filter((r) => ['pic', 'snd'].includes(r.kind) && r.rec_out > r.rec_in && r.src_out > r.src_in).map((r) => {
     const from = p.start_s + r.rec_in / tl.fps; const to = p.start_s + r.rec_out / tl.fps; const level = r.level_db === 'mute' ? -Infinity : Number(r.level_db) || 0; const marks = marksOf(r.keys);
-    return { r, asset: tl.clip_of(r.file, r.media), pic: r.kind === 'pic', from, to, rate: (r.src_out - r.src_in) / (to - from), gain: (t) => level + markAt(marks, (t - p.start_s) * tl.fps) };
-  })).filter((x) => x.asset && reader.shown({ asset: x.asset, in_s: x.r.src_in, out_s: x.r.src_out }));
+    return { r, asset: tl.clip_of(r.file, r.media), music: isMusicRow(r), pic: r.kind === 'pic', from, to, rate: (r.src_out - r.src_in) / (to - from), gain: (t) => level + markAt(marks, (t - p.start_s) * tl.fps) };
+  })).filter((x) => (x.asset ? reader.shown({ asset: x.asset, in_s: x.r.src_in, out_s: x.r.src_out }) : x.music));
+  const spoken = spokenIn(store, project, reader);
   const signals = (id, name) => clipSignals(store.db, project, id).values.get(name) ?? null;
   // Where a second of a clip plays: only what is seen, or only what is heard.
   const plays = (asset, a, b, how) => rows.flatMap((x) => {
@@ -55,12 +56,12 @@ export function sceneProblems(store, project, tl, reader, { size = { width: 1920
   function waits() {
     const songs = new Set(projectSongMaps(store, project, {}, reader).songs.map((s) => s.asset)); const busy = []; const open = [];
     for (const x of rows) {
-      if (x.r.role === 'music' || (!x.pic && songs.has(x.asset))) {
+      if (x.music || (!x.pic && songs.has(x.asset))) {
         // A song stands in the list and is faded out, or is silent there: it is heard where its own loudness and its level say so.
-        const loud = signals(x.asset, 'loudness.momentary'); let from = null; const heard = (t) => { const g = x.gain(t); const l = loud?.values?.[Math.round((x.r.src_in + (t - x.from) * x.rate - (loud.t0 ?? 0)) / loud.step)]; return g > -40 && (!Number.isFinite(l) || l + g > SILENT_LUFS); };
+        const loud = x.asset && signals(x.asset, 'loudness.momentary'); let from = null; const heard = (t) => { const g = x.gain(t); const l = loud?.values?.[Math.round((x.r.src_in + (t - x.from) * x.rate - (loud.t0 ?? 0)) / loud.step)]; return g > -40 && (!Number.isFinite(l) || l + g > SILENT_LUFS); };
         for (let t = x.from; t < x.to; t += STEP_S) { if (heard(t)) from ??= t; else if (from !== null) { busy.push([from, t]); from = null; } } if (from !== null) busy.push([from, x.to]);
       } else if (x.gain((x.from + x.to) / 2) >= HEARD_DB) {
-        const words = plainWords(x.asset); if (words === null) { open.push([x.from, x.to]); continue; }
+        const words = spoken(x.asset)?.at ?? null; if (words === null) { open.push([x.from, x.to]); continue; }
         for (const [a, b] of words) if (b > x.r.src_in && a < x.r.src_out) busy.push([x.from + (Math.max(a, x.r.src_in) - x.r.src_in) / x.rate, x.from + (Math.min(b, x.r.src_out) - x.r.src_in) / x.rate]);
       }
     }
@@ -68,12 +69,6 @@ export function sceneProblems(store, project, tl, reader, { size = { width: 1920
     if (open.length) less.push('the longest wait is looked for only where the words of the clips were written down');
     const long = quiet.filter(([a, b]) => b - a >= WAIT_S).sort((x, y) => y[1] - y[0] - (x[1] - x[0])); if (!long.length) return; const [a, b] = long[0];
     say('long_wait', a, `The longest wait without a word or music is ${r1(b - a)} s, ${clock(a)} to ${clock(b)}${long.length > 1 ? `; ${long.length - 1} more ${long.length === 2 ? 'is' : 'are'} ${WAIT_S} s or longer (${long.slice(1, 4).map(([x, y]) => `${r1(y - x)} s at ${clock(x)}`).join(', ')})` : ''}.`);
-  }
-  // The stretches of a clip in which words were heard, or null where nobody listened for them.
-  function plainWords(id) {
-    if (plainWords.of?.has(id)) return plainWords.of.get(id); plainWords.of ??= new Map(); const k = knownOfClip(store, project, id, reader); const none = !k || ['not_listened', 'not_readable', undefined].includes(k.words);
-    const list = none ? null : store.db.prepare("SELECT in_s, out_s FROM observations WHERE project = ? AND asset = ? AND name = 'speech.text' AND in_s IS NOT NULL AND run = (SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'speech.text' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC LIMIT 1)").all(project, id, project, id).map((r) => [r.in_s, r.out_s]);
-    plainWords.of.set(id, list); return list;
   }
 
   // ---------- faces ----------

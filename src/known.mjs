@@ -14,6 +14,7 @@
 //   knownOfClip(store, project, asset, reader)   { stills, motion, words, lines?, unsure?, person } of one clip, or null
 //   knownOfHappenings(store, project, reader)    Map(a happening's name -> the counts of its clips, with person: whether they said what happens)
 //   knownOf(store, project, reader, among)       the counts of these clips (a Set of files), or of the film
+//   spokenIn(store, project, reader)             (file) -> where words are heard in it, or null where nobody listened
 //   knownLine(counts), clipLine(known), shortLine(counts)   the same in words, for an agent; clipTold(known) in fields; tinyLine(counts) in signs
 //
 // A clip is one shot with all its other files, as the happenings count them: clips and photos, and no file that is sound alone. One that
@@ -21,6 +22,7 @@
 // agent is told how many a person confirmed, and nothing here says what they wrote.
 import { OWNER_READER } from './footage/common.mjs';
 import { NOT_MEASURED, doubtsOf, unsureOf } from './footage/doubt.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { groupsOf, readHappenings, seenByClip } from './happenings.mjs';
 import { heardRange, overlaps } from './holds.mjs';
 import { answeredClips } from './clip-questions/answers.mjs';
@@ -107,6 +109,19 @@ export function knownOfHappenings(store, project, reader = OWNER_READER) {
 export function knownOfClip(store, project, asset, reader = OWNER_READER) {
   const a = all(store, project, reader); const k = a.of.get(asset); if (k) return k; if (store.getAsset?.(asset)?.type !== 'audio' || !a.words.has(asset)) return null;
   return { asset, sound: true, ...wordsKnown([asset], a.words, a.sure) };
+}
+
+// Where words are heard in a clip, by its id, for who asks of a few clips and not of the film: { at: [[from_s, to_s]], unclear? }, unclear where
+// a voice is heard of which no word was understood, or null where nobody listened to it. Not the words. Of a clip in several files those
+// count that were written down in any of them.
+export function spokenIn(store, project, reader = OWNER_READER) {
+  const words = wordsByClip(store, project, { owner: !!reader.owner }); const { siblingsOf } = copyIndexOf(store, project); const of = new Map();
+  const lines = store.db.prepare("SELECT in_s, out_s FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text' AND in_s IS NOT NULL AND run = (SELECT run FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'speech.text' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC LIMIT 1)");
+  const one = (id) => {
+    if (store.getAsset(id)?.type === 'image') return { at: [] }; const files = [id, ...(siblingsOf.get(id) ?? []).filter((x) => x !== id)]; const has = (...states) => files.find((f) => states.includes(words.get(f)?.state));
+    const talk = has('talk'); if (talk) return { at: lines.all(project, talk).map((r) => [r.in_s, r.out_s]) }; return has('nobody', 'no_sound') ? { at: [] } : has('unclear') ? { at: [], unclear: true } : null;
+  };
+  return (id) => { if (!of.has(id)) of.set(id, one(id)); return of.get(id); };
 }
 
 // ---------- in words ----------

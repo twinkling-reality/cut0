@@ -44,16 +44,17 @@ export function sentenceAt(store, project, asset, a, b) {
 }
 
 // What is heard in a clip between two times, where the sound measured there has a name everybody uses: "the water".
-const NAMES = { water: 'the water', waterfall: 'the water', ocean: 'the water', sea_waves: 'the waves', stream_burbling: 'the water', rain: 'the rain', wind: 'the wind', bird: 'the birds', bird_vocalization: 'the birds', bird_chirp_tweet: 'the birds', laughter: 'the laughing', giggling: 'the laughing', belly_laugh: 'the laughing', singing: 'the singing', applause: 'the clapping', cheering: 'the cheering', crowd: 'the crowd', dog_bark: 'the dog', dog: 'the dog', fire: 'the fire', fire_crackle: 'the fire', thunder: 'the thunder', church_bell: 'the bell', car_passing_by: 'the cars', traffic_noise: 'the traffic', train: 'the train', engine: 'the engine', boat_water_vehicle: 'the boat', footsteps: 'the steps', person_walking: 'the steps' };
+const NAMES = { water: 'the water', waterfall: 'the water', ocean: 'the water', sea_waves: 'the waves', stream_burbling: 'the water', rain: 'the rain', wind: 'the wind', bird: 'the birds', bird_vocalization: 'the birds', bird_chirp_tweet: 'the birds', laughter: 'the laughing', giggling: 'the laughing', belly_laugh: 'the laughing', singing: 'the singing', applause: 'the clapping', cheering: 'the cheering', crowd: 'the crowd', dog_bark: 'the dog', dog: 'the dog', fire: 'the fire', fire_crackle: 'the fire', thunder: 'the thunder', church_bell: 'the bell', car_passing_by: 'the cars', traffic_noise: 'the traffic', train: 'the train', engine: 'the engine', boat_water_vehicle: 'the boat', footsteps: 'the steps', person_walking: 'the steps', door: 'the door', door_slam: 'the door', door_sliding: 'the door' };
 const SURE = 0.4;
-export function soundAt(store, project, asset, a, b) {
-  if (store.heldOf(asset)) return null;
+// sure: from how sure the model that listened has to be of it. All of them, the surest first.
+export function soundsAt(store, project, asset, a, b, { sure = SURE } = {}) {
+  if (store.heldOf(asset)) return [];
   const row = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'sound.windows' ORDER BY event DESC LIMIT 1").get(project, asset);
   let list = [];
-  try { list = JSON.parse(row?.value ?? '{}').windows ?? []; } catch { return null; }
+  try { list = JSON.parse(row?.value ?? '{}').windows ?? []; } catch { return []; }
   const sum = {};
   const in_ = list.filter((w) => w.t < b && w.t + (w.d ?? 1) > a);
   for (const w of in_) for (const [id, p] of w.top ?? []) if (NAMES[id]) sum[NAMES[id]] = Math.max(sum[NAMES[id]] ?? 0, p);
-  const [best] = Object.entries(sum).sort((x, y) => y[1] - x[1]);
-  return best && best[1] >= SURE ? best[0] : null;
+  return Object.entries(sum).filter(([, p]) => p >= sure).sort((x, y) => y[1] - x[1]).map(([name]) => name);
 }
+export const soundAt = (store, project, asset, a, b) => soundsAt(store, project, asset, a, b)[0] ?? null;

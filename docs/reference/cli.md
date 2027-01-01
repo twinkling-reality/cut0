@@ -651,13 +651,14 @@ place of its token.
 ## check
 
 ```sh
-cut0 check <version file | version id> [--lane <chat>]
+cut0 check <version file | version id | name of a cut> [--lane <chat>]
 cut0 check --at step|end --session <id> [--helper <id>] [--wait] [<file> ...]
 ```
 
 What is wrong with a version: the rule and the time it is broken at, a kept shot that is gone, a locked
 part that changed, no preview movie, and the form to give a reason in where the version or a shot has none. The first form says everything, as often as it
-is asked. The second is for an agent's program, after a step and at the end of a turn: only what this
+is asked. With the name of a whole cut that was sent (`cut0 check lake-v2`) it says where one song gives way to another, each place with its
+seconds, what is to be put right first, and the address where the rest stands, and it waits as long as that takes. The second is for an agent's program, after a step and at the end of a turn: only what this
 session was not told, of the files named and of what it saved, and nothing when nothing is wrong. A busy cut0 has 1.5 seconds,
 or up to a minute with `--wait`. With `--at end`, no answer in that time is said on stderr, and the command still ends with 0.
 Of a version the person turned down, and of an older one, the second form says nothing. The first says so before it says what is wrong

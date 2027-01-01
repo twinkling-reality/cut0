@@ -17,6 +17,10 @@ import { adopt } from './heavy/job.mjs';
 import { HEAD_BYTES, imageTypeOf } from './image-type.mjs';
 import { ON_CHIP, endsIt, faulty, halves, picturesTo, scaled, shapeOf } from './on-chip.mjs';
 
+// A GoPro writes one recording twice under one number: GX010532.MP4, or GH, and beside it a small one, GL010532. The names, without an
+// ending and in small letters, that the other one of such a file may have.
+export const goproTwins = (stem) => { const m = /^g([xhl])(\d{6})$/.exec(stem); return m ? ['x', 'h', 'l'].filter((k) => k !== m[1]).map((k) => `g${k}${m[2]}`) : []; };
+
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
 export const AUDIO_EXT = new Set(['.wav', '.aif', '.aiff', '.mp3', '.m4a', '.flac', '.caf', '.aac', '.ogg', '.opus']);

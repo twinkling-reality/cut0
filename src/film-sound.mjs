@@ -40,6 +40,14 @@ export async function loudOf(file) {
   return h.along();
 }
 
+// How loud it is from a to b, in LUFS: the mean of what lies in it whole, null where that is not known. Silence counts as FLOOR_LUFS.
+export const FLOOR_LUFS = -70;
+export function loudIn(loud, a, b) {
+  if (!loud) return null; const at = (s) => (s - loud.t0) / loud.step; let sum = 0; let n = 0;
+  for (let i = Math.max(0, Math.ceil(at(a + 0.2) - 1e-6)); i <= Math.min(loud.values.length - 1, Math.floor(at(b - 0.2) + 1e-6)); i++) { const v = loud.values[i]; sum += 10 ** (Math.max(FLOOR_LUFS, Number.isFinite(v) ? v : FLOOR_LUFS) / 10); n++; }
+  return n ? 10 * Math.log10(sum / n) : null;
+}
+
 const markOf = (file) => { try { const st = fs.statSync(file); return st.isFile() ? { bytes: st.size, time: Math.round(st.mtimeMs) } : null; } catch { return null; } };
 export function writeSound(to, movie, loud) {
   const of = markOf(movie);

@@ -67,7 +67,8 @@ import { firstOf } from './read-parts.mjs';
 import { BEST, BESIDE, IN_LINES } from './footage/short.mjs';
 import { MORE_COME, NOTHING } from './footage/looked.mjs';
 import { findingClips } from './kit/files-in.mjs';
-import { problemsOfCut } from './problems-cut.mjs';
+import { problemsOfCut, songChangesOf } from './problems-cut.mjs';
+import { cutUsed } from './work-folders/edit-names.mjs';
 import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
 import { askMap } from './ask-map.mjs';
 import { askTool } from './tool-list.mjs';
@@ -1492,12 +1493,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const out = (all) => (limit || rest ? all : problemsForAgent(all, BUDGET.problems));
       store.needProject(proj);
       const cut = filmCut?.playing(proj, version) ?? null;
-      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, songs: filmCut?.songs ?? null, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
+      const loud = filmShape?.loud ? (name) => filmShape.loud(proj, name) : null;
+      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, songs: filmCut?.songs ?? null, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null, loud }).then(out);
       if (!/^(?:[bx]\d+|sc\d+|a[0-9a-f]{16}|film)$/.test(version)) {
         const cuts = readSentLedger(store, proj, { reader: who }).films.map((x) => x.name);
         throw new Refusal({ field: 'version', fix: `${JSON.stringify(version)} is no cut that was sent${cuts.length ? ` (the newest: ${cuts.slice(-5).join(', ')})` : ', and none was sent yet'}, and no version of a part ("b12", from cut0://story/${proj}).` }, 404);
       }
-      return out(problemsOf(store, proj, version, { limit, reader: who }));
+      const own = problemsOf(store, proj, version, { limit, reader: who }); const list = filmCut?.listOf(proj, version)?.list; const of = list ? cutUsed(list) : null;
+      return of && filmCut.songs ? songChangesOf(store, proj, of, { reader: who, songs: filmCut.songs, loud }).then((at) => out({ ...own, cut: problemsAt(proj, of), checked: { ...own.checked, 'song changes': at.checked }, ...(at.song_changes.length ? { song_changes: at.song_changes } : {}) })) : out(own);
     }
     if (uri.startsWith('cut0://critic/')) {
       const qIdx = uri.indexOf('?');

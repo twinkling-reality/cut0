@@ -205,6 +205,9 @@ const told = new WeakMap();
 const iso = (s, zone) => new Date((s + zone * 60) * 1000).toISOString().slice(0, 19);
 const MOST_S = 6;
 
+// Somebody by the key they have in a line, as this reader may know them.
+const personAs = (state, project, reader) => (k) => { const p = personOf(state, k); if (!p) return null; const may = p.name && (reader.owner || p.name_by !== 'person' || reader.seen(project, p.name_class ?? 'P')); return { key: p.key, looks: p.looks, name: may ? p.name : null }; };
+
 // All happenings of a film as this reader may know them, in the form both the page and an agent get.
 export function readHappenings(store, project, reader = OWNER_READER) {
   const worked_out = groupsOf(store, project); const key = `${store.head?.()?.hash ?? ''}|${readerKey(reader, project)}|${reader.lane ?? ''}`;
@@ -212,7 +215,7 @@ export function readHappenings(store, project, reader = OWNER_READER) {
   const { groups, state, items } = worked_out; const owner = !!reader.owner;
   const longs = new Map(items.flatMap((x) => x.files.map((f) => [f, x.dur]))); const { lines, stretches } = linesOf(store, project, reader, (a) => longs.get(a) ?? 0);
   const profiles = projectClipProfiles(store, project, reader);
-  const person = (k) => { const p = personOf(state, k); if (!p) return null; const may = p.name && (owner || p.name_by !== 'person' || reader.seen(project, p.name_class ?? 'P')); return { key: p.key, looks: p.looks, name: may ? p.name : null }; };
+  const person = personAs(state, project, reader);
   let places = null; const placeOf = (id) => { places ??= new Map(projectPlaces(store, project, { limit: Infinity }, reader).places.filter((x) => x.place && !/^geo:/.test(x.place) && x.source !== 'vlm_setting' && !x.inferred).map((x) => [x.asset, x.place])); return places.get(id) ?? null; };
   const out = [];
   for (const g of groups) {
@@ -320,6 +323,16 @@ export function seenTold(store, project, reader = OWNER_READER) {
       ...(own ? { seen: { what: own.what, ...(part ? { from_s: round2(part.from_s), to_s: round2(part.to_s) } : x.at_s !== null ? { at_s: x.at_s } : {}), ...(own.by === 'agent' ? {} : { by: saidBy(own) }), ...(x.wrong ? { wrong: x.wrong } : {}) } } : {}),
       ...says(asset, from, to), ...(lookedBy(x.by) || (from === null ? x.parts.some((p) => lookedBy(p.by)) : lookedBy(part?.by)) ? {} : { looked_at: false }),
     };
+  };
+}
+// What somebody who looked wrote of a clip, or of these seconds of it, for who asks of a few clips and not of the film: (asset, from, to) =>
+// { what, by } or null. No happening is worked out for it, which takes a while in a large film, and nothing a model wrote is in it.
+export function wroteOfClip(store, project, reader = OWNER_READER) {
+  const { siblingsOf } = copyIndexOf(store, project); const person = personAs(saidOf(store, project), project, reader); const { lines, stretches } = linesOf(store, project, reader, (id) => Number(store.getAsset(id)?.duration) || 0);
+  return (asset, from = null, to = null) => {
+    const files = [asset, ...(siblingsOf.get(asset) ?? []).filter((x) => x !== asset)]; const in_ = (p) => Math.min(p.to_s, to) - Math.max(p.from_s, from);
+    const part = from === null ? null : files.flatMap((f) => stretches.get(f) ?? []).filter((p) => lookedBy(p.by) && in_(p) > 0).sort((a, b) => in_(b) - in_(a))[0]; if (part) return { what: part.what, by: part.by };
+    const line = files.map((f) => lines.get(f)).filter((x) => lookedBy(x?.by)).sort((a, b) => RANK[b.by] - RANK[a.by] || (a.time < b.time ? 1 : -1))[0]; return line ? { what: line.raw ? withPeople(line.raw, person) : line.what, by: line.by } : null;
   };
 }
 // What nobody looked at yet: the happenings without words, and in the others the clips that came since.

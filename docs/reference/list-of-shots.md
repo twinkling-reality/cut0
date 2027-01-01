@@ -48,7 +48,24 @@ rope.mov	0:02	0:05.5
 `file` is the file's name, or its whole path where two clips have one name. A GoPro clip may go by either name the camera gives it: `GX010532.MP4`
 is taken for the small `GL010532.mp4` where cut0 has only that one. For a name cut0 does not know, the answer gives the files whose names come nearest.
  `from` and `to` are places in the clip, in seconds or as a clock.
-`film_from` and `film_to` may stand beside them, in seconds of the film, and then its shots stand where they play.
+`film_from` and `film_to` may stand beside them, in seconds of the film, and then its shots stand where they play. Where one piece runs
+into the next, that is taken for a cross-fade, and each ends and begins in the middle of it. One inside the time of another lies over it.
+
+Its songs stand in the same list, a line for each stretch of one, or in a small list of their own, `--songs songs.tsv`:
+
+```
+film_from	film_to	song	song_from
+0	18.5	songs/paper-boats.m4a	15
+18.5	50	songs/old-street.m4a	62.4
+```
+
+`song` is the file of the song itself, also where the film plays one that was made from it, and `song_from` is its second that is heard first.
+Where the film jumps inside a song a new line begins. `fade_in` and `fade_out` may say over how many seconds it comes up or goes down.
+The songs can be handed over later, with `--songs` and no `--list`. A list of pieces that is handed over again without songs keeps them.
+
+With its songs the answer says for each place where one gives way to another ([Where one song gives way to another](../explanation/media.md#where-one-song-gives-way-to-another)) how long no song plays, how much louder or quieter the film gets, how long it is until the full hit, how
+the old song was left, what else is heard there and which pictures stand before and after it. `cut0 check lake-v2` and
+`cut0://problems/<film>/lake-v2` say it again, with the ids of songs and clips in place of their names.
 
 `cut0 kit used . --name lake-v2 --list used.tsv` keeps it as `film/v1/sent/lake-v2/USED.tsv`, and cut0 reads that as the version
 of the whole film. The movie is found by its name in the folder for previews, else say it with `--file`. The answer names the version, the files

@@ -121,18 +121,41 @@ test('what is refused says why, and nothing is kept', async () => {
   assert.match(own.err, /lake-v1 was made from lists of shots, and cut0 has those\./);
   const what = await handOver('--name', 'lake-v3', '--list', put('b.txt', 'just words\n'));
   assert.match(what.err, /This is no list of used pieces\. A list has a line for each piece/);
+  const songs = await handOver('--name', 'lake-v3', '--songs', put('d.txt', 'just words\n'));
+  assert.match(songs.err, /This is no list of songs\. A list of songs has a line for each stretch of one: film_from, film_to, song, song_from\./);
+  const first = await handOver('--name', 'lake-v9', '--songs', path.join(f.work, 'd.txt'));
+  assert.match(first.err, /cut0 does not know yet what lake-v9 plays\. Hand over the list of its pieces with its songs: --list used\.tsv\./);
   const unknown = await handOver('--name', 'lake-v3', '--list', put('c.txt', pieces(['x.mov', 1, 2])));
   assert.match(unknown.err, /cut0 knows none of the files in the list: x\.mov\. Nothing was kept\./);
   assert.match(fs.readFileSync(path.join(f.work, 'film/v1/sent/lake-v3/USED.tsv'), 'utf8'), /lamp/);
 });
 
-test('places in the film are kept where the list says them, and left out where two pieces are there at once', () => {
+test('places in the film are kept where the list says them, and left out where one piece has none', () => {
   const at = usedTable(readUsed(placed(['a.mov', 1, 3], ['b.mov', 0, 1])));
   assert.equal(at.placed, true);
   const again = readUsed(at.text);
   assert.deepEqual(again.rows.map((r) => [r.file, r.from, r.to, Math.round(r.at)]), [['a.mov', 1, 3, 0], ['b.mov', 0, 1, 2]]);
   assert.equal(usedTable(again).text, at.text, 'read again it is the same');
-  assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, 1, 3]]))).placed, false);
+  assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, '', '']]))).placed, false);
+});
+
+test('a piece that runs into the next one is a cross-fade, cut in its middle, and one inside the time of another lies over it', () => {
+  const list = usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 10, 14, 0, 4], ['b.mov', 20, 24, 3.6, 7.6], ['c.mov', 0, 1, 5, 6], ['d.mov', 0, 2, 7.6, 9.6]]), { rate: '30' }));
+  assert.deepEqual([list.placed, list.over, list.runs_into.map((x) => [Math.round(x.at_s * 100) / 100, x.s])], [true, 1, [[3.8, 0.4]]]);
+  const again = readUsed(list.text); assert.deepEqual(again.rows.map((r) => [r.file, r.from, r.to, r.at, r.till, r.lane ?? 0].map((x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x))), [['a.mov', 10, 13.8, 0, 3.8, 0], ['b.mov', 20.2, 24, 3.8, 7.6, 0], ['c.mov', 0, 1, 5, 6, 1], ['d.mov', 0, 2, 7.6, 9.6, 0]]);
+  assert.equal(usedTable(again).text, list.text, 'read again it is the same');
+});
+
+test('a film with cross-fades keeps its seconds, what its list names as the camera does is found, and its songs are said to be missing until they are handed over', async () => {
+  put('renders/lake-v7.mp4', 'a film', 2); const list = table(['file', 'from', 'to', 'film_from', 'film_to'], [['boat.mov', 1, 5, 0, 4], ['GX010532.MP4', 2, 6, 3.6, 7.6], ['gull.mov', 1, 3, 7.6, 9.6]]);
+  const r = await handOver('--name', 'lake-v7', '--file', path.join(f.work, 'renders/lake-v7.mp4'), '--list', put('used7.txt', list)); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^lake-v7 has its list: 3 pieces of 3 clips cut0 knows\.\n1 piece runs into the next one, over up to 0\.4 s \(at 3\.8 s of the film\): that is taken for a cross-fade, and cut in its middle\.$/m);
+  const tl = readSentFilmTimeline(f.d.store, P, { name: 'lake-v7' }); assert.deepEqual(tl.shots.map((s) => [called.get(s.asset) ?? s.asset, Math.round(s.film_in_s * 10) / 10, Math.round(s.film_out_s * 10) / 10]), [['boat', 0, 3.8], ['a0000000000008801', 3.8, 7.6], ['gull', 7.6, 9.6]]);
+  const p = await read(`cut0://problems/${P}/lake-v7`); for (const k of ['songs', 'song changes']) assert.match(p.checked[k], /^not checked: the list of this film names no song\. cut0 kit used \. --name <cut> --songs <list> hands over/); assert.match(p.line, /Not checked: [^.]*songs, song changes/); assert.equal(p.parts[0].version, /In cut0 it is (b\d+)\./.exec(r.out)[1], 'the version of its list is the one it plays');
+  // A song cut0 has no file of is kept with its seconds, and is never named to an agent.
+  const s = await handOver('--name', 'lake-v7', '--songs', put('songs7.txt', table(['film_from', 'film_to', 'song', 'song_from'], [[0, 4, 'songs/paper-boats.m4a', 10], [5, 9, 'songs/old-street.m4a', 0], [9, 8, 'songs/old-street.m4a', 0]]))); assert.equal(s.code, 0, s.err);
+  assert.match(s.out, /and 2 stretches of 2 songs\.\n[^]*1 line of the songs was left out: line 3, it does not say from when to when in the film\./); assert.match(s.out, /cut0 has no song of this name, so how it begins and ends is not known: paper-boats\.m4a, old-street\.m4a\./); assert.match(s.out, /\n0:05\.0, old-street\.m4a after paper-boats\.m4a\n {2}No song plays for 1 s before it, 0:04\.0 to 0:05\.0\./); assert.match(s.out, /Not measured: how loud the film is was not measured, as the film could not be listened to; cut0 has no file of 2 of these songs/);
+  const now = await read(`cut0://problems/${P}/lake-v7`); assert.match(now.song_changes[0].says, /^0:05\.0, a song cut0 has no file of after a song cut0 has no file of\./); assert.match(now.checked.songs, /^not checked: cut0 has no file of 2 of its songs, so nothing is known of them$/); assert.ok(!/paper-boats|old-street/.test(JSON.stringify(now)));
 });
 
 test('a clip that comes back within seconds is said of a list that was handed over too, where it says when each piece plays', async () => {

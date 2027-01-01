@@ -13,11 +13,11 @@ import path from 'node:path';
 import { answersOn } from './agent-loop/stands.mjs';
 import { listed, plain, quoted } from './agent-loop/words.mjs';
 import { copyIndexOf } from './copies.mjs';
-import { isMusicRow, parseEditTableTsv } from './edit-table.mjs';
+import { isMusicRow } from './edit-table.mjs';
 import { toldIn } from './kit/lay-story.mjs';
 import { parseNoteOrigin } from './note-origin.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
-import { partsKept, readSentFilmTimeline } from './sent-films.mjs';
+import { partsKept, readSentFilmTimeline, rowsOfPart } from './sent-films.mjs';
 import { chosenOf, happenings, idsNow, sameOrder, standsAs, storyRows } from './stories.mjs';
 import { filmSong, filmSongs, namedSongs } from './film-songs.mjs';
 import { plannedStory, songNames } from './story-plan.mjs';
@@ -76,7 +76,7 @@ function saidIn(store, project) {
 // The songs of a cut, each once, where it comes in first: { asset, name, names, at_s }. name: its file's, without the end.
 export function songsInCut(store, project, tl, labelOf = songNames(store, project)) {
   const out = new Map();
-  for (const p of tl.parts.filter((x) => x.list && fs.existsSync(x.list))) for (const r of parseEditTableTsv(fs.readFileSync(p.list, 'utf8')).rows.filter(isMusicRow)) {
+  for (const p of tl.parts) for (const r of rowsOfPart(p, tl).filter(isMusicRow)) {
     const asset = tl.clip_of(r.file, r.media) ?? (store.inProject(project, r.media) || filmSong(store, project, r.media) ? r.media : null) ?? (r.file ? namedSongs(store, project, filmSongs(store, project), r.file)[0]?.media : null) ?? null; const file = path.parse(path.basename(r.file || '')).name; const label = asset ? labelOf(asset) : null; const name = bare(file || label || r.media);
     const at_s = p.start_s + (r.rec_in || 0) / tl.fps; const had = out.get(wordsOf(name));
     if (had) had.at_s = Math.min(had.at_s, at_s); else out.set(wordsOf(name), { asset, name, names: [...new Set([name, label].flatMap(called))], at_s });

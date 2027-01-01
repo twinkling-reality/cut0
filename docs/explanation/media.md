@@ -425,6 +425,21 @@ Of a cut that was sent, `cut0://problems` says from the same seconds where its s
 
 `cut0://song/<film>?for=<part>` goes the other way, from a scene to its song (`src/song-for-scene.mjs`). Each song is tried from its beginning, from every pause between its lines and every section, with every full hit on every moment that counts, and so that one of its own stops is the end of the scene. The place that measures best is told. Four things count the same: hits, words, ending and energy. In a made scene that was cut to one of two songs from its second 39.68, that song came first and was laid from 39.66. Whether a person would like it there is another question, which nothing here answers.
 
+### Where one song gives way to another
+
+For each place of a cut where a song begins after another one, or comes back after a while without it, cut0 tells what is heard and seen there (`src/song-changes.mjs`), in `song_changes` of `cut0://problems`, in `cut0 check <name of the cut>` and in the answer of `cut0 kit used`. It is measured and no fault, and nothing in it says whether the change is good.
+
+- How long no song plays before it, or how long both are heard. Under 0.3 s is no gap.
+- How much louder or quieter it comes in: its first second against the second before it, and against the last second of the old song. All three are LUFS of the finished film, never worked out from the files of the songs, and where the film was not listened to they are said to be not measured.
+- How long it is heard until its first full hit. Where it begins after a full hit and is within 3 dB of how loud it is after that, it is full from its first second.
+- How the old song was left: at its own end (also right after its last chord was struck), at a place where it can stop, between two lines, in a sung line, or where nothing of it ends. Somebody who sings for more than 8 s with no pause that was heard is said to be that, and not to be one line. Where the list of a film made outside does not say what is faded, cut0 listens for it: the film goes down by 6 dB in the last two seconds and the song by itself does not. A fade under other sound as loud is not heard, so it is said that none is heard, and never that there is none.
+- Whether somebody speaks in the gap, and which sounds cut0 heard in its clips, from 0.6 of how sure it can be. Of a film made outside that is what its clips have, and not that the film lets it be heard. Whether the gap is silent is measured in the film.
+- The pictures before it and with it, with the second of each clip and what a person or an agent saw in it, and how far the nearest cut is from the first note.
+
+A jump from one second of a song to another is no change. Where the film gets 6 dB louder or quieter at one, that is said with its second. So is a stretch of one song that is laid louder or quieter than the one before it: there only what the song itself does not do counts.
+
+On a film of 4:27 with five songs made outside cut0, the changes came out at the seconds that were measured before by laying the songs against the sound of the film, and the step a person had noticed inside one song was there with 12 dB. Nobody has checked the words on other films yet.
+
 ### A song at another length
 
 `cut0 kit song` (`src/song-cut.mjs`) makes a song shorter or longer by joining pieces of it. `cut0 kit lay` and `lay_shots` do the same where a

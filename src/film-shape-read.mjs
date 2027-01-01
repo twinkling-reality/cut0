@@ -15,7 +15,6 @@ import { Worker } from 'node:worker_threads';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { formatClock } from './clock.mjs';
 import { copyIndexOf } from './copies.mjs';
-import { parseEditTableTsv } from './edit-table-parse.mjs';
 import { cleanLabel, labelKey, SUBJECT_LABELS } from './footage/common.mjs';
 import { median, SHAPE, shapeSteps, soundEnd } from './film-shape.mjs';
 import { createFilmSound } from './film-sound.mjs';
@@ -25,7 +24,7 @@ import { parsePiecesTsv } from './kit/render-part.mjs';
 import { timeOfDay } from './local-time.mjs';
 import { kept } from './newest.mjs';
 import { namesFor, peopleOf } from './people.mjs';
-import { inferProjectRoot, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
+import { inferProjectRoot, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot, rowsOfPart } from './sent-films.mjs';
 import { setUpsIn, setUpsInLog, setUpsLine } from './set-ups.mjs';
 import { clipSignals } from './shot-signals.mjs';
 import { decodeEmbeddingBufInto } from './visual-search.mjs';
@@ -209,7 +208,7 @@ function soundOf(tl, lists, idOf, words, maps) {
 function listsOf(tl) {
   return tl.parts.map((part) => {
     let rows = [];
-    try { rows = part.list ? parseEditTableTsv(fs.readFileSync(part.list, 'utf8')).rows : []; } catch { /* its list is gone: nothing is known of it */ }
+    try { rows = rowsOfPart(part, tl); } catch { /* its list is gone: nothing is known of it */ }
     return { part, rows };
   });
 }
@@ -583,6 +582,11 @@ export function createFilmShape({ store, filmCut, dataDir = null, heavy = openGa
     ahead(ms = 2000) { if (!turn) { turn = setTimeout(() => { turn = null; hearNewest(); }, ms); turn.unref?.(); } },
     close() { clearTimeout(turn); sound.close(); },
     route: (p, q) => (p === '/api/board/film-cut/shape' ? shapeFor(q.get('project'), q.get('name') || null) : undefined),
+    // How loud a cut is along its length, for who measures at single seconds of it (song-changes.mjs): { loud }, or { why } where that is not known.
+    async loud(project, name) {
+      const from = filmCut.reader(project); const film = from.films.find((f) => f.name === name); const file = film ? from.file(name) : null; if (!file) return { why: 'cut0 finds no finished film of it' };
+      const loud = await sound.hear(soundCut(from.root, film, file, from.phone(name), from.cut(name).duration_s), { now: true }); return loud ? { loud } : { why: loud === null ? 'the film has no sound' : 'the film could not be listened to' };
+    },
     // For an agent: the same less the line that is drawn, which is for the eye.
     async read(project, name, reader) {
       const { line, ...shape } = await shapeFor(project, name, reader);

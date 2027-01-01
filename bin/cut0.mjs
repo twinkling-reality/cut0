@@ -114,7 +114,7 @@ const USAGE = `usage: cut0 <command> [options]
   brief      --project <id> [--scene <scene>] [--topics song,pace]
              [--session <id>] [--helper <id>] [--lane <chat>] [--wait]   (without a project: the short one a chat starts with;
                                              --wait gives a busy cut0 up to a minute)
-  check      <version file | version id> [--lane <chat>] [--wait]   (what is wrong with a version)
+  check      <version file | version id | name of a cut> [--lane <chat>] [--wait]   (what is wrong with a version or a whole cut, and how its songs change)
              --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
   run        [--keys <dir>] [--data <dir>] <command> [its arguments]
                                             (a heavy command, such as ffmpeg, inside the limits of Settings, This Mac:
@@ -146,7 +146,7 @@ const USAGE = `usage: cut0 <command> [options]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
              | loved [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
              | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
-             | used <dir> --name <ver> --list <file> [--file <movie>] [--project <id>]   (the pieces a film built elsewhere is made of)
+             | used <dir> --name <ver> --list <file> [--songs <file>] [--file <movie>] [--project <id>]   (the pieces and songs a film built elsewhere is made of)
              | voices <dir> [--since <cut>] [--project <id>]
              | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
              | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]

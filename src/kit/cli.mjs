@@ -343,12 +343,13 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
     }
 
     if (sub === 'used') {
-      const { handOver } = await import('./used.mjs'); const dir = args[0] ?? '.';
-      if (typeof a.list !== 'string') throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
-      let text; try { text = fs.readFileSync(a.list === '-' ? 0 : path.resolve(a.list), 'utf8'); } catch { throw new Said(`There is no list at ${a.list}.`); }
-      const out = await handOver(dir, { name: typeof a.name === 'string' ? a.name : null, text, movie: typeof a.file === 'string' ? a.file : null, store, project });
-      const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null;
-      emit(a, id ? { ...out, version: id, line: `${out.line}\nIn cut0 it is ${id}.` } : out);
+      const { handOver } = await import('./used.mjs'); const dir = args[0] ?? '.'; const given = (k) => typeof a[k] === 'string';
+      if (!given('list') && !given('songs')) throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
+      if (a.list === '-' && a.songs === '-') throw new Said('Only one of the two lists can be typed in: give the other one as a file.');
+      const textOf = (k) => { if (!given(k)) return null; try { return fs.readFileSync(a[k] === '-' ? 0 : path.resolve(a[k]), 'utf8'); } catch { throw new Said(`There is no list at ${a[k]}.`); } };
+      const out = await handOver(dir, { name: given('name') ? a.name : null, text: textOf('list'), songs: textOf('songs'), movie: given('file') ? a.file : null, store, project });
+      const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null; const { songs_line: songs, ...rest } = out;
+      emit(a, { ...rest, ...(id ? { version: id } : {}), line: [out.line, id && `In cut0 it is ${id}.`, songs && `\n${songs}`].filter(Boolean).join('\n') });
       return 0;
     }
 
