@@ -401,7 +401,8 @@ export function linesOf(out, { quoted = inQuotes, letters = 200 } = {}) {
 
 // ---------- the tool ----------
 
-export function tasteFor(a, { store, reader, quoted }) {
+// notShared: what the owner keeps back of a film, in one line, or null (door-graph.mjs). It is said first, so that "nothing" is not read as "none".
+export function tasteFor(a, { store, reader, quoted, notShared = () => null }) {
   const bad = unknownFields(a, Object.keys(TASTE_TOOL.inputSchema.properties), { what: 'taste' });
   if (bad.length) throw new Refusal(bad);
   checkProjectId(a.project, 'project');
@@ -409,5 +410,6 @@ export function tasteFor(a, { store, reader, quoted }) {
   if (!isStr(a.idea) || !a.idea.trim() || a.idea.length > 600) throw new Refusal({ field: 'idea', fix: 'idea is what you are about to make, in one sentence: "The photos of the trip fall onto a table, one for each of them".' });
   if (a.where !== undefined && a.where !== null && !WHERE.includes(a.where)) throw new Refusal({ field: 'where', fix: `where is one of ${WHERE.join(', ')}.` });
   if (a.film !== undefined && a.film !== null && !isStr(a.film)) throw new Refusal({ field: 'film', fix: 'film is the title of another film of theirs, as they said it.' });
-  return { project: a.project, ...likeBefore(store, a.project, { idea: a.idea.trim(), where: a.where ?? null, film: a.film ?? null }, { reader, quoted }) };
+  const kept = notShared(['records'], a.project);
+  return { project: a.project, ...(kept ? { not_shared: kept } : {}), ...likeBefore(store, a.project, { idea: a.idea.trim(), where: a.where ?? null, film: a.film ?? null }, { reader, quoted }) };
 }

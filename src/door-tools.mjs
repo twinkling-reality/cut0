@@ -91,7 +91,7 @@ export function createDoorTools({
 
     look_at_happenings(ctx, a = {}) { need(ctx, 'propose'); return lookAtHappenings(a, { store, env: env(ctx), reader: graph.reader() }); },
     lay_shots(ctx, a = {}) { need(ctx, 'read'); return layShots(a, { store, reader: graph.reader() }); },
-    taste(ctx, a = {}) { need(ctx, 'read'); return guard(tasteFor(a, { store, reader: graph.reader(), quoted: safeWords(carries).quoted })); },
+    taste(ctx, a = {}) { need(ctx, 'read'); return guard(tasteFor(a, { store, reader: graph.reader(), quoted: safeWords(carries).quoted, notShared: graph.notShared })); },
 
     async frame_lookup(ctx, a = {}) {
       need(ctx, 'read');

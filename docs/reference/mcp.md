@@ -384,7 +384,7 @@ private story records, come only when the owner shares them. See
 
 A read that leaves something out for one of the owner's switches says so in one line, `not_shared`,
 right after its `uri`: "What people say and private records are left out: the owner has not shared them
-for this film." `brief` and `lane_resume` have it too, the Markdown files have it under their title, and
+for this film." `brief`, `lane_resume` and `taste` have it too, the Markdown files have it under their title, and
 a session's first words (`session_brief`) end with it. Where a check needs the words that are said, the
 line names the checks that were not made; where a read looks for people by their faces and the owner has
 `vision.faces` off, it says that. The line is made from the switches, the key and the address alone. `acts`
