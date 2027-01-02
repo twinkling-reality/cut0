@@ -96,6 +96,58 @@ test('a file that is put right by hand is read as far as it can be, and never wr
   assert.equal(fs.readFileSync(path.join(f.film, TRIES_FILE), 'utf8'), '{ "tries": [');
 });
 
+test('written anew the file has all that was in it: what would be gone is named, and then nothing is written', async () => {
+  const f = made(() => [typed(0, 'hello')]); const file = path.join(f.film, TRIES_FILE);
+  const ok = { n: 1, at: at(1), part: 'Opening', files: [{ file: 'renders/opening-1.mp4', long_s: 12 }], said: [{ at: at(2), text: 'too slow' }] };
+  const one = (more) => ({ tries: [{ ...ok, ...more }] });
+  const put = (all) => { const text = JSON.stringify(all); fs.writeFileSync(file, text); return text; };
+  // Their words alone are understood as well.
+  for (const said of ['too slow', ['too slow', 'and my sister is crying'], [{ text: 'too slow' }]]) {
+    put(one({ said })); await f.shown();
+    assert.deepEqual([words(f.tries()[0]), f.tries()[0].said[0].at], [[said].flat().map((w) => w.text ?? w), at(1)]);
+  }
+  const movie = (more) => one({ files: [{ ...ok.files[0], ...more }] });
+  const cases = [
+    [one({ note: 'she asked for it again' }), 'tries[0].note'], [one({ from_s: 2 }), 'tries[0].from_s'],
+    [movie({ from_s: '0:04' }), 'tries[0].files[0].from_s'], [movie({ note: 'the phone one' }), 'tries[0].files[0].note'],
+    [one({ said: 7 }), 'tries[0].said[0]'], [one({ said: [{ at: 'on Sunday', text: 'no' }] }), 'tries[0].said[0]'], [one({ said: [{ words: 'no' }] }), 'tries[0].said[0]'],
+    [[ok], 'tries'], [{ tries: { 1: ok } }, 'tries'], ['none yet', 'tries'], [{ tries: [ok], chats: [] , ideas: ['The Boat First'] }, 'chats ideas'],
+  ];
+  for (const [given, field] of cases) {
+    const was = put(given);
+    assert.equal(readTries(f.film).wrong.map((w) => w.field).join(' '), field);
+    await assert.rejects(f.shown(), /so nothing was written into it/, field);
+    assert.equal(fs.readFileSync(file, 'utf8'), was, field);
+  }
+  // Empty is nothing: no field of it is missed.
+  put({ tries: [{ ...ok, told: '', note: '', after: null, said: [] }], chats: null });
+  await f.shown();
+  assert.equal(f.tries().length, 1);
+});
+
+test('while the folder of a film is away its tries stay as they were, and another folder found in its place has none of them', async (t) => {
+  const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, 'too slow')]);
+  await f.shown();
+  let root = f.film; const tries = createTries({ rootOf: () => root, projects: () => ['harbour'] });
+  const how = () => [tries.of('harbour').length, tries.films()];
+  assert.deepEqual(how(), [1, ['harbour']]);
+  const away = `${f.film}-away`; fs.renameSync(f.film, away); t.after(() => fs.rmSync(away, { recursive: true, force: true }));
+  assert.deepEqual(how(), [1, ['harbour']], 'the disk is not connected');
+  // Found again under another name, it is read from there, and what is taken away there is gone.
+  root = away; const later = createTries({ rootOf: () => root, projects: () => ['harbour'] });
+  assert.equal(later.of('harbour').length, 1);
+  fs.rmSync(path.join(away, TRIES_FILE));
+  assert.deepEqual([later.of('harbour'), later.films()], [[], []]);
+  // With another folder of the film in its place, in which nobody kept any.
+  const two = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.')]); await two.shown();
+  let found = two.film; const moved = createTries({ rootOf: () => found, projects: () => ['harbour'], rootMs: 0 });
+  assert.equal(moved.of('harbour').length, 1);
+  found = tmpDir('tries-other'); fs.renameSync(two.film, `${two.film}-away`);
+  assert.equal(moved.of('harbour').length, 1);
+  fs.renameSync(`${two.film}-away`, two.film);
+  assert.deepEqual(moved.of('harbour'), [], 'both are there: the film is where cut0 finds it now');
+});
+
 test('a folder that may not be looked into for a while keeps the tries it had, and nobody writes over them', { skip: process.getuid?.() === 0 && 'root may look into every folder' }, async (t) => {
   const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, 'too slow')]);
   await f.shown();

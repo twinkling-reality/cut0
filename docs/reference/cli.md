@@ -604,8 +604,8 @@ what stands there stays.
   says that an agent read it so, and what they press there themselves holds.
 - A movie of more than five minutes is a whole film and stands on the Film page. Here it is a try only by the seconds that are meant:
   `from_s` and `to_s` of that file in the list.
-- The list can be changed by hand. What cut0 cannot read in it is named, and until that is put right the page shows the others and this
-  command writes nothing into the file.
+- The list can be changed by hand. What cut0 cannot read in it, or has no place for, is named, and until that is put right the page shows the
+  rest and this command writes nothing into the file.
 
 ## call
 
