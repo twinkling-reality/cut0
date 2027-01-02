@@ -33,6 +33,7 @@ import { asMeasured, versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
 import { eventClass } from './private-source.mjs';
 import { hearsWords } from './word-cuts.mjs';
+import { wording } from './whose-words.mjs';
 
 // The fewest versions of a part that say more than what each of them was.
 export const FEWEST_VERSIONS = 3;
@@ -177,7 +178,7 @@ function createRuleHistory({ store }) {
       if (!text || !e.seen(r.class)) continue;
       if (d.resolution?.asset && !e.shown(d.resolution.asset, d.resolution.source_in_s, d.resolution.source_out_s)) continue;
       if (r.author === 'relayed') relayed.push(...[text, ...(d.source ?? []).map((s) => s?.quote)].filter(Boolean).map(plain));
-      out.push({ id: r.id, time: d.said_at ?? r.time, text, kind: r.kind, topics: parse(r.topics) ?? [] });
+      out.push({ id: r.id, time: d.said_at ?? r.time, text, ...wording(d), kind: r.kind, topics: parse(r.topics) ?? [] });
     }
     for (const r of q.said.all(project)) {
       r.class = eventClass(db, r.id, r.class);

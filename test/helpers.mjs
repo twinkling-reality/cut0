@@ -18,7 +18,7 @@ export const BIN_DIR = path.join(os.tmpdir(), 'cut0-test-bin');
 // No test reaches the person's own Claude Code or their keys, by any road: a stand-in that refuses is the
 // first claude on the PATH, here and in every command a test starts with this environment.
 process.env.PATH = [path.join(ROOT, 'test', 'fixtures', 'no-agent'), process.env.PATH].filter(Boolean).join(path.delimiter);
-for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ID']) delete process.env[k];
 // Stand-ins for the listen capture tool and the separation model (test/fixtures).
 export const STUB_CAPTURE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-capture.mjs')];
 // A name lookup that answers every name with a public documentation-free address, so no test asks DNS.
@@ -75,8 +75,9 @@ export async function startTestDaemon(name, opts = {}) {
   // in a reading (heavy.gate.memory, and pressure for the analysis), so results never depend on how busy the machine is.
   // Its media tools run behind the apps in front and on every core that is free: held to the few cores a busy
   // Mac leaves for later work, one step takes minutes. A test about those levels asks for them: qos: 'tier'.
-  // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs.
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, readerMs: null, pollMs: 100, loadLimit: Infinity, qos: null, pressure: async () => 1, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
+  // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs. It keeps no copy of a place of a film
+  // (places-kept.mjs) unless the test says how soon: placesMs.
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, readerMs: null, placesMs: null, pollMs: 100, loadLimit: Infinity, qos: null, pressure: async () => 1, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).
@@ -133,8 +134,11 @@ export async function ownerPost(d, what, body, extra = {}) {
 }
 export const bearer = (token) => ({ authorization: `Bearer ${token}` });
 export async function tool(d, token, name, args = {}) {
-  return request(`${d.api}/api/tools/${name}`, { method: 'POST', body: args, headers: bearer(token) });
+  return request(`${d.api}/api/tools/${name}`, { method: 'POST', body: name === 'relay' ? asTyped(args) : args, headers: bearer(token) });
 }
+// What the person says in a test is theirs, letter for letter, unless the test says whose it is: as `cut0 call relay` marks what it finds in
+// the chat (setup/call.mjs). A call with no mark at all is refused: test/whose-words.test.mjs.
+export const asTyped = (args) => (Array.isArray(args?.verdicts) ? { ...args, verdicts: args.verdicts.map((v) => (v && typeof v === 'object' && typeof v.text === 'string' && v.words_kind === undefined ? { ...v, words_kind: 'verbatim' } : v)) } : args);
 export async function mint(d, lane, scopes) {
   const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane, ...(scopes ? { scopes } : {}) }, headers: bearer(d.leadToken) });
   if (r.status !== 201) throw new Error(`mint ${lane}: ${r.status} ${r.text}`);

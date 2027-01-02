@@ -120,7 +120,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       default: if (parseMoment(p.origin)?.unsure) return ['no', `is not sure about ${say.moment(p.origin)}`]; return isChoice(p) ? ['pick', versionChosen(p) ? `chose ${say.version(versionChosen(p))} for the next cut` : 'chose which version of a part goes in the next cut'] : ['other', `left a note${say.moment(p.origin) ? ` on ${say.moment(p.origin)}` : ''}${on}${where}${say.placed(p.origin)}`];
     }
   }
-  const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
+  const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` An agent put it so: ${quoted(p.words.text)}`) : '');
 
   // One act, or one report, that cannot be told never keeps the rest from a chat: it is left out, the place
   // moves on past it, and the log says which it was, once, by its number, its kind and where it went wrong.

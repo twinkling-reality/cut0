@@ -103,7 +103,7 @@ function counted(clips) {
   const watched = clips.filter((k) => k.watched_by_agent); const how = howSaid(watched.map((k) => ({ how: typeof k.watched_by_agent === 'string' ? k.watched_by_agent : null })));
   const more = { motion_partly: by('motion', 'partly'), motion_nothing_measured: by('motion', 'nothing_measured'), words_not_measured: by('words', 'not_measured'), not_listened: by('words', 'not_listened'), not_readable: by('words', 'not_readable'), voice_without_words: by('words', 'no_words') };
   return {
-    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), talk: by('words', 'clear', 'unsure', 'not_measured'), lines: sum((k) => k.lines), heard_clearly: sum((k) => k.lines - k.unsure), confirmed_by_person: n((k) => k.person), ...(watched.length ? { watched_by_agent: watched.length, ...(how ? { watched_how: how } : {}) } : {}),
+    clips: clips.length, ...(photos ? { photos } : {}), seen_in_stills: n((k) => k.stills), seen_in_motion: by('motion', 'seen'), watched: n((k) => k.motion === 'seen' || !!k.watched_by_agent), talk: by('words', 'clear', 'unsure', 'not_measured'), lines: sum((k) => k.lines), heard_clearly: sum((k) => k.lines - k.unsure), confirmed_by_person: n((k) => k.person), ...(watched.length ? { watched_by_agent: watched.length, ...(how ? { watched_how: how } : {}) } : {}),
     ...Object.fromEntries(Object.entries(more).filter(([, x]) => x)),
   };
 }

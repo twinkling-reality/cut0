@@ -43,6 +43,7 @@ const BETWEEN = 20;
 export function drawBehind(top, st, rows, on, band) {
   const open = !!st.chap.about;
   const room = band.lowEnd - band.top;
-  const about = drawAbout(top, st, rows, { x: band.left, y: band.top, w: 432, most: on.films ? Math.max(96, room - on.films.high(band) - BETWEEN) : null });
+  // Under All Films (tabs.js) nothing is said of one of them.
+  const about = drawAbout(top, st, st.chap.about === 'films' ? [] : rows, { x: band.left, y: band.top, w: Math.min(432, band.right - band.left), most: on.films ? Math.max(96, room - on.films.high(band) - BETWEEN) : null });
   return [about, on.films?.draw(top, open, { band, y: band.top + (about ? about.offsetHeight + BETWEEN : 0) })];
 }

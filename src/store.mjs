@@ -28,6 +28,7 @@ import { anyOut, hide, moves, outAgain, settle } from './clips-out.mjs';
 import { checkProposalDraft } from './learning.mjs';
 import { classFrom } from './private-source.mjs';
 import { levelStore } from './levels.mjs';
+import { checkPlace, placeAlready } from './places.mjs';
 import { roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
 import { sceneStore } from './scenes.mjs';
@@ -403,6 +404,7 @@ export function openStore(file, {
   Object.assign(store, levelStore({
     db, tx, append, needProject, proposeCheck: (project, input, fail) => checkProposalDraft(db, project, input, fail, { mayCite: (act) => store.mayCite?.(project, act) ?? true, holds: (act) => store.holdsAct?.(project, act) ?? true }),
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
+    placeIn: (project, place, fail) => checkPlace(store, project, place, fail), placeHad: (project, place, but) => placeAlready(store, project, place, { but }),
   }));
   Object.assign(store, graphStore({
     db, tx, append, needProject,

@@ -1,6 +1,8 @@
 // Film reads, live SSE stream sync, navigation history, reconnect, and boot flow (app.js).
 import { Refused } from './api.js';
 import { letGo } from './answered.js';
+import { h } from './view.js';
+import { viewsChanged, viewsRow } from './frame.js';
 import { sheet } from './live.js';
 import { lacksClips } from './model.js';
 import { PAGES } from './page-words.js';
@@ -8,7 +10,7 @@ import { markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { still } from './canvas.js';
 import {
-  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, rereadCut, preloadView,
+  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, cutPlace, rereadCut, preloadView, tasteChanged, ideasChanged,
 } from './lazy-views.js';
 import { placeChanged, openPlace } from './one-place.js';
 import { readOnce, onceGone } from './claude-once.js';
@@ -24,15 +26,23 @@ const QUIET_MS = 250;
 const MOST_BEHIND_MS = 1000;
 const BLINK_MS = 250;
 const FILMS_MS = 2000;
+const OTHERS_MS = 4000;
+const MOVIE_MS = 2000;
 const CLIPS_MS = 3000;
 const CLIPS_SHARE = 15; // and so many times as long as the last reading took: a large film is not read without end while its clips are measured
 const CLIPS_MOST_MS = 60000;
+// The pages a film is on again when they come back to it by its tab (tabs.js).
+const COMES_BACK = ['story', 'ideas', 'footage', 'settings'];
 const SEEN = 'cut0.seen';
 const LOOKED = 'cut0.film';
+const HAD = 'cut0.pages';
 
 const seenAll = () => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? {}; } catch { return {}; } };
 const lookedAt = () => { try { return localStorage.getItem(LOOKED); } catch { return null; } };
 const lookAt = (id) => { try { if (id) localStorage.setItem(LOOKED, id); } catch { /* the newest worked on opens then */ } };
+// Which films have tries and which a told story, as it was the last time: the row of pages says it from the first moment, and is put right
+// as soon as cut0 says so.
+export const hadPages = () => { try { const { ideas, stories } = JSON.parse(localStorage.getItem(HAD)); return { ideas: [...ideas], stories: [...stories] }; } catch { return { ideas: [], stories: [] }; } };
 const named = () => new URLSearchParams(location.search);
 const partIn = (hash) => { try { return decodeURIComponent(/^#\/part\/(.+)$/.exec(hash ?? '')?.[1] ?? '') || null; } catch { return null; } };
 const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
@@ -54,6 +64,7 @@ export function createLiveSync({
   let going = 0;
   let stopLive = null;
   let readAt = '';
+  let placesAt = null; // the mark of what they liked and turned down, as last heard
   let opening = 0;
   let clipsSoon = 0;
   let jobsEnded = null;
@@ -99,6 +110,52 @@ export function createLiveSync({
     return { cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans };
   }
 
+  // What was last read of each film they have open, and where they were in it: one they come back to is there at once, as they
+  // left it, and is read again behind that.
+  const had = new Map();
+  const hold = (id, x) => had.set(id, { ...had.get(id), ...x });
+  const onItsWay = new Map();
+  function readFilm(id) {
+    if (!onItsWay.has(id)) {
+      onItsWay.set(id, Promise.all([api.read(`/api/board/state?${new URLSearchParams({ project: id, without: '.assets,.claims' })}`), readsOf(id)])
+        .then(([state, reads]) => hold(id, { state, reads })).finally(() => onItsWay.delete(id)));
+    }
+    return onItsWay.get(id);
+  }
+  const soonFilm = (id) => { if (id !== st.project && !had.has(id)) readFilm(id).catch(() => {}); };
+  // The others that are open are read once, one after another, when the one in front has had its time.
+  async function readOthers() {
+    for (const id of on.tabs.ids()) {
+      if (had.has(id) || id === st.project || st.gone || document.hidden) continue;
+      await readFilm(id).catch(() => {});
+    }
+  }
+
+  // A film that is read for the first time has its tab in front as soon as it is pressed, with the page it will be on, over an
+  // empty sheet. What played of the one before is still.
+  let empty = null;
+  let row = null;
+  function comes(id, page = 'film') {
+    if (row?.is.isConnected) row.is.replaceWith(row.was);
+    row = null;
+    const was = id && [...document.querySelectorAll('.frame-views')].filter((e) => !e.closest('.leaving, [data-behind]')).at(-1);
+    const is = was && viewsRow(page);
+    if (is) { was.replaceWith(is); row = { was, is }; }
+    if (st.coming === id) return;
+    st.coming = id;
+    empty?.remove();
+    empty = id ? h('section', { class: 'coming', role: 'status' }, h('p', { class: 'only-tip', text: `Opening ${titleOf(id)}` })) : null;
+    if (id) {
+      for (const v of document.querySelectorAll('video, audio')) v.pause();
+      on.tabs.opened(id);
+      document.body.append(empty);
+    }
+    on.tabs.refresh();
+  }
+  // They stay where they are: what is on its way comes another time.
+  function stays() { going += 1; comes(null); }
+  const titleOf = (id) => String(st.projects?.find((p) => p.id === id)?.title ?? '').trim() || id;
+
   async function take({ cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans }) {
     if (Array.isArray(asks?.asks)) st.asks = asks.asks;
     if (Array.isArray(runs?.runs)) st.runs = runs.runs;
@@ -128,6 +185,7 @@ export function createLiveSync({
       if (Array.isArray(state?.projects)) st.projects = state.projects;
       if (state?.all_settings) st.allSettings = state.all_settings;
       took = Date.now() - lastRead;
+      hold(st.project, { reads });
       await take(reads);
       draw();
       footageReread();
@@ -186,6 +244,8 @@ export function createLiveSync({
 
   // The film he is on is left: what is open over it closes, what plays ends, and nothing it asked for comes back.
   function leaveFilm() {
+    if (st.project && !VIEWS.taste.isOpen()) on.tabs.left(st.project, COMES_BACK.find((k) => VIEWS[k]?.isOpen()) ?? 'film');
+    if (had.has(st.project)) hold(st.project, { at: cutPlace(), posts: st.posts, media: st.media, stills: st.stills });
     for (const v of Object.values(VIEWS)) if (v.isOpen()) v.close();
     closeCut();
     closeBefore();
@@ -200,6 +260,13 @@ export function createLiveSync({
     linked.take(null);
     onceGone();
     Object.assign(st, nothingYet());
+  }
+
+  // What is read anew waits until the movie stands where they left it: both come from the same cut0.
+  async function pictureFirst() {
+    await new Promise((go) => { setTimeout(go, 50); });
+    const v = document.querySelector('.cut video[src]');
+    if (v && v.readyState < 2) await new Promise((go) => { v.addEventListener('loadeddata', go, { once: true }); setTimeout(go, MOVIE_MS); });
   }
 
   async function picturesFirst() {
@@ -219,40 +286,54 @@ export function createLiveSync({
     st.title = String(own?.title ?? '').trim() || id;
     st.listens = st.listensAll.filter((l) => l?.project === id);
     for (const p of [...(Array.isArray(state.posts) ? state.posts : []), ...(Array.isArray(state.queue) ? state.queue : [])]) keepPost(p);
+    on.tabs.only(list.map((p) => p.id));
+    on.tabs.opened(id);
+    for (const k of had.keys()) if (k !== id && !on.tabs.has(k)) had.delete(k);
     lookAt(id);
     drawPhoneDock();
   }
 
-  async function goFilm(id, { place: how = 'push', part = null } = {}) {
+  // `page`: the one they left it on, where they come back to it by its tab. `at`: a cut of it and a second of that, where they go to one.
+  async function goFilm(id, { place: how = 'push', part = null, page: then = null, at = null } = {}) {
     const mine = ++going;
     const pressed = performance.now();
-    if (id === st.project) { if (st.chap.about) on.about(); return; }
-    let state;
-    let reads;
-    try {
-      [state, reads] = await Promise.all([api.read(`/api/board/state?${new URLSearchParams({ project: id, without: '.assets,.claims' })}`), readsOf(id)]);
-    } catch (e) {
-      if (mine === going && !gone(e)) say(`That film could not be read. ${reasonOf(e) ?? ''}`.trim());
-      return;
+    if (id === st.project) { comes(null); if (st.chap.about) on.about(); return; }
+    const again = !!had.get(id)?.reads;
+    if (!again) {
+      comes(id, then ?? 'film');
+      try { await readFilm(id); } catch (e) {
+        if (mine !== going) return;
+        comes(null);
+        if (!gone(e)) say(`That film could not be read. ${reasonOf(e) ?? ''}`.trim());
+        return;
+      }
+      if (mine !== going) return;
     }
-    if (mine !== going) return;
+    const was = had.get(id);
+    const now = again ? { projects: st.projects, all_settings: st.allSettings } : {};
     place(id, how);
     leaveFilm();
     openAt = part;
-    onFilm(id, state);
+    onFilm(id, { ...was.state, ...now });
+    st.back = at ?? was.at ?? null;
+    for (const k of ['posts', 'media', 'stills']) if (was[k]) st[k] = was[k];
     readOnce();
-    await take(reads);
-    await Promise.race([picturesFirst(), new Promise((go) => { setTimeout(go, pressed + BLINK_MS - performance.now()); })]);
+    await take(was.reads);
+    if (!again) await Promise.race([picturesFirst(), new Promise((go) => { setTimeout(go, pressed + BLINK_MS - performance.now()); })]);
     if (st.project !== id) return;
+    st.coming = null;
     openNamed();
     draw();
-    storyFirst();
+    if (then && then !== 'film') goView(then); else storyFirst();
+    empty?.remove();
+    empty = row = null;
+    if (again) { await pictureFirst(); return st.project === id ? reread() : null; }
     playback.askPreviews();
     readMovie(api, st, draw);
   }
 
   function newFilm({ place: how = 'push', from = st.project } = {}) {
-    going += 1;
+    stays();
     place(null, how);
     leaveFilm();
     Object.assign(st, { from, read: {}, first: factsOf() });
@@ -309,7 +390,17 @@ export function createLiveSync({
       const d = msg.data;
       if (msg.event === 'show' && (st.project || st.from)) return showFilm(d?.project);
       if (msg.event === 'waiting' && Array.isArray(d?.listens)) st.listensAll = d.listens;
-      if (['event', 'call', 'jobs', 'resync'].includes(msg.event)) films.changed(st.chap.about);
+      if (['event', 'call', 'jobs', 'resync'].includes(msg.event)) films.changed(!!st.chap.about, on.tabs.ids().some((id) => id !== st.project));
+      if (msg.event === 'places' && d?.mark) {
+        const was = placesAt; const had = JSON.stringify(st.has);
+        placesAt = d.mark;
+        st.has = { ideas: Array.isArray(d.ideas) ? d.ideas : [], stories: Array.isArray(d.stories) ? d.stories : [] };
+        if (was && was !== placesAt) { tasteChanged(); ideasChanged(); }
+        if (had !== JSON.stringify(st.has)) {
+          try { localStorage.setItem(HAD, JSON.stringify(st.has)); } catch { /* it is said again with the next load */ }
+          draw(); viewsChanged(); drawPhoneDock();
+        }
+      }
       if (!st.project) {
         if (st.from) { st.agents?.message(msg); return; }
         if (msg.event !== 'event') return;
@@ -413,7 +504,8 @@ export function createLiveSync({
     live();
     api.status().then(keepStarted, () => {});
     setTimeout(() => films.load(), FILMS_MS);
-    for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'clip-questions', 'story-page']) sheet(name);
+    setTimeout(readOthers, OTHERS_MS);
+    for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'clip-questions', 'story-page', 'taste']) sheet(name);
     drawPhoneDock();
     const next = later;
     later = null;
@@ -489,7 +581,7 @@ export function createLiveSync({
 
   return {
     readRule, readRuleAgain, readsOf, take, reread, rereadSoon, keepPlace, openNamed, seenNow,
-    addressOf, place, leaveFilm, goFilm, picturesFirst, onFilm, newFilm, leaveNew, openFilm,
+    addressOf, place, leaveFilm, goFilm, soonFilm, stays, picturesFirst, onFilm, newFilm, leaveNew, openFilm,
     clipsCome, showFilm, live, waitForHim, goOn, status, notOpened, bootBoard, start,
   };
 }

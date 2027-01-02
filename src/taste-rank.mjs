@@ -264,13 +264,15 @@ export function scoreSearchHit({ bm25, exactScene = false, sharedTopics = 0, alw
 }
 
 // Trim a ranked standing list under a strict token budget while ALWAYS keeping every active
-// alwaysTold rule and at least `keepTop` top-ranked rules.
+// alwaysTold rule and at least `keepTop` top-ranked rules, AND_RULES of them beside the noes: a long
+// list of noes to single things never leaves an agent without a rule.
+const AND_RULES = 3;
 export function trimStandingToBudget(list, { maxTokens, keepTop = 5, tokenEstimator }) {
   if (!Array.isArray(list) || !list.length || !Number.isFinite(maxTokens)) {
     return { kept: Array.isArray(list) ? list : [], trimmed: 0 };
   }
   const mustCount = list.filter(isActiveAlwaysTold).length;
-  const floor = Math.min(list.length, Math.max(mustCount, keepTop));
+  const floor = Math.min(list.length, Math.max(mustCount + Math.min(AND_RULES, list.length - mustCount), keepTop));
   if (tokenEstimator(list) <= maxTokens || list.length <= floor) {
     return { kept: list, trimmed: 0 };
   }

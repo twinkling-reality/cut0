@@ -17,5 +17,21 @@ export function parseMoment(origin) {
   const m = typeof origin === 'string' ? /^(keep|unsure):([^:]+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(origin) : null;
   return m ? { clip: m[2], in_s: Number(m[3]), out_s: Number(m[4]), ...(m[1] === 'unsure' ? { unsure: true } : {}) } : null;
 }
+// And for what they said of a place of a film they liked or turned down, by its id or by that of a word on it: whether it is for all their films
+// (place-said.mjs), and what makes it work, or why it does not, in their own words (places.mjs). Both are told with the place, and in no
+// list of what there is to do. { asked: 'films' | 'works', of }, or null.
+export const ofFilms = (id) => `films:${id}`;
+export const ofWorks = (id) => `works:${id}`;
+export function parseOfPlace(origin) {
+  const m = typeof origin === 'string' ? /^(films|works):([a-z]\d+)$/.exec(origin) : null;
+  return m ? { asked: m[1], of: m[2] } : null;
+}
+// And for what they said in cut0 of a movie they were sent in a chat, by its number in the film's list of those (tries.mjs). Its context says which
+// that is, for an agent that reads the words. The number, or null.
+export const ofTry = (n) => `try:${n}`;
+export function parseTry(origin) {
+  const m = typeof origin === 'string' ? /^try:([1-9]\d{0,8})$/.exec(origin) : null;
+  return m ? Number(m[1]) : null;
+}
 const cent = (s) => Math.round(s * 100) / 100;
 export const momentWords = ({ clip, in_s, out_s }) => `${cent(in_s)} to ${cent(out_s)} s of ${clip}`;

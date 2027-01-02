@@ -83,6 +83,10 @@ const SAY = {
     what: 'The first cut from a story in words, one line for each shot: "a34d43c28a0a42d1a, 3-9 | why". cut0 works out the frames. With a shell, use cut0 kit lay instead. What a line can say: cut0://ask/lay_shots.',
     fields: { story: '', lists: 'as it gave them, to change what the story names', cut_list: 'true: also as export_fcpxml takes it' },
   },
+  taste: {
+    what: 'Ask before you make an opening, a title, a change from one part to the next, an ending, a scene of your own or a whole cut: what this person liked that it can be built like, with what makes it work, and what they turned down that it comes near, with their reason.',
+    fields: { idea: 'what you are about to make, in one sentence', where: 'else told by your sentence', film: 'another film they named as the measure, by its title' },
+  },
   look_at_happenings: {
     what: 'New footage: look once, write a line a clip, and every search finds by what happens. Without form: the next happenings nobody looked at, and how to fill in the form. With form: writes it down. With a shell, use cut0 kit look instead: it makes sheets.',
     fields: { form: 'the lines', most: '', from: '', to: '', looking: '', again: 'happenings by name' },
@@ -96,7 +100,7 @@ const SAY = {
     fields: { premise: '', replace: 'true: in place of an earlier grouping by agents', parts: '', patch: '', prior_routes: '' },
   },
   relay: {
-    what: 'For the lead only: record the owner\'s words from chat, word for word. With post: the answer to it (text*, chat_time, option or yes). With precedent: a rule, pick or no, with exactly the scope they gave. Else: their words on a project. For the rest, and what each holds, read cut0://ask/relay.',
+    what: 'For the lead only: record the owner\'s words from chat, word for word; words_kind says whether text is theirs (verbatim) or yours (paraphrase). With post: the answer to it (text*, chat_time, option or yes). With precedent: a rule, pick or no, with exactly the scope they gave. Else: their words on a project. For the rest, and what each holds, read cut0://ask/relay.',
     fields: { text: 'the owner\'s words', story: '{choose} or {story, change}: what they said of the ways to tell the film', about: '', model: '', precedent: '{kind*, scope: item | kind | rule, text*, words_kind: verbatim | paraphrase, ...}', practice: '', identity: '', outlet: '', placement: '', override: '', arc: '', series: '', reference: '' },
   },
 };
@@ -126,7 +130,7 @@ export function shortTool(t) {
 const CALLED = {
   search: ['find'], grep: ['find'], query: ['find'], lookup: ['find'], get: ['read'], fetch: ['read'], open: ['read'], readresource: ['read'], import: ['ingest'], upload: ['ingest'], addfootage: ['ingest'],
   save: ['propose'], write: ['propose'], create: ['propose'], addbranch: ['propose'], render: ['preview'], play: ['preview'], export: ['export_fcpxml'], post: ['board_post'], send: ['board_post'], comment: ['board_post'],
-  inbox: ['board_inbox'], notes: ['board_inbox'], watch: ['look_at_frames'], look: ['look_at_frames'], frames: ['look_at_frames'], stills: ['look_at_frames'], show: ['show_footage'], status: ['brief'], context: ['brief'],
+  inbox: ['board_inbox'], notes: ['board_inbox'], watch: ['look_at_frames'], look: ['look_at_frames'], frames: ['look_at_frames'], stills: ['look_at_frames'], show: ['show_footage'], status: ['brief'], context: ['brief'], liked: ['taste'], loved: ['taste'], turned_down: ['taste'], refused: ['taste'], likes: ['taste'], preferences: ['taste'],
 };
 // What follows "no tool x." in a refusal: the tool most likely meant, and those this token may call.
 export function whatTools(name, names) {

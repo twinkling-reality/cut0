@@ -19,6 +19,7 @@ import { momentWords, parseMoment } from './note-origin.mjs';
 import { partsIn } from './made-pieces.mjs';
 import { readSentFilmTimeline, readSentLedger } from './sent-films.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { wording } from './whose-words.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
 // Its shots, and of a made piece among them the clips known to be in it.
@@ -52,11 +53,11 @@ function saidKeeps(store, project, { ever = false } = {}) {
       const asset = m && clipNamed(store, project, m.clip);
       const at = m ? null : shotOfNote(store, project, p.origin, { read });
       const ranges = m ? (asset ? [{ asset, in_s: m.in_s, out_s: m.out_s, least_s: enoughOf({ from_s: m.in_s, to_s: m.out_s }) }] : []) : (at?.shots ?? [at]).map((x) => x?.range).filter(Boolean);
-      return ranges.map((range) => ({ id: p.id, measure: KEPT, ...range, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', said: [p.id], ...(p.as_is ? { as_is: true } : {}), ...(ranges.length > 1 ? { of: ranges.length } : {}) }));
+      return ranges.map((range) => ({ id: p.id, measure: KEPT, ...range, time: p.time, text: p.words?.text ?? null, ...wording(p), private: p.class === 'P', said: [p.id], ...(p.as_is ? { as_is: true } : {}), ...(ranges.length > 1 ? { of: ranges.length } : {}) }));
     });
 }
 // What else they said of single moments, in the chat or by a press in cut0 (pressed), the oldest first: { id, asset, in_s, out_s, time, text,
-// private, pressed }. what: 'no'; 'unsure', where they are not sure about it; or 'note', words with neither. ever: those they took back
+// by?, private, pressed }. what: 'no'; 'unsure', where they are not sure about it; or 'note', words with neither. ever: those they took back
 // since are among them.
 const SAID = { no: ['rejection', 'keep'], unsure: ['note', 'unsure'], note: ['note', 'keep'] };
 export function saidOfMoments(store, project, what, { ever = false } = {}) {
@@ -66,7 +67,7 @@ export function saidOfMoments(store, project, what, { ever = false } = {}) {
     const p = store.getPrecedent(id);
     const m = parseMoment(p.origin);
     const asset = m && clipNamed(store, project, m.clip);
-    return asset ? [{ id, asset, in_s: m.in_s, out_s: m.out_s, time: p.time, text: p.words?.text ?? null, private: p.class === 'P', pressed: p.voice === 'owner' }] : [];
+    return asset ? [{ id, asset, in_s: m.in_s, out_s: m.out_s, time: p.time, text: p.words?.text ?? null, ...wording(p), private: p.class === 'P', pressed: p.voice === 'owner' }] : [];
   });
 }
 
@@ -81,8 +82,9 @@ function leftOf(c, others, canon) {
 const pressedKeeps = (store, project) => keepsOf(store).standing(project).filter((x) => x.measure === KEPT && x.asset);
 const sameRange = (canon, a, b) => canon(a.asset) === canon(b.asset) && Math.abs(a.in_s - b.in_s) < 0.005 && Math.abs(a.out_s - b.out_s) < 0.005;
 
-// Every shot the owner keeps, once each: { id, asset, in_s, out_s, least_s?, text, private, said? }. said: the ids of all
-// they said of it in the chat, so that letting go takes them all back. least_s: of a moment that may be trimmed, how much is enough.
+// Every shot the owner keeps, once each: { id, asset, in_s, out_s, least_s?, text, by?, private, said? }. by: 'agent' where an agent
+// worded it. said: the ids of all they said of it in the chat, so that letting go takes them all back. least_s: of a moment that may be
+// trimmed, how much is enough.
 export function keptShots(store, project) {
   const canon = keepsOf(store).canonOf(project);
   const since = ['no', 'unsure'].flatMap((what) => saidOfMoments(store, project, what));

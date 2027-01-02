@@ -12,7 +12,7 @@
 // /api/board/search (what a sentence finds), /api/board/ledger, /api/board/speech-meta, /api/board/stills
 // (pictures), and those of ask-moment.js. Acts: asset_label, hold and release. What is typed goes nowhere but this
 // daemon; an ask about what was found goes through the panel of the one button (one-place.js).
-import { h, fill, sawBy } from './view.js';
+import { h, fill } from './view.js';
 import { GAP, layoutOf } from './page.js';
 import { fadeHead } from './fade.js';
 import { playSign } from './icons.js';
@@ -22,8 +22,7 @@ import { setPicture } from './picture.js';
 import { linesIn } from './grid.js';
 import { clipsById } from './clips.js';
 import { calledOf, nameIn, nameOf, withoutEnding } from './clip-name.js';
-import { plainLabels, spaced as words, whoIs } from './label-words.js';
-import { onClip } from './on-clip.js';
+import { clipFacts, dayName, dayTime, isPhoto, obsOf, ownName, time, titleOf } from './clip-facts.js';
 import { picturesIn, waiting } from './waiting.js';
 import { lastWins } from './answered.js';
 import { CLOSE, FEW, foundAt, foundBy, headOf, pictureAt, withoutOf } from './found.js';
@@ -41,20 +40,13 @@ const BOXES = ['large', 'list', 'moments'];
 const PAGE = 100;
 // Of the days more than so many rest folded.
 const DAYS = 6;
-// The screen's own words for two measures the daemon gives as numbers: the median frame change
-// (motion.summary) under HELD_BELOW reads as held, else moving; integrated loudness (LUFS) under
-// QUIET_BELOW reads as quiet, over LOUD_ABOVE as loud. The daemon gives no such cut of its own.
-const HELD_BELOW = 2;
-const QUIET_BELOW = -32;
-const LOUD_ABOVE = -18;
+// A clip of so few seconds is seen whole as it plays: its moments are not picked one by one.
+const SHORT = 8;
 
 let L = null;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const time = (t) => { const s = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '')); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null; };
 
 // A clip's shape, width over height, from the media read; 16 by 9 when it is not given.
 const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
@@ -86,7 +78,7 @@ export function clipsRoom(page, { api, project, film = () => null, runs = () => 
   return {
     el: me.el, read: read(me), shows: false, sections, chosen: () => [...L.rowAt].filter(([, r]) => r.on).map(([k]) => k),
     take(key, press) { dropResults(); if (press) pick(key); }, show: dropResults,
-    draw, commands, command, key: onKey, back, count, status: lookStatus, marks: knownMarks, said: () => L.said, again: () => (L.unread ? () => read(me) : null), hand: () => chosenClip()?.id,
+    draw, commands, command, key: onKey, back, count, status: lookStatus, said: () => L.said, again: () => (L.unread ? () => read(me) : null), hand: () => chosenClip()?.id,
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && /lib-(rename|answer-field)/.test(ev.target.className) : !!(L.renaming || L.answering)),
     looking: () => !!L.results, look: runSearch,
     // The clips of one person, thing or place: { key, text, ids }.
@@ -230,11 +222,9 @@ function lookStatus() {
 }
 function lookedStatus() {
   const hp = L?.happenings;
-  if (!hp || !hp.total) return null;
+  if (!hp) return null;
   const { looked, total, looking } = hp;
-  if (looked >= total) {
-    return h('span', { class: 'lib-looked done', 'data-looked': String(looked), 'data-total': String(total), text: `All ${total} ${sceneWord(total)} described` });
-  }
+  if (!total || looked >= total) return watchedCount();
   const leftOn = !!L.narrow.looked;
   const pct = Math.max(0, Math.min(100, (looked / total) * 100));
   const workPct = Math.max(0, Math.min(100 - pct, (looking / total) * 100));
@@ -245,20 +235,14 @@ function lookedStatus() {
       workPct > 0 ? h('i', { class: 'lib-looked-work', style: { left: `${pct}%`, width: `${workPct}%` } }) : null));
 }
 
-// How well the clips are known, as four counts that say different things and are never one (src/known.mjs): that they were described from
-// stills says neither that anybody saw them move nor that the words in them are right, and that a line is heard clearly does not say so either.
-function knownMarks() {
-  const k = L?.known; if (!k?.clips) return null;
-  const videos = k.clips - (k.photos ?? 0); const of = (n, all) => `${num(n)} of ${num(all)}`;
-  const words = k.talk ? (k.words_not_measured === k.talk ? 'Not Measured' : `${of(k.heard_clearly, k.lines)} Lines`) : k.not_listened ? 'Not Known Yet' : 'No Speech';
-  const rows = [['stills', 'Seen in Stills', of(k.seen_in_stills, k.clips)], ...(videos ? [['motion', 'Seen in Motion', of(k.seen_in_motion, videos)], ...(k.watched_by_agent ? [['watched', 'Watched by Agent', of(k.watched_by_agent, k.clips)]] : []), ['words', 'Heard Clearly', words]] : []), ['person', 'Confirmed by You', of(k.confirmed_by_person, k.clips)], ...(k.not_listened ? [['left', 'Not Listened To', of(k.not_listened, videos)]] : [])];
-  return h('ul', { class: 'lib-known', role: 'list', 'aria-label': 'Footage Known' }, ...rows.map(([id, name, value]) => h('li', { 'data-mark': id }, `${name} `, h('b', { text: value }))));
-}
 const num = (n) => n.toLocaleString('en-US');
-// The same of the clip in hand, each as it stands.
-const MOTION_SAID = { seen: 'Seen in Motion', partly: 'Partly Seen in Motion', nothing_measured: 'No Motion Measured', not_looked: 'Not Seen in Motion' };
-const WORDS_SAID = { clear: 'Heard Clearly', unsure: 'Words Unsure', not_measured: 'Words Not Measured', nobody: 'No Speech', no_words: 'Voice Without Words', not_listened: 'Speech Not Read', not_readable: 'Speech Not Readable' };
-const ownMarks = (k) => k && !k.sound && [k.stills ? 'Seen in Stills' : 'Not Seen in Stills', MOTION_SAID[k.motion], k.watched_by_agent && 'Watched by Agent', WORDS_SAID[k.words], k.person ? 'Confirmed by You' : 'Not Confirmed'].filter(Boolean).map((t) => t.replaceAll(' ', '\u00a0')).join(' \u00b7 ');
+// How many of the clips anybody saw move, where the rest is known from stills alone (src/known.mjs).
+function watchedCount() {
+  const k = L?.known; const clips = k?.clips ? k.clips - (k.photos ?? 0) : 0;
+  if (!clips) return null;
+  const n = Math.min(clips, k.watched ?? k.seen_in_motion ?? 0);
+  return h('span', { class: 'lib-looked done lib-watched', 'data-watched': String(n), title: 'The others are known from stills', text: n >= clips ? 'All watched' : n ? `${num(n)} watched` : 'None watched yet' });
+}
 
 // Every clip in a short row, page after page.
 async function readClips(me) {
@@ -342,7 +326,7 @@ function clipsIn(r, files) {
 // What is shown of a clip beyond its place in the list (its name, its length, its pictures) is asked when
 // it comes into view, with some rows on each side of it, one read at a time and at most TOLD_MOST in it;
 // until it is told a clip stands at its own shape, waiting for its picture.
-const TOLD = 'number,label,label_source,label_short,file_name,name,url,poster,duration,day,device,film,width,height,held,like';
+const TOLD = 'number,label,label_source,label_parts,label_short,file_name,name,url,poster,duration,day,device,film,width,height,held,like';
 const TOLD_MOST = 120;
 const AHEAD = 4;
 const FAR = 8;
@@ -810,11 +794,12 @@ function drawGrid() {
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${tall - ph}px` });
     el.style.height = `${high - GAP}px`;
     // Under it its number and only a name that says something, cut down to what tells it apart where the whole of it has
-    // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right). Under one that only
-    // comes close, what it lacks.
+    // no room (clip-name.js). What the picture shows already is no name, and a camera's file name says nothing: such a one
+    // has its number and its length. Under one that only comes close, what it lacks.
     const name = el.lastChild;
     const lacks = L.results?.rows[i].lacks;
-    const lines = c.told && heldBack(c) ? heldLines(c, cw) : c.damaged ? damagedLines(c, cw) : lacks ? twoLines(numbered(c, lacks), cw) : c.told && calledOf(c) ? twoLines(numbered(c, nameIn(c, (t) => !twoLines(numbered(c, t), cw).at(-1)?.endsWith('…'))), cw) : c.number ? [numberSaid(c)] : [];
+    const own = c.told ? ownName(c) : null;
+    const lines = c.told && heldBack(c) ? heldLines(c, cw) : c.damaged ? damagedLines(c, cw) : lacks ? twoLines(numbered(c, lacks), cw) : own ? twoLines(numbered(c, own === calledOf(c) ? nameIn(c, (t) => !twoLines(numbered(c, t), cw).at(-1)?.endsWith('…')) : own), cw) : c.number ? [[numberSaid(c), c.told && !isPhoto(c) && time(c.duration)].filter(Boolean).join(' \u00b7 ')] : [];
     if (name.dataset.text !== `${lines.join('|')}|${cw}`) { fill(name, lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
     el.classList.toggle('held', heldBack(c));
     el.classList.toggle('away', away(c));
@@ -920,9 +905,9 @@ function momentInHand() {
   const c = chosenClip();
   if (!c?.told || away(c)) return null;
   const rec = L.records.get(c.id);
-  const own = rec ? ownMoment(momentsOf(rec)) : null;
+  const own = rec ? ownMoment(momentsOf(c, rec)) : null;
   const at = own ? { in_s: own.in, out_s: own.out } : rowInHand()?.at ?? (Number(c.duration) > 0 ? { in_s: 0, out_s: Number(c.duration) } : null);
-  return { asset: c.id, files: c.files, name: nameOf(c), at, says: foundAt(at, c.duration) };
+  return { asset: c.id, files: c.files, name: titleOf(c, clipLookOf(c)).name, at, says: foundAt(at, c.duration) };
 }
 
 // ---------- the chosen clip ----------
@@ -931,8 +916,6 @@ function chosenClip() {
   if (L.results) return L.results.rows[L.rchosen]?.clip ?? null;
   return L.list[L.chosen] ?? null;
 }
-// How many of those in a clip are said one by one.
-const WHO_SAID = 4;
 // What of a clip's record is shown: these observations, and not its history nor what it is made of.
 const SHOWN = ['segment.moment', 'vision.labels', 'vision.people', 'vision.faces', 'speech.text', 'sound.labels', 'loudness.summary', 'motion.summary', 'meta.taken', 'meta.camera', 'clip.marks'];
 const UNSHOWN = 'frames,.asset,.analysis,.analyzer_history,.paths,.claims,.owner_words,.steps,.links,.posts,.uses,.library,.jobs';
@@ -952,19 +935,9 @@ async function readRecord(c) {
   me.records.set(c.id, rec ?? false);
   drawSoon();
 }
-// What the record holds, by observation name (the newest of each), and each name's list.
-function obsOf(rec) {
-  const one = new Map();
-  const all = new Map();
-  for (const o of rec?.observations ?? []) {
-    if (!all.has(o.name)) all.set(o.name, []);
-    all.get(o.name).push(o);
-    one.set(o.name, o);
-  }
-  return { one: (n) => one.get(n)?.value ?? null, all: (n) => all.get(n) ?? [] };
-}
-function momentsOf(rec) {
-  return obsOf(rec).all('segment.moment').map((o) => ({ in: o.about?.in_s ?? 0, out: o.about?.out_s ?? 0, why: o.value?.why ?? [] })).sort((a, b) => a.in - b.in);
+function momentsOf(c, rec) {
+  const all = Number(c?.duration) < SHORT ? [] : obsOf(rec).all('segment.moment').map((o) => ({ in: o.about?.in_s ?? 0, out: o.about?.out_s ?? 0, why: o.value?.why ?? [] })).sort((a, b) => a.in - b.in);
+  return all.length > 1 ? all : [];
 }
 // Where the search found the chosen result in its clip, in seconds: the moment in hand (L.moment is
 // null) until he takes one of the clip's own. None for a clip of the grid, or one found with no time.
@@ -975,72 +948,10 @@ const ownMoment = (moments) => (L.moment == null ? null : moments[L.moment] ?? n
 // before it.
 function stepMoment(d) {
   if (L.moment != null) { L.moment += d; return; }
-  const rec = L.records.get(chosenClip()?.id);
-  const before = (rec ? momentsOf(rec) : []).filter((x) => x.in <= (foundIn() ?? 0)).length;
+  const c = chosenClip(); const rec = L.records.get(c?.id);
+  const before = (rec ? momentsOf(c, rec) : []).filter((x) => x.in <= (foundIn() ?? 0)).length;
   L.moment = d > 0 ? before : before - 1;
 }
-// What is known of a clip, in a few plain lines, only those with something to say: who is in it, what is seen, what was put
-// on it before it came here, what is said, how it sounds and moves, where the film uses it, when and with what it was
-// taken, and its other files. What he holds back comes first. Each line is made of pieces, [what it is, its words]; its
-// name stands over them, and nowhere else. Of one held back whole only what says which clip it is.
-function factsOf(c, rec) {
-  const o = obsOf(rec);
-  const line = (...pieces) => { const p = pieces.filter((x) => x && x[1]); return p.length ? [p] : []; };
-  const taken = rec?.taken ?? o.one('meta.taken');
-  const tDay = dayName(taken?.day ?? taken?.time);
-  const when = tDay ? `${dayTime(taken)}${rec?.clock?.wrote ? ' (Corrected)' : ''}` : null;
-  const others = c.files.length - 1;
-  const copies = line(['copies', others > 0 && `${others} more ${others === 1 ? 'copy' : 'copies'}`]);
-  // What he holds back, with the clip it looks like when that alone holds it, and how many files of the clip are held with it.
-  const parts = Array.isArray(rec?.hold) ? rec.hold.map(([a, b]) => `${time(a)} to ${time(Math.ceil(b))}`).join(', ') : 'it';
-  const held = rec?.hold ? [...line(['held', `No agent is told about ${parts}`]), ...line(['like', rec.like && `Looks like ${rec.like.name}`]), ...copies] : [];
-  if (away(c)) return rec?.hold ? [...held, ...fileOf(c, rec, when, line)] : [];
-  // Who they are, by the word the Breakdown and an agent have for them, those cut0 is not sure of last, and how many are
-  // only seen in passing; how many at once where that is more than are named.
-  const most = Number(o.one('vision.people')?.max) || 0;
-  const all = rec?.who ?? [];
-  const passing = all.filter((x) => x.passing).length;
-  const who = all.filter((x) => !x.passing).sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
-  // The clip's own name says them already.
-  const named = who.length > 0 && who.every((w) => nameOf(c).includes(w));
-  const names = [...(named ? [] : who.slice(0, WHO_SAID)), ...(!named && who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : []), ...(passing ? [`${passing} seen in passing`] : [])];
-  if (most > who.length) names.push(`up to ${plural(most, 'person', 'people')} at once`);
-  const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
-  const on = onClip(o.one('clip.marks'));
-  const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => ({ text: String(x.value?.text ?? '').trim(), unsure: x.unsure ?? null })).filter((x) => x.text);
-  const heard = plainLabels((o.one('sound.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 4);
-  const lufs = o.one('loudness.summary')?.integrated;
-  const loud = !Number.isFinite(Number(lufs ?? NaN)) ? '' : lufs < QUIET_BELOW ? 'quiet ' : lufs > LOUD_ABOVE ? 'loud ' : '';
-  const motion = o.one('motion.summary')?.median;
-  const cam = rec?.camera ?? o.one('meta.camera');
-  const uses = (rec?.film ?? c.film)?.uses ?? [];
-  const known = [
-    ...line(['damaged', rec?.damaged && damageSaid(rec.damaged)]),
-    ...line(['known', ownMarks(rec?.known)]),
-    ...line(['people', first(names.join(', '))]),
-    ...line(['seen', first(seen.join(', '))]),
-    ...line(['on', on && `Has ${on[0].toLowerCase()}${on.slice(1)}`]),
-    ...line(['said', lines.length ? lines : null]), ...line(['words', (!lines.length || rec?.words?.partly) && wordless(rec ?? {})]),
-    ...line(['sound', heard.length ? first(`${loud}sounds of ${heard.join(', ')}`) : loud ? first(`${loud}sound`) : null], ['motion', Number.isFinite(Number(motion ?? NaN)) && (motion < HELD_BELOW ? 'The camera is still' : 'The camera moves')]),
-    ...line(['used', uses.length ? usesOf(uses) : null]),
-    ...line(['taken', when], ['camera', [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device]),
-  ];
-  const from = line(['from', c.folders?.length && `In ${c.folders.map((f) => f.name).join(', ').replace(/, (?=[^,]*$)/, ' and ')}`]);
-  return held.length ? [...held, ...known, ...from] : [...known, ...from, ...copies];
-}
-// What of the file cannot be read, and what puts it right (damaged.mjs).
-const damageSaid = (x) => `The file is damaged: ${x.all ? `no ${x.all} can be read` : `no picture ${x.spans.slice(0, 2).map(([a, b]) => `from ${time(a)} to ${time(Math.ceil(b))}`).join(', ')}${x.spans.length > 2 ? ` and ${x.spans.length - 2} more times` : ''}`}. Fetch the file again and put it in its place.`;
-// Why nothing stands there that is said in it.
-const wordless = ({ words, hold } = {}) => (words?.partly ? 'More may be said than was read' : null) ?? ({ not_read: 'Speech not read yet', failed: `Speech could not be read: ${words?.why}`, ...(hold ? {} : { nobody: 'Nobody talks', unclear: 'A voice, no words understood' }) })[words?.state] ?? null;
-const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
-// What tells a clip held whole apart, since its picture is not shown: its file and the folder that is in; how long it is,
-// when it was taken and its size.
-function fileOf(c, rec, when, line) {
-  const f = rec.held_file;
-  return [...line(['file', f && f.name !== nameOf(c) && f.name], ['folder', f && `in ${f.folder}`]), ...line(['length', Number(c.duration) > 0 && time(c.duration)], ['taken', when], ['size', f?.size > 0 && sizeOf(f.size)])];
-}
-// As Finder says a size: 1000 to the step, one place after the point from a million bytes on.
-const sizeOf = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${Math.round(n / 1e5) / 10} MB` : `${Math.round(n / 1e7) / 100} GB`);
 // The parts a clip is used in, by the main screen's names, each once, in film order.
 function usesOf(uses) {
   const f = L.film?.();
@@ -1067,25 +978,20 @@ function drawChosen(lay, H) {
   // Drawn when it is told; until then the one before it stays.
   if (needs(c)) return;
   const a = shapeOf(c);
-  const moments = rec && !away(c) ? momentsOf(rec) : [];
+  const moments = rec && !away(c) ? momentsOf(c, rec) : [];
   const found = foundIn();
   if (L.moment != null || found == null) L.moment = clamp(L.moment ?? 0, 0, Math.max(0, moments.length - 1));
   const m = ownMoment(moments);
   const t = atBest(c) && found == null ? atOf(c) : m ? m.in : found != null ? pictureAt(rowInHand().at) : startOf(c);
-  // The words: name, a small line, the moments, then the rows.
-  const kids = [L.renaming?.id === c.id ? renameBox(calledOf(c) ?? '') : h('p', { class: 'lib-clip-name', text: nameOf(c) })];
+  // The words: name, a small line, what happens in it, the moments, then the rows.
+  const look = !away(c) ? clipLookOf(c) : null;
+  const title = titleOf(c, look);
+  const kids = [L.renaming?.id === c.id ? renameBox(ownName(c) ?? '') : h('p', { class: 'lib-clip-name', text: title.name })];
   const at = m ? null : foundAt(rowInHand()?.at, c.duration);
-  const sub = [...(c.number ? [numberSaid(c)] : []), Number(c.duration) > 0 ? time(c.duration) : 'A photo'];
-  if (m) sub.push(`Moment ${L.moment + 1} of ${moments.length}`);
-  if (!away(c)) kids.push(h('p', { class: 'lib-clip-sub', text: at ? [...(c.number ? [numberSaid(c)] : []), at].join(' \u00b7 ') : sub.join(' \u00b7 ') }));
-  else if (c.number) kids.push(h('p', { class: 'lib-clip-sub', text: numberSaid(c) }));
-  const clipLook = !away(c) ? clipLookOf(c) : null;
-  if (!away(c) && clipLook?.working && !clipLook.what) kids.push(h('p', { class: 'lib-looking-now', text: 'Being looked at now' }));
-  if (!away(c) && clipLook?.what) {
-    kids.push(h('div', { class: 'lib-wrote', 'data-by': clipLook.by ?? 'agent' },
-      h('p', { class: 'lib-wrote-text', text: clipLook.what }),
-      h('p', { class: 'lib-wrote-by', text: sawBy(clipLook) })));
-  }
+  const sub = [c.number && !title.number && `Clip ${c.number}`, ...(away(c) ? [] : at ? [at] : [isPhoto(c) ? 'Photo' : time(c.duration), m && `Moment ${L.moment + 1} of ${moments.length}`])].filter(Boolean);
+  if (sub.length) kids.push(h('p', { class: 'lib-clip-sub', text: sub.join(' \u00b7 ') }));
+  if (look?.working && !look.what) kids.push(h('p', { class: 'lib-looking-now', text: 'Being looked at now' }));
+  if (title.says) kids.push(h('p', { class: 'lib-clip-says', text: title.says }));
   for (const x of rec?.answers ?? []) {
     const it = L.answering?.clip === c.id && L.answering.key === x.key ? L.answering : null;
     kids.push(answerBox(x, it, { change: () => { L.answering = { clip: c.id, key: x.key, text: null, was: x.said }; L.page.draw(); }, save: saveAnswer, cancel: () => { L.answering = null; L.page.draw(); }, takeBack: () => tellAnswer(c, x.key, { take_back: true }) }));
@@ -1116,15 +1022,17 @@ function drawChosen(lay, H) {
     kids.push(strip);
   }
   const open = L.factsOpen || lay.small;
-  const facts = h('div', { class: `lib-facts${open ? ' open' : ''}` });
   if (rec === null && !L.records.has(c.id)) recordOf(c);
+  const known = rec || rec === false ? clipFacts(c, rec || null, { open, over: title.name, parts: usesOf, film: L.clips.some(usedOf) }) : { notes: [], rows: [] };
   // Beside what he asked about it and what was answered, only what tells the clip apart; F has the rest.
-  for (const pieces of rec || rec === false ? factsOf(c, rec || null).filter(([[id]]) => !talk.length || L.factsOpen || BESIDE.has(id)) : []) facts.append(h('p', { class: `lib-fact${PALE.has(pieces[0][0]) ? ' lib-pale' : ''}` }, ...pieces.flatMap(([id, words], i) => [i ? (id === 'motion' ? '. ' : ', ') : null, factOf(id, words, open)])));
-  if (rec === false) facts.append(h('p', { class: 'lib-fact lib-pale', text: 'What is in it could not be read.' }));
-  kids.push(facts);
+  const rows = known.rows.filter(({ id }) => !talk.length || L.factsOpen || BESIDE.has(id));
+  kids.push(h('div', { class: `lib-facts${open ? ' open' : ''}` },
+    ...known.notes.map(([id, text]) => h('p', { class: 'lib-note', 'data-row': id, text })),
+    rows.length ? h('dl', { class: 'facts-rows' }, ...rows.map(({ id, name, value }) => h('div', { 'data-fact': id }, h('dt', { text: name }), factOf(id, value, open)))) : null,
+    rec === false ? h('p', { class: 'lib-note lib-pale', text: 'What is in it could not be read.' }) : null));
   const clocked = !away(c) && rec?.clock && clockOf(c, rec, open); if (clocked) kids.push(clocked);
   const at_s = m ? m.in : found;
-  if (!away(c)) kids.push(linkRows(L.links.of(c.id, at_s), { nameOf: (x) => { const o = L.byId.get(x.asset); return o && !away(o) ? `${numbered(o, nameOf(o))} \u00b7 ${time(x.in_s)}` : null; }, go: goLink }));
+  if (!away(c)) kids.push(linkRows(L.links.of(c.id, at_s), { nameOf: (x) => { const o = L.byId.get(x.asset); return o && !away(o) ? [o.number && numberSaid(o), ownName(o) ?? (o.number ? null : nameOf(o)), time(x.in_s)].filter(Boolean).join(' \u00b7 ') : null; }, go: goLink }));
   if (L.finder?.clip === c.id && L.finder.said) kids.push(h('p', { class: 'lib-finder', text: L.finder.said }));
   fill(P.words, kids, c.id);
   P.words.dataset.clip = c.id;
@@ -1179,18 +1087,20 @@ function drawChosen(lay, H) {
   P.large.onclick = plays(c) ? () => play() : null;
 }
 
-// One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
-// used in, each a way there.
-const PALE = new Set(['known', 'words', 'taken', 'camera', 'from', 'length', 'copies']);
-const BESIDE = new Set([...PALE, 'damaged', 'held', 'like', 'used']); BESIDE.delete('known');
-function factOf(id, words, open) {
+// What one row says: what is said in it as it was said, two lines of it once he opens them; and the parts it is used in, each a way there.
+const PALE = new Set(['words', 'unused']);
+const BESIDE = new Set(['words', 'used', 'unused', 'taken', 'camera', 'from', 'copies', 'file', 'folder', 'length', 'size']);
+function factOf(id, value, open) {
   if (id === 'said') {
-    const shown = words.slice(0, open ? 2 : 1);
-    const more = words.length - shown.length; const left = words.slice(shown.length).filter((x) => x.unsure).length;
-    return h('span', { 'data-row': id, class: words.length > 1 ? 'lib-more' : null, title: words.length > 1 && !open ? 'More of it (F)' : null, onclick: words.length > 1 ? moreFacts : null }, ...shown.map(({ text, unsure }) => h('span', { class: 'lib-said-row' }, h('span', { class: 'lib-said-line', text: `\u201c${text}\u201d` }), unsure ? h('span', { class: 'lib-said-unsure', title: unsure, text: unsure === 'not measured' ? ' Not Measured' : ' Unsure' }) : null)), more > 0 && open ? h('span', { class: 'lib-pale', text: `and ${more} more ${more === 1 ? 'line' : 'lines'}${left ? `, ${left} not sure` : ''}` }) : null);
+    const { lines, partly } = value; const more = lines.length > 1;
+    const shown = lines.slice(0, open ? 2 : 1); const left = lines.length - shown.length; const unsure = lines.slice(shown.length).filter((x) => x.unsure).length;
+    return h('dd', { 'data-row': id, class: more ? 'lib-more' : null, title: more && !open ? 'More of it (F)' : null, onclick: more ? moreFacts : null },
+      ...shown.map((x) => h('span', { class: 'lib-said-row' }, h('span', { class: 'lib-said-line', text: `\u201c${x.text}\u201d` }), x.unsure ? h('span', { class: 'lib-said-unsure', title: x.unsure, text: x.unsure === 'not measured' ? 'Not Measured' : 'Unsure' }) : null)),
+      open && left > 0 ? h('span', { class: 'lib-pale', text: `and ${left} more ${left === 1 ? 'line' : 'lines'}${unsure ? `, ${unsure} unsure` : ''}` }) : null,
+      open && partly ? h('span', { class: 'lib-pale', text: 'More may be said than was read' }) : null);
   }
-  if (id === 'used') return h('span', { 'data-row': id }, 'In ', ...words.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
-  return h('span', { 'data-row': id, text: words });
+  if (id === 'used') return h('dd', { 'data-row': id }, ...value.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
+  return h('dd', { 'data-row': id, class: PALE.has(id) ? 'lib-pale' : null, text: value });
 }
 
 // Back on the main screen, with the part chosen there.
@@ -1257,7 +1167,6 @@ function saveAnswer() {
 // ---------- when it was filmed ----------
 
 const CLOCK = 'clock';
-const dayTime = (t) => { const at = /T(\d{2}:\d{2})/.exec(String(t?.time ?? ''))?.[1]; return `${dayName(t?.day ?? t?.time)}${at ? `, ${at}` : ''}`; };
 // Shown where all that is known of the clip is, and while its time is being set.
 function clockOf(c, rec, open) {
   const it = L.answering?.clip === c.id && L.answering.key === CLOCK ? L.answering : null; if (!it && !open) return null;
@@ -1361,7 +1270,6 @@ function stopPlay() {
   L.play = null;
 }
 // A photo has a file too, and nothing in it plays.
-const isPhoto = (c) => c.type === 'image' && !(Number(c.duration) > 0);
 const plays = (c) => !!c?.url && !isPhoto(c);
 function play() {
   const c = chosenClip();
@@ -1374,7 +1282,7 @@ function play() {
   }
   stopPlay();
   const rec = L.records.get(c.id);
-  const m = rec ? ownMoment(momentsOf(rec)) : null;
+  const m = rec ? ownMoment(momentsOf(c, rec)) : null;
   const el = h('video', { class: 'lib-video', playsinline: true, preload: 'auto' });
   el.src = c.url;
   const from = m?.in ?? foundIn() ?? 0;

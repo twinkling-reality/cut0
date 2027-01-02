@@ -31,10 +31,12 @@ import {
   openShots, shotsOpen, closeShots,
   openShown, shownOpen, closeShown,
   openSent, closeSent, sentOpen,
-  standCut, typeInCut, seeInCut,
+  standCut, typeInCut, seeInCut, cutAt,
   openWatch, closeWatch, watchOpen,
   openFaceCheck, closeFaceCheck, faceCheckOpen,
   openClipQuestions, closeClipQuestions, clipQuestionsOpen,
+  openTaste, closeTaste, tasteOpen,
+  openIdeas, closeIdeas, ideasOpen,
   openingView, onViewLoadError, onViewOpened, warmSecondaryViews,
 } from './lazy-views.js';
 import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
@@ -48,10 +50,11 @@ import { appLink } from './at-place.js';
 import { canChoose } from './mac-app.js';
 import { createFilms, NEW } from './films.js';
 import { filmName } from './film-about.js';
+import { createTabs } from './tabs.js';
 import { cornersOf, travel, calmNow } from './motion.js';
 import { createFirstFlow } from './first-flow.js';
 import { createPlayback } from './playback.js';
-import { createLiveSync } from './live-sync.js';
+import { createLiveSync, hadPages } from './live-sync.js';
 
 const root = document.getElementById('board');
 // What is asked here is asked for the film that is open: an answer that comes when he has gone to another is
@@ -82,8 +85,11 @@ const nothingYet = () => ({
   undo: null, outName: null,
   from: null,
   writes: false,
+  coming: null, // another film they pressed, while it is read for the first time
+  back: null, // where they were in this one's cut, until it is there
 });
-const st = { gone: false, away: null, live: createLive(), listensAll: [], ...nothingYet() };
+// has: which films have tries, and which a told story (stream.mjs, places).
+const st = { gone: false, away: null, live: createLive(), listensAll: [], has: hadPages(), ...nothingYet() };
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && (p.status !== 'failed' || !!p.still); };
@@ -140,7 +146,7 @@ whyNot(() => { keepTyped(); goView('settings', 'this-mac'); });
 
 const onlyFilm = (asks = !st.ask.on) => !st.gone && !!st.read && !st.partsUp && !st.from && !st.chosen && asks && !st.chap.open && !st.chap.about && !st.chap.play;
 const cutWanted = () => !!st.cut?.cut && onlyFilm() && !st.chap.loose && !st.writes && !beforeTyping();
-const viewOver = () => Object.values(VIEWS).some((v) => v.isOpen()) || placeOpen();
+const viewOver = () => Object.values(VIEWS).some((v) => v.isOpen()) || placeOpen() || !!st.coming;
 const versionOf = (id) => { for (const n of st.film?.byId?.values() ?? []) { const v = n.versions.find((x) => x.branch === id); if (v) return v; } return null; };
 function partsUp() { st.partsUp = true; draw(); }
 
@@ -241,7 +247,7 @@ async function act(make) {
   liveSync.reread();
 }
 
-const films = createFilms({ api: mac, draw: () => draw(), open: (id) => { if (id === NEW) { if (st.from) on.about(); else liveSync.newFilm(); } else if (id === st.project) goView('film'); else liveSync.goFilm(id); }, here: () => ({ id: st.project, title: st.title }) });
+const films = createFilms({ api: mac, draw: () => { draw(); tabs.refresh(); }, open: (id) => { if (id === NEW) { if (st.from) on.about(); else liveSync.newFilm(); } else if (id === st.project) goView('film'); else liveSync.goFilm(id); }, here: () => ({ id: st.project, title: st.title }), taste: () => goView('taste') });
 const on = {
   firstRules: (box) => firstFlow.firstRules.node(box),
   movie(a) { movieAct(api, st, a, draw).then((line) => { if (line) say(line); }); },
@@ -290,13 +296,24 @@ on.version = (id) => {
 };
 on.ground = () => { if (st.chap.play) { playback.stopChapterPlay(); draw(); } else if (st.chap.about) on.about(); else if (st.ask.on) on.askCancel(); else if (st.chap.open || st.chap.loose) openPart(false); };
 on.older = () => { st.chap.older = true; pointerDraw(); };
-on.about = () => {
-  st.chap.about = !st.chap.about;
+// What is behind the film's name, the film's own card and all films; or, `what` being 'films', all films alone, as their own
+// tab has them. Without a word it closes what is open.
+on.about = (what = null) => {
+  st.chap.about = what === 'films' ? what : !st.chap.about;
   if (st.chap.about) { playback.stopChapterPlay(); if (st.ask.on) on.askCancel(); films.opened(); }
   draw();
 };
 on.films = films;
-setName((title) => filmName({ title, chap: {} }, [], on));
+// The films that are open, in every top line (tabs.js). Back in the film that is open from All Films they are on the page they
+// left, and in another one on the page they left that on.
+const tabs = on.tabs = createTabs({
+  list: () => films.known() ?? st.projects ?? [], still: (f) => films.still(f),
+  here: () => (st.coming ? { id: st.coming, title: st.projects.find((p) => p.id === st.coming)?.title ?? '' } : { id: st.project, title: st.title, all: st.chap.about === 'films' || VIEWS.taste.isOpen(), fresh: !!st.from }),
+  go(id) { if (id === (st.project ?? null) && VIEWS.taste.isOpen()) { liveSync.stays(); goView(tabs.page(id) ?? 'film'); } else liveSync.goFilm(id, { page: tabs.page(id) }); },
+  soon: (id) => liveSync.soonFilm(id),
+  all() { liveSync.stays(); if (st.chap.about || !st.project) on.about('films'); else goView('films'); }, begin: () => liveSync.newFilm(), leave: () => liveSync.leaveNew(), name: (title) => (st.coming ? h('p', { class: 'frame-title', text: title }) : filmName({ title, chap: {} }, [], on)),
+});
+setName((title) => tabs.draw(filmName({ title, chap: {} }, [], on)));
 
 let behind = null;
 on.over = () => pageOf(behind?.id);
@@ -632,13 +649,21 @@ const VIEWS = {
   sent: { label: 'Sent', isOpen: sentOpen, close: closeSent, open: () => openSent({ api, project: st.project, title: st.title, onWatch: (name) => goView('watch', name), closed: draw }) },
   watch: { label: 'Watch', isOpen: watchOpen, close: closeWatch, open: (ver) => openWatch({ api, project: st.project, title: st.title, version: ver, closed: draw }) },
   'face-check': { label: 'Face Check', isOpen: faceCheckOpen, close: closeFaceCheck, open: () => openFaceCheck({ api, project: st.project, title: st.title, closed: () => goView('settings', 'analysed') }) },
+  taste: { label: 'Taste', isOpen: tasteOpen, close: closeTaste, open: (at) => openTaste({ api: mac, at, film: goPlace, closed: draw }) },
+  ideas: { label: 'Ideas', isOpen: ideasOpen, close: closeIdeas, open: () => openIdeas({ api, project: st.project, title: st.title, film: goPlace, closed: draw }) },
   'clip-questions': { label: 'Clip Questions', isOpen: clipQuestionsOpen, close: closeClipQuestions, open: (from) => openClipQuestions({ api, project: st.project, title: st.title, nameOf: nameOfLane, closed: draw, back: () => { if (from) goView(from); } }) },
   'story-plan': { label: 'Plan', isOpen: () => st.writes, close: () => { st.writes = false; closeBefore(); draw(); }, open: () => { if (beforeStanding(st.project)) return; st.writes = true; draw(); firstFlow.readFirst().then(draw); } },
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) liveSync.reread(); } }) },
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
 };
-const ROW = ['story', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
-const pageOf = (id) => (id === 'face-check' ? 'settings' : id === 'clip-questions' ? 'footage' : ROW.some((p) => p.id === id) ? id : 'film');
+// A film whose tries are there has Ideas, and Story beside it only where somebody told one: of every other film Story stands in that place.
+const ROW = ['story', 'ideas', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
+function rowNow() {
+  const id = st.coming ?? st.project; const tries = st.has.ideas.includes(id);
+  return ROW.filter((p) => (p.id === 'ideas' ? tries : p.id !== 'story' || !tries || st.has.stories.includes(id)));
+}
+const ALL = [{ id: 'films', label: 'Films' }, { id: 'taste', label: 'Taste' }];
+const pageOf = (id) => (id === 'face-check' ? 'settings' : id === 'clip-questions' ? 'footage' : [...ROW, ...ALL].some((p) => p.id === id) ? id : 'film');
 // The run of questions about clips, and from which page it was opened: that one is there again after it.
 const askedOfClips = () => { const at = currentViewId(); goView('clip-questions', ROW.some((p) => p.id === at) && at !== 'film' ? at : null); };
 const MOVED = { library: ['footage', 'clips'], breakdown: ['footage', 'people'], techniques: ['footage', 'techniques'] };
@@ -650,10 +675,23 @@ function reviewGoto({ part, film_s }) {
   if (!id && Number.isFinite(film_s)) id = st.row.parts.find((p) => film_s >= p.node.in && film_s < p.node.out)?.id ?? null;
   if (id) goPart(id);
 }
+// From a place they liked or turned down to its film: where it is in a cut, to that second of it.
+function goPlace(id, p) {
+  const at = p?.cut ? { name: p.cut, t: p.from_s } : null;
+  if (id !== st.project) return liveSync.goFilm(id, { at });
+  if (at) cutAt(id, at.name, at.t);
+  goView('film');
+}
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id, ref = null) {
-  if (st.gone || !st.read || !st.project) return;
+  if (st.gone || !st.read || (!st.project && !['film', ...ALL.map((p) => p.id)].includes(id))) return;
+  // While another film is on its way a page is that film's.
+  if (st.coming && ROW.some((p) => p.id === id)) return liveSync.goFilm(st.coming, { page: id });
+  if (st.coming) liveSync.stays();
   notice(null);
+  // The pages of All Films (tabs.js): the film under them is on the page it was on when they come back to it.
+  if (id === 'films') { if (VIEWS.taste.isOpen()) VIEWS.taste.close(); if (st.chap.about !== 'films') on.about('films'); return; }
+  if (id === 'taste' && !VIEWS.taste.isOpen()) tabs.left(st.project, currentViewId());
   if (id === 'film') st.partsUp = false;
   const named = ref != null && (st.chap.about || pageOf(id) === id);
   for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen() && (k !== id || named)) v.close();
@@ -687,7 +725,7 @@ function drawPhoneDock(activeId = currentViewId()) {
     phoneDockEl = h('nav', { class: 'phone-dock', 'aria-label': 'Mobile views', 'data-testid': 'phone-dock' });
     document.body.append(phoneDockEl);
   }
-  fill(phoneDockEl, ROW.map((t) => h('button', { class: `phone-dock-btn${pageOf(activeId) === t.id ? ' on' : ''}`, type: 'button', 'data-dock-view': t.id, 'aria-current': activeId === t.id ? 'page' : pageOf(activeId) === t.id ? 'true' : null, onclick: () => goView(t.id) },
+  fill(phoneDockEl, rowNow().map((t) => h('button', { class: `phone-dock-btn${pageOf(activeId) === t.id ? ' on' : ''}`, type: 'button', 'data-dock-view': t.id, 'aria-current': activeId === t.id ? 'page' : pageOf(activeId) === t.id ? 'true' : null, onclick: () => goView(t.id) },
     h('span', { text: t.label }))));
 }
 
@@ -739,7 +777,7 @@ async function askFromPlace(text, to) {
   return null;
 }
 
-setViews(ROW, (id) => goView(id));
+setViews(rowNow, (id) => goView(id), ALL);
 on.footage = () => goView('footage');
 on.first = () => firstFlow.firstAct();
 startOnce({ api: mac, project: () => (st.gone ? null : st.project), draw: () => draw(), film: () => { location.hash = ''; location.reload(); }, footage: () => firstFlow.firstAct(), changed: placeChanged });

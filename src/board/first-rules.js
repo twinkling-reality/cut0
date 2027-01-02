@@ -2,6 +2,8 @@
 // taught the films before it, each with the moment it came from. Those he gave an earlier film alone wait
 // for his answer, the first of them open: kept for this film, kept for all his work, put in other words or
 // dropped. Those that hold here already stand under them. One is open at a time; the others are a line.
+// A film begins free: on its first screen they are one closed line, and no rule given to another film holds
+// here before he opened it and said so.
 //
 // Reads /api/board/learned (src/over-time.mjs): `offered` waits, and an entry whose rule came from another
 // film stands. It writes with the one owner action `rule` (src/owner-rules.mjs), only on his press; all of
@@ -66,7 +68,7 @@ export function becameOf(a) {
 
 // `draw` draws the screen again; `there` whether the keys are this list's now.
 export function createFirstRules({ api, draw, there }) {
-  const R = { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null, at: -Infinity };
+  const R = { project: null, data: null, shut: true, all: false, on: null, dropped: new Map(), text: null, line: null, at: -Infinity };
   const stills = stillsKeeper(api, draw);
   let turn = 0;
   let later = 0;
@@ -74,10 +76,10 @@ export function createFirstRules({ api, draw, there }) {
   function forget() {
     turn += 1;
     clearTimeout(later);
-    Object.assign(R, { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null });
+    Object.assign(R, { project: null, data: null, shut: true, all: false, on: null, dropped: new Map(), text: null, line: null });
   }
   async function read(project) {
-    if (R.project !== project) Object.assign(R, { project, data: null, all: false, on: null, dropped: new Map(), text: null, line: null });
+    if (R.project !== project) Object.assign(R, { project, data: null, shut: true, all: false, on: null, dropped: new Map(), text: null, line: null });
     const mine = ++turn;
     const r = await api.read(`/api/board/learned?${new URLSearchParams({ project })}`).catch(() => null);
     if (mine !== turn || !Array.isArray(r?.entries)) return;
@@ -128,7 +130,7 @@ export function createFirstRules({ api, draw, there }) {
   addEventListener('keydown', (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || !there()) return;
     const list = rows();
-    if (!list.length) return;
+    if (!list.length || R.shut) return;
     const open = openOf(list);
     const done = (fn) => { ev.preventDefault(); ev.stopImmediatePropagation(); fn(); };
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
@@ -173,15 +175,25 @@ export function createFirstRules({ api, draw, there }) {
         : h('ol', { class: 'reading-answers first-rules-answers' }, ...answersFor(row, R.project).map((a, i) => h('li', {}, h('button', { class: 'reading-choice', type: 'button', 'data-answer': a.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => press(row, a) }, key(String(i + 1)), h('span', { class: 'reading-answer', text: a.label }))))),
     ].filter(Boolean);
   }
-  // The list in `box` { x, y, w, high }, or null when this film starts with none.
-  function node(box) {
+  const quiet = (ev) => ev.preventDefault();
+  const turnTo = (shut) => () => { R.shut = shut; draw(); };
+  const stand = (el, box) => Object.assign(el.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, maxHeight: `${box.high}px` });
+  // The list in `box` { x, y, w, high }, or null when this film starts with none. `open`: it was opened where it stands.
+  function node(box, { open: whole = false } = {}) {
     const list = rows();
     if (!list.length) return null;
+    if (whole) R.shut = false;
+    if (R.shut) {
+      const line = h('section', { class: 'first-rules shut', 'aria-label': 'Rules' }, h('button', { class: 'first-rules-row', type: 'button', 'aria-expanded': 'false', onmousedown: quiet, onclick: turnTo(false) },
+        h('span', { class: 'first-rules-name', text: name() }), h('span', { class: 'first-rules-state', text: String(list.length) })));
+      stand(line, box);
+      return line;
+    }
     const open = openOf(list);
     const high = Math.round(Math.max(PICTURE.least, Math.min(PICTURE.most, (((box.w - PICTURE.gap) / 2) * 9) / 16, box.high - ROW * (shown(list).length + 1) - WORDS)));
     const several = new Set(list.map((x) => x.e.from_film.id)).size > 1;
     const el = h('section', { class: 'first-rules question', 'aria-label': 'Rules' },
-      h('header', {}, h('h2', { class: 'first-rules-name', text: name() }),
+      h('header', {}, h('h2', { class: 'first-rules-name' }, whole ? name() : h('button', { class: 'first-rules-shut', type: 'button', 'aria-expanded': 'true', onmousedown: quiet, onclick: turnTo(true), text: name() })),
         waits().length > 1 ? commandButton({ id: 'keep-all', keys: ['K'], label: 'Keep all for this film' }, keepAll) : null),
       h('ol', { class: 'first-rules-list' }, ...shown(list).map((row) => h('li', { class: `first-rule${row === open ? ' open' : ''}${row.kind === 'dropped' ? ' dropped' : ''}`, 'data-rule': row.key },
         h('button', { class: 'first-rules-row', type: 'button', 'aria-expanded': String(row === open), onmousedown: (ev) => ev.preventDefault(), onclick: () => go(row === open ? '' : row.key) },
@@ -189,7 +201,7 @@ export function createFirstRules({ api, draw, there }) {
           h('span', { class: 'first-rules-state', text: row.kind === 'dropped' ? 'Dropped' : row.kind === 'stands' ? REACH[row.e.agents?.rule?.level] ?? '' : several ? row.e.from_film.title : '' })),
         ...(row === open ? openRow(row, high) : []))),
       shown(list).length < list.length ? h('li', { class: 'first-rule more' }, h('button', { class: 'first-rules-row', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => { R.all = true; draw(); } }, h('span', { class: 'first-rules-state', text: `and ${list.length - SHOWN} more` }))) : null));
-    Object.assign(el.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, maxHeight: `${box.high}px` });
+    stand(el, box);
     stills.askSoon();
     return el;
   }

@@ -352,5 +352,7 @@ test('the blue and its tint are named only on the parts that mark where he is', 
     // On Story: the one in hand, where it plays, and what an agent looks at now.
     'story-page.css: .sp-story.on > .grp-bar uses --here', 'story-page.css: .sp-now uses --here --here', 'story-page.css: .sp-cell.looks .sp-pic uses --here',
     // On Footage: what an agent looks at now.
-    'library.css: .library .lib-cell.lib-looking .lib-pic uses --here', 'library.css: .library .lib-look-pip uses --here', 'library.css: .library .lib-looking-now uses --here'].sort());
+    'library.css: .library .lib-cell.lib-looking .lib-pic uses --here', 'library.css: .library .lib-look-pip uses --here', 'library.css: .library .lib-looking-now uses --here',
+    // On Taste, the step of a place that plays; on Ideas, the movie of a try that plays.
+    'taste.css: .taste .ts-step.now > .ts-frame uses --here', 'ideas.css: .ideas .id-movie.on uses --here'].sort());
 });

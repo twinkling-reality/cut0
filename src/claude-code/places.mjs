@@ -8,7 +8,13 @@
 // The connector gives two answers as its `places`: placeOf(name) (the path kept for a folder, or
 // null) and names() (the folders its read lists). The daemon hands them to the work folder
 // follower, which asks them when the owner follows a folder by its Claude Code name.
+import os from 'node:os';
 import path from 'node:path';
+
+// Where Claude Code keeps the records of its chats.
+export const defaultRoot = (env = process.env) => (typeof env?.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+  ? path.join(path.resolve(env.CLAUDE_CONFIG_DIR.trim()), 'projects')
+  : path.join(os.homedir(), '.claude', 'projects'));
 
 // The longest path kept as a folder's place: the longest a work folder switch takes.
 export const PLACE_MAX = 1024;

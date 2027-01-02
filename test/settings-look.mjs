@@ -152,7 +152,7 @@ const SHEET = `const root = document.querySelector('.settings-page');
   for (const e of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     if (r.width < 1 || r.height < 0.5 || cs.visibility === 'hidden') continue;
-    if (e.matches('.place-button, .switch-sign, .st-switch')) continue; // the same on every page, held by one-place.test.mjs and switches.test.mjs
+    if (e.matches('.place-button, .switch-sign, .st-switch, .tab-pic, .tab-star, .tab-close, .tab-new')) continue; // the same on every page, held by one-place.test.mjs, switches.test.mjs and tabs.test.mjs
     const c = e.className && typeof e.className === 'string' ? e.className : e.tagName.toLowerCase();
     if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || e.tagName === 'INPUT') {
       if (![11, 13].includes(parseFloat(cs.fontSize))) out.push('size ' + cs.fontSize + ' on ' + c);

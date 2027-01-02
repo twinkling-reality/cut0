@@ -121,7 +121,7 @@ test('its address opens the same clips on the board, in order, and plays the cho
     assert.match(await p.until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkThis browser is not signed in\. Run a command in Terminal, then open the link it prints\..* board-link /);
     await p.signIn();
     await p.open(open, 2);
-    assert.equal(await p.ev('return document.querySelector("[data-view=shown] .frame-line-left").textContent'), `${TITLE}2 clips, 1 not in cut0`);
+    assert.equal(await p.ev('return document.querySelector("[data-view=shown] .frame-line-left").textContent'), `All Films${TITLE}2 clips, 1 not in cut0`, 'the tab of its film, and what was shown');
     // Its name first, then one line of facts, then what is known of it.
     assert.deepEqual([await p.all(name), await p.all(facts), await p.all('.shown-clip')], [[CLIPS.kite.name], ['Clip 1 \u00b7 0:01.0 to 0:05.0'], ['1', '2', '3']]);
     assert.match((await p.all(rows))[0], /^In FilmNo.*ReasonThe dive, right before it catches\.$/);

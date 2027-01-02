@@ -21,13 +21,15 @@ const FEWEST = 3;
 // Room for a card's shadow and the brackets inside the box that scrolls, and how much of a third row shows.
 const ROOM = 16;
 const MORE = 30;
-// How soon after something was written anywhere the cards are read again while they are open.
+// How soon after something was written anywhere the cards are read again while they are open, and while only their tabs are seen.
 const AGAIN_MS = 1000;
+const TABS_MS = 6000;
 export const NEW = 'new';
 
 // `api`: that of the whole Mac (app.js), for no answer here is about the open film alone. `open(id)` goes to a
 // film, NEW for a new one. `here()`: the film he is in, { id, title }; id null on the screen of a new one.
-export function createFilms({ api, draw, open, here }) {
+// `taste()`: what they liked over all of them (taste.js), for a phone.
+export function createFilms({ api, draw, open, here, taste = null }) {
   const F = { list: null, fault: false, at: null, cols: 1, asking: false, again: 0, cards: new Map() };
   const k = stillsKeeper(api, draw);
   const begin = h('button', { class: 'item empty film-new', type: 'button', 'data-key': `film:${NEW}` }, h('span', { class: 'frame-label', text: 'New Film' }));
@@ -56,8 +58,11 @@ export function createFilms({ api, draw, open, here }) {
     load,
     // As they are opened: from where he is, with what was read before until the new read is there.
     opened() { F.at = null; load(); },
-    // Something was written to one of his films, or somebody began to work.
-    changed(isOpen) { if (isOpen && !F.again) F.again = setTimeout(load, AGAIN_MS); },
+    // Something was written to one of his films, or somebody began to work. `tabs`: another film has a tab, which says so.
+    changed(isOpen, tabs = false) { if ((isOpen || tabs) && !F.again) F.again = setTimeout(load, isOpen ? AGAIN_MS : TABS_MS); },
+    // As they were last read, null before that, and the address of a film's picture once it is there (tabs.js).
+    known: () => F.list,
+    still(f) { const src = f.picture ? k.pick([f.picture.ask], `tab:${f.id}`)?.img?.src ?? null : null; k.askSoon(); return src; },
     // What the corner names while they are open.
     commands() {
       const list = [{ id: 'shots', keys: ['Return'], label: 'Open' }, { id: 'escape', keys: ['Esc'], label: 'Close' }];
@@ -111,7 +116,7 @@ export function createFilms({ api, draw, open, here }) {
       const { cols, card, all, high, more } = this.lay(band, list.length, band.lowEnd - y - HEAD);
       F.cols = cols;
       if (!el) {
-        el = h('section', { class: 'films', 'aria-label': 'Your Films' }, h('h2', { class: 'films-head', text: 'Your Films' }), h('div', { class: 'films-box' }, h('div', { class: 'films-high' })));
+        el = h('section', { class: 'films', 'aria-label': 'Your Films' }, h('div', { class: 'films-line' }, h('h2', { class: 'films-head', text: 'Your Films' }), taste && h('button', { class: 'films-taste', type: 'button', text: 'Taste', onclick: () => taste() })), h('div', { class: 'films-box' }, h('div', { class: 'films-high' })));
         top.append(el);
         if (!calmNow()) el.animate([{ opacity: 0, transform: `translateY(${-MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { duration: MOVE.rise, easing: OUT });
       }

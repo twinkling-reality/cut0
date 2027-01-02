@@ -61,6 +61,10 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 - Before you ask them something or build something new, such as a 3D scene or a title, look whether they answered it or said no to
   it: `cut0://so-far/<project>/decided?about=<your question or idea>`. When you ask in the chat, pass the answer on with `relay` and
   your question as `context`: the next chat has both.
+- Before you make an opening, a change from one part to the next, an ending or a whole cut, ask `taste` with one sentence
+  of it. Build on what made the one they liked work, not on how it looked. Where yours comes near something they turned down, do it otherwise, or
+  say when you show it what is different now. `tried.ideas` has every idea already tried for that place: read them all, for yours may be one of
+  them in other words. Where they liked nothing of the kind yet, show something small first.
 - Before you make a version of a part, see `cut0://so-far/<project>/tried`: what was tried and why it was dropped. Try with
   `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it. Where they said no to something
   like it, it says so before you change the list, by the words alone. Then try another way, unless they ask for it again.
@@ -232,11 +236,17 @@ What the owner says in chat counts as said, with nothing for them to confirm. Wh
   "project": "<project>",
   "version": "film-v7p",
   "verdicts": [
-    { "text": "<owner's verbatim words>", "verdict": "no", "scope": "item", "topics": ["credits"] },
-    { "text": "<owner's verbatim words>", "verdict": "yes", "scope": "part", "part": "arc-a", "topics": ["pacing"] }
+    { "text": "<what they typed, letter for letter>", "words_kind": "verbatim", "verdict": "no", "scope": "item", "topics": ["credits"] },
+    { "text": "<what they typed, letter for letter>", "words_kind": "verbatim", "verdict": "yes", "scope": "part", "part": "arc-a", "topics": ["pacing"] }
   ]
 }
 ```
+
+`words_kind` says whose wording `text` is: `verbatim` where it is letter for letter what they typed or said, `paraphrase`
+where you put it into words, in whole or in part. Nothing is kept without it. Copy their sentence rather than sum it up: only
+their own words are told in quotation marks later, and only those count as praise or as something they keep saying. Sent with
+`cut0 call relay` from a chat on this Mac, cut0 looks their words up in the chat and marks them itself. A sentence marked
+wrongly before is put right by sending the same text again with the right mark.
 
 Where they name a time in the film they were sent ("3:12 too long, 4:05 keep"), give one verdict for each
 time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the name the film was sent under as
@@ -244,6 +254,15 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 "Keep this shot" is a yes: the shot stays, anywhere. "Don't touch it" is `verdict: "lock"`: the stretch stays whole, as it is
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
+What they like is passed on as much as what they turn down, at its time. The answer then has `ask`: one question for them, whether it is for
+all their films. Ask it once, as you next write to them, and pass on what they say: `{"place": "<id>", "for": "all_films" | "this_film",
+"text"}`. Where they name another film ("start it like The harbour"), give `{"film": "The harbour", "verdict": "yes", "text", "topics"}`: cut0
+finds the place, and the address in the answer has what made it work there.
+Then write down what you understood, once, with `references` in `propose`: `{"level": "work", "reason": "<what makes it work, or why it does
+not>", "ai_made", "place": {"name", "cut" | "file", "from", "to", "said": ["<id of their words>"], "steps", "made", "after", "like"}}`. A
+try they turned down is worth as much: `file` is its movie in the folder of the film, `after` the try before it, `like` the place they liked
+that you built it like. Several noes with one reason behind them: the same without `cut` and `file`, with all their ids in `said`. Say what
+it is about, not what it looked like.
 After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
 Their answer to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, with the reason in their
 words, and one for each clip where they answer several at once. `yes` is kept for the film and may be trimmed, `no` is left out, and
@@ -341,11 +360,11 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
   point back to them in a work of the same identity.
 - Add references to this work's lookbook with `references`. Give the reason and say whether
   it was made by AI.
-- What they loved in another film and keep for all of them is told as a chat starts ("Loved before"), and `find` has it under
-  `loved` ("openings they liked"). `cut0://reference/<id>` gives what makes it work, their words, also on the tries before it, how it
+- What they liked in another film and keep for all of them is told as a chat starts ("Liked before"), and `find` has it under
+  `liked` ("openings they liked"). `cut0://reference/<id>` gives what makes it work, their words, also on the tries before it, how it
   was made and its file. Offer what makes it work first, by the means of this film, as one option among others, and say that they
-  loved it before. How it looked and its file come second. Never copy it: make it of what this film has. Name its id in the
-  question. `cut0 kit loved <id>` says where its file lies on this Mac: work on a copy.
+  liked it before. How it looked and its file come second. Never copy it: make it of what this film has. Name its id in the
+  question. `cut0 kit taste <id>` says where its file lies on this Mac: work on a copy.
 - When you make something yourself (a 3D scene, a title, an animation) and they like it, write down how while you still know:
   `guides` in `propose`, with the steps, what went wrong on the way, and `made: {clips, file, ai_made, principle}`: the clips of the
   tries before too, the working file or the folder with all that made it, by its place in the film's folder, and what makes it work,
@@ -412,6 +431,13 @@ A field `export_fcpxml` does not know is refused, never ignored. A range is `{"a
 and nothing more. A split edit (sound and picture cut at different times, as in a J-cut or an
 L-cut) cannot be exported: say so in your answer rather than export the same ranges twice. After
 three exports of a run refused for the owner's noes, the run ends and asks the owner.
+
+## Movies you send in the chat
+
+After you sent a movie of a part, and again after they answered: `cut0 kit shown . --part "<part>" --idea "<what it tries>" --answer liked|yes|partly|no`.
+Every try stands then on their page Ideas, beside the ones before it, with what they said. Before you make the next one, read
+`cut0.tries.json` in the film's folder: what of this part they liked last, and what they said no to. Build it like the one they liked, and say in
+one line what is different. `--after <n>` where it came out of a try of another idea.
 
 ## Show the person footage in the chat
 

@@ -21,6 +21,7 @@ import { safeWords } from '../agent-loop/words.mjs';
 import { relayBatchVerdicts } from './relay-verdicts.mjs';
 import { relayedStory } from './stories.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
+import { besideOf } from '../like-before.mjs';
 import { SAID_NO, turnedDown } from '../turned-down.mjs';
 import { plural, rulesIn, stillOpen } from './views.mjs';
 import { BY_AGENT } from '../moments-read.mjs';
@@ -146,7 +147,8 @@ export function createBoardLaneTools({
       const before = p.kind === 'decision' ? loop.saidBefore(p.project, p.detail?.question ?? p.title) : [];
       const nos = p.kind !== 'decision' ? [] : turnedDown(store, p.project, [p.title, p.detail?.question, ...(p.detail?.options ?? []).map((o) => o.label)].join('. '), { seen: (cls) => graph.reader().seen(p.project, cls), quote: safeWords(carries).quoted })
         .filter((x) => !before.some((b) => b.startsWith(`${x.id}: `))).map((x) => x.line);
-      return { id: post.id, url: postAt(origin, post.id), ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), ...(nos.length ? { turned_down: nos } : {}), ...(small ? { first_minute: small } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}${nos.length ? ` ${SAID_NO}: ${nos[0]}. Leave it out, or say in the question what is different now.` : ''}${small ? `\n${small}` : ''}` };
+      const like = p.kind !== 'decision' ? [] : besideOf(store, p.project, [p.title, p.detail?.question, ...(p.detail?.options ?? []).map((o) => o.label)].join('. '), { reader: graph.reader(), quoted: safeWords(carries).quoted });
+      return { id: post.id, url: postAt(origin, post.id), ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), ...(nos.length ? { turned_down: nos } : {}), ...(like.length ? { taste: like } : {}), ...(small ? { first_minute: small } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}${nos.length ? ` ${SAID_NO}: ${nos[0]}. Leave it out, or say in the question what is different now.` : ''}${small ? `\n${small}` : ''}` };
     },
 
     board_inbox(ctx, a = {}) {
@@ -335,7 +337,10 @@ export function createBoardLaneTools({
 
     relay(ctx, a = {}) {
       // A chat the person connected themself is one they talk in: what they say of the film there is kept. The rest is the lead's.
-      if (!((a.verdicts !== undefined || a.story !== undefined) && ctx.by_person && ctx.scopes.includes('propose'))) need(ctx, 'relay');
+      const theirsToo = ctx.by_person && ctx.scopes.includes('propose');
+      // Nothing is in it: what is missing is the words, and no right of this chat's.
+      if (theirsToo && Object.keys(a).every((k) => ['project', 'version', 'model', 'chat_time'].includes(k))) throw new Refusal({ field: 'verdicts', fix: 'nothing is in this. Pass on what the person said as verdicts: [{"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "words_kind": "verbatim" | "paraphrase", "t"?, "version"?, "topics"?}], one for each thing they said.' });
+      if (!((a.verdicts !== undefined || a.story !== undefined) && theirsToo)) need(ctx, 'relay');
       const bad = unknownFields(a, [
         'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class', 'model',
         'version', 'verdicts',

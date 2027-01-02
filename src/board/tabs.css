@@ -1,0 +1,89 @@
+/* The films that are open (tabs.js), on the window's edge over the sheet. The one in front is the sheet's own colour and one
+   piece with it: it reaches down to it and widens into it with a small round foot at each side. The others are words on the
+   edge, a thin line between two of them, and under the pointer a grey field. */
+.frame-line-left:has(> .tabs) { flex-wrap: nowrap; overflow: visible; }
+.frame-line-left > .tabs { flex: 0 1 auto; min-width: 0; max-width: calc(100% + 12px); }
+/* What a page says beside them, whole or not at all: it gives way first, but for what is wrong with cut0 itself. */
+.frame-beside { display: flex; flex: 0 1000 auto; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); min-width: 0; height: 22px; overflow: hidden; }
+.frame-beside::before { content: ''; flex: none; width: 1px; height: 22px; margin-right: calc(-1 * var(--gap)); }
+.frame-beside > * { flex: none; line-height: 22px; }
+.frame-beside.says { flex-shrink: 0; }
+.frame-beside.says > :not(.frame-said) { display: none; }
+.frame-beside:empty { display: none; }
+.tabs { position: relative; isolation: isolate; display: flex; align-items: center; height: 22px; margin-left: -12px; pointer-events: auto; user-select: none; -webkit-user-select: none; }
+/* A tab is as wide in front as it is behind, so that none moves when one is pressed: after its name there is room for what it does while
+   it is behind, and for its signs while it is in front. Where there is no room that goes first, then the names, of all alike. */
+.tab { position: relative; display: flex; align-items: center; flex: 0 10 auto; min-width: 46px; height: 22px; color: var(--ink-3); }
+/* Its room is in its parts and not its own, or it would shrink less than the others. */
+.tab.on { z-index: 1; min-width: 172px; color: var(--ink); }
+.tab.on > .tab-pic { margin-left: 9px; }
+.tab.on > :is(.tab-star, .tab-in:has(+ .tab-close)) { margin-right: 30px; }
+/* The tab itself: 32 high, its foot on the sheet. The hairline is the sheet's own, and ends where the two meet. */
+.tab.on::before { content: ''; position: absolute; z-index: -1; left: 0; right: 0; top: -5px; bottom: calc(-1 * var(--to-sheet, 11px)); border-radius: 8px 8px 0 0; background: var(--page); box-shadow: 0 0 0 1px light-dark(rgb(17 18 18 / 0.06), rgb(255 255 255 / 0.07)); clip-path: inset(-1px -1px 0); }
+.tab.on::after { content: ''; position: absolute; z-index: -1; left: -8px; right: -8px; bottom: calc(-1 * var(--to-sheet, 11px)); height: 8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--page) 8px) 0 0 / 8px 8px no-repeat, radial-gradient(circle at 100% 0, transparent 7.5px, var(--page) 8px) 100% 0 / 8px 8px no-repeat; pointer-events: none; }
+.tab-go { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; margin: 0; padding: 0 6px 0 9px; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.tab:not(.on):hover { color: var(--ink); }
+.tab:not(.on)::before { content: ''; position: absolute; z-index: -1; inset: -3px 2px; border-radius: 6px; background: var(--button); opacity: 0; transition: opacity 120ms ease-out; }
+.tab:not(.on):hover::before { opacity: 1; }
+.tab:not(.on) + .tab:not(.on)::after, .tab:not(.on) + .tab-more + .tab-new::after { content: ''; position: absolute; left: 0; top: 4px; width: 1px; height: 14px; background: var(--hair); transition: opacity 120ms ease-out; }
+:is(.tab:hover + .tab, .tab:hover + .tab-more[hidden] + .tab-new, .tab:not(.on):hover)::after { opacity: 0; }
+.tab.on:hover + .tab::after, .tab.on:hover::after { opacity: 1; }
+.tab-pic { flex: none; display: block; width: 28px; height: 18px; border-radius: 4px; overflow: hidden; background: var(--chapter-empty); }
+.tab-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab-name::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: var(--name-weight); }
+.tabs.bare > .tab:not(.on, .tab-all) :is(.tab-name, .tab-state:empty) { display: none; }
+.tab-state { flex: none; min-width: 51px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tab-state:empty { flex: 0 1000 auto; width: 51px; min-width: 0; }
+.tab-state.waits { color: var(--ink); font-weight: var(--name-weight); }
+.tab.tab-all { flex: none; }
+.tab-all > .tab-go { padding: 0 13px 0 11px; }
+.tab-all .icon { width: 18px; height: 18px; stroke-width: 1.5; }
+.tab-all.on { min-width: 0; }
+.tab-all.on > .tab-go { cursor: default; }
+.tab-all.on .tab-name { font-weight: var(--name-weight); }
+/* What stands in the tab in front: the film's name, as it is written. */
+.tab-in { display: flex; align-items: center; height: 22px; min-width: 0; margin: 0 5px 0 8px; overflow: hidden; }
+.tab-in > * { line-height: 22px; min-width: 0; max-width: 100%; }
+.tab-in :is(.frame-title, .film-name > span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tabs .frame-title { letter-spacing: inherit; text-transform: none; }
+/* The star: this film stands first and stays. Filled while it does. */
+.tab-star, .tab-close, .tab-new { flex: none; display: inline-flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ink-3); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out; }
+.tab-star { width: 18px; height: 18px; }
+.tab-star > .icon { width: 16px; height: 16px; stroke-width: 1.5; }
+.tab-star[aria-pressed=true] { color: var(--ink); }
+.tab-star[aria-pressed=true] > .icon { fill: currentColor; }
+.tab-close { position: absolute; right: 6px; top: 2px; width: 18px; height: 18px; opacity: 0; }
+.tab-close > .icon { width: 15px; height: 15px; }
+.tab:is(:hover, :focus-within) > .tab-close, .tab-close:focus-visible { opacity: 1; }
+.tab:not(.on):has(> .tab-close):hover > .tab-go { mask-image: linear-gradient(90deg, #000 calc(100% - 38px), transparent calc(100% - 24px)); }
+:is(.tab-star, .tab-close, .tab-new):hover { background: var(--button); color: var(--ink); }
+.tab[hidden], .tab-more[hidden] { display: none; }
+.tab-more { flex: none; height: 22px; margin: 0; padding: 0 6px 0 12px; border: 0; background: none; color: var(--ink-3); font: inherit; letter-spacing: inherit; white-space: nowrap; cursor: pointer; }
+.tab-more:hover { color: var(--ink); }
+.tab-new { position: relative; width: 26px; height: 26px; margin-left: 5px; }
+.tab-new::after { left: -3px !important; top: 6px !important; }
+.tab-new > .icon { width: 17px; height: 17px; }
+:is(.tab-go, .tab-star, .tab-close, .tab-more, .tab-new):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* A page with a list at the left: the sheet begins after the list, and a strip of it runs on over the list, so that the tab
+   in front stands on the sheet there too. */
+@media (min-width: 721px) {
+  .page::after { content: ''; position: absolute; z-index: -1; left: 8px; width: calc(var(--sheet-left) + 12px); top: max(44px, 5vh); height: 8px; border-radius: 8px 0 0 4px; background: var(--page); pointer-events: none; }
+}
+/* A film that is read for the first time: its sheet is there, empty, and says what comes where it takes long. */
+.coming { position: fixed; z-index: 55; left: 8px; right: 8px; top: max(44px, 5vh); bottom: 8px; display: flex; align-items: center; justify-content: center; padding: 0 24px; border-radius: 12px; background: var(--page); text-align: center; }
+.coming > p { margin: 0; visibility: hidden; animation: opening-on 1ms 500ms forwards; }
+/* What the page before says beside the tabs is not of this film. */
+body:has(> .coming) .frame-line > :not(.frame-line-left, .frame-views, :last-child), body:has(> .coming) .frame-beside:not(.says) { visibility: hidden; }
+@media (max-width: 720px) { .coming { left: 0; right: 0; top: 48px; bottom: 0; border-radius: 0; } }
+/* Less room: first what a film does, then the words All Films, give way to the names. */
+@media (max-width: 1240px) { .tab:not(.on) .tab-state:not(.waits) { display: none; } }
+@media (max-width: 1180px) {
+  .tab.on:not(.tab-all) { min-width: 130px; }
+  .tab.on > .tab-star { position: absolute; right: 26px; top: 2px; margin: 0; opacity: 0; }
+  .tab.on:is(:hover, :focus-within) > .tab-star { opacity: 1; }
+  .tab.on:has(> .tab-star) > .tab-in { margin-right: 6px; }
+  .tab.on:has(> .tab-star):is(:hover, :focus-within) > .tab-in { mask-image: linear-gradient(90deg, #000 calc(100% - 52px), transparent calc(100% - 40px)); }
+}
+@media (max-width: 1180px) { .tabs:has(> .tab:nth-child(4)) > .tab-all { min-width: 0; } .tabs:has(> .tab:nth-child(4)) > .tab-all > .tab-go { padding-right: 11px; } .tabs:has(> .tab:nth-child(4)) > .tab-all .tab-name { display: none; } }
+@media (prefers-reduced-motion: reduce) { .tab::before, .tab-star, .tab-close, .tab-new { transition: none; } }

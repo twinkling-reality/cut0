@@ -37,6 +37,7 @@ import { exportClass } from './private-source.mjs';
 import { repliesTo } from './notes.mjs';
 import { repliesByNote, sentMark } from './sent-films.mjs';
 import { plannedStory } from './story-plan.mjs';
+import { wording } from './whose-words.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -685,6 +686,7 @@ function* explainSteps(store, project, { version = null, compareTo = null, follo
     if (!text) return null;
     return {
       text,
+      ...(best.words?.text ? wording(best) : {}),
       kind: best.kind,
       status: best.status,
       precedent_id: best.id,

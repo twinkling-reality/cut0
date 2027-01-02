@@ -8,11 +8,14 @@ import { createAgentLoop } from './agent-loop/loop.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { layShots } from './door-tools/lay-shots.mjs';
 import { lookAtHappenings } from './door-tools/look.mjs';
+import { tasteFor } from './like-before.mjs';
+import { safeWords } from './agent-loop/words.mjs';
 import { short, createDoorViews } from './door-tools/views.mjs';
 import { createUriReader } from './door-tools/read-uri.mjs';
 import { createProposeTools } from './door-tools/propose.mjs';
 import { SPLIT_EDIT_LINE, createExportTool } from './door-tools/export-fcpxml.mjs';
 import { NO_POST_FILE, createBoardLaneTools } from './door-tools/board-lane.mjs';
+import { jobTold } from './own-film.mjs';
 
 export { NO_POST_FILE, SPLIT_EDIT_LINE, short };
 
@@ -66,6 +69,7 @@ export function createDoorTools({
     ...proposeTools,
     ...exportTool,
     ...boardLaneTools,
+    ingest: async (ctx, a) => jobTold(await boardLaneTools.ingest(ctx, a)),
     read_many,
 
     brief(ctx, a = {}) {
@@ -89,6 +93,7 @@ export function createDoorTools({
 
     look_at_happenings(ctx, a = {}) { need(ctx, 'propose'); return lookAtHappenings(a, { store, env: env(ctx), reader: graph.reader() }); },
     lay_shots(ctx, a = {}) { need(ctx, 'read'); return layShots(a, { store, reader: graph.reader() }); },
+    taste(ctx, a = {}) { need(ctx, 'read'); return guard(tasteFor(a, { store, reader: graph.reader(), quoted: safeWords(carries).quoted, notShared: graph.notShared })); },
 
     async frame_lookup(ctx, a = {}) {
       need(ctx, 'read');

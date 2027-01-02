@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './helpers.mjs';
+import { asTyped, tmpDir } from './helpers.mjs';
 import { DAEMON, agentActor, extractorActor, openStore } from '../src/store.mjs';
 import { checkShape } from '../src/door-filter.mjs';
 import { relayBatchVerdicts } from '../src/door-tools/relay-verdicts.mjs';
@@ -61,7 +61,7 @@ function filmOf(t, { fps = 24, rate = String(fps) } = {}) {
     if (movie) for (const f of [`${name}.mp4`, `${name}-phone.mp4`]) fs.writeFileSync(path.join(root, 'renders', f), 'stub');
     fs.writeFileSync(path.join(v1, 'LAST-SENT.txt'), `renders/${name}-phone.mp4\n`);
   };
-  const relay = (verdicts, version) => relayBatchVerdicts({ store, voice: VOICE, project: 'made', verdicts, defaultVersion: version ?? null, checkShape });
+  const relay = (verdicts, version) => relayBatchVerdicts({ store, voice: VOICE, project: 'made', ...asTyped({ verdicts }), defaultVersion: version ?? null, checkShape });
   const owner = (...ops) => { const b = store.ownerBegin(ops.map((o) => ({ project: 'made', ...o }))); return store.ownerFinish({ challenge: b.challenge, events: b.events }); };
   const cuts = createFilmCut({ store });
   const read = (p, q = {}) => cuts.route(`/api/board/film-cut${p}`, new URLSearchParams({ project: 'made', ...q }));

@@ -106,7 +106,7 @@ export function createPrecedentStore(ctx, h) {
       c.problems.push(...unknownFields(input, [
         'kind', 'decision', 'branches', 'scene', 'thread', 'topics', 'question', 'options', 'pick', 'rejected',
         'scope', 'kind_of', 'text', 'words_kind', 'supersedes', 'cites', 'feeling', 'source', 'origin',
-        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock', 'heard', 'as_is', 'frees',
+        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock', 'heard', 'as_is', 'frees', 'for_films',
       ], { what: 'precedent', skip: ['part'] }));
     }
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
@@ -190,6 +190,8 @@ export function createPrecedentStore(ctx, h) {
       const was = JSON.parse(row.data);
       const [first, now] = [was, input].map((x) => parseNoteOrigin(x.origin)?.film);
       if (env.actor === 'relayed' && row.author === 'relayed' && row.kind === kind && text && was.text === text && was.relayed_by === env.relayed_by && !was.as_is && input.as_is !== true && REACH.indexOf(scope) === REACH.indexOf(row.scope) && first && first === now && first === env.newest_cut) return null;
+      // The very words this chat passed on as theirs, sent again as its own wording: whose they are is put right, and they hold as before.
+      if (env.actor === 'relayed' && row.author === 'relayed' && row.kind === kind && text && was.text === text && was.relayed_by === env.relayed_by && wordsKind === 'paraphrase' && was.words_kind !== 'paraphrase' && scope === row.scope && (was.origin ?? null) === (input.origin ?? null) && (was.as_is === true) === (input.as_is === true)) return null;
       if (env.actor !== 'owner' && row.kind === 'rejection' && row.status === 'standing') return c.fail(f, `${id} is a standing no, and a relay only makes things stricter: the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
       // What they said not to touch is let go of in so many words, or a send that breaks it would go out unseen.
       if (env.actor !== 'owner' && kind !== 'reversal' && row.status === 'standing' && was.as_is) return c.fail(f, `${id} is what they said not to touch, and only a reversal lets go of it, once they say so. Relay these words without supersedes.`);
@@ -227,6 +229,8 @@ export function createPrecedentStore(ctx, h) {
     // It stays, but for its sound at the place this note names.
     const frees = c.oneOf(input.frees, 'frees', ['sound']);
     if (frees && (kind !== 'note' || !parseNoteOrigin(origin))) c.fail('frees', 'frees goes with a note at a time or a stretch of a cut that was sent.');
+    // How far a place they like goes: for all their films, or for this one alone (place-said.mjs).
+    const forFilms = c.oneOf(input.for_films, 'for_films', ['all', 'this']);
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
     // A ruling relayed on a decision, or on versions compared, that the owner ruled on already, or
@@ -264,7 +268,7 @@ export function createPrecedentStore(ctx, h) {
         ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, ...(thread ? { thread } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
-        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(asIs ? { as_is: true } : {}), ...(frees ? { frees } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
+        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(asIs ? { as_is: true } : {}), ...(frees ? { frees } : {}), ...(forFilms ? { for_films: forFilms } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
         ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(relayed && env.relayed_model ? { model: env.relayed_model } : {}),
       },
     };
@@ -322,7 +326,7 @@ export function createPrecedentStore(ctx, h) {
       words: ruleAsked(p) ?? (p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null), feeling: p.feeling ?? [],
       // Said at a time of a cut or a version (resolve.mjs, the act `note`).
       ...(p.sequence ? { sequence: p.sequence, t: p.t ?? null } : {}),
-      source: p.source ?? [], origin: p.origin ?? null, ...(p.as_is ? { as_is: true } : {}), ...(p.frees ? { frees: p.frees } : {}), said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,
+      source: p.source ?? [], origin: p.origin ?? null, ...(p.as_is ? { as_is: true } : {}), ...(p.frees ? { frees: p.frees } : {}), ...(p.for_films ? { for_films: p.for_films } : {}), said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,
       ...(p.from ? { from: p.from } : {}),
     };
   }
@@ -378,6 +382,8 @@ export function createPrecedentStore(ctx, h) {
   // Nothing is cut here: an answer that lists fewer says how many it leaves out (door-graph.mjs, told).
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
+  // Whether a place they like is for all their films (place-said.mjs) is nothing to do in this one, and what makes it work is told with
+  // the place (places.mjs): neither is among them.
   function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
     const near = !otherOnly && scene ? ctx.scenesAround(project, scene) : null;
     // The threads that span the scene, or the one thread worked on (threads.mjs).
@@ -389,7 +395,7 @@ export function createPrecedentStore(ctx, h) {
           ORDER BY p.event DESC`, project)
       : all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
           FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
-          WHERE p.project = ? AND p.status IN ('standing', 'open')
+          WHERE p.project = ? AND p.status IN ('standing', 'open') AND coalesce(json_extract(p.data, '$.origin'), '') NOT LIKE 'films:%' AND coalesce(json_extract(p.data, '$.origin'), '') NOT LIKE 'works:%'
           UNION ALL
           SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
           FROM precedent_levels l JOIN precedents p ON p.id = l.precedent

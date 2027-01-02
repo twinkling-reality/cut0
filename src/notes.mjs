@@ -22,6 +22,7 @@ import { heardKey } from './own-film.mjs';
 import { placeOfNote } from './film-notes.mjs';
 import { parseMoment } from './note-origin.mjs';
 import { readSentFilmTimeline, repliesByNote, sentMark } from './sent-films.mjs';
+import { wording } from './whose-words.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const STATUS_FILTERS = new Set(['open', 'answered', 'all']);
@@ -198,6 +199,7 @@ function buildProjectNotes(store, project, reader) {
       status: 'open',
       verified: false,
       text,
+      ...(wording(d).by ? { worded_by: 'agent' } : {}),
       by: byOf(r.author),
       at: r.time,
       sequence: d.sequence ?? null,

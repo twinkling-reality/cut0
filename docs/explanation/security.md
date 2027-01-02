@@ -245,7 +245,9 @@ mistake. The words stay with the switch, and of a clip or a stretch you hold bac
 File paths, file names and held material never appear in anything an agent receives: a field that
 would carry one is replaced with `[withheld: path]`, and text an agent writes is refused if it looks
 like a path or a media file name. Words of yours that a chat passes on are the one exception: a file you name in them
-("as final.mp4") stays, a path loses its folders, and a clip of the film loses the ending of its name. The place a file was taken (from its own metadata) is class N:
+("as final.mp4") stays, a path loses its folders, and a clip of the film loses the ending of its name. What an agent made itself in
+the film's folder is named by its place there, so that the next chat can look at it: the movies of the tries in `taste`, the working file
+of a guide. The place a file was taken (from its own metadata) is class N:
 only the owner's own views show it.
 
 The songs in a film's work folder are no exception: a chat hears of each by its id. It may ask for one by a file's name or

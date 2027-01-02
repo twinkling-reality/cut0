@@ -34,10 +34,14 @@ export function standCut(on, front = true) {
   const me = C;
   if (!me) return;
   if ((!on || !front) && !me.video.paused) me.video.pause();
-  const was = me.el.hidden;
+  // Drawn anew as it comes back from under another page too: its line has the film's tab in front again.
+  const back = me.el.hidden || (front && me.under);
   me.el.hidden = !on;
-  if (on && was) draw();
+  me.under = !front;
+  if (on && back) draw();
 }
+// Where they are in it, for when they come back to this film from another: the cut, the second of it, and what is in the field.
+export const cutPlace = () => C && { name: C.read.cut.name, t: C.other ? partOf(C.other)?.start_s ?? 0 : C.at, draft: C.draft, tab: C.tab };
 // The keys go to its field.
 export const typeInCut = () => C?.side?.querySelector('.cut-field')?.focus();
 export function closeCut() {
@@ -142,6 +146,7 @@ export async function openCut({ api, project, title, read, front = () => true, p
   readStory();
   readHeld();
   draw();
+  goPlaced();
 }
 
 // A version by the ids its maker gave it, as an address names it (linked.js): in the place of its part, among the others.
@@ -160,6 +165,16 @@ function seeAsked() {
   goPart(at);
   const o = othersOf(part.name).find(is);
   if (o) playOther(o, { grow: false });
+}
+
+// A cut of the film at a second of it, as a place they spoke of names it (taste.js): as soon as the page of that film is there.
+let placed = null;
+export function cutAt(project, name, t) { placed = { project, name, t }; if (C) goPlaced(); }
+function goPlaced() {
+  if (placed?.project !== C.project) return;
+  const { name, t } = placed;
+  placed = null;
+  goCut(name, t);
 }
 
 async function readHeld() {
@@ -771,7 +786,7 @@ function comments() {
   const o = otherNow();
   if (o) return saidAndLiked(o.said, versionNow().kept, versionNow().list);
   return [
-    ...cut.lost.map((x) => ({ id: x.id, t: x.was?.t ?? null, text: x.text, reply: x.reply, liked: true, was: x.was, gone: x.state !== 'gone' ? `${x.lost_s.toFixed(1)} s shorter than it was` : `Missing${x.was ? `, was at ${clock(x.was.t)} in ${low(cutName(x.was.cut))}` : ''}` })),
+    ...cut.lost.map((x) => ({ id: x.id, t: x.was?.t ?? null, text: x.text, by: x.by, reply: x.reply, liked: true, was: x.was, gone: x.state !== 'gone' ? `${x.lost_s.toFixed(1)} s shorter than it was` : `Missing${x.was ? `, was at ${clock(x.was.t)} in ${low(cutName(x.was.cut))}` : ''}` })),
     ...saidAndLiked(cut.said.filter((n) => n.text), cut.kept, shots()),
   ];
 }
@@ -779,7 +794,7 @@ function saidAndLiked(said, kept, list) {
   const of = (k) => (k.said ?? []).filter((id) => said.some((n) => n.id === id));
   const liked = new Set(kept.flatMap(of));
   return [
-    ...said.map((n) => ({ id: n.id, t: n.t, text: n.text, reply: n.reply, liked: liked.has(n.id) })),
+    ...said.map((n) => ({ id: n.id, t: n.t, text: n.text, by: n.by, reply: n.reply, liked: liked.has(n.id) })),
     ...kept.filter((k) => !of(k).length).flatMap((k) => { const s = list.find((x) => x.index === k.shot); return s ? [{ id: `shot ${s.index}`, t: s.in_s, text: null, liked: true }] : []; }),
   ].sort((a, b) => (a.t ?? -1) - (b.t ?? -1));
 }
@@ -814,7 +829,7 @@ function drawSide() {
     tabs.length > 1 ? h('div', { class: 'cut-title', role: 'tablist' }, ...tabs) : h('h2', { class: 'cut-title', text: 'Notes' }),
     ways ?? (story ? me.story.body(me.at, !me.video.paused) : h('div', { class: 'cut-comments' }, ...(list.length ? list.map((c) => h('button', { class: 'cut-comment', type: 'button', 'data-comment': c.id, 'data-t': c.gone || c.t === null ? '' : String(c.t), onclick: () => goComment(c) },
       c.gone ? h('span', { class: 'cut-still' }, c.was?.picture ? pick(c.was.picture, `lost ${c.id}`) : null) : h('span', { class: 'cut-at', text: c.t === null ? '' : clock(c.t) }),
-      h('span', { class: 'cut-words' }, c.text ? h('span', { text: c.text }) : null, c.liked ? icon('liked') : null, c.gone ? h('span', { class: 'cut-gone', text: c.gone }) : null, c.reply ? h('span', { class: 'cut-reply', text: c.reply }) : null))) : [h('p', { class: 'cut-none', text: 'No notes yet' })]))),
+      h('span', { class: 'cut-words' }, c.text ? h('span', { text: c.text }) : null, c.text && c.by === 'agent' ? h('span', { class: 'cut-by', text: 'Worded by an agent' }) : null, c.liked ? icon('liked') : null, c.gone ? h('span', { class: 'cut-gone', text: c.gone }) : null, c.reply ? h('span', { class: 'cut-reply', text: c.reply }) : null))) : [h('p', { class: 'cut-none', text: 'No notes yet' })]))),
     h('div', { class: 'cut-foot' }, lineEl(), allEl(), h('div', { class: 'cut-say' }, h('span', { class: 'cut-at' }),
       h('textarea', { class: 'cut-field', rows: '1', enterkeyhint: 'send', placeholder: 'Tell your agent', 'aria-label': 'Tell your agent', oninput: (ev) => { C.draft = ev.currentTarget.value; watched(); grow(ev.currentTarget); atNow(); }, onfocus: () => { if (!C.video.paused) C.video.pause(); } }),
       h('button', { class: 'cut-like', type: 'button', 'data-act': 'like', 'aria-label': 'Like', title: 'Like (L)', onclick: () => like() }),

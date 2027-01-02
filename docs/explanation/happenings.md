@@ -158,7 +158,7 @@ clearest first, and of a person from different days where there are any. Your an
 are two moments. Nothing is asked about what is held back.
 
 Your answer stands with the clip as your words, with the time, in every film that uses the same file. The clip then counts as
-Confirmed by You, unless the question was about a person or a thing. Agents have it as `person_says` with the clip, the moment and
+By you beside Watched, unless the question was about a person or a thing. Agents have it as `person_says` with the clip, the moment and
 the happening, and a search finds it. An answer about spoken words is as private as those words, and a name as private as a name:
 an agent that may not have them is told only that you answered. While a question is offered to you agents read it as `waits_for_person`,
 with the line that they are not to guess at it. One you skipped comes back only once something new is known of it.

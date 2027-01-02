@@ -34,6 +34,7 @@ import { joinsOf } from './story-links.mjs';
 import { seconds } from './time.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { watchedByClip } from './watched.mjs';
+import { andSo, wording } from './whose-words.mjs';
 
 const ON_S = 0.2; // a clip that goes on so near to where it stopped is one shot in two pieces
 const MOST = 3; // so many are named in a line of an answer
@@ -95,12 +96,12 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
   function songsIn(songs) {
     const key = (s) => `${s.asset ?? ''}\n${s.name ?? ''}`; const fresh = songs.filter((s) => !songsSaid.has(key(s))); for (const s of fresh) songsSaid.set(key(s), null);
     if (fresh.length) for (const x of saidOfSongs(store, project, fresh, { reader, root })) songsSaid.set(key(fresh[x.index]), x);
-    return songs.flatMap((s) => { const x = songsSaid.get(key(s)); return x && x.says !== 'yes' ? [{ what: 'song', says: x.says, name: bareName(s.name ?? x.name), clip: s.asset ?? null, text: x.text || x.asked || null, id: x.id, time: x.time, at_s: s.at_s ?? null }] : []; });
+    return songs.flatMap((s) => { const x = songsSaid.get(key(s)); return x && x.says !== 'yes' ? [{ what: 'song', says: x.says, name: bareName(s.name ?? x.name), clip: s.asset ?? null, text: x.text || x.asked || null, ...(x.by ? { by: x.by } : {}), id: x.id, time: x.time, at_s: s.at_s ?? null }] : []; });
   }
   function momentsIn(shots) {
     const tl = { shots: shots.map((s) => ({ kind: 'pic', asset: s.asset, src_in_s: s.in_s, src_out_s: s.out_s, film_in_s: s.at_s ?? 0, film_out_s: (s.at_s ?? 0) + s.out_s - s.in_s, index: s.n, part: s.part ?? '' })) };
     const { used, unsure } = momentsSaid(store, project, tl, { kept: { missed: [] }, said: moment() }); const time = (id) => store.getPrecedent(id)?.time ?? null;
-    return [['no', used], ['unsure', unsure]].flatMap(([says, list]) => list.filter((x) => reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })).map((x) => ({ what: 'moment', says, clip: x.clip, in_s: x.in_s, out_s: x.out_s, text: x.text, id: x.id, time: time(x.id), shot: x.shot, at_s: shots.find((s) => s.n === x.shot)?.at_s ?? null })));
+    return [['no', used], ['unsure', unsure]].flatMap(([says, list]) => list.filter((x) => reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })).map((x) => ({ what: 'moment', says, clip: x.clip, in_s: x.in_s, out_s: x.out_s, text: x.text, ...(x.by ? { by: x.by } : {}), id: x.id, time: time(x.id), shot: x.shot, at_s: shots.find((s) => s.n === x.shot)?.at_s ?? null })));
   }
 }
 
@@ -113,7 +114,7 @@ const mostly = (a, b, one) => one(a.asset) === one(b.asset) && Math.min(a.out_s,
 function versionsTurnedDown(store, project, reader, { cutOf, one }) {
   const rows = store.listPrecedents({ project, kind: 'rejection', classes: ['D', 'P'].filter((c) => reader.seen(project, c)) }).filter((p) => p.status === 'standing' && !p.superseded_by && ['owner', 'relayed'].includes(p.voice));
   const list = rows.flatMap((p) => {
-    const cut = /^cut:(.+)$/.exec(p.origin ?? '')?.[1] ?? null; const base = { says: 'no', what: 'version', text: p.words?.text ?? p.rejected?.find((r) => r.reason)?.reason ?? null, id: p.id, time: p.time };
+    const cut = /^cut:(.+)$/.exec(p.origin ?? '')?.[1] ?? null; const base = { says: 'no', what: 'version', text: p.words?.text ?? p.rejected?.find((r) => r.reason)?.reason ?? null, ...wording(p), id: p.id, time: p.time };
     if (cut) return [{ ...base, name: cut, of: () => { const tl = cutOf(cut); return tl?.sent === false ? [] : shotsOfCut(tl); } }];
     return [...new Set((p.rejected ?? []).map((r) => r.id).filter((id) => /^b\d+$/.test(id ?? '')))].map((id) => ({ ...base, name: id, of: () => shotsOfVersion(store, store.getBranch(id)) }));
   });
@@ -159,7 +160,7 @@ export function toldTo(out, { files = true, how = 'Say of each why it follows th
     cause.none ? `${cause.none} of ${shots_(cause.of)} ${cause.none === 1 ? 'has' : 'have'} no cause given${places(cause.at)}: nothing says why ${cause.none === 1 ? 'it follows' : 'they follow'} the one before. ${how}, or take another.${cause.links ? ` ${cause.links}` : ''}` : null,
     still.shots && !both ? `${still.shots} of ${shots_(still.of)} ${still.shots === 1 ? 'comes' : 'come'} from clips never seen in motion${places(still.at)}: what happens in them is known from stills, or not at all.` : null,
     unlooked ? `${unlooked.shots} of ${shots_(unlooked.of)} ${unlooked.shots === 1 ? 'comes' : 'come'} from clips nobody looked at yet${both ? `, and never seen in motion${places(still.at)}` : ''}. Look first with cut0 kit look or look_at_happenings.` : null,
-    ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${x.text ? `: ${quoted(x.text, 160)}` : ''}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,
+    ...said.slice(0, 6).map((x) => `They ${said_[x.says]} ${named(x, files, nameOf)}${andSo(x, (t) => quoted(t, 160))}${x.time || x.id ? ` (${[x.time && day(x.time), x.id].filter(Boolean).join(', ')})` : ''}.`), said.length > 6 ? `And ${said.length - 6} more they turned down or doubted.` : null,
   ].filter(Boolean);
   const cap = ({ unlooked: _, ...x }) => ({ ...x, at: x.at.slice(0, MOST_PLACES) });
   return { ...(unlooked ? { unlooked } : {}), before: { no_cause_given: cap(cause), never_in_motion: cap(still), ...(again.length ? { comes_back: again } : {}), turned_down: said.map((x) => (files || x.what !== 'song' ? x : { ...x, name: x.clip ?? x.name })) }, line: `${head}:\n${lines.map((l) => `  ${l}`).join('\n')}` };
@@ -177,7 +178,7 @@ export function seenBy(out, { most = MOST_PLACES } = {}) {
   const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : 'This moment');
   if (!most) return { lines };
   return { lines, places: [
-    said.length ? { kind: 'said', heading: 'Turned Down', list: said.map((x) => ({ at_s: x.at_s, shot: x.shot ?? null, says: x.says, about: about(x), ...(x.what === 'version' ? { cut: x.name } : {}), text: x.text, day: x.time ? day(x.time) : null })) } : null,
+    said.length ? { kind: 'said', heading: 'Turned Down', list: said.map((x) => ({ at_s: x.at_s, shot: x.shot ?? null, says: x.says, about: about(x), ...(x.what === 'version' ? { cut: x.name } : {}), text: x.text, ...(x.by ? { by: x.by } : {}), day: x.time ? day(x.time) : null })) } : null,
     cause.none ? { kind: 'cause', heading: 'No Cause Given', list: cause.at.slice(0, most), more: Math.max(0, cause.at.length - most) } : null,
     again.length ? { kind: 'again', heading: 'Comes Back', list: again.flatMap((x) => x.at).slice(0, most), more: Math.max(0, again.flatMap((x) => x.at).length - most) } : null,
     still.shots ? { kind: 'still', heading: 'Never Seen in Motion', list: still.at.slice(0, most), more: Math.max(0, still.at.length - most) } : null,

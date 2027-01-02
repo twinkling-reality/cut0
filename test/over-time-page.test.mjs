@@ -44,6 +44,12 @@ const until = async (p, ok, what) => { let s; for (let i = 0; i < 80; i++) { s =
 test('a second film opens on what the one before it taught, and he answers each', { skip, timeout: 240000 }, async () => {
   const p = await openPage(chrome, m.d.bootstrap.replace('/#', `/?project=${NEXT}#`), { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
   const there = await rulesIn(NEXT);
+  // A film begins free: one closed line says how many there are, and its keys do nothing before it is open.
+  await p.wait("return !!document.querySelector('.first-rules.shut')");
+  assert.equal(await p.ev("return document.querySelector('.first-rules').textContent"), 'Rules from The lantern boat3');
+  await p.key('k', 300); await p.key('1', 300);
+  assert.deepEqual(await rulesIn(NEXT), there, 'and no key answers what is not shown');
+  await p.press('.first-rules.shut .first-rules-row', 200);
   let s = await until(p, (x) => x.rows.length === 3, 'the rules');
   assert.equal(s.name, 'Rules from The lantern boat');
   assert.deepEqual(s.rows.map((r) => r[0]).sort(), ['No cut inside a spoken word', 'No shot shorter than 2 seconds.', 'Open on the water before anyone speaks.']);
@@ -109,6 +115,8 @@ test('all of them kept in one press; and a first film says nothing of rules', { 
   await pause(5);
   m.d.store.createProject(DAEMON, { id: 'third', title: 'The third one' });
   const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=third`, { width: 1180, height: 700, hash: '', pictures: false });
+  await p.wait("return !!document.querySelector('.first-rules.shut')");
+  await p.press('.first-rules.shut .first-rules-row', 200);
   let s = await until(p, (x) => x.keep, 'what waits');
   assert.equal(s.name, 'Rules from The lantern boat', 'the film each came from, though the second one kept them too');
   assert.equal(s.out, false);

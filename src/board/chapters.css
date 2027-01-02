@@ -109,10 +109,7 @@
 .chapters .facts-head > p { margin: 0; }
 .chapters .facts-name { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .chapters .facts-small { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
-.chapters .facts-rows { margin: 0; }
-.chapters .facts-rows > div { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); padding: 8px 0; border-top: 1px solid var(--hair); }
-.chapters .facts-rows dt { color: var(--ink-3); }
-.chapters .facts-rows dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.chapters .facts-rows dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .chapters .film-facts.scrolls { overflow-y: auto; scrollbar-width: none; }
 /* The shot on screen beside the player (chapters.js nowOf): long words cut after a whole word, by lines (toLines),
    the whole of them on the Shots page; the technique's name strong, a rule he keeps that it breaks in the fault

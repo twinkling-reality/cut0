@@ -1,4 +1,4 @@
-// CLI handler for `cut0 kit <begin|init|clips|footage|look|stories|loved|song|lay|voices|preview|send|try|next|export|inspect|helpers>`.
+// CLI handler for `cut0 kit <begin|init|clips|footage|look|stories|taste|song|lay|voices|preview|send|try|next|export|inspect|helpers>`.
 import { sayNumber } from '../clip-numbers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -162,7 +162,7 @@ function fromRecords(a, usual, ask) {
   let store = null; try { store = openStore(file, { readOnly: true }); return ask(store); } catch { return null; } finally { store?.close(); }
 }
 // The commands that go by the lists of the film.
-const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used'];
+const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used', 'shown'];
 
 // What went wrong, in one line and with no trace of the program. Somebody waits for every one of these commands, so what
 // they make is made on all cores that are free, behind the apps in front (withQos, media.mjs).
@@ -209,7 +209,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   }
   if (sub === 'columns') { console.log(columnsUsage()); return 0; }
   // What they keep for all their films is of no one film: from cut0's records, whatever folder this is typed in.
-  if (sub === 'loved') {
+  if (sub === 'taste') {
     const { lovedOnMac } = await import('../loved.mjs'); let wrong = null;
     const out = fromRecords(a, usualData, (s) => { try { return lovedOnMac(s, args[0] ?? null); } catch (e) { wrong = e; return null; } });
     if (!out) throw new Said(wrong?.problems?.[0]?.fix ?? 'cut0 has no records here, so it keeps nothing for all films yet.');
@@ -371,6 +371,14 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
       const out = await handOver(dir, { name: given('name') ? a.name : null, text: textOf('list'), songs: textOf('songs'), movie: given('file') ? a.file : null, store, project });
       const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null; const { songs_line: songs, ...rest } = out;
       emit(a, { ...rest, ...(id ? { version: id } : {}), line: [out.line, id && `In cut0 it is ${id}.`, songs && `\n${songs}`].filter(Boolean).join('\n') });
+      return 0;
+    }
+
+    if (sub === 'shown') {
+      const { shownIn } = await import('./shown.mjs');
+      const set = Object.fromEntries(['try', 'part', 'idea', 'answer', 'after', 'like'].filter((k) => a[k] !== undefined).map((k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit shown --help says what.`); return [k, String(a[k])]; }));
+      if (a.chat === true) throw new Said('Say which chat: --chat <its id>.');
+      emit(a, await shownIn(args[0] ?? '.', { chat: typeof a.chat === 'string' ? a.chat : undefined, set }));
       return 0;
     }
 

@@ -60,10 +60,10 @@ test('2026-07-28: server/discover, tools/list and results carry resultType and s
   assert.match(r.json.result.instructions, /propose/);
   const list = await mcp(tok, 'tools/list');
   const names = list.json.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['find', 'read', 'read_many', 'propose_many', 'frame_lookup', 'propose', 'brief', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml', 'show_footage', 'look_at_frames', 'preview', 'lay_shots', 'look_at_happenings', 'listen', 'deliver', 'film_parts']);
+  assert.deepEqual(names, ['find', 'read', 'read_many', 'propose_many', 'frame_lookup', 'propose', 'brief', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml', 'show_footage', 'look_at_frames', 'preview', 'lay_shots', 'taste', 'look_at_happenings', 'listen', 'deliver', 'film_parts']);
   assert.ok(!names.includes('relay'), 'relay needs the relay scope');
   const ro = await mcp(readOnly, 'tools/list');
-  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'read_many', 'frame_lookup', 'brief', 'board_inbox', 'lane_resume', 'show_footage', 'look_at_frames', 'preview', 'lay_shots']);
+  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'read_many', 'frame_lookup', 'brief', 'board_inbox', 'lane_resume', 'show_footage', 'look_at_frames', 'preview', 'lay_shots', 'taste']);
   const t = await mcp(tok, 'resources/templates/list');
   assert.ok(t.json.result.resourceTemplates.some((x) => x.uriTemplate === 'cut0://range/{asset}/{in}-{out}'));
 });

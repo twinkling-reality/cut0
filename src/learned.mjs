@@ -362,7 +362,7 @@ const SAME_BREATH_MS = 5 * 60 * 1000;
 // Whether cut0 is to hear what they type about this film, and the sentence these words are from, where they typed it since `since`: { hears, heard, whole, turned }, turned: whether
 // what they typed beside it, or right after it, takes it back.
 // What they typed answers one question: what was passed on as the answer to another suggestion is none to this one.
-function typed(store, project, text, since) {
+export function typedSince(store, project, text, since) {
   const hears = [...readSwitches(store.db).folders.values()].some((f) => f.heard && f.project === project);
   const used = new Set(store.db.prepare("SELECT json_extract(data, '$.heard') AS id FROM precedents WHERE project = ? AND json_extract(data, '$.origin') LIKE 'suggestion:%'").all(project).map((r) => r.id));
   let next = null;
@@ -390,7 +390,7 @@ export function takenBySaying(store, project, { id, text, no = false, words_kind
   if (!s) throw new Refusal({ field, fix: 'there is no such suggestion waiting in this film: session_brief names the one to ask the person about, with its id.' }, 404);
   const at = field.replace(/suggestion$/, 'text');
   if (typeof text !== 'string' || !bare(text).trim() || words_kind !== 'verbatim') throw new Refusal({ field: at, fix: 'text is what the person said to it, letter for letter. Ask them first.' });
-  const { hears, heard, whole, turned } = typed(store, project, text, s.once ? Date.parse(s.first) || 0 : askedFrom(learnedIn(store, project, reader).seen, s.way));
+  const { hears, heard, whole, turned } = typedSince(store, project, text, s.once ? Date.parse(s.first) || 0 : askedFrom(learnedIn(store, project, reader).seen, s.way));
   const far = farOf(text, s.text);
   if (no && far) throw new Refusal({ field: at, fix: 'these words are a yes, and the verdict says no: nothing was kept. With verdict "rule" it is their yes.' });
   if (!no && !(far && (!whole || !mayHear || (farOf(whole, s.text) && !turned)))) throw new Refusal({ field: at, fix: 'these words are no plain yes, so no rule was made. Pass them on whole and without suggestion: as a rule in their own words where they gave one, else as a note.' });

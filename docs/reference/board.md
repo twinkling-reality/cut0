@@ -5,25 +5,41 @@ on four pages and changes by itself as agents work. It reads the story (`/api/bo
 [HTTP API](http-api.md#board-routes-get-board-origin-session)) and the owner's live stream, and writes
 through the owner's begin and finish (a passkey signs when one is enrolled).
 
-The film's name stands top left, the names of the pages at the right, with the one in front on a filled
+The [films that are open](#the-films-that-are-open) stand top left, the names of the pages at the right, with the one in front on a filled
 bar, and at the far right one button: [what your chats need and do](#the-button-at-the-top-right). `Q` and `E` step to the
 page before and after it, and a press on a name opens it. On a phone the names stand along the foot. The keys that
 apply now stand bottom right, each with what it does, and each can be pressed there too.
 
-On every page a press on the film's name shows what is known of the whole film, and under that all
-films as cards, the one worked on last first: what its newest version looks like, its length or how
-many chats work on it now, and a blue dot where something waits for the owner. The arrows go from card
-to card, and `Return` or a press opens that film in place of this one. "New Film" after them begins one:
-nothing is made until footage is added, and `Esc` goes back. From the films `Esc` goes back to the page
-they were opened on, and a film chosen there opens on Film, or on Story where nothing is cut yet and there is a story to
-tell. A film with no footage and no version has
-no card.
+## The films that are open
+
+Each film you open has a tab, in the order you opened them, with a small picture and its name. All Films stands before
+them and "+", a new film, after them. A press brings a film to the front as you left it: on the page it was on, its cut at the second you
+stood at, with the note you had begun. What changed meanwhile comes a moment later. The films with a tab are read ahead soon after the
+start, and one that was not read yet says Opening for as long as that takes.
+
+| On a tab | What it says or does |
+| --- | --- |
+| "2 working", "asks you" | What goes on in a film that is not in front: so many agents work in it now, or something waits for you. |
+| The star | Keep First: the film stands first and cannot be closed until you press it again. |
+| × | Closes the tab, never the film. The one at its right comes to the front, else the one at its left, else All Films. A press with the middle button does it too. |
+| The name in front | What is known of the whole film, and under that all films. |
+
+Where there is less room the names give way, then the last tabs: "3 More" leads to All Films. Which films are open is kept in this
+browser. On a phone there are no tabs, and the film's name stands there alone.
+
+All Films has two pages. Films has all of them as cards, the one worked on last first: what its newest version looks
+like, its length or how many chats work on it now, and a blue dot where something waits for the owner. The arrows go from
+card to card, and `Return` or a press opens that film. "New Film" after them begins one: nothing is made until footage is
+added, and `Esc` goes back. A film chosen there opens on Film, or on Story where nothing is cut yet and there is a story
+to tell. A film with no footage and no version has no card. Taste has [what you liked and what you turned down](../how-to/keep-and-lock.md#on-the-page-taste)
+in all of them.
 
 ## The four pages
 
 | Page | What it shows |
 | --- | --- |
 | Story | [How the film can be told](#the-story-page): the ways to tell it side by side, the one in hand as a line through its pictures, and everything that happened in the footage. |
+| Ideas | [Every movie an agent sent you in a chat](#the-ideas-page), by the part of the film and the idea it tries, with what you said of it. It stands in the place of Story once there is one, and Story beside it only where a story was told. |
 | Film | Once a cut was sent, [that cut](#the-cut-on-the-film-page). Before anything is made, [the footage and the story](#before-there-is-a-cut). With versions and no cut yet, and with `P`, the film in order: each part a card with its name and how long it plays, or what waits there. Press a part and its other versions open under it, with one card that says what is known of the version in hand. |
 | Footage | What was filmed: every clip, who and what is in it, and which techniques are in it. |
 | Settings | What you can set, the rules your films keep to, and what was learned from your notes. |
@@ -38,10 +54,14 @@ one you chose at the right. On a phone they come one after the other, and the li
 | Said, Sound, Taken | The clips by what is said, by what is heard with the songs the film plays, and by when and where they were taken |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with how many places; then those that only other versions have. With nothing cut yet, those found in the footage. The one in hand says what it is, or what cut0 measured there once you know it, plays with it and without it, and opens how it is done and where to try it |
 
-Under the field stands how well the clips are known, as four counts that say different things ([How well footage is
-known](../explanation/media.md#how-well-footage-is-known)): Seen in Stills, Seen in Motion, Heard Clearly and Confirmed by You, and
-Not Listened To while there are such clips. The clip in hand has its own four among its facts, and a line of it that is not heard
-clearly says Unsure or Not Measured beside it.
+The clip in hand is called what you called it, else what an agent wrote that happens in it, else what is in it, else its number. Under that stand at most
+eight rows, each a word and what it says: People, Said, Sound, In Film, Watched, Filmed, Camera and File, and only those with something
+to say. A sound the Mac was not sure of is left out, and a line that is not heard clearly says Unsure or Not Measured beside it. Watched
+says whether anybody saw it move: Yes, In part, By you, or Not yet, when it is described from stills alone. `F` adds more of what is said
+and what is in view. A clip longer than eight seconds has its moments as small pictures under its name.
+
+Beside the number of clips on the top line stands how many of them were watched. An agent hears more exactly [how well the footage is
+known](../explanation/media.md#how-well-footage-is-known).
 
 The field at the top takes one plain sentence, whichever heading is open, with all of it together: what is seen, said
 and heard, who, where, when, how it moves, and what is not used yet ([how it is
@@ -68,7 +88,7 @@ it is used once you choose that version. With Techniques open the field searches
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
 | Suggested, My Rules, Film Rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
-| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
+| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-like-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
 opens from the menu under the name of the cut, with `R` on the parts where there is no cut yet, and by its
@@ -115,6 +135,24 @@ can stand in it twice, each at a place of its own. A cut that was made of one of
 story says "made: Cut 3". Where the cut has less in it or more, it stands beside that story and says what. Once most of either is not in the other, the
 story is not what was made any more. Change it after that, and it is to be made again, with the cut beside it as it was. While an agent looks at the footage, the pictures it looks at stand
 out and get their titles as it writes them. What you hold back shows no picture, and nothing of it can be told to an agent.
+
+## The Ideas page
+
+A film is made in tries. Each movie you were sent for a part of it stands here, and plays. At the left are the parts, with how many
+tries each has. In the middle stand the tries of the one in front: those of one idea side by side under its name, in the order they came,
+and an idea that came out of a try of another one under that try, with a line from one to the other. A line says that and nothing
+else. What you liked stands in strong letters, what you turned down is paler, and what an agent is about to make stands at the end as Next,
+in its own sentence, before it is made.
+
+The one in hand is at the right: it plays, with all you said of it, each with its time, and the words it was sent with. Liked and Turned
+Down say how you took it. What an agent read in your words says so beside them, and your own press holds. A second press takes it back. In the
+field at the foot you say something of it now: it is kept with this try, and an agent is told which movie it is about.
+
+`F` shows everything of the part at once, and once more brings it back to full size. Drag the ground to move it, or scroll. With
+two fingers it gets larger and smaller. On a phone the ideas stand under one another, and the one you press comes in front.
+
+The list is a file in the film's folder, `cut0.tries.json`, which [cut0 kit shown](cli.md#kit-shown) writes. It is yours, like the movies it names.
+Nothing of it is in cut0's log but what you press or write here.
 
 ## Before there is a cut
 
@@ -184,7 +222,7 @@ press goes there. While a version plays the heart likes the shot of that version
 version and its part, and it stands in the comments of that version. No cut is said to miss it before one has had it.
 
 While the film stands still in a shot you like, Keep for All Films stands over the field. One press keeps it
-[for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and the line there then says what went along,
+[for all your films](../how-to/keep-and-lock.md#keep-something-you-like-for-all-your-films), and the line there then says what went along,
 with Take Back beside it. A guide your agent writes later goes along with Add Guide, and a newer one with Update Guide.
 
 Under the picture all of the cut lies in one strip, each part under its name and each shot as long as it plays, with a
@@ -621,8 +659,8 @@ With the first clip in it is [the page before a cut](#before-there-is-a-cut).
 The screen goes on from one to the next by itself. A question an agent asks before anything is cut
 comes before these.
 
-Before there is a version the film has the rules it starts with, when there are films before it: right of the empty
-place, and once there is footage behind their row under the story. They are those the
+A film begins free. When there are films before it, their rules are one closed line with how many there are: right of the
+empty place, and once there is footage as a row under the story. Opened, they are those the
 owner gave an earlier film alone, waiting for his answer, then those that hold for all his work. One is
 open at a time: the moment it came from (a picture from the version it was said of and one from the first that kept it), his
 words, how often he said it and since which version it holds, and the answers on their number keys: keep
@@ -691,6 +729,16 @@ On a cut:
 | `/` | Comment |
 | `P` | The parts, where the film has them |
 | `Esc` | Back from a version, put the shot down, then back to the newest cut |
+
+On Ideas:
+
+| Key | What it does |
+| --- | --- |
+| `Up`, `Down` | The part before or after |
+| `Left`, `Right` | The try before or after |
+| `Space` | Play or stop |
+| `F` | Everything of the part at once, and back to full size |
+| `C` | Say something of the one in hand |
 
 Before there is a cut:
 

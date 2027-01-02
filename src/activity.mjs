@@ -502,8 +502,18 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const byId = db.prepare('SELECT * FROM calls WHERE id = ?');
   const planRowsQ = db.prepare("SELECT id, time, tool, args, status FROM calls WHERE lane = ? AND (tool = 'TodoWrite' OR tool LIKE '%update_plan') ORDER BY id DESC LIMIT ?");
   const recentLanesQ = db.prepare('SELECT lane, max(time) AS last FROM calls WHERE time >= ? AND via = ? AND lane IS NOT NULL GROUP BY lane');
-  const laneModelQ = db.prepare(`SELECT declared_model AS model, time FROM calls WHERE declared_model IS NOT NULL
+  const laneModelQ = db.prepare(`SELECT declared_model AS model, time FROM calls WHERE id > ? AND declared_model IS NOT NULL
     AND ((lane = ? AND tool <> 'token_mint') OR (tool = 'token_mint' AND json_extract(args, '$.lane') = ?)) ORDER BY id DESC LIMIT 1`);
+  const newestQ = db.prepare('SELECT max(id) AS id FROM calls');
+  // The model a lane named last: { model, time }. Every word of theirs that is read asks for it, and one that named none is looked for in the
+  // whole log, so what was found stays, and only the calls since are read.
+  const named = new Map();
+  const declaredBy = (lane) => {
+    const had = named.get(lane) ?? { upto: 0, row: null };
+    const upto = newestQ.get().id ?? 0;
+    if (upto !== had.upto) named.set(lane, Object.assign(had, { row: laneModelQ.get(had.upto, lane, lane) ?? had.row, upto }));
+    return had.row;
+  };
   // A lane's oldest rows for each kind of prune; never the newest row of the log.
   const oldestRefused = db.prepare(`SELECT id, ${ROW_BYTES} AS bytes FROM calls INDEXED BY calls_refused WHERE lane IS ? AND status >= 400 AND records = 0
     AND ${PRUNABLE} AND id < (SELECT max(id) FROM calls) ORDER BY id LIMIT ?`);
@@ -1113,7 +1123,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // calls refused for the budget since cut0 started, which are not kept, and the rows pruned.
     laneModel(lane) {
       if (typeof lane !== 'string' || !lane) return null;
-      return laneModelQ.get(lane, lane)?.model ?? null;
+      return declaredBy(lane)?.model ?? null;
     },
     profiles() {
       const tokens = store.tokens();
@@ -1124,7 +1134,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       const own = tokens.filter((t) => t.lane === lane);
       // A token past its expiry time is refused like a revoked one.
       const live = own.filter((t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now()));
-      const declared = laneModelQ.get(lane, lane);
+      const declared = declaredBy(lane);
       const client = db.prepare('SELECT client FROM calls WHERE lane = ? AND client IS NOT NULL ORDER BY id DESC LIMIT 1').get(lane);
       const n = db.prepare('SELECT count(*) AS calls, coalesce(sum(status >= 400), 0) AS refused, min(time) AS first, max(time) AS last FROM calls WHERE lane = ?').get(lane);
       const made = db.prepare("SELECT count(*) AS n FROM call_records r JOIN calls c ON c.id = r.call WHERE c.lane = ? AND r.change = 'created'").get(lane).n;

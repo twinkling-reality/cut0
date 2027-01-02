@@ -35,7 +35,8 @@ const SLEPT = 'This Mac was asleep. Catching up.';
 const LINES = `return [...document.querySelectorAll('.frame-line-left')].filter((l) => l.getClientRects().length).map((l) => {
   const box = l.getBoundingClientRect();
   const views = l.parentElement.querySelector('.frame-views')?.getBoundingClientRect();
-  const seen = [...l.children].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; });
+  // The name stands in the film's own tab (tabs.js), and what is said beside it after the tabs.
+  const seen = [...l.querySelectorAll(':scope > .tabs > .tab.on > .tab-in > *, :scope > .frame-beside > *, :scope > :not(.tabs, .frame-beside)')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; });
   return { seen: seen.map((e) => e.textContent), whole: seen.every((e) => e.getBoundingClientRect().right <= Math.min(box.right + 1, views ? views.left - 8 : innerWidth)),
     right: Math.round(views?.right ?? 0), said: l.querySelectorAll('.frame-said').length,
     fault: [...l.querySelectorAll('*')].filter((e) => !e.children.length && getComputedStyle(e).color === '${FAULT}').map((e) => e.textContent) };

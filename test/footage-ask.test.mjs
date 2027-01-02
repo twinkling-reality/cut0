@@ -94,11 +94,11 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     const quiet = await ask('quiet moments by the water with two people, not used yet');
     // One of them is in the film with other seconds than these.
     assert.deepEqual([quiet.head, quiet.n, quiet.row, quiet.first, quiet.why], ['', 8, 2, clipId('lake_pair'), 'Two people, water, quieter than most, not in the film']);
-    assert.match(quiet.at, /^#\d+ \u00b7 Whole clip \u00b7 0:\d\d$/, 'it was found at the whole of it');
-    assert.match(quiet.name, /^Water and rocks at /, 'said as somebody would say it');
+    assert.match(quiet.at, /^Clip \d+ \u00b7 Whole clip \u00b7 0:\d\d$/, 'it was found at the whole of it');
+    assert.equal(quiet.name, 'Alder Lake, Jon and Mia', 'said as somebody would say it');
     const groups = await rows();
     assert.deepEqual([groups.length, groups[0].length, groups[1].length, groups[2]], [6, 2, 1, ['These come close.']], JSON.stringify(groups));
-    assert.match(groups[0][0], /^#\d+ \u00b7 Water and rocks/);
+    assert.match(groups[0][0], /^#\d+ \u00b7 Alder Lake, Jon and Mia/);
     const lacks = groups.slice(3).flat().map((x) => x.replace(/^#\d+ \u00b7 /, '')); // each after its number
     assert.ok(lacks.length === 5 && !lacks.includes('Already in the film') && lacks.includes('One person') && lacks.every((x) => !/^Water and rocks|\d{4}/.test(x)), JSON.stringify(lacks));
     // The arrows go on from the last that fits to the first that comes close; its name is on the right.
@@ -132,7 +132,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await key('a');
     await wait("return document.querySelector('.place-asked .place-act')", 'the panel');
     let p = await panel();
-    assert.deepEqual([p.cards, p.of, p.at, p.press, p.field, p.to, p.focus], [1, [quiet.name], [quiet.at.replace(/^#\d+ \u00b7 /, '')], ['Where in the film could this go?'], 'Tell your agent', [], true], 'the clip, the question and the field, which says who gets it, and nothing else');
+    assert.deepEqual([p.cards, p.of, p.at, p.press, p.field, p.to, p.focus], [1, [quiet.name], [quiet.at.replace(/^Clip \d+ \u00b7 /, '')], ['Where in the film could this go?'], 'Tell your agent', [], true], 'the clip, the question and the field, which says who gets it, and nothing else');
     // The one thing to do is ink, never the blue that marks where he is.
     assert.equal(await ev('return getComputedStyle(document.querySelector(".place-act.first")).backgroundColor'), 'rgb(17, 18, 18)');
     // What is typed is no key of the page: r is not Rename there.
@@ -165,7 +165,7 @@ test('a sentence in Footage: the moments with why, and an agent asked where one 
     await key('a');
     await wait("return document.querySelector('.place-asked .place-of')", 'the card again');
     p = await panel();
-    assert.deepEqual([p.cards, p.of, p.at, p.mine, p.reply, p.press, p.to], [1, [quiet.name], [quiet.at.replace(/^#\d+ \u00b7 /, '')], [], [], [], []]);
+    assert.deepEqual([p.cards, p.of, p.at, p.mine, p.reply, p.press, p.to], [1, [quiet.name], [quiet.at.replace(/^Clip \d+ \u00b7 /, '')], [], [], [], []]);
     await key('Escape');
 
     // Pressed, the answer stays and the wait stands under it.

@@ -67,8 +67,9 @@ test('a result shows the moment found: the poster stands in until it is made and
   const dur = (i) => Number(lib.clips[i].duration);
   for (const c of found) c.duration = Math.max(8, Number(c.duration));
   // The stretch each clip is found at. Clip 1's still is held until let go, clip 2's fails, clip 3
-  // has none, clip 8's is named but does not load; clip 4 is found from end to end, clips 5 and 6 short of one end.
-  const at = (i) => (i === 4 ? { in_s: 0.5, out_s: dur(i) } : i === 5 ? { in_s: 0.5, out_s: dur(i) - 1.5 } : i === 6 ? { in_s: 2, out_s: dur(i) } : i === 7 ? null : { in_s: 2 + (i % 5), out_s: 7.5 });
+  // has none, clip 8's is named but does not load; clip 4 is found from end to end, clips 5 and 6 short of one end. None is at a
+  // moment of the clip's own: of the one in hand before the search those pictures are here already, and are not asked for again.
+  const at = (i) => (i === 4 ? { in_s: 0.5, out_s: dur(i) } : i === 5 ? { in_s: 0.5, out_s: dur(i) - 1.5 } : i === 6 ? { in_s: 2, out_s: dur(i) } : i === 7 ? null : { in_s: 2.2 + (i % 5), out_s: 7.5 });
   // Its picture is of half a second on, where the frame was looked at that it was found in.
   const seen = (i) => (at(i) ? at(i).in_s + 0.5 : null);
   // One is found by its name, with no time in it.
@@ -228,7 +229,7 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     }
     // In hand: large at the moment found, though the clip has moments of its own.
     const wide = [...clips].find(([, c]) => c.name === 'wide')[0];
-    assert.deepEqual(await p.inHand(wide), ['#1 \u00b7 0:05 to 0:07', 'Cloudy']);
+    assert.deepEqual(await p.inHand(wide), ['Clip 1 \u00b7 0:05 to 0:07', 'Cloudy']);
     await p.wait("const im = document.querySelectorAll('.lib-large img'); return document.querySelectorAll('.lib-moment').length === 3 && im.length === 1 && im[0].complete && im[0].src.includes('/media/still/')", 30000);
     const large = await grey('.lib-large img');
     assert.ok(close(large, 5), `large at second 5 (${shade(5)}): ${large}`);
@@ -263,9 +264,10 @@ test('what was seen and heard in a clip is said in plain words, each once', { sk
   const chrome = await launchChrome();
   try {
     const p = await library(chrome, `${d.url}#code=made-up`);
+    await p.wait("return document.querySelector('.lib-facts [data-row=sound]')"); await p.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }))");
     const said = await p.wait("const of = (r) => document.querySelector(`.lib-facts [data-row=${r}]`)?.textContent; return of('seen') && of('sound') ? [of('seen'), of('sound')] : null;");
     assert.equal(said[0], 'Sunset or sunrise, cake, dirt road');
-    assert.match(said[1], /^((Quiet|Loud) s|S)ounds of crying, dog bark$/);
+    assert.match(said[1], /^Crying, dog bark(, (quiet|loud))?$/);
     assert.deepEqual(p.errors, []);
   } finally { await chrome.close(); await d.close(); }
 });

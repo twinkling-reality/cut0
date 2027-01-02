@@ -16,6 +16,7 @@ import { parseNoteOrigin } from './note-origin.mjs';
 import { notJustNow } from './sqlite-safe.mjs';
 import { partsKept, readSentFilmTimeline, repliesByNote, sentMark, shotAt } from './sent-films.mjs';
 import { stretchesOf } from './stretches.mjs';
+import { saidSo } from './whose-words.mjs';
 
 const SAID = new Set(['note', 'correction', 'pick', 'rejection']);
 const RULES = new Set(['rule', 'correction', 'rejection']);
@@ -129,7 +130,7 @@ export function createPulls({ store }) {
       for (const s of p.frees ? [] : stretchesOf(store).over(project, p.origin)) {
         if (s.id === id || !reader.seen(project, s.class)) continue;
         const on = parseNoteOrigin(s.origin);
-        out.push({ id: s.id, kind: 'stretch', text: s.words?.text ?? null, cut: on.film, at: clock(on.t), line: `They said of it, at ${clock(on.t)} of ${plain(on.film)}: ${quoted(s.words?.text)} (${s.id}), so it stays as it is unless they mean this now.` });
+        out.push({ id: s.id, kind: 'stretch', text: s.words?.text ?? null, cut: on.film, at: clock(on.t), line: `${s.words?.kind === 'paraphrase' ? 'An agent put what they said' : 'They said'} of it, at ${clock(on.t)} of ${plain(on.film)}${s.words?.kind === 'paraphrase' ? ', so' : ''}: ${quoted(s.words?.text)} (${s.id}), so it stays as it is unless they mean this now.` });
       }
       const less = mine.find((x) => x.of === 'here' && x.dir < 0 && ['in', 'long'].includes(x.axis));
       const range = less && shot?.asset && shot.src_out_s > shot.src_in_s ? { asset: shot.asset, in_s: shot.src_in_s, out_s: shot.src_out_s } : null;
@@ -186,7 +187,7 @@ export function createPulls({ store }) {
       const at = there.t === undefined ? null : clock(there.t);
       out.push({
         id: o.id, kind: 'note', text: o.words.text, cut: there.film, ...(at ? { at } : {}), time: o.time, ...(m ? { then: m[0], now: m[1] } : {}),
-        line: [`Before${there.film ? `, ${at ? `at ${at} ` : ''}of ${plain(there.film)}` : ''}, they said ${quoted(o.words.text)} (${o.id}).`, between, reply ? `It was answered with ${plain(reply.cut)}: ${quoted(reply.text)}.` : null, between ? null : 'Do not go all the way back to how it was then.'].filter(Boolean).join(' '),
+        line: [`Before${there.film ? `, ${at ? `at ${at} ` : ''}of ${plain(there.film)}` : ''}, ${saidSo(o)} ${quoted(o.words.text)} (${o.id}).`, between, reply ? `It was answered with ${plain(reply.cut)}: ${quoted(reply.text)}.` : null, between ? null : 'Do not go all the way back to how it was then.'].filter(Boolean).join(' '),
       });
     }
     return out.slice(0, MOST);

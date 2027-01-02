@@ -2,7 +2,7 @@
 // somebody gave the file, what cut0 saw where it was sure, and last the camera's name. Every name is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { givenName, nameIn, nameOf, nameOfParts, toldApart, withoutEnding } from '../src/board/clip-name.js';
+import { calledOf, givenName, inWords, nameIn, nameOf, nameOfParts, toldApart, withoutEnding } from '../src/board/clip-name.js';
 import { buildClipLabel, sureOf } from '../src/clip-labels.mjs';
 import { breakdownOf } from '../src/breakdown.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from '../src/media.mjs';
@@ -21,6 +21,15 @@ test('a name somebody gave a file is a name; a camera, a phone or a program give
 // What macOS saw, picture by picture: [label, how sure].
 const pictures = (...all) => all.map((labels, t) => ({ t, labels }));
 const named = (frames, more = {}) => buildClipLabel({ visionLabels: sureOf(frames), ...more });
+
+test('the words somebody ran together in the name of a file stand apart on a page', () => {
+  for (const [file, name] of [['BoatTour__SunsetAtPier', 'Boat Tour, Sunset At Pier'], ['ThroughHill-townInCar', 'Through Hill-town In Car'], ['unsorted__BBQFirstNight', 'unsorted, BBQ First Night'], ['LampRow_13a', 'Lamp Row 13a'],
+    ['iPhone', 'iPhone'], ['McNeil', 'McNeil'], ['boat_tour', 'boat_tour'], ['PARIS_2024', 'PARIS_2024'], ['the boat MyWay', 'the boat MyWay'], ['sparks', 'sparks']]) assert.equal(inWords(file), name, file);
+  // What they typed in cut0 itself is left as it is, and so is what an agent hears (clip-labels.mjs).
+  assert.deepEqual(['given', 'owner'].map((label_source) => calledOf({ label: 'SunsetAtPier', label_source })), ['Sunset At Pier', 'SunsetAtPier']);
+  const c = { label: 'BoatTour__SunsetAtPier', label_source: 'given', label_short: ['SunsetAtPier'] };
+  assert.equal(nameIn(c, (t) => t.length < 20), 'Sunset At Pier');
+});
 
 test('the order: his name, the name of the file, what was seen, the camera\'s name', () => {
   const seen = { visionLabels: [['guitar', 0.9]], visionPeopleMax: 1 };

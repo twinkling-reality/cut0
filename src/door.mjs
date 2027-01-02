@@ -69,7 +69,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', read_many: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', propose_many: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
-  preview: 'read', lay_shots: 'read', look_at_happenings: 'propose', listen: 'propose', film_parts: 'propose', deliver: 'export',
+  preview: 'read', lay_shots: 'read', taste: 'read', look_at_happenings: 'propose', listen: 'propose', film_parts: 'propose', deliver: 'export',
   // What the program an agent runs in asks for by itself (agent-loop/).
   turn_news: 'read', version_faults: 'read', session_brief: 'read',
   show_footage: 'read', open_shown: 'read', look_at_frames: 'read',

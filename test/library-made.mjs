@@ -127,7 +127,7 @@ export function madeLibrary({ edge = [], filled = false, held = false, n = COUNT
     const label = filled ? `${LABELS[i % LABELS.length]} ${1 + Math.floor(i / LABELS.length)}` : null;
     const card = { id, type: 'video', duration, width: w, height: hh, rate: 30, status: 'ready', url: '/media/fixture/c1.mp4', poster: `/media/asset/${id}/poster?sig=made-up` };
     clips.push({
-      ...card, file: id, name: file, label: label ?? file, label_source: label ? 'analysis' : 'filename', label_parts: {}, file_name: file,
+      ...card, file: id, name: file, label: label ?? file, label_source: label ? 'given' : 'filename', label_parts: {}, file_name: file,
       day, device: `${cam[0]} ${cam[1]}`, place: null, held: 'open', uses: filmUse ? 1 : 0, sequences: [], library: false, has, film: filmUse, folder: null, tags: [],
     });
     // Who is in it, by number (the daemon's record read): as many as are seen at once and one more, who is

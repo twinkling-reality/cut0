@@ -2,7 +2,7 @@
 // that were sent of them. No clip is opened and nothing is made to play.
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './helpers.mjs';
+import { asTyped, tmpDir } from './helpers.mjs';
 import { DAEMON, extractorActor, openStore } from '../src/store.mjs';
 import { checkShape } from '../src/door-filter.mjs';
 import { relayBatchVerdicts } from '../src/door-tools/relay-verdicts.mjs';
@@ -63,6 +63,6 @@ export function listFilm(t, { name = 'list-film', project = 'made', store = null
   };
   return {
     root, store, project, write, send, list: (part) => path.join(v1, `${part.toUpperCase()}.tsv`),
-    relay: (...verdicts) => relayBatchVerdicts({ store, voice: VOICE, project, verdicts, checkShape }),
+    relay: (...verdicts) => relayBatchVerdicts({ store, voice: VOICE, project, ...asTyped({ verdicts }), checkShape }),
   };
 }

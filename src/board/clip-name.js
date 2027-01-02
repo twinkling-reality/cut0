@@ -104,14 +104,24 @@ export function toldApart(clips) {
 
 // ---------- what a view says ----------
 
+// Words somebody ran together in the name of a file, with the gaps they left out: "BoatTour__SunsetAtPier" is "Boat Tour, Sunset At
+// Pier". A name with a gap in it stands as it was typed, and so does one that is a word with a capital in it ("iPhone", "McNeil").
+const TOGETHER = /(?<=\p{Ll}\p{Ll}|\b(?:\p{Lu}[\p{L}-]*)?(?:At|In|On|By|To|Of|My|We|Me|Up|Us|No|Or|So|As|If|It|Is))(?=\p{Lu})|(?<=\p{Lu}{2})(?=\p{Lu}\p{Ll})/gu;
+export function inWords(name) {
+  if (typeof name !== 'string' || /\s/.test(name) || !/\p{Ll}\p{Lu}|[^_]__+[^_]/u.test(name)) return name;
+  return name.split(/__+/).map((part) => part.replace(/_/g, ' ').replace(TOGETHER, ' ').trim()).filter(Boolean).join(', ');
+}
 // A clip of the media read: its name, or null where only the camera named it.
-export const calledOf = (c) => (c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
+export const calledOf = (c) => {
+  const name = c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' ? c.label.trim() : '';
+  return name ? (c.label_source === 'given' ? inWords(name) : name) : null;
+};
 // Its name in any case: with nothing better, its file's.
 export const nameOf = (c) => calledOf(c) ?? c?.file_name ?? c?.name ?? c?.id ?? '';
 // Its name where there is little room: the whole one if it fits, else the first shorter one that does,
 // else the one that begins with what tells it apart.
 export function nameIn(c, fits) {
   const whole = nameOf(c);
-  const names = calledOf(c) ? [whole, ...(Array.isArray(c.label_short) ? c.label_short : [])] : [whole];
+  const names = calledOf(c) ? [whole, ...(Array.isArray(c.label_short) ? c.label_short.map((n) => (c.label_source === 'given' ? inWords(n) : n)) : [])] : [whole];
   return names.find(fits) ?? names.at(-1);
 }

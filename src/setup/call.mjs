@@ -10,6 +10,7 @@ import { askAsLead } from '../lead-door.mjs';
 import { foldersOf, keptKeys, readKey, toldBeside } from '../agent-loop/connection.mjs';
 import { LIMIT, askCut0 } from '../agent-loop/ask.mjs';
 
+const short = (s) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > 160 ? `${t.slice(0, 157).trimEnd()}...` : t; };
 const firstSentence = (s) => /^.*?[.](?=\s|$)/s.exec(String(s))?.[0] ?? String(s);
 
 // The chat of the folder this runs in, or of the nearest one above it.
@@ -35,6 +36,22 @@ export async function askHere(keyDir, api, { method, route, body }) {
 export const notAnswered = ({ cause, sent }, { reads }) => (cause === 'ECONNREFUSED' ? 'cut0 is not running: run cut0 use here, which says how to start it.'
   : `cut0 did not answer, as this Mac is very busy or cut0 was just stopped. ${sent && !reads ? 'What you asked for may have been done: read whether it is before you ask again.' : 'Run this again.'}`);
 
+// Words of the person's that go out as theirs are theirs: what they typed in this chat is marked so here (claude-code/this-chat.mjs), and of
+// what they did not type nothing goes until the agent says whose it is. Where no record of the chat is known, cut0 asks for the mark.
+async function marked(args, beside) {
+  const all = [...(Array.isArray(args.verdicts) ? args.verdicts : []), args.precedent].filter((v) => typeof v?.text === 'string' && v.text.trim() && [undefined, null, 'verbatim'].includes(v.words_kind));
+  const here = all.length ? (await import('../claude-code/this-chat.mjs')).typedHere() : null;
+  if (!here) return args;
+  const seen = new Map(here(all.map((v) => v.text)).map((x, i) => [all[i], x]));
+  const line = (v) => `- "${short(v.text)}". ${seen.get(v).near ? `The nearest they typed: "${short(seen.get(v).near)}"` : 'They typed nothing near it'}.`;
+  const not = all.filter((v) => !seen.get(v).theirs);
+  const open = not.filter((v) => !v.words_kind);
+  if (open.length) throw new Said(['Nothing was sent: these are not what they typed in this chat.', ...open.map(line), 'Give their own sentence as text. Where you put it into words, say "words_kind": "paraphrase"; where they said it to you somewhere else, letter for letter, "verbatim".'].join('\n'));
+  if (not.length) await beside(['Marked as their words, and not typed in this chat:', ...not.map(line), 'Where you worded one of them, send it again with "words_kind": "paraphrase", and it is put right.'].join('\n'));
+  const own = (v) => (seen.get(v)?.theirs ? { ...v, words_kind: 'verbatim' } : v);
+  return { ...args, ...(Array.isArray(args.verdicts) ? { verdicts: args.verdicts.map(own) } : {}), ...(args.precedent ? { precedent: own(args.precedent) } : {}) };
+}
+
 // beside: what the chat has to know goes with the answer where its program runs no hooks of cut0's, on the other
 // output, so that the answer stays the JSON it is.
 export async function callTool(a, [tool, json], { keysOf, readJson, out = console.log, beside = (text) => new Promise((res) => { process.stderr.write(`${text}\n`, () => res()); }) }) {
@@ -51,6 +68,7 @@ export async function callTool(a, [tool, json], { keysOf, readJson, out = consol
   const lane = typeof a.lane === 'string' ? a.lane : chatOf(keyDir, process.cwd());
   const key = lane && readKey(keyDir, lane);
   if (!key) throw new Said(lane ? `cut0 keeps no key of ${lane}.` : 'cut0 is not on in this folder yet: run cut0 use here, and the person says yes on the page it names.');
+  if (tool === 'relay') args = await marked(args, beside);
   const port = lastPort(keyDir);
   const pictures = tool === 'look_at_frames';
   const r = await askAsLead(port ? `http://127.0.0.1:${port}` : key.api, key.token, {

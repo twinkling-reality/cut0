@@ -8,6 +8,7 @@ import { parseEditTableTsv } from '../edit-table-parse.mjs';
 import { Refusal } from '../refusal.mjs';
 import { countsOf, nearLength, passagesOf, readScene, rankSongs, sceneOfLength } from '../song-for-scene.mjs';
 import { clipOfRow } from '../sent-films.mjs';
+import { andSo } from '../whose-words.mjs';
 
 const FORM = 'the address is cut0://song/<project> for its songs, or cut0://song/<project>/<song>?at=<seconds>, where <song> is its id, its file name or its path in the work folder, with several seconds as at=12,40.5.';
 const FOR = 'for is a part of the newest cut that was sent, by its name, a part of another one as <cut>/<part>, or a version of a part ("b12").';
@@ -132,7 +133,7 @@ export async function twoFor(uri, { store, project, filmCut, song, then, at, int
 const MOST = 6; const PARTS = { hits: 'full hits on the moments that count', words: 'nobody sings over the words', ending: 'it ends with the scene', energy: 'it grows with the pictures' };
 export async function songsFor(uri, { store, project, filmCut, scene: asked, on, reader }) {
   store.needProject(project); const s = rowsOf(store, project, filmCut, asked, reader); const scene = await readScene({ store, project, ...s, reader, on }); const { root } = filmCut.reader(project); const list = filmCut.songs.songs(project, reader).filter((x) => x.page || (x.seconds >= 30 && !x.no_song)); const songs = await Promise.all(list.map((x) => filmCut.songs.of(project, x, reader)));
-  const said = new Map(saidOfSongs(store, project, list.map((x) => ({ asset: x.page ? null : x.ref, name: x.name })), { reader, root }).map((x) => [x.index, x])); const all = rankSongs(scene, songs, said); const word = (w) => ({ owner_said: `${w.says}${w.text ? `: "${w.text.slice(0, 200)}"` : ''}${w.id ? ` (${w.id})` : ''}` });
+  const said = new Map(saidOfSongs(store, project, list.map((x) => ({ asset: x.page ? null : x.ref, name: x.name })), { reader, root }).map((x) => [x.index, x])); const all = rankSongs(scene, songs, said); const word = (w) => ({ owner_said: `${w.says}${andSo(w, (t) => `"${t.slice(0, 200)}"`)}${w.id ? ` (${w.id})` : ''}` });
   const one = (x) => ({ ...named(x), ...(x.word ? word(x.word) : {}), ...(x.best ? { lay: `its second ${x.best.song_s} at ${x.best.enters_s} s of the scene, up to ${Math.round(Math.min(x.ends_s, x.best.song_s + scene.seconds - x.best.enters_s) * 100) / 100} s of it`, for: x.best.for, against: x.best.against, measured: partsTold(x.best, scene) } : { not_ranked: x.why, ...waitsFor(x) }), counts: x.counts });
   const took = all.filter((x) => x.word?.says === 'yes').length; const no = all.filter((x) => x.word?.says === 'no').length; const waits = all.filter((x) => x.still_to_hear).length;
   return {

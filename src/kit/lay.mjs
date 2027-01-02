@@ -277,6 +277,8 @@ async function laidOut(know, lists, text, project, short = async () => false) {
     made, again: !!again, note, lines: story.lines, wishes: wide?.film ?? [],
     answer: (kept = []) => {
       const base = { ...answer({ ...made, note, asks: [shut.length ? keepOutLine(shut, { name: (x) => (know.by_id ? x.clip : path.basename(know.files.find((f) => x.ids.includes(f.asset.id))?.clip.file ?? x.clip)) }) : null, asks.line].filter(Boolean).join('\n') || null, kept }), ...(shut.length ? { keep_out: shut } : {}) };
+      // A whole film is laid: what they liked and turned down at such places before, where an agent wrote down why.
+      const judged = again ? [] : know.judged(); if (judged.length) base.line = `${base.line}\nWhat they liked and turned down before, by its place in the film. It holds nothing up: look at yours against it.\n${judged.join('\n')}`;
       return leaning(told ? { ...base, ...(told.unlooked ? { unlooked: told.unlooked } : {}), before: told.before, line: `${base.line}\n${told.line}` } : base, made, know, !!again);
     },
   };

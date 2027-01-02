@@ -20,7 +20,7 @@ import { heard, hears, hide } from './own-film.mjs';
 
 export const BOUND = Object.freeze({
   tools: {
-    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', lay_shots: 'own', look_at_happenings: 'own', propose: 'own', propose_many: 'own', export_fcpxml: 'own', ingest: 'own',
+    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', lay_shots: 'own', taste: 'own', look_at_happenings: 'own', propose: 'own', propose_many: 'own', export_fcpxml: 'own', ingest: 'own',
     board_inbox: 'lane', lane_resume: 'lane', lane_checkpoint: 'lane', board_post: 'own',
     read: 'uri', read_many: 'uri', relay: 'refused',
     // Asks to listen in its project, and looks up its own listens of that project alone.

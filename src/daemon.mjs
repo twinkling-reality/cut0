@@ -46,6 +46,8 @@ import { createRunner } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
+import { createPlaceCopies } from './places-kept.mjs';
+import { createPlacePages } from './place-pages.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { startLine } from './agent-loop/lines.mjs';
@@ -61,7 +63,8 @@ import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
-import { readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
+import { inferProjectRoot, readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
+import { createTries } from './tries.mjs';
 import { keptInFilm } from './kept-in-film.mjs';
 import { foldersOf } from './agent-loop/connection.mjs';
 import { readSwitches } from './work-folders/settings.mjs';
@@ -267,11 +270,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
   let loop = null;
+  let placesKept = null;
+  let triesTimer = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
     onStep: (...a) => { at = a; count.step(...a); meter?.step(...a); servers.apart?.at(a, count); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
-    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
+    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); placesKept?.soon(); } },
     log, asItIs: opts.acceptLog === true, checksNext: true, asLeftFrom: opts.partsFrom ?? PARTS_FROM,
   });
   const leaveRoom = keepRoom(store.db, { log });
@@ -572,7 +577,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // itself; it trades the link's one-time code for the session and reads the board with it.
   const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
+  const tries = createTries({ rootOf: (id) => inferProjectRoot(store, id), projects: () => store.listProjects().map((p) => p.id), log, ...(opts.triesMs && { noneMs: opts.triesMs }) });
+  const placePages = createPlacePages({ store, tries });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => placePages.state(copiesMade), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   // Every film as a card, from the same reads its own page has.
@@ -607,6 +614,12 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const filmShape = createFilmShape({ store, filmCut, dataDir: realData, heavy, log });
   const madeWork = opts.madePieces === false ? null : createMadeWork({ store, extractor, dataDir: realData, sourceOf: ingest.sourceOf, heavy, log });
   const clockWork = opts.clocks === false ? null : createClockWork({ store, heavy, log });
+  let copiesMade = 0;
+  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, tries, heavy, log, made: () => { copiesMade++; stream?.wake(['places']); }, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
+  // A movie that was sent is written into the film's folder by the chat it was sent in, and in no log: looked for every few seconds.
+  let triesAt = tries.written();
+  triesTimer = setInterval(() => { const at = tries.written(); if (at !== triesAt) { triesAt = at; stream.wake(['places']); placesKept?.soon(); } }, opts.triesMs ?? 5000);
+  triesTimer.unref();
   const sentViews = {
     route(p, q) {
       if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
@@ -729,13 +742,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
   });
   const whileMeasured = createWhileMeasured({ store, mark: (project) => filmMark(store, project, workFolders.story) });
   const boardRoutes = createBoardRoutes({
-    store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
+    store, ingest, previews, door, batches, craft, versionMovies, placesKept, cutOpened, deliver,
     passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app,
     fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
     followedRoute: (p, q) => workFolders.route(p, q) ?? every.route(p, q) ?? profiles.route(p, q) ?? chats.route(p, q) ?? agentWork.route(p, q) ?? chatView.route(p, q) ?? links.route(p, q) ?? offers.route(p, q) ?? frames.route(p, q),
     rulesRoute: (p, q) => ownerRules.route(p, q) ?? acts.route(p, q) ?? ruleHistoryOf(store).route(p, q) ?? overTimeOf(store).route(p, q),
     whileMeasured,
-    viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? loved.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? clipQuestions.route(p, q) ?? clocks.route(p, q) ?? linkViews.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
+    viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? loved.route(p, q) ?? placePages.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? clipQuestions.route(p, q) ?? clocks.route(p, q) ?? linkViews.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
   });
   const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
   const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log, opens });
@@ -815,6 +828,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await folderSongs.stop();
     await madeWork?.close();
     await clockWork?.close();
+    clearInterval(triesTimer);
+    await placesKept?.close();
     await ingest.stop();
     extractor.closeWorkers?.();
     closeVisualWorkers();
@@ -861,6 +876,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     clockWork?.ahead(opts.clockMs ?? 90000);
+    placesKept?.soon(opts.placesMs ?? 45000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
@@ -879,7 +895,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, folderSongs, madeWork, clockWork, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, folderSongs, madeWork, clockWork, placesKept, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
     get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, small, passkeys,
     get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),

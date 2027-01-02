@@ -2,7 +2,7 @@
 import { Refused } from './api.js';
 import { chosenOf, partPlays, ready, readingOf } from './chapters.js';
 import { nextOf } from './next.js';
-import { cutStanding, openCut, standCut } from './lazy-views.js';
+import { cutAt, cutStanding, openCut, standCut } from './lazy-views.js';
 import { openPlace, placeOpen, workNow, nameNow } from './one-place.js';
 import { createFirstRules } from './first-rules.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
@@ -52,7 +52,10 @@ export function createFirstFlow({
     if (!cutWanted()) return standCut(false);
     if (cutStanding(st.project)) return standCut(true, !viewOver());
     // From the page before it (below) its panel stays as it is, with what was being typed under it.
-    const from = beforeStanding(st.project) ? { tab: 'story', draft: closeBefore(true) ?? '' } : {};
+    const { back } = st;
+    st.back = null;
+    const from = beforeStanding(st.project) ? { tab: 'story', draft: closeBefore(true) ?? '' } : back?.draft ? { tab: back.tab, draft: back.draft } : {};
+    if (back && (back.t > 0 || back.name !== st.cut.cut.name)) cutAt(st.project, back.name, back.t);
     openCut({ api, project: st.project, title: st.title, read: st.cut, front: () => cutWanted() && !viewOver(), parts: () => (st.row?.parts?.length ? partsUp : null), versionOf, write: () => goView('story-plan'), held: () => filmHolds({ api, project: st.project }), review: () => goView('review'), ...from });
   }
 
@@ -75,7 +78,7 @@ export function createFirstFlow({
         return {
           first: st.first ?? factsOf({ project: st.project }), said: st.said, to: nameNow(st.first?.chats[0]?.lane) ?? st.first?.chats[0]?.name, work: workNow(), waits: st.first ? firstWaits() : null, asked: ch && (ch.thing || ch.done) ? readingOf(st, ch, on) : null, undo: !!undoOf(),
           answer: st.ask.on ? { text: st.ask.text, hint: st.ask.mode === 'comment' ? 'Comment' : 'Your Own Words', wrong: st.ask.line } : null,
-          rules: rules ? { name: firstRules.name(), count: rules, node: (w) => firstRules.node({ x: 0, y: 0, w, high: 600 }) } : null,
+          rules: rules ? { name: firstRules.name(), count: rules, node: (w) => firstRules.node({ x: 0, y: 0, w, high: 600 }, { open: true }) } : null,
           parts: !!st.film?.root.children.length, back: st.writes, made: st.writes ? [] : madeParts(),
         };
       },

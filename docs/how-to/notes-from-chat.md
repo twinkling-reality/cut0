@@ -19,8 +19,8 @@ It passes your words on with `relay`, one verdict for each time you named:
   "project": "harbour",
   "version": "cut-v2",
   "verdicts": [
-    { "text": "too long", "verdict": "no", "t": "3:12" },
-    { "text": "keep", "verdict": "yes", "t": "4:05" }
+    { "text": "too long", "words_kind": "verbatim", "verdict": "no", "t": "3:12" },
+    { "text": "keep", "words_kind": "verbatim", "verdict": "yes", "t": "4:05" }
   ]
 }
 ```
@@ -35,6 +35,11 @@ refuses the whole message, and nothing of it is saved.
 A yes has to be to something. "Yes, that one", passed on with no cut, no time and no part, is not kept as it is: the agent is told to ask
 you which piece you mean, and gets the newest ones by name: the cut you were sent last, versions you did not turn down, and films in the
 renders folder that were never sent to you.
+
+`words_kind` says whose wording it is: `verbatim` where the text is letter for letter what you typed or said, `paraphrase` where the agent put
+it into words. Without it nothing is kept. `cut0 call relay`, run from a chat on this Mac, looks for your sentence in that chat and marks it
+by itself; where it is not there, nothing goes, and the agent is shown the sentence of yours that is nearest. Only your own wording is
+later told in quotation marks. What an agent worded says so, on your pages and in what other agents read.
 
 Your words are kept as you said them, with a file you name in them: "Yes, that is it. Put it here as final.mp4." Two
 things are left out. Of a path, its folders, which say where things lie on your Mac. Of the name of a clip in the film, its
@@ -64,7 +69,7 @@ A whole cut is much to judge at once. Ask for a few moments first, "show me what
 passes each on by itself, with the clip and its seconds in place of a time:
 
 ```json
-{ "text": "no, he looks away", "verdict": "no", "clip": "a0123456789abcdef", "in": 3, "out": 9 }
+{ "text": "no, he looks away", "words_kind": "verbatim", "verdict": "no", "clip": "a0123456789abcdef", "in": 3, "out": 9 }
 ```
 
 One answer to several, "the other four are all good", goes as one for each of them, with the same words. "I am not sure about the last
@@ -123,7 +128,7 @@ them: in Lake, in Car and in Evening. Shall that hold for this film?" Say yes, a
 passes your words on with the suggestion they answer:
 
 ```json
-{ "verdict": "rule", "suggestion": "long:here:more:face", "text": "yes, do that" }
+{ "verdict": "rule", "suggestion": "long:here:more:face", "text": "yes, do that", "words_kind": "verbatim" }
 ```
 
 Only a plain yes makes it one. "Yes, but not the kids" is refused, as is "yes, the first one", which answers something else;
@@ -141,7 +146,7 @@ Somebody says on camera that something is not for the video. The agent hears tha
 before it uses the clip. It passes your answer on with the clip instead of a time:
 
 ```json
-{ "text": "she is fine with it", "verdict": "yes", "clip": "a0123456789abcdef" }
+{ "text": "she is fine with it", "words_kind": "verbatim", "verdict": "yes", "clip": "a0123456789abcdef" }
 ```
 
 A yes means that the clip may be used, and it is never asked again. A no means that it stays out: from then on the agent

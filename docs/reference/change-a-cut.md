@@ -94,7 +94,9 @@ Nothing is held up by it.
 
 `--json` and the tools have it as `before`: `no_cause_given` (`none`, `of`, `at`, and `links` where what
 joins two clips was not looked at in full), `never_in_motion` (`shots`, `of`, `clips`, `at`), `comes_back` where there is one (`clip`, `at`, `over_s`) and
-`turned_down`; `propose` by the id of each version. The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
+`turned_down`; `propose` by the id of each version. A whole film that is laid also has the places of it they judged before, an opening, a change from
+one part to the next or an ending, with what made them work or not, where an agent wrote that down
+([Before something is made](../explanation/story-records.md#before-something-is-made)). The person sees the same on the cut and on the version ([Warnings](board.md#warnings)).
 
 ## Small first
 

@@ -27,7 +27,8 @@ Agents propose:
 Only the owner records precedents: a pick, a no, a rule and the like, with the owner's words marked
 verbatim or paraphrase, quoted by text and file (never by line number), and a status of standing,
 open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
-It is never widened without the owner. A pick or a no is on a decision's options, or on versions
+It is never widened without the owner. Only words marked verbatim are told as theirs, in quotation marks, and only those
+count as praise or as something that comes back. What an agent put into words is told as that. A pick or a no is on a decision's options, or on versions
 of one scene (`branches`) the owner compared without a decision; a newer ruling on the same decision,
 or on that scene's versions, supersedes the older. A ruling relayed from chat never replaces one of
 the owner's own, nor a standing no: only the owner rules again, on the board. (The chat that relayed a no may put the same
@@ -329,6 +330,56 @@ where it is published, such as a YouTube channel.
   Only unaided in a later work counts as learned, and there are no scores.
 - References sit in the owner's swipe file, an identity's look book or a work's lookbook, each use
   with its own reason, and each says whether it was made by AI.
+
+## Places: what they liked and what they turned down
+
+A yes or a no with a time of a cut is a place of the film: its opening, a change from one part to the next, its ending, or any other
+moment. Which of these it is cut0 reads in their words, and where those do not say it, in the seconds. Praise typed under a shot is a yes,
+unless it asks for something to be different.
+
+An agent adds what it understood, as a reference of the work with `place`: what they call it, in one sentence what makes it work or why it
+does not, what happens in it second by second, how it was made, and which try it came out of. It names the words it stands on, and whether
+they liked it is in those words. A try that was no cut is a movie in the folder of the film. What they said of this film while they worked on
+another one counts too, for a chat that hears of both. A place that was built like one they liked names that one (`like`), also where it is in another
+film. So one way of telling a story stands together over all their films, and begins with the place the others were built like.
+
+Without a cut or a movie it is what several of their words have in common. That is the agent's reading, and it is told as such. It becomes
+a rule only when they say so.
+
+### Before something is made
+
+An agent asks `taste` with one sentence of what it is about to make (`src/like-before.mjs`). The answer has the places they liked that it can be
+built like, with what makes them work and what happens in them, and what it comes near of what they turned down. Noes an agent read one
+reason in stand there once, with that reason and how often it was said. Of the others the words that come back are told. How much stands
+behind it is said too: "Of endings in this film cut0 has 16 they turned down, 1 they said yes to and 2 they liked." It counts what was put into cut0. A yes
+that nobody passed on is not there, so it never says that they liked nothing. Places are found by where they are in the film and by their words. No
+model is asked, and nothing is held up by it.
+
+What they said without a yes or a no is in it under `also_said`. A no that says only how bad it was comes after all that say why, and a sentence written
+down twice is told and counted once. Praise of another film of theirs is no yes to this one.
+
+Where the film keeps its tries (`cut0.tries.json`), `tried` has how many were made for that place and how they took them, the last one they liked, to hold
+the next one against, and every idea tried there with what they said to it. All of them, because an idea comes back in other words: "everybody in one
+picture" has no word in common with "the last table". cut0 finds only words. Whoever is about to make something reads the list, says which of them it
+repeats, and what is different now.
+
+Of each place they liked or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
+and the one they spoke of goes. In that copy it measures what happens (`src/place-shape.mjs`): where the camera comes closer and how near it is at the end, where one picture
+turns into another, where it is dark, where the sound comes in, grows, falls away or stops, and what of that falls together. The answer has it beside the
+steps an agent wrote, by the seconds of the place. What was not clear is left out, so a place with no marks says only that nothing was seen there for sure.
+
+The same is told without being asked for: in `brief` and on the page a chat starts with, when a version is begun or proposed, with a question on the
+board, and when a film is laid. There a no whose reason is told stands no more by itself, so the rules have their room.
+
+A place they like goes along into their other films when they say that it is for all of them, or name it in another film
+([how](../how-to/keep-and-lock.md#by-saying-so)). What an agent writes of it later is told there too. Their words stay theirs.
+
+### Taste
+
+The page Taste, under All Films, shows the person the same over all their films (`src/place-pages.mjs`): each way of telling a story they like, with
+every place of it playing, and under Turned Down each reason with the tries it was said of. What makes a place work is marked as read by an agent until they
+put it in their own words. Of each place they say whether it goes along into all their films or stays in this one, and a reason becomes a rule only
+there, by their press. A plain yes lets a place pass and is nothing they said they like, so it is not on the page.
 
 ## Checks, counters and suggestions
 

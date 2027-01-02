@@ -152,10 +152,21 @@ const standingLeftNote = (project, count) => {
   return { count, uri, line: `${count} more of the owner's standing rules reach${count === 1 ? 'es' : ''} this work and ${count === 1 ? 'is' : 'are'} not listed here: read ${uri}.` };
 };
 
+// The notes nobody answered, where there is no room for all of them: the newest, each by its beginning.
+const NOTES = Object.freeze({ most: 12, letters: 180 });
+function fewNotes(brief, project) {
+  const all = Array.isArray(brief.open_notes) ? brief.open_notes : [];
+  const at = (n) => Number(String(n.id ?? '').replace(/\D/g, '')) || 0;
+  const newest = new Set([...all].sort((a, b) => at(b) - at(a)).slice(0, NOTES.most));
+  const open_notes = all.filter((n) => newest.has(n)).map(({ uri: _uri, ...n }) => full({ ...n, ...(typeof n.text === 'string' && n.text.length > NOTES.letters ? { text: `${n.text.slice(0, NOTES.letters - 3).trimEnd()}...` } : {}) }));
+  return { ...brief, open_notes, ...(all.length > open_notes.length ? { open_notes_left_out: { count: all.length - open_notes.length, read: `cut0://notes/${project}` } } : {}) };
+}
+
 // Active noes and locked rules stay, along with top-ranked standing rules. Of the versions, the
 // newest of each part and those the person ruled on stay, when all of them do not fit. If a brief
-// still exceeds its budget after trimming versions, trailing lower-priority non-locked standing
-// rules yield down to the top 5 while reporting the exact count left out.
+// still exceeds its budget after trimming versions, the notes nobody answered are told by the newest of
+// them, and then trailing lower-priority non-locked standing rules yield down to the top 5, a few that are
+// no single no among them, while reporting the exact count left out.
 export function briefForAgent(brief, { budget = BUDGET.brief } = {}) {
   if (tokensOf(brief) <= budget) return brief;
   const { project, scene } = { project: brief.project.id, scene: brief.scene };
@@ -170,6 +181,7 @@ export function briefForAgent(brief, { budget = BUDGET.brief } = {}) {
   let n = Math.max(1, slim.branches.length);
   let out = withNewest(n);
   while (n > 1 && tokensOf(out) > budget) { n = Math.min(n - 1, Math.floor(n * 0.7)); out = withNewest(n); }
+  if (tokensOf(out) > budget) out = fewNotes(out, project);
   if (tokensOf(out) > budget && Array.isArray(out.standing) && out.standing.length > 5) {
     const withoutStanding = tokensOf({ ...out, standing: [], standing_left_out: standingLeftNote(project, out.standing.length) });
     const room = Math.max(0, budget - withoutStanding - SPARE);

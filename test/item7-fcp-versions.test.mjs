@@ -491,12 +491,12 @@ test('version date, verdict (authority & privacy), and export (Class N file neve
     assert.equal(b3Agent.json.branch.verdict.verified, false);
     assert.equal(b3Agent.json.branch.export.id, expId);
 
-    // 5. MCP tools/list exposes date, verdict, export on film_parts and propose (20 lane tools, 22 lead tools including read_many, propose_many, deliver, lay_shots & look_at_happenings).
+    // 5. MCP tools/list exposes date, verdict, export on film_parts and propose (21 lane tools, 23 lead tools including read_many, propose_many, deliver, lay_shots, taste & look_at_happenings).
     const mcpLaneList = await mcp(d, lane, 'tools/list', {});
-    assert.equal(mcpLaneList.json.result.tools.length, 20, 'lane MCP tool count stays 20');
+    assert.equal(mcpLaneList.json.result.tools.length, 21, 'lane MCP tool count stays 21');
     const mcpList = await mcp(d, d.leadToken, 'tools/list', {});
     const tools = mcpList.json.result.tools;
-    assert.equal(tools.length, 22, 'lead MCP tool count stays 22');
+    assert.equal(tools.length, 23, 'lead MCP tool count stays 23');
     // The list names the fields; the shape of each is read when it is needed.
     const shapeOf = async (field) => (await tool(d, lane, 'read', { uri: `cut0://ask/propose/${field}` })).json.shape.items.properties;
     assert.ok(tools.find((t) => t.name === 'propose').inputSchema.properties.branches);

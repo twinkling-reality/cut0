@@ -16,6 +16,8 @@ import { createNamedClips } from '../named-clips.mjs';
 import { listed } from '../agent-loop/words.mjs';
 import { smallFirstOf } from '../first-minute.mjs';
 import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
+import { besideOf } from '../like-before.mjs';
+import { heard, jobTold } from '../own-film.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
 import { postAt } from '../links.mjs';
@@ -31,6 +33,9 @@ export const rulesIn = (told) => (told ? { standing: told.list, ...(told.left ? 
 // The questions a chat took back in a call, said first.
 export const tookBack = ({ withdraw: ids }) => (ids?.length ? `Took back ${listed(ids)}: nobody is asked ${ids.length === 1 ? 'it' : 'them'} any more. ` : '');
 
+// What a version is, in words: the part it is of, and what it was made to do.
+const whatItIs = (store, project, b) => [b.scene && store.sceneRow(project, b.scene)?.name, b.label, b.direction, b.rationale].filter(Boolean).join('. ');
+
 // What stands against the versions an agent offers (before-laid.mjs): { reply, line }, the reply's `before` by the id of each.
 export function againstVersions(store, project, ids, reader) {
   const of = beforeLaid(store, project, reader); const before = {}; const lines = []; const unlooked = { shots: 0, of: 0, clips: 0 }; let shots = 0; let first_minute = null;
@@ -39,6 +44,8 @@ export function againstVersions(store, project, ids, reader) {
     const told = toldTo(of(its, b.song?.asset ? [{ asset: b.song.asset, name: null, at_s: null }] : []), { files: false, how: 'Say it in the note of its range', head: `Against ${id}, and nothing is held up by it` });
     const small = smallFirstOf(store, project, its, { of: { branch: id }, id, reader }); if (small) { (first_minute ??= {})[id] = small; lines.push(small); }
     if (told) { before[id] = told.before; lines.push(told.line); for (const k of ['shots', 'clips']) unlooked[k] += told.unlooked?.[k] ?? 0; }
+    // What they liked and turned down that is like it: said of the first of them, for a place of the film alone.
+    if (id === ids[0]) lines.push(...besideOf(store, project, whatItIs(store, project, b), { reader }));
   }
   return { reply: { ...(unlooked.shots ? { unlooked: { ...unlooked, of: shots } } : {}), ...(Object.keys(before).length ? { before } : {}), ...(first_minute ? { first_minute } : {}) }, line: lines.map((l) => `\n${l}`).join('') };
 }
@@ -286,9 +293,9 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
 
   function projectView(uri, p) {
     const all = store.jobSummary(p.id);
-    const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') && heldOf(j.ref) !== true ? { ref: j.ref } : {}) })) };
+    const jobs = { ...all, running: all.running.map((j) => ({ ...(heard() ? {} : { id: j.id }), kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') && heldOf(j.ref) !== true ? { ref: j.ref } : {}) })) };
     // A folder whose scan failed, found nothing or could not read something, with why.
-    const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
+    const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => jobTold({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
     // The steps that failed, by cause: how many, why, and what fixes it. Files are not named here, and
     // neither is a tool's own answer: the owner reads both on the clip's record.
     const failed = (ingest?.problems?.(p.id, { scans: false }) ?? []).map(({ why, ready, steps, files: clips, line: l, fix }) => ({

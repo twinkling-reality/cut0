@@ -66,6 +66,7 @@ import { readStoryPlanSummary } from './story-plan.mjs';
 import { readStoredProjectFormat } from './work-folders/project-format.mjs';
 import { nameKey } from './work-folders/version-file.mjs';
 import { day } from './local-time.mjs';
+import { wording } from './whose-words.mjs';
 
 // The role and the line agents gave the scenes of a film, in one query: { role, line }, each a Map of a scene to its
 // claims, and when the owner answered one by the event of the answer (times).
@@ -420,7 +421,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       compare = { options: cells.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells: cells.map((o) => o.side), ...(labels.every((l) => LABEL.test(l)) ? { labels } : {}) }) };
     }
     // A ruling an agent passed on from the owner's chat waits for the owner's own: who, when, his words.
-    const relayed = reader.owner && status === 'relayed' ? { relayed: { by: ruling.relayed_by ? byOf(ruling.relayed_by) : null, time: ruling.time ?? null, text: ruling.words?.text ?? null } } : {};
+    const relayed = reader.owner && status === 'relayed' ? { relayed: { by: ruling.relayed_by ? byOf(ruling.relayed_by) : null, time: ruling.time ?? null, text: ruling.words?.text ?? null, ...(wording(ruling).by ? { worded_by: 'agent' } : {}) } } : {};
     return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, ...(ruling && !hidden ? { model: ruling.model ?? null } : {}), ...relayed, options, compare };
   }
   // An option's reasons: a decision's option `o` asked by `asker`, its version `b` and the steps made
@@ -592,7 +593,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   for (const p of notes) {
     const at = p.thread ?? p.scene ?? FILM;
     const by = p.voice === 'owner' ? { owner: true } : { relayed: true, lane: p.relayed_by ?? null };
-    const note = reader.seen(p.project, p.class) ? { id: p.id, text: p.words?.text ?? null, time: p.time, by } : { id: p.id, ...PRIVATE, time: p.time, by };
+    const note = reader.seen(p.project, p.class) ? { id: p.id, text: p.words?.text ?? null, ...(wording(p).by ? { worded_by: 'agent' } : {}), time: p.time, by } : { id: p.id, ...PRIVATE, time: p.time, by };
     notesOf.set(at, [...(notesOf.get(at) ?? []), note]);
   }
   // A note on a scene a change ended shows on the live scenes its material went to, saying where from.

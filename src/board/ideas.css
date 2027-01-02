@@ -1,0 +1,52 @@
+/* Ideas (ideas.js): the canvas of a film, in the page's own boxes (page.css), and with the words and controls of Taste at its right (taste.css). */
+.ideas .id-mid { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; cursor: grab; }
+.ideas .id-mid::-webkit-scrollbar { display: none; }
+.ideas .id-mid.drags, .ideas .id-mid.drags * { cursor: grabbing !important; }
+.ideas .id-plane { position: relative; margin: 8px 8px 40px; }
+.ideas .id-plane > :not(.ts-none, .not-read) { position: absolute; }
+
+/* One idea: its name, and its tries on one line. A line says that one came out of the other. */
+.ideas .id-lines { left: 0; top: 0; overflow: visible; fill: none; stroke: var(--film-line); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.ideas .id-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ideas .id-from { margin-left: var(--row); font-size: var(--label-size); font-weight: 400; color: var(--ink-3); }
+.ideas .id-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: left; box-sizing: border-box; padding: 0; border: 0; border-radius: 12px; background: var(--card); color: var(--ink); overflow: visible; cursor: pointer; scroll-margin: 12px; }
+.ideas .id-pic { position: relative; display: block; overflow: hidden; border-radius: 12px 12px 0 0; background: var(--chapter-empty); }
+.ideas .id-pic > :is(.ts-img, img) { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ideas .id-many { position: absolute; right: 8px; bottom: 8px; padding: 2px 6px; border-radius: 5px; background: var(--smoke); color: #ffffff; font-size: var(--label-size); line-height: var(--label-line); }
+.ideas .id-when { display: block; margin: 8px 12px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.ideas .id-words { display: -webkit-box; margin: 2px 12px 0; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-size); line-height: var(--text-line); }
+.ideas .id-words.none { color: var(--ink-3); }
+/* What they liked is said in ink; what was turned down steps back behind what was not, and is whole again under the pointer. */
+.ideas .id-card.liked > .id-when { color: var(--ink); font-weight: 600; }
+.ideas .id-card.no:not(.on, :hover) > .id-pic > :is(.ts-img, img) { opacity: 0.5; }
+.ideas .id-card.no:not(.on, :hover) > .id-words { color: var(--ink-2); }
+/* What is about to be made has no picture yet. */
+.ideas .id-card.next { background: none; outline: 1.5px dashed var(--sign); outline-offset: -1.5px; }
+.ideas .id-card.next > .id-words { margin-top: 12px; -webkit-line-clamp: 9; }
+/* The one in hand: four ink corner marks, as everywhere. */
+.ideas .id-card::after { content: ''; position: absolute; inset: -6px; pointer-events: none; opacity: 0; --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 12px 2px no-repeat, var(--c) left top / 2px 12px no-repeat, var(--c) right top / 12px 2px no-repeat, var(--c) right top / 2px 12px no-repeat,
+    var(--c) left bottom / 12px 2px no-repeat, var(--c) left bottom / 2px 12px no-repeat, var(--c) right bottom / 12px 2px no-repeat, var(--c) right bottom / 2px 12px no-repeat; }
+.ideas .id-card.on::after { opacity: 1; }
+.ideas .id-card:not(.on):hover::after { opacity: 0.3; }
+.ideas .id-card:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; }
+
+/* The one in hand. */
+.ideas .id-sent { flex: none; font-size: var(--label-size); color: var(--ink-3); }
+.ideas .id-took { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row) var(--gap); margin-top: 10px; }
+.ideas .id-took > .ts-by { margin: 0; }
+.ideas .id-said { display: block; overflow: visible; color: var(--ink); white-space: pre-line; }
+.ideas .id-note { margin-top: var(--gap); max-width: 66ch; color: var(--ink-3); }
+.ideas .id-note > .ts-link { margin-left: 0; font-size: var(--text-size) !important; }
+.ideas .id-told { margin-top: 20px; }
+.ideas .id-told > h3 { font-size: var(--label-size); line-height: var(--label-line); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.ideas .id-told > p { margin-top: 4px; max-width: 66ch; color: var(--ink-2); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ideas .id-movies { display: flex; flex-wrap: wrap; gap: var(--row); margin-bottom: 14px; }
+.ideas .id-movie { position: relative; width: 72px; height: 40px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--chapter-empty); cursor: pointer; }
+.ideas .id-movie > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ideas .id-movie > span { position: absolute; left: 5px; bottom: 3px; color: #ffffff; font-size: var(--label-size); line-height: var(--label-line); text-shadow: 0 0 3px rgb(0 0 0 / 0.8); }
+.ideas .id-movie.on { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--here); }
+.ideas .id-write { box-sizing: border-box; padding: 6px 12px; resize: none; overflow: hidden; font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); }
+
+.page.small .ideas .id-write { font-size: 16px; }
+@media (prefers-reduced-motion: no-preference) { .ideas .id-card::after { transition: opacity 120ms ease-out; } }

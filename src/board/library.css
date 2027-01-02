@@ -56,8 +56,9 @@
 /* The chosen clip: large at its own shape; its words under or beside it. */
 .library .lib-large { position: absolute; }
 .library .lib-large.plays { cursor: pointer; }
-.library .lib-words { display: flex; flex-direction: column; overflow: hidden; }
+.library .lib-words { display: flex; flex-direction: column; overflow: hidden; container: clip-words / inline-size; }
 .library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-clip-says { margin: 8px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library .lib-clip-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 /* Why it was found, and what was asked of it. */
 .library .lib-why, .library .lib-asked { margin: 8px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -75,9 +76,15 @@
 .library .lib-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
 .library .lib-moment.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); }
 .library .lib-facts { margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
-.library .lib-fact { margin: 0 0 6px; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.library .lib-fact.lib-pale { color: var(--ink-3); }
-.library .lib-fact > [data-row] { display: inline-block; max-width: 100%; vertical-align: top; }
+/* Under a wide clip there is room for two columns, what is said across both. */
+@container clip-words (min-width: 520px) {
+  .library .facts-rows { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; column-gap: 24px; }
+  .library .facts-rows > :is([data-fact=said], [data-fact=on]) { grid-column: 1 / -1; }
+}
+.library .facts-rows dd { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .facts-rows dd.lib-pale { margin: 0; }
+.library .lib-note { margin: 0 0 var(--row); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-note.lib-pale { color: var(--ink-3); }
 .library .lib-facts:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library .lib-more { cursor: pointer; }
 .library .lib-finder { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
@@ -87,7 +94,7 @@
 .library .lib-said-row > .lib-said-line { min-width: 0; }
 .library .lib-said-unsure { flex: none; color: var(--ink-3); font-size: var(--label-size); line-height: var(--text-line); }
 .library .lib-said-row + .lib-said-row { margin-top: 4px; }
-.library .lib-said-row ~ .lib-pale { display: block; margin-top: 4px; }
+.library .lib-said-row ~ .lib-pale { display: block; margin: 4px 0 0; }
 .library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .library .lib-part:hover { text-decoration-color: var(--ink); }
 /* What to ask instead, where nothing fits: high enough for a finger. */
@@ -118,14 +125,6 @@ button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset:
 .page.small .pg-status .lib-looked { width: 100%; height: 36px; padding: 0 12px; justify-content: space-between; font-size: var(--text-size); }
 .page.small .pg-status .lib-looked.done { padding: 0 4px; }
 .page.small .pg-status .lib-looked-bar { width: 84px; }
-/* How well the clips are known: four counts on a line under the field, on two where it is narrow. */
-.lib-known { display: flex; margin: 0; padding: 0; list-style: none; color: var(--ink-3); font: 400 var(--label-size)/18px var(--face); letter-spacing: var(--text-track); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lib-known > li + li::before { content: '\00b7'; content: '\00b7' / ''; margin: 0 6px; }
-.lib-known b { color: var(--ink-2); font-weight: 400; }
-:is([data-cols='2'], [data-cols='3']) > .lib-known { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; column-gap: 24px; }
-[data-cols='3'] > .lib-known { grid-template-columns: repeat(3, auto); }
-[data-cols='1'] > .lib-known { display: block; }
-:is([data-cols='1'], [data-cols='2'], [data-cols='3']) > .lib-known > li + li::before { content: none; }
 @media (prefers-reduced-motion: reduce) { button.lib-looked, .lib-looked-fill, .lib-looked-work { transition: none; } }
 
 /* Scenes an agent was handed and has not written yet. */

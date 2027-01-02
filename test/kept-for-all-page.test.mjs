@@ -74,7 +74,8 @@ test('one press under a shot they like keeps it for all their films, and one in 
   const wait = (js) => waitFor(() => ev(`return ${js}`).catch(() => null), { timeoutMs: 20000 }).catch(async () => { await shot('failed'); assert.fail(`waited for ${js}; the page: ${await ev('return document.body.innerText')}; ${errors.join(' | ')}`); });
   const CODES = { Tab: 9, Enter: 13, ' ': 32 };
   const key = async (k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code: k === ' ' ? 'Space' : k, ...(CODES[k] ? { windowsVirtualKeyCode: CODES[k] } : {}), ...(type === 'keyDown' && k === 'Enter' ? { text: '\r' } : type === 'keyDown' && k === ' ' ? { text: ' ' } : {}) }); };
-  const press = (act) => ev(`document.querySelector('[data-act="${act}"]').click()`);
+  // What still works from the press before takes no other one (answered.js).
+  const press = async (act) => { await wait(`!document.querySelector('[data-act="${act}"]').hasAttribute('aria-busy')`); await ev(`document.querySelector('[data-act="${act}"]').click()`); };
   const line = () => ev('const x = document.querySelector(".cut-all"); return x && [...x.children].map((y) => y.innerText.trim())');
   const says = async (want) => { await waitFor(async () => JSON.stringify(await line()) === JSON.stringify(want), { timeoutMs: 20000 }).catch(() => {}); assert.deepEqual(await line(), want); };
   const shot = async (name) => { if (!SHOTS) return; await new Promise((r) => { setTimeout(r, 600); }); fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from((await tab.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
@@ -97,7 +98,7 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await says(null);
   await key('ArrowLeft');
   await says(['Keep for All Films']);
-  await ev('document.querySelector(".cut video").play()');
+  await ev('document.querySelector(".cut video").play().catch(() => {})');
   await wait('!document.querySelector(".cut video").paused && !document.querySelector(".cut-all")');
   await ev('document.querySelector(".cut video").pause()');
   await key('ArrowLeft'); await key('ArrowLeft');

@@ -57,7 +57,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       const s = await look();
       assert.deepEqual([s.names, s.cmds, s.views, s.pics, s.words, s.panel], [['Your Footage'], ['J Add Footage'], 0, 0, [], null], `${at}: one place, one act, nothing else`);
       // What cut0 is stands where a film's name will, once there is one (asked below).
-      const about = () => p.ev("return document.querySelector('.frame-line-left').textContent");
+      const about = () => p.ev("return (document.querySelector('.frame-line-left .tab.on > .tab-in') ?? document.querySelector('.frame-line-left')).textContent");
       assert.equal(await about(), 'cut0The storytelling layer for AI video editing', `${at}: a stranger reads what this is`);
       // The act stands in the place it fills, in its middle, and not a second time in the corner; a press anywhere on the place does it.
       const where = () => p.ev("const e = document.querySelector('.item.empty'); const c = e.querySelector('.frame-command'); const r = e.getBoundingClientRect(); const q = c?.getBoundingClientRect(); return { act: c?.textContent ?? null, off: q ? [Math.round((q.left + q.right - r.left - r.right) / 2), Math.round((q.top + q.bottom - r.top - r.bottom) / 2)] : null, corner: document.querySelectorAll('.chapter-fixed .frame-commands .frame-command').length, edge: [r.left + 14, r.top + 14] };");

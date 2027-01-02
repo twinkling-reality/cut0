@@ -23,6 +23,8 @@ test('the rules of his earlier films step away for his films, and stay with the 
     const see = () => p.ev(`const e = document.querySelector('.first-rules'); const mark = [...document.querySelectorAll('.films .chapter-mark')].find((x) => x.style.display !== 'none');
       return { rules: e ? getComputedStyle(e.closest('.plane > *') ?? e).opacity : null, open: e?.querySelector('.first-rule.open .first-rules-text')?.textContent ?? null, films: [...document.querySelectorAll('.films .card-name, .films .frame-label')].map((x) => x.textContent), held: mark?.dataset.key ?? null, title: document.querySelector('.frame-title')?.textContent }`);
     const until = async (what, f) => { let s; for (let i = 0; i < 100; i++) { s = await see(); if (f(s)) return s; await pause(60); } assert.fail(`${what}: ${JSON.stringify(s)}`); };
+    await p.wait("return !!document.querySelector('.first-rules.shut')");
+    await p.press('.first-rules.shut .first-rules-row', 200);
     const was = await until('the rules', (s) => s.open);
     await p.press('.film-name', 500);
     // The newest worked on stands first; this one is there for he is in it.
