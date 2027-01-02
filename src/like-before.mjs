@@ -48,7 +48,7 @@ export const TASTE_TOOL = {
   annotations: { readOnlyHint: true },
 };
 
-const MOST = Object.freeze({ like: 3, not: 4, quotes: 2, again: 3, rules: 3, also: 3, near: 2, newest: 2, letters: 220, measured: 6 });
+const MOST = Object.freeze({ like: 3, not: 4, quotes: 2, again: 3, rules: 3, also: 3, near: 2, newest: 2, letters: 320, measured: 6 });
 const MANY = Object.freeze({ opening: 'openings', change: 'changes from one part to the next', ending: 'endings', moment: 'single moments' });
 const cut = (t, most = MOST.letters) => (t.length > most ? `${t.slice(0, most - 3).trimEnd()}...` : t);
 const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -93,7 +93,9 @@ const ENDS = new Set('a an the and or but of to in on at for with as is are was 
 // Words that say no and not why, and the names of the places themselves.
 const BARE = new Set('no not never none nope dont doesnt didnt isnt arent wasnt cant wont don\'t doesn\'t didn\'t isn\'t can\'t won\'t bad worse worst terrible awful horrible hate hated sucks trash garbage wrong shit shitty bullshit dogshit crap fuck fucking damn wtf idk good better best great love loved nice okay fine understand know think mean said say ask again idea turned answer'.split(' '));
 // And those that stand in any sentence about a film.
-const EMPTY = new Set('know knew understand get got sense make makes making made type kind sort way thing things stuff look looks looking see saw seen watch watched watching mean means say said says saying think want wanted need needs work works working worked doing done going goes went even again always literally actually honestly seriously please film films video videos movie clip clips part whole time new'.split(' '));
+const EMPTY = new Set('know knew understand get got sense make makes making made type kind sort way thing things stuff look looks looking see saw seen watch watched watching mean means say said says saying think want wanted need needs work works working worked doing done going goes went even again always literally actually honestly seriously please film films video videos movie clip clips part whole time new thats its im ive youre theres theyre whats answer'.split(' '));
+// Words that stand in any idea for a film, so two that share only them have nothing in common.
+const OF_ANY = new Set(['picture', 'image', 'screen', 'scene', 'shot', 'film', 'video', 'clip', 'movie', 'part', 'second', 'time'].map(stem));
 const wordsOf = (t) => (String(t ?? '').toLowerCase().normalize('NFKC').replace(/[\u2018\u2019]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) ?? []);
 const rootOf = (w) => stem(w.length > 6 ? w.replace(/ly$/, '') : w);
 // Whether a sentence says anything of what it is about. "What is this? Terrible" does not, and a question put to the agent is none about the film.
@@ -102,7 +104,7 @@ const ASKS_YOU = /^\s*(?:do|did|are|were|have|can|could|would|will) (?:you|u)\b/
 const SHOUT = /^\s*what the\b[^.]*[!?]/i;
 const TO_YOU = /\b(?:do|did|dont|don't|didnt|didn't|are|were|have|can|could|would|will|why|what|how)\b[^.!?]*\b(?:you|u|we)\b[^.!]*$/i;
 export function tells(text) {
-  const said = String(text ?? '').replace(/\(about [^)]*\)/gi, ' ').split(/(?<=[.!?\n])\s*/).filter((x) => !ASKS_YOU.test(x) && !SHOUT.test(x) && !(/\?\s*$/.test(x) && TO_YOU.test(x))).join(' ');
+  const said = String(text ?? '').replace(/\((?:about|answer to)\b[^)]*\)/gi, ' ').split(/(?<=[.!?\n])\s*/).filter((x) => !ASKS_YOU.test(x) && !SHOUT.test(x) && !(/\?\s*$/.test(x) && TO_YOU.test(x))).join(' ');
   return wordsOf(said).some((w) => w.length > 2 && !/^\d+$/.test(w) && !STOP.has(w) && !ENDS.has(w) && !BARE.has(w) && !EMPTY.has(w) && !whereSaid(w).length);
 }
 // Whether two sentences are one that was written down twice, the second time with its typing put right or its end cut off.
@@ -163,7 +165,7 @@ export function comesBack(items, { most = MOST.again, against = [] } = {}) {
 
 // How much an idea has in common with each of them: the words both have, a rare one more than one that is in many.
 function nearness(idea, items) {
-  const want = [...new Set(themes(idea))];
+  const want = [...new Set(themes(idea))].filter((w) => !OF_ANY.has(w));
   const has = new Map(items.map((x) => [x, new Set(themes(x.text))]));
   const weight = new Map(want.map((w) => [w, Math.log(1 + items.length / (1 + [...has.values()].filter((s) => s.has(w)).length))]));
   return (x) => { const both = want.filter((w) => has.get(x)?.has(w)); return { both, n: both.reduce((s, w) => s + weight.get(w), 0) }; };
@@ -190,7 +192,8 @@ export function likeBefore(store, project, { idea = '', where = null, film = nul
     return all.filter((f) => f.same || f.n >= most * 0.6).sort((a, b) => score(b) - score(a) || b.x.event - a.x.event);
   };
 
-  const yes = best([...items.filter((x) => x.liked), ...kept]);
+  // "Ok, fine" to something nobody can find any more gives nothing to build on.
+  const yes = best([...items.filter((x) => x.liked && (x.warm || x.why || x.place || x.said.some((w) => tells(w.text)))), ...kept]);
   const like = (yes.some((f) => f.x.warm) ? yes.filter((f) => f.x.warm) : yes).slice(0, MOST.like);
   const no = best(items.filter((x) => !x.liked));
   const groups = together(no, readings, { at, idea, made });

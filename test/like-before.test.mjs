@@ -155,6 +155,16 @@ test('what was written down twice is told and counted once', (t) => {
   assert.match(out.how_sure, /cut0 has 1 they turned down/);
 });
 
+test('a yes that only says ok, of nothing that can be found, is nothing to build on', (t) => {
+  const film = listFilm(t, { name: 'like-before-ok', project: 'harbour', title: 'The Harbour' });
+  film.send('cut-1', CUT);
+  film.relay({ verdict: 'yes', text: "Ok fine. (answer to: Does the slow song stay for the ending?)", topics: ['ending'] });
+  const ask = () => likeBefore(film.store, 'harbour', { idea: 'An ending on the pier.' });
+  assert.deepEqual([ask().build_it_like, /1 they said yes to/.test(ask().how_sure)], [[], true]);
+  film.relay({ verdict: 'yes', text: 'ok, the lamp going out is fine', topics: ['ending'] });
+  assert.equal(ask().build_it_like.length, 1);
+});
+
 test('praise of another film of theirs is no yes to this one', (t) => {
   const f = made(t);
   f.store.createProject(DAEMON, { id: 'island', title: 'The Island' });
