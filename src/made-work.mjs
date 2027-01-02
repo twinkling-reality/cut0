@@ -27,7 +27,8 @@ import { displaySizeOf } from './preview-plan.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 
 const ACTOR = extractorActor('made-pieces', 'cut0-made-pieces', '1');
-export const FINDER = 1; // moves when the matching does, so that every piece is looked at again
+export const FINDER = 2; // moves when the matching does, so that every piece is looked at again
+const PRINT = 1; // and this one when the print of a clip does, so that each is made again
 const EVERY_MS = 10 * 60000; const AGAIN_MS = 3600000; const SETTLED_MS = 5000;
 const MOST_S = 180; // a longer made piece is half a film: it is not looked into
 const MOST_FILES = 20000; const LARGE = 1920 * 1088 * 1.2; const HEAP_MB = 1024;
@@ -69,7 +70,7 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const have = new Set(fs.readdirSync(dir)); const out = [];
     for (const { a, hold } of clips) {
       if (closed) break; const file = heardFile(project, a); const m = file && markOf(file); if (!m) continue;
-      const name = `${a.id}-${FINDER}-${m.bytes}-${m.time}${hold.length ? `-${hold.flat().map((x) => Math.round(x * 100)).join('_')}` : ''}.sp`.slice(0, 200); const at = path.join(dir, name);
+      const name = `${a.id}-${PRINT}-${m.bytes}-${m.time}${hold.length ? `-${hold.flat().map((x) => Math.round(x * 100)).join('_')}` : ''}.sp`.slice(0, 200); const at = path.join(dir, name);
       if (!have.has(name)) {
         try {
           const print = await thread.do({ do: 'print', wave: (await waveIn(file, a, hold, 0, Number(a.duration) || 1e5)).wave });

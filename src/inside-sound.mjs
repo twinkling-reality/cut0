@@ -20,7 +20,7 @@ const QUIET = 1e-3; // of full scale: under it there is nothing to hold against 
 const FINE = 512; const FINE_HOP = 128; const LOUDEST = 0.15;
 const JOIN_S = 0.8;
 const LAG_S = 0.1; const STANDS_OUT = 7; const PHASES = 0.75; const PHASES_UNSURE = 0.45;
-const PART_S = 0.5; const PART_STEP_S = 0.1; const BRIDGE_S = 1.2; const SHORTEST_S = 0.4;
+const PART_S = 0.5; const PART_STEP_S = (6 * FINE_HOP) / RATE; const BRIDGE_S = 1.2; const SHORTEST_S = 0.4; // a step is a whole number of hops: another length adds up to seconds over a long sound
 // Where the speed was changed: the share of the bits that may differ, and how far off the next place has to be.
 const RETIMED = 0.3; const RETIMED_APART = 0.05; const RETIMED_S = 2.5;
 export const SPEEDS = Object.freeze([0.5, 0.6, 0.667, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15, 1.2, 1.25, 1.333, 1.4, 1.5, 1.667, 1.75, 2]);
