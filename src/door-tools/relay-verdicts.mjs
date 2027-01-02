@@ -5,7 +5,8 @@ import { leaningsOf } from '../leaning.mjs';
 import { ofCut, parseNoteOrigin } from '../note-origin.mjs';
 import { keptOver, keptShots } from '../kept-in-film.mjs';
 import { pullsOf } from '../pulls.mjs';
-import { readSentLedger } from '../sent-films.mjs';
+import { readSentFilmTimeline, readSentLedger } from '../sent-films.mjs';
+import { seesIn } from '../seen-there.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { answerOf } from '../asks-out.mjs';
 import { answerTo, unsureIn } from '../moments-said.mjs';
@@ -49,13 +50,13 @@ const EDGE_S = 2;
 // "The music is too loud there" is of the sound alone: the pictures they said not to touch stay as they are.
 const ofSoundAlone = (text) => { const all = leaningsOf(text); return all.length > 0 && all.every((x) => x.axis === 'loud'); };
 
-const outOf = (at) => ({ film: at.film, clock: at.clock, part: at.part, shot: at.shot, row: at.row, ...(at.shots ? { shots: at.shots.map((x) => ({ part: x.part, shot: x.shot, row: x.row })) } : {}), ...(at.or ? { or: at.or } : {}), can_keep: Boolean(at.range) });
+const outOf = (at) => ({ film: at.film, clock: at.clock, part: at.part, shot: at.shot, row: at.row, ...(at.sees?.length ? { sees: at.sees } : {}), ...(at.shots ? { shots: at.shots.map((x) => ({ part: x.part, shot: x.shot, row: x.row })) } : {}), ...(at.or ? { or: at.or } : {}), can_keep: Boolean(at.range) });
 
 // A note with a time (t) is placed on its shot, and said back so that the person can put it right. What they said
 // counts at once: a yes keeps the shot, a lock the stretch as it is, a reversal lets it go.
 const pressed = (c) => !c.said?.includes(c.id);
 const thingAt = (at) => `${at.name} at ${at.clock} in ${at.film}`;
-const orElse = (at) => (at.or ? ` (or ${at.or.name}: a cut falls in that second)` : '');
+const orElse = (at) => (at.or ? ` (or ${[at.or.name, ...at.or.sees ?? []].join(', ')}: a cut falls in that second)` : '');
 function saidBack(at, kind, held, { lock = null, let_go = null, sound = null, settled = false } = {}) {
   const name = at.edge ? `at the edge of ${at.edge}` : at.name;
   const then = sound ? `, the sound of it may be another from ${sound}, and all else they said not to touch stays: its pictures, and the rest of its sound`
@@ -65,7 +66,7 @@ function saidBack(at, kind, held, { lock = null, let_go = null, sound = null, se
     : kind === 'reversal' && settled && !held.length ? ', and nothing is settled of it any more'
     : kind === 'reversal' ? `, not kept any more${held.some((c) => c.of > 1) ? ', with the rest of the stretch they kept it in' : ''}`
       : held.length ? ', noted, and still kept' : ', noted';
-  return `${at.clock}: ${name}${orElse(at)}${then}`;
+  return `${at.clock}: ${name}${at.sees?.length ? ` (${at.sees.join(', ')})` : ''}${orElse(at)}${then}`;
 }
 
 // What a verdict says of a place by its id, or of a place of another film by that film's name (place-said.mjs): { v, p, kept, answer, film,
@@ -140,6 +141,9 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   // Every time is placed before anything is written: one that points past the end refuses them all.
   const places = verdicts.map((v, i) => (v && typeof v === 'object' && v.t !== undefined && v.t !== null
     ? placeNote(store, project, { film: v.version ?? defaultVersion ?? null, t: v.t, field: `verdicts[${i}].t` }) : null));
+  // What is seen at each (seen-there.mjs), so that whoever passes it on can hold it against what they said.
+  const looks = new Map(); const seesAt = (film, shots) => { if (!looks.has(film)) looks.set(film, seesIn(store, project, readSentFilmTimeline(store, project, { name: film }), { reader: hears.reader ?? OWNER_READER })); const sees = looks.get(film)(shots); return sees.length ? { sees } : {}; };
+  for (const at of places) if (at?.shot) { Object.assign(at, seesAt(at.film, (at.shots ?? [at]).map((x) => x.shot))); if (at.or) Object.assign(at.or, seesAt(at.film, [at.or.shot])); }
   // Not being sure about a time of a cut is of the clip as it plays there, so that they are asked again wherever a later cut has it
   // (moments-said.mjs). Of a stretch over several shots, and of a place that plays no clip, their words are a note.
   const wordOf = (i) => String(verdicts[i]?.verdict ?? '').toLowerCase();
@@ -337,6 +341,6 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     ...(back.length ? { say_back: back.map((x) => x.said_back) } : {}),
     ...(pulls.length ? { against: pulls } : {}),
     ...(howFar ? { ask: howFar.line } : ask ? { ask: askLine(ask, how) } : {}),
-    line: `${items.filter((x) => x.line).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}${toWrite ? ` ${toWrite}` : ''}`,
+    line: `${items.filter((x) => x.line).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${back.some((x) => x.at?.sees) ? ' What cut0 sees there is in brackets. Where they spoke of something else, look at what plays around it, and send the same words again with the right time and "supersedes": [the id of this one].' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}${toWrite ? ` ${toWrite}` : ''}`,
   };
 }

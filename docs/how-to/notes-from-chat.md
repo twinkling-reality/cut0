@@ -27,7 +27,10 @@ It passes your words on with `relay`, one verdict for each time you named:
 
 It counts at once. A yes keeps the shot ([what that means](keep-and-lock.md)), and there is nothing to confirm
 in cut0. The answer holds `say_back`, a line for each: "4:05: shot 31 in Ending, kept". The agent tells you what
-is kept in plain words, so that you can put it right. A stretch counts whole: with `"t": "0:20 to 0:27"`, a yes keeps
+is kept in plain words, so that you can put it right. Where the clips were looked at, the line says in brackets what is seen there and in few
+other shots of that cut: "4:05: shot 31 in Ending (lighthouse), kept". An agent that passes on "the horse, that one" sees by that that it has
+the wrong second, and sends your words again with the right one, in place of the first. cut0 does not decide that by itself: who asks for a
+bridge to the next part means nothing that could be seen. A stretch counts whole: with `"t": "0:20 to 0:27"`, a yes keeps
 every shot in it. Where a cut falls in the second you named, both shots are named. The shot
 is found in the film you were sent, as it was then, also after newer cuts were made. A time past the end
 refuses the whole message, and nothing of it is saved.
