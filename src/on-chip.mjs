@@ -12,7 +12,7 @@
 // A file the chip refuses, says something about, or gives no picture or a green one of is read by the processor, and so
 // is every later picture of it while this program runs.
 import fs from 'node:fs';
-import { ffmpeg, inputOf, run } from './media.mjs';
+import { ffmpeg, inputOf, run } from './media-run.mjs';
 
 // Under this a clip is decoded sooner than the chip is ready: 1280 by 720.
 const SMALL_DOTS = 1280 * 720;

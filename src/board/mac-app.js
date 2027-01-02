@@ -2,9 +2,9 @@
 // choosing a folder and gives the full path of the one chosen. In a browser there is none, and a
 // folder's path is typed.
 import { sends } from './answered.js';
+import { bridge, canChoose } from './mac-bridge.js';
+export { canChoose, signIn } from './mac-bridge.js';
 
-const bridge = () => globalThis.webkit?.messageHandlers?.folder ?? null;
-export const canChoose = () => !!bridge();
 // null when none was chosen. One window at a time. what: 'chat' for the folder Claude Code works in, 'agent'
 // for that of another agent, 'versions' for one agents save versions in, else the one with footage.
 export const CHOOSES = 'Choose the folder in the window on this Mac.';
@@ -39,13 +39,3 @@ export const openInBrowser = async () => { try { return (await bridge()?.postMes
 // Whether the app can go back to a copy: it started this cut0, so it can stop it and start it again. With
 // the copy's name it does that, and opens this page anew on the film as it was then.
 export const goBackTo = async (name = null) => { try { return (await sends(Promise.resolve(bridge()?.postMessage(name ? `back ${name}` : 'back')))) === true; } catch { return false; } };
-// A page in the app that cut0 does not know signs itself in: the app reads the newest one-time link, which
-// is its person's, and gives the code in it. Whether cut0 knows the page now.
-export async function signIn() {
-  if (!canChoose()) return false;
-  try {
-    const code = await bridge().postMessage('link');
-    if (typeof code !== 'string' || !code) return false;
-    return (await fetch('/api/session', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).ok;
-  } catch { return false; }
-}

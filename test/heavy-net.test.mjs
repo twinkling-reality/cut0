@@ -77,7 +77,7 @@ test('every place in cut0 that starts a program puts it in its job, or is known 
   assert.deepEqual(Object.keys(KNOWN).filter((f) => !seen.has(f) && !fs.existsSync(path.join(ROOT, f))), [], 'known here, and no more there');
 });
 
-// ffmpeg and the models join the job that is under way by themselves (media.mjs), if there is one. So
+// ffmpeg and the models join the job that is under way by themselves (media-run.mjs), if there is one. So
 // each file that asks for them is known with what opens the job it works in.
 const IN_JOB = {
   'src/clip-marks-read.mjs': 'ingest jobs (ingest/handlers/shots.mjs)',
@@ -112,7 +112,8 @@ const IN_JOB = {
   'src/kit/song-cut.mjs': 'none: a song at another length written once as a sound file, a few seconds',
   'src/kit/voice-clean.mjs': 'CLI film-kit helpers invoked under cut0 run',
   'src/kit/voices.mjs': 'none: the sound alone of what is heard with a line, 4 at a time, about a second for a film of 17 lines',
-  'src/media.mjs': 'where ffmpeg is started',
+  'src/media-run.mjs': 'where ffmpeg is started',
+  'src/media.mjs': 'the job of whoever asks for a copy, a picture or what is in a file',
   'src/movie-compare.mjs': 'the checks of a movie (work-folders/follower.mjs)',
   'src/on-chip.mjs': 'the job of whoever asks it for a picture',
   'src/picture-against.mjs': 'none: one picture of a made one and of each real one beside it, in the command that compares them (kit/compare.mjs)',

@@ -44,7 +44,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { VIDEO_EXT } from '../media.mjs';
-import { looksLikeFile, WITHHELD } from '../door-filter.mjs';
+import { looksLikeFile, WITHHELD } from '../file-shape.mjs';
 import { isForm } from '../says-why.mjs';
 import { transitionOf, percentOf, scaleOf, reframeOf, stretchesOf } from './extras.mjs';
 

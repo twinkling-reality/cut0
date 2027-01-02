@@ -1,7 +1,7 @@
 // The happenings of a film as an agent reads them: cut0://happenings/<project> is the whole film on about a page, a line
 // or two for each thing that happened with its best seconds, and /<happening> has the clips of one. The page gets every
 // field (happenings.mjs); an agent gets those it can use, and only what it may see.
-import { clocksTold } from '../clock-hand.mjs';
+import { clocksTold } from '../clock-words.mjs';
 import { onlyTakes } from '../addresses.mjs';
 import { answerLine, answersOf } from '../clip-questions/answers.mjs';
 import { HP, lookedBy, saidBy } from '../happenings/store.mjs';

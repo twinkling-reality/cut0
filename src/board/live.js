@@ -18,7 +18,7 @@
 // A request that nothing answers is why cut0 is asked (lost), never by itself a reason to say so.
 // While it does not answer it is asked again each AGAIN_MS, and what the page wanted to read waits
 // for it (api.js); once it answers again every `back` is run, so the page is brought up to date.
-import { canChoose, signIn } from './mac-app.js';
+import { canChoose, signIn } from './mac-bridge.js';
 
 const AGAIN_MS = 2000;
 export const ANSWER_MS = 10000;

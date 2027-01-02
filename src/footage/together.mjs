@@ -1,7 +1,7 @@
 // What the cameras filmed at the same moment: the pairs of clips of two cameras, what shows a moment of the
 // film from another side, and what one camera filmed again. All of it goes by the time each clip began, with
 // the clocks of the cameras put right by what they heard (clocks.mjs), and says so.
-import { clocksTold } from '../clock-hand.mjs';
+import { clocksTold } from '../clock-words.mjs';
 import { rangeUri } from '../records.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { playedIn } from '../moments.mjs';

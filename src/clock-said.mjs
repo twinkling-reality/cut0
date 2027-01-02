@@ -8,16 +8,10 @@
 // file says). So whatever goes by when a clip was filmed goes by the right one, and nothing has to know of clocks. Nothing is
 // written into a file, and where a correction is taken back the time of the file is written as the newest again.
 import path from 'node:path';
-import { DAEMON, extractorActor } from './refusal.mjs';
+import { DAEMON } from './refusal.mjs';
 import { cameraInName, numberIn } from './camera-name.mjs';
 import { copyIndexOf } from './copies.mjs';
-import { photoTimes } from './clock-photos.mjs';
-import { OWNER_READER } from './footage/common.mjs';
 import { homeOf, offAt, settingsBy } from './footage/clock-far.mjs';
-import { projectClipProfiles } from './footage/profile-cache.mjs';
-import { timesOf, timesSteps } from './footage/together.mjs';
-import { inSteps } from './kept-over.mjs';
-import { turn } from './turns.mjs';
 
 const DAY_S = 86400;
 const folded = new WeakMap();
@@ -101,30 +95,8 @@ export function correctionOf(standing, f) {
   const near = Math.min(...s.at.map((t) => Math.abs(t - f.start))); return { add_s: offAt(s, f.start) - (s.ends ? f.dur : 0), rests: s.hand ? 'person' : near <= NEAR_S ? 'heard' : s.drift_unknown && near > LOOSE_D * DAY_S ? 'loosely' : f.start > s.first_s && f.start < s.last_s ? 'between' : 'beyond', setting: s, by: c.by };
 }
 
-// ---------- the time of each clip ----------
+// ---------- what a search found ----------
 
-const LOOSE_S = 2; // a line that moved by less is the same
-export const ACTOR = extractorActor('clock', 'cut0 clock', '1');
-// The record each file should have as its newest, where that is another than it has: [{ about, name, value }]. Of the photos once the films have theirs.
-export function timesToWrite(store, project, { photos = false, now = Date.now() } = {}) {
-  const standing = clocksStanding(store, project); const out = []; const files = filesSaid(store, project); const list = files.filter((f) => f.own && (f.type === 'image') === photos); if (!list.length) return out;
-  const pictures = photos ? photoTimes(files, new Map(timesOf(store, project, projectClipProfiles(store, project, OWNER_READER), OWNER_READER, true).items.flatMap((x) => x.files.map((y) => [y.asset.id, { start: x.start, dur: x.dur }]))), (f) => correctionOf(standing, f)) : null;
-  for (const f of list) {
-    const c = photos ? pictures.get(f.asset) : correctionOf(standing, f); const time = photos ? c?.time : c && movedOn(f.own.time, c.add_s);
-    // A clip that comes from tomorrow was not filmed with the clock as it stood then.
-    if (time && (c.rests === 'person' || Date.parse(time) <= now + DAY_S * 1000)) {
-      const was = f.now?.said ? f.now : null; if (was && was.rests === c.rests && Math.abs(Date.parse(was.time) - Date.parse(time)) <= LOOSE_S * 1000) continue;
-      out.push({ name: 'meta.taken', about: { asset: f.asset }, value: { time, day: time.slice(0, 10), said: f.own, moved_s: Math.round(c.moved_s ?? c.add_s), rests: c.rests } });
-    } else if (f.now?.said && f.now.time !== (f.own.from === 'meta.taken' ? f.own.time : null)) out.push({ name: 'meta.taken', about: { asset: f.asset }, value: f.own.from === 'meta.taken' ? { time: f.own.time, day: f.own.day ?? f.own.time.slice(0, 10), said: f.own } : { time: null, day: null, said: f.own } });
-  }
-  return out;
-}
-// Writes them down. Gives how many. The photos go by where the clips are then, which takes seconds to work out in a large film: others are answered in between.
-export async function writeTimes(store, project) {
-  const write = (photos) => { const list = timesToWrite(store, project, { photos }); if (list.length) store.atomic(() => store.observe(store.startRun(ACTOR, project, { params: { clips: list.length } }), list)); return list.length; };
-  await turn(); const films = write(false); await turn(); if (!filesSaid(store, project).some((f) => f.own && f.type === 'image')) return films;
-  await inSteps(timesSteps(store, project, projectClipProfiles(store, project, OWNER_READER), OWNER_READER, true)); return films + write(true);
-}
 // Whether an answer of a search is one to doubt: a camera of which a setting stood has none any more, or nothing at all was found while most clips of one
 // camera lie a year or more from those of all others.
 export function isDoubtful(store, project, list) {

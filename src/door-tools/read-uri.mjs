@@ -1,5 +1,5 @@
 // cut0:// URI dispatcher and read_many batch reader for door tools.
-import { clockTold } from '../clock-hand.mjs';
+import { clockTold } from '../clock-words.mjs';
 import { SHOTS, shotsTold } from '../clip-cuts.mjs';
 import { MARKS, MARK_WORDS, marksTold } from '../clip-marks-told.mjs';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';

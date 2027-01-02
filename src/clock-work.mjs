@@ -1,7 +1,8 @@
 // Looks for clocks that are far off by itself (footage/clock-far.mjs): in a thread, behind the gate for heavy work, as the last of all, and once for what
 // there is to go by. A film whose clips have the same times, sound and words as at the last search is not searched again.
 import { Worker } from 'node:worker_threads';
-import { foundClocks, isDoubtful, writeTimes } from './clock-said.mjs';
+import { foundClocks, isDoubtful } from './clock-said.mjs';
+import { writeTimes } from './clock-times.mjs';
 import { openGate } from './heavy/gate.mjs';
 import { madeTables } from './link-verdicts.mjs';
 

@@ -61,7 +61,7 @@ import { peopleOf } from './people.mjs';
 import { wordsOfClip } from './words-read.mjs';
 import { doubtsOf, unsureOf } from './footage/doubt.mjs';
 import { answersOf } from './clip-questions/answers.mjs';
-import { clockOfClip } from './clock-hand.mjs';
+import { clockOfClip } from './clock-words.mjs';
 import { clipTold, knownOfClip } from './known.mjs';
 import { rowsByRun } from './clips-out.mjs';
 

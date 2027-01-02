@@ -4,17 +4,12 @@
 import { songPaths } from './film-songs.mjs';
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, attachJsonBuf } from './media.mjs';
+import { attachJsonBuf } from './media.mjs';
+import { LOCAL_PATH, MEDIA_EXTS, WITHHELD, looksLikeFile } from './file-shape.mjs';
+export { WITHHELD, hasFolders, looksLikeFile, nameEnds } from './file-shape.mjs';
 
-// Anything shaped like an absolute path on this Mac, even cut short, counts as class N.
-const LOCAL_PATH = /(^|[^\w.])\/(Users|Volumes|private|var|tmp|home|Library|System)\//;
 const LOCAL_PATH_ALL = /(^|[^\w.])\/(?:Users|Volumes|private|var|tmp|home|Library|System)\/\S*/g;
 
-export const WITHHELD = '[withheld: path]';
-// What a file path or a media file name looks like: an extension of a media file anywhere, a path of
-// two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
-const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
-const NAME_SHAPE = new RegExp(`\\.(?:${MEDIA_EXTS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
 // A word (a run of characters no file name is cut at), and the part of one up to its last media
 // extension. Both run in time linear in the text: a word is matched once, and the name in it is
 // looked for from the word's start only.
@@ -22,15 +17,6 @@ const WORD_ALL = /[^\s"'<>()[\]{},;:/\\]+/g;
 const NAME_HEAD = new RegExp(`^[^]*\\.(?:${MEDIA_EXTS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
 // Scrubbed text is cut to this many characters first: a refusal or an error never needs more.
 const SCRUB_MAX = 4096;
-const PATH_SHAPE = /(?<![\p{L}\p{N}_:/.~\\])(?:~|\.{1,2})?\/[^\s/]+\//u;
-const HOME_SHAPE = /(?<![\p{L}\p{N}_:/.])~\/[^\s/]/u;
-const DRIVE_SHAPE = /(?<![\p{L}\p{N}_])[A-Za-z]:\\/u;
-const FILE_URL = /\bfile:\/\//i;
-export const hasFolders = (s) => PATH_SHAPE.test(s) || HOME_SHAPE.test(s) || DRIVE_SHAPE.test(s) || FILE_URL.test(s) || LOCAL_PATH.test(s);
-export const looksLikeFile = (s) => NAME_SHAPE.test(s) || hasFolders(s);
-const NAME_ALL = new RegExp(NAME_SHAPE.source, 'giu');
-// Where the names of media files in a text end.
-export const nameEnds = (s) => [...s.matchAll(NAME_ALL)].map((m) => m.index + m[0].length);
 const SHAPE_FIX = 'this looks like a file path or a media file name. Name media by asset id or a cut0:// address, and describe it in words, never by its path or file name.';
 
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.
