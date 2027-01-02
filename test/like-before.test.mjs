@@ -397,6 +397,9 @@ test('a version begun and a question put to them carry what they liked and turne
 });
 
 test('a chat that starts hears each no: by its reason where that stands there, and else by itself', async () => {
+  // What they asked for of the film, with no yes or no in it, and an agent read it as one of those.
+  const wishes = (await ask('relay', { verdicts: ['please take out the part where the night starts for no reason', 'show the town before it gets dark'].map((text) => ({ text, verdict: 'note' })) })).items.map((x) => x.id);
+  now.ref('The film goes on before one has arrived', { said: wishes, liked: false, where: 'opening' });
   // A second reason for the same place, which a start only counts.
   const sister = ['no, my sister is crying there', 'again the sister in tears, no'].map((text) => now.say({ verdict: 'no', text, topics: ['transition'] }));
   now.ref('Nobody of them wants to be seen when they cry', { said: sister });
@@ -406,6 +409,7 @@ test('a chat that starts hears each no: by its reason where that stands there, a
   for (const words of ['suddenly there is a boat', 'no reason at all to go to the market here']) assert.ok(!text.includes(words), `"${words}" is told by its reason:\n${text}`);
   // What waits to be done is told where it was said, whatever reason it stands under.
   assert.match(text, /What they said of cut-1, sent .*:\n(?:- .*\n)*- t\d+ \(no, 1:41, .*the night comes out of nowhere/);
+  for (const words of ['please take out the part where the night starts for no reason', 'show the town before it gets dark']) assert.ok(text.includes(words), `"${words}" waits to be done:\n${text}`);
   for (const words of ['my sister is crying there', 'the sister in tears']) assert.ok(text.includes(words), `"${words}" is told by nothing else:\n${text}`);
   // With another cut it is one of an earlier cut that nobody answered, and waits still.
   film.send('cut-2', CUT);

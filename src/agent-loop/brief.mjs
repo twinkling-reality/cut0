@@ -247,12 +247,12 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const block = (key, head, lines, more, least = 1) => { if (lines.length) blocks.push({ key, head, lines, more, least, n: page ? 0 : Math.max(least, within(lines, share[key]).length) }); };
 
     const parts = page ? stands.sections(film, reader, lane) : [];
-    // A no whose reason stands here in any case (places, below) is not told again by itself. One whose reason is only counted there is, and so is
-    // whatever still waits to be done: what they said of the newest cut, and of an earlier one that nobody answered.
+    // A no whose reason stands here in any case (places, below) is not told again among what is decided and the rulings. One whose reason is only
+    // counted there is, and whatever waits to be done is always told where it was said.
     const byReason = new Set((judged?.places ?? []).slice(0, SURE.places).flatMap((x) => x.not.slice(0, SURE.reasons).flatMap((n) => n.of)).filter((id) => judged.by_reason.has(id)));
     const single = (lines) => lines.filter((l) => !byReason.has(l.id));
-    const put = (keys, pick = single) => { for (const x of parts) if (keys.includes(x.key)) { const lines = pick(x.lines); if (lines.length) block(x.key, x.head, lines, (n) => `${n} more: ${x.more}`); else if (!x.lines.length) out.push(x.head); } };
-    put(['last', 'left', 'older'], (lines) => lines);
+    const put = (keys, pick = (lines) => lines) => { for (const x of parts) if (keys.includes(x.key)) { const lines = pick(x.lines); if (lines.length) block(x.key, x.head, lines, (n) => `${n} more: ${x.more}`); else if (!x.lines.length) out.push(x.head); } };
+    put(['last', 'left', 'older']);
 
     const asks = helper ? [] : graph.openAsks(project, { lane, scene: on });
     const askLines = asks.map((a) => ({ id: a.id, event: Number(a.id.slice(1)), text: `- ${a.id} (${clock(a.time)}): ${a.shot_back ? news.asking(a, say, 'the owner').replace(/^the owner asks for /, '') : `${quoted(a.text, RULING)}${a.means ? ` ${a.means}` : ''}`}` }));
@@ -274,7 +274,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     block('stays', `What has to stay (${[s.whole ? plural(s.whole, 'stretch', 'stretches') : null, s.kept ? plural(s.kept, 'shot') : null, s.locked ? plural(s.locked, 'part') : null].filter(Boolean).join(', ')}):`, s.lines.map(lineOf), (_, shown) => `${every - shown} more ${every - shown === 1 ? 'is' : 'are'} at ${everything}.`);
     // What they said of single moments that is neither yes nor no: before anything is cut, as after it.
     if (page) put(['moments']); else block('moments', OF_MOMENTS, stands.openOf(project, film, reader), (n) => `${n} more: cut0://so-far/${project}/decided`);
-    put(['tried', 'decided']);
+    put(['tried', 'decided'], single);
 
     // What the owner keeps to themselves is said to be kept, never what it is or whether there is any.
     const rest = [];
