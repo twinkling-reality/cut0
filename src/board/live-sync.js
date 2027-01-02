@@ -35,10 +35,14 @@ const CLIPS_MOST_MS = 60000;
 const COMES_BACK = ['story', 'ideas', 'footage', 'settings'];
 const SEEN = 'cut0.seen';
 const LOOKED = 'cut0.film';
+const HAD = 'cut0.pages';
 
 const seenAll = () => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? {}; } catch { return {}; } };
 const lookedAt = () => { try { return localStorage.getItem(LOOKED); } catch { return null; } };
 const lookAt = (id) => { try { if (id) localStorage.setItem(LOOKED, id); } catch { /* the newest worked on opens then */ } };
+// Which films have tries and which a told story, as it was the last time: the row of pages says it from the first moment, and is put right
+// as soon as cut0 says so.
+export const hadPages = () => { try { const { ideas, stories } = JSON.parse(localStorage.getItem(HAD)); return { ideas: [...ideas], stories: [...stories] }; } catch { return { ideas: [], stories: [] }; } };
 const named = () => new URLSearchParams(location.search);
 const partIn = (hash) => { try { return decodeURIComponent(/^#\/part\/(.+)$/.exec(hash ?? '')?.[1] ?? '') || null; } catch { return null; } };
 const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
@@ -392,7 +396,10 @@ export function createLiveSync({
         placesAt = d.mark;
         st.has = { ideas: Array.isArray(d.ideas) ? d.ideas : [], stories: Array.isArray(d.stories) ? d.stories : [] };
         if (was && was !== placesAt) { tasteChanged(); ideasChanged(); }
-        if (had !== JSON.stringify(st.has)) { draw(); viewsChanged(); drawPhoneDock(); }
+        if (had !== JSON.stringify(st.has)) {
+          try { localStorage.setItem(HAD, JSON.stringify(st.has)); } catch { /* it is said again with the next load */ }
+          draw(); viewsChanged(); drawPhoneDock();
+        }
       }
       if (!st.project) {
         if (st.from) { st.agents?.message(msg); return; }

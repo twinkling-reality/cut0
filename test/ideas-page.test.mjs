@@ -93,6 +93,16 @@ test('every try of a part under its idea, and what they can do with one', { time
     await p.shot('ideas');
   });
 
+  await t.test('opened again, the row of pages is right from its first moment', async () => {
+    await p.tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__rows = []; const look = () => { const r = [...document.querySelectorAll('.frame-view')].map((e) => e.textContent).join(); if (r && window.__rows.at(-1) !== r) window.__rows.push(r); }; new MutationObserver(look).observe(document, { childList: true, subtree: true });` });
+    await p.ev('location.reload()').catch(() => {});
+    await p.wait("return window.__rows?.length > 0 && document.querySelectorAll('.frame-view').length >= 4");
+    await pause(1200);
+    assert.deepEqual(await p.ev("return [...new Set(window.__rows.flatMap((r) => r.split(',')))].sort()"), ['Film', 'Footage', 'Ideas', 'Settings'], 'never Story in its place');
+    await p.pressOn("[...document.querySelectorAll('.frame-view')].filter((e) => e.offsetParent).find((e) => e.textContent === 'Ideas')", 0);
+    await until('the tries again', (x) => x.cards.length === 3);
+  });
+
   await t.test('the one in hand plays, with all they said of it and what it was sent with', async () => {
     await card(1);
     const s = await until('the first', (x) => x.title === 'The Empty Lake');

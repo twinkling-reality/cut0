@@ -54,7 +54,7 @@ import { createTabs } from './tabs.js';
 import { cornersOf, travel, calmNow } from './motion.js';
 import { createFirstFlow } from './first-flow.js';
 import { createPlayback } from './playback.js';
-import { createLiveSync } from './live-sync.js';
+import { createLiveSync, hadPages } from './live-sync.js';
 
 const root = document.getElementById('board');
 // What is asked here is asked for the film that is open: an answer that comes when he has gone to another is
@@ -89,7 +89,7 @@ const nothingYet = () => ({
   back: null, // where they were in this one's cut, until it is there
 });
 // has: which films have tries, and which a told story (stream.mjs, places).
-const st = { gone: false, away: null, live: createLive(), listensAll: [], has: { ideas: [], stories: [] }, ...nothingYet() };
+const st = { gone: false, away: null, live: createLive(), listensAll: [], has: hadPages(), ...nothingYet() };
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && (p.status !== 'failed' || !!p.still); };
