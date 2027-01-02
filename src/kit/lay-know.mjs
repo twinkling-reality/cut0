@@ -28,8 +28,16 @@ import { songsBeside } from './files-in.mjs';
 import { nameKey } from './lay-read.mjs';
 import { knownOf } from './song-cut.mjs';
 import { songsIn } from './song-page.mjs';
-import { keepsSaid } from './lay-shots.mjs';
 import { joinerOf } from './song-ways.mjs';
+
+const s1 = (x) => String(Math.round(x * 10) / 10);
+// Why nothing of a clip, or not these seconds of it, may be in a shot: the person keeps that to themselves, or it is never to be used in this film.
+export const keeps = (clip) => {
+  const of = (x) => (x === true ? clip.name : `${x.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name}`); const is = (x) => x !== true && x.length > 1 ? 'are' : 'is';
+  return [clip.held && `the person keeps ${of(clip.held)} to themselves`, clip.never && clip.held !== true && `${of(clip.never)} ${is(clip.never)} never to be used in this film`].filter(Boolean).join(', and ');
+};
+// The same as a sentence of its own: the name of a file stays as it is written.
+export const keepsSaid = (clip) => keeps(clip).replace(/^the person/, 'The person');
 
 const MADE = /^(?:renders|exports)\//; // what the kit made itself is no footage where another file has the name
 const letters = (t) => String(t).normalize('NFKD').toLowerCase().replace(/[\u2019']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

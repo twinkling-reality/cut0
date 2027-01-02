@@ -4,7 +4,7 @@ import { overlaps } from '../holds.mjs';
 import { markAt } from '../loudness-marks.mjs';
 import { byBeats, retimed } from './lay-retime.mjs';
 import { levelOf, lineOfRow } from './lay-rows.mjs';
-import { keeps } from './lay-shots.mjs';
+import { keeps } from './lay-know.mjs';
 
 const SILENT_DB = -60; const s2 = (x) => String(Math.round(x * 100) / 100); const plain = (t) => String(t ?? '').trim().toLowerCase();
 

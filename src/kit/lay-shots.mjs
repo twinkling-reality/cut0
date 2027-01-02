@@ -3,7 +3,7 @@
 // song. Everything that could not be had, or was chosen where nothing was said, is written down on the way.
 import { damageShort } from '../damaged.mjs';
 import { overlaps, spansOutside } from '../holds.mjs';
-import { clearOfWords, loudOver, wordsAt } from './lay-know.mjs';
+import { clearOfWords, keeps, keepsSaid, loudOver, wordsAt } from './lay-know.mjs';
 import { planStretch, filmAt, sourceFor } from './lay-plan.mjs';
 import { levelOf, lookOf, duckUnder } from './lay-rows.mjs';
 
@@ -19,13 +19,6 @@ export const clock = (s) => { const t = Math.round(Math.max(0, s) * 10); return 
 // The seconds of a clip that the person does not keep back, a frame away from those they do.
 const freeIn = (clip) => (Array.isArray(clip.hold) && clip.hold.length ? spansOutside([[0, clip.seconds]], clip.hold.map(([a, b]) => [a - 0.042, b + 0.042])) : [[0, clip.seconds]]);
 const mostIn = (spans, a, b) => spans.reduce((best, x) => { const n = Math.min(b, x[1]) - Math.max(a, x[0]); return best && best.n >= n ? best : { x, n }; }, null);
-// Why nothing of it, or not these seconds of it, may be in a shot: the person keeps that to themselves, or it is never to be used in this film (lay-know.mjs).
-export const keeps = (clip) => {
-  const of = (x) => (x === true ? clip.name : `${x.map(([a, b]) => `${s1(a)} to ${s1(b)} s`).join(' and ')} of ${clip.name}`); const is = (x) => x !== true && x.length > 1 ? 'are' : 'is';
-  return [clip.held && `the person keeps ${of(clip.held)} to themselves`, clip.never && clip.held !== true && `${of(clip.never)} ${is(clip.never)} never to be used in this film`].filter(Boolean).join(', and ');
-};
-// The same as a sentence of its own: the name of a file stays as it is written.
-export const keepsSaid = (clip) => keeps(clip).replace(/^the person/, 'The person');
 // Nothing of what is kept back is in a shot, whatever its length asks for: it is taken from beside that, and where there is too little of it, slower.
 export function keptOut(s, note) {
   const { clip } = s; if (!Array.isArray(clip?.hold) || !clip.hold.some(([a, b]) => s.src_in < b - 0.001 && s.src_out > a + 0.001)) return;
