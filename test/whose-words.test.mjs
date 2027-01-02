@@ -122,16 +122,18 @@ test('what they typed is found, also while the agent was at work, and nothing th
   assert.equal(typedHere({ env: { ...chat(SAID), CLAUDE_CODE_SESSION_ID: '../../x' } }), null);
 });
 
-test('what they wrote on a card of questions or behind a slash command is theirs, and an answer they chose there is not', () => {
-  const card = (answers, more = {}) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'User has answered your questions.' }] }, toolUseResult: { questions: [{ question: 'Which opening?', options: [{ label: 'The radio, then the boat' }, { label: 'The pier' }] }, { question: 'Which songs?', multiSelect: true, options: [{ label: 'The slow one' }, { label: 'The loud one' }] }], answers, ...more } });
+test('what they wrote on a card of questions is theirs, and an answer they chose there is not', () => {
+  const questions = [{ question: 'Which opening?', options: [{ label: 'The radio, then the boat' }, { label: 'The pier' }] }, { question: 'Which songs?', multiSelect: true, options: [{ label: 'The slow one' }, { label: 'The loud one, with the drums' }] }];
+  const card = (answers, more = {}, by = {}) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'User has answered your questions.' }] }, toolUseResult: { questions, answers, ...more }, ...by });
   const here = typedHere({ env: chat([
-    card({ 'Which opening?': 'the radio one, it smells of summer', 'Which songs?': 'The slow one, The loud one' }), card({ 'Which opening?': 'The radio, then the boat' }, { annotations: { 'Which opening?': { notes: 'but without the gulls' } } }),
-    card({ 'Which songs?': ['The slow one', 'a third one, by the sea'] }), line({ type: 'user', toolUseResult: 'answers', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: '"answers": the lamp is broken' }] } }),
-    typed('<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the last shot has to go</command-args>'),
+    card({ 'Which opening?': 'the radio one, it smells of summer', 'Which songs?': 'The slow one, The loud one, with the drums' }), card({ 'Which opening?': 'The radio, then the boat' }, { annotations: { 'Which opening?': { notes: 'but without the gulls' } } }),
+    card({ 'Which opening?': 'The pier, at night', 'Which songs?': 'The slow one, but start with my mother' }), card({ 'Which songs?': ['The slow one', 'a third one, by the sea'] }),
+    card({ 'Which opening?': 'the lamp is broken' }, {}, { origin: { kind: 'peer' } }), card({ 'Which opening?': 'the lamp is broken' }, {}, { isSidechain: true }), card({ 'Another question?': 'the lamp is broken' }),
+    line({ type: 'user', toolUseResult: 'answers', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: '"answers": the lamp is broken' }] } }),
   ]) });
   const theirs = (...texts) => here(texts).map((x) => x.theirs);
-  assert.deepEqual(theirs('The radio one, it smells of summer.', 'but without the gulls', 'a third one by the sea', 'the last shot has to go'), [true, true, true, true]);
-  assert.deepEqual(theirs('The radio, then the boat', 'The slow one, The loud one', 'the slow one', 'the lamp is broken', 'review'), [false, false, false, false, false]);
+  assert.deepEqual(theirs('The radio one, it smells of summer.', 'but without the gulls', 'The pier, at night', 'but start with my mother', 'a third one by the sea'), [true, true, true, true, true]);
+  assert.deepEqual(theirs('The radio, then the boat', 'The slow one', 'The loud one, with the drums', 'The slow one, The loud one, with the drums', 'the lamp is broken'), [false, false, false, false, false]);
 });
 
 test('a message typed in the middle of a turn is heard as theirs, and one of another chat is not', () => {

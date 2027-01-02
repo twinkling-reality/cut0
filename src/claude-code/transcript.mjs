@@ -149,17 +149,22 @@ export function typedOf(o) {
   return text;
 }
 
-// What they typed that is no message of its own: into a card of questions, where it stands in what came back of the tool, and behind a slash
-// command. An answer they chose on a card is worded by whoever asked, and none of these.
-const mainLine = (o) => !!o && typeof o === 'object' && o.type === 'user' && o.isMeta !== true && o.isSidechain !== true && !o.agentId;
+// What they wrote themselves on a card of questions, which stands in what came back of the tool, or null. An answer they chose there is worded by
+// whoever asked and none of theirs; where several could be chosen, the chosen ones stand before what they wrote, in one text.
 export function answeredOf(o) {
-  const { questions, answers, annotations } = (mainLine(o) && o.toolUseResult) || {};
+  if (!o || typeof o !== 'object' || o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.agentId || (o.origin?.kind && o.origin.kind !== 'human')) return null;
+  const { questions, answers, annotations } = o.toolUseResult ?? {};
   if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return null;
-  const offered = new Set(questions.flatMap((q) => (Array.isArray(q?.options) ? q.options : []).map((x) => x?.label)));
-  const own = (a) => typeof a === 'string' && !offered.has(a) && !a.split(', ').every((x) => offered.has(x));
-  return [...Object.values(answers).flat().filter(own), ...Object.values(annotations ?? {}).map((x) => x?.notes)].filter((t) => typeof t === 'string' && t.trim()).join('\n') || null;
+  const own = questions.flatMap((q) => {
+    const offered = (Array.isArray(q?.options) ? q.options : []).map((x) => x?.label).filter((l) => typeof l === 'string' && l).sort((x, y) => y.length - x.length);
+    return [answers[q?.question], annotations?.[q?.question]?.notes].flat().filter((t) => typeof t === 'string').map((t) => {
+      let rest = t;
+      for (let l; (l = offered.find((x) => rest === x || (q.multiSelect === true && rest.startsWith(`${x}, `)))) !== undefined;) rest = rest.slice(l.length + 2);
+      return rest.trim();
+    });
+  });
+  return own.filter(Boolean).join('\n') || null;
 }
-export const commandedOf = (o) => (mainLine(o) && typeof o.message?.content === 'string' && /<command-args>([\s\S]*?)<\/command-args>/.exec(o.message.content)?.[1].trim()) || null;
 
 // Token usage and optional cost recorded on an assistant message or result line (no message text).
 const posInt = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
