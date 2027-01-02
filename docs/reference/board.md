@@ -5,19 +5,34 @@ on four pages and changes by itself as agents work. It reads the story (`/api/bo
 [HTTP API](http-api.md#board-routes-get-board-origin-session)) and the owner's live stream, and writes
 through the owner's begin and finish (a passkey signs when one is enrolled).
 
-The film's name stands top left, the names of the pages at the right, with the one in front on a filled
+The [films that are open](#the-films-that-are-open) stand top left, the names of the pages at the right, with the one in front on a filled
 bar, and at the far right one button: [what your chats need and do](#the-button-at-the-top-right). `Q` and `E` step to the
 page before and after it, and a press on a name opens it. On a phone the names stand along the foot. The keys that
 apply now stand bottom right, each with what it does, and each can be pressed there too.
 
-On every page a press on the film's name shows what is known of the whole film, and under that all
-films as cards, the one worked on last first: what its newest version looks like, its length or how
-many chats work on it now, and a blue dot where something waits for the owner. The arrows go from card
-to card, and `Return` or a press opens that film in place of this one. "New Film" after them begins one:
-nothing is made until footage is added, and `Esc` goes back. From the films `Esc` goes back to the page
-they were opened on, and a film chosen there opens on Film, or on Story where nothing is cut yet and there is a story to
-tell. A film with no footage and no version has
-no card.
+## The films that are open
+
+Each film you open has a tab, in the order you opened them, with a small picture and its name. All Films stands before
+them and "+", a new film, after them. A press brings a film to the front as you left it: on the page it was on, its cut at the second you
+stood at, with the note you had begun. What changed meanwhile comes a moment later. The films with a tab are read ahead soon after the
+start, and one that was not read yet says Opening for as long as that takes.
+
+| On a tab | What it says or does |
+| --- | --- |
+| "2 working", "asks you" | What goes on in a film that is not in front: so many agents work in it now, or something waits for you. |
+| The star | Keep First: the film stands first and cannot be closed until you press it again. |
+| × | Closes the tab, never the film. The one at its right comes to the front, else the one at its left, else All Films. A press with the middle button does it too. |
+| The name in front | What is known of the whole film, and under that all films. |
+
+Where there is less room the names give way, then the last tabs: "3 More" leads to All Films. Which films are open is kept in this
+browser. On a phone there are no tabs, and the film's name stands there alone.
+
+All Films has two pages. Films has all of them as cards, the one worked on last first: what its newest version looks
+like, its length or how many chats work on it now, and a blue dot where something waits for the owner. The arrows go from
+card to card, and `Return` or a press opens that film. "New Film" after them begins one: nothing is made until footage is
+added, and `Esc` goes back. A film chosen there opens on Film, or on Story where nothing is cut yet and there is a story
+to tell. A film with no footage and no version has no card. Taste has [what you liked and what you turned down](../how-to/keep-and-lock.md#on-the-page-taste)
+in all of them.
 
 ## The four pages
 
@@ -72,7 +87,7 @@ it is used once you choose that version. With Techniques open the field searches
 | Analysed | How much of the footage was analysed for each thing, and how right cut0 is about the faces it took for strangers |
 | Chats, This Mac | What is set once for each chat, and for this computer |
 | Suggested, My Rules, Film Rules | The rules that wait for your yes or no, those that hold for all your films, and those of this one. One waits when an agent suggests it, when you ask for the same again and again, or when you [said once how you always want it](../how-to/notes-from-chat.md#when-you-say-how-you-always-want-it) |
-| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and what came out of your notes |
+| Learned | The moments you liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), what you [keep for all your films](../how-to/keep-and-lock.md#keep-something-you-like-for-all-your-films), and what came out of your notes |
 
 Review, with what agents noted, what the checks found and how the film stands in Final Cut Pro, belongs to the film: it
 opens from the menu under the name of the cut, with `R` on the parts where there is no cut yet, and by its
@@ -188,7 +203,7 @@ press goes there. While a version plays the heart likes the shot of that version
 version and its part, and it stands in the comments of that version. No cut is said to miss it before one has had it.
 
 While the film stands still in a shot you like, Keep for All Films stands over the field. One press keeps it
-[for all your films](../how-to/keep-and-lock.md#keep-something-you-love-for-all-your-films), and the line there then says what went along,
+[for all your films](../how-to/keep-and-lock.md#keep-something-you-like-for-all-your-films), and the line there then says what went along,
 with Take Back beside it. A guide your agent writes later goes along with Add Guide, and a newer one with Update Guide.
 
 Under the picture all of the cut lies in one strip, each part under its name and each shot as long as it plays, with a

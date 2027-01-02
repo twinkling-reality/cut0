@@ -137,6 +137,13 @@ export const openFaceCheck = (...args) => openOverlay('face-check', FACE_CHECK, 
 export const faceCheckOpen = () => !!get(FACE_CHECK)?.faceCheckOpen();
 export const closeFaceCheck = () => { viewSeq++; pendingView = null; get(FACE_CHECK)?.closeFaceCheck(); };
 
+// ---------- Taste ----------
+const TASTE = './taste.js';
+export const openTaste = (...args) => openOverlay('taste', TASTE, 'openTaste', args);
+export const tasteOpen = () => !!get(TASTE)?.tasteOpen();
+export const closeTaste = () => { viewSeq++; pendingView = null; get(TASTE)?.closeTaste(); };
+export const tasteChanged = () => get(TASTE)?.tasteChanged();
+
 // ---------- Clip Questions ----------
 const CLIP_QUESTIONS = './clip-questions.js';
 export const openClipQuestions = (...args) => openOverlay('clip-questions', CLIP_QUESTIONS, 'openClipQuestions', args);
@@ -189,6 +196,8 @@ export const rereadCut = (cut) => {
   else pendingCut = cut;
 };
 export const typeInCut = () => { get(CUT)?.typeInCut(); };
+export const cutPlace = () => get(CUT)?.cutPlace() ?? null;
+export const cutAt = (...args) => { load(CUT).then((m) => m.cutAt(...args), () => { /* the film opens as it is */ }); };
 export const seeInCut = (ids, otherwise) => {
   const mod = get(CUT);
   if (mod) mod.seeInCut(ids, otherwise);
@@ -198,7 +207,7 @@ export const seeInCut = (ids, otherwise) => {
 const VIEW_MODULES = {
   footage: FOOTAGE, library: FOOTAGE, breakdown: FOOTAGE, techniques: FOOTAGE,
   review: REVIEW, story: STORY, settings: SETTINGS, shots: SHOTS,
-  shown: SHOWN, sent: SENT, watch: WATCH, 'face-check': FACE_CHECK, 'clip-questions': CLIP_QUESTIONS,
+  shown: SHOWN, sent: SENT, watch: WATCH, 'face-check': FACE_CHECK, 'clip-questions': CLIP_QUESTIONS, taste: TASTE,
 };
 
 // Preload a deep-linked view module in parallel with initial board state fetch.

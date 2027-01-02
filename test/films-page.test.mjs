@@ -95,7 +95,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
           await open();
           await p.press('[data-key="film:new"]', 100);
           const s = await until('a new film', (x) => x.first);
-          assert.deepEqual([s.where, s.title, s.parts, s.cmds], ['/?new=1', 'cut0', [], ['JAdd Footage', 'EscBack'].filter((x) => s.cmds.includes(x))]);
+          assert.deepEqual([s.where, s.title, s.parts, s.cmds], ['/?new=1', 'New Film', [], ['JAdd Footage', 'EscBack'].filter((x) => s.cmds.includes(x))]);
           assert.ok(s.cmds.includes('EscBack'));
           // Another film's work opens nothing here.
           d.say('event', { id: 900, kind: 'version', project: 'f2' });

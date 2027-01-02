@@ -1,0 +1,101 @@
+/* Taste (taste.js) on the tokens of board.css, in the page's own boxes (page.css). The pictures are what is looked at: what stands
+   under them is one line of the text size and one of the label size. */
+.taste { display: contents; }
+.taste > * { position: absolute; }
+.taste :is(h2, h3, p, dl, dd, blockquote) { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 400; }
+.taste button { font: inherit; letter-spacing: inherit; color: inherit; text-align: left; }
+
+/* One way after the other. The box is 8 wider all round for the corner marks. */
+.taste .ts-mid { box-sizing: border-box; padding: 8px 8px 48px; }
+.taste .ts-kind { margin: 0 0 var(--gap); font-size: var(--label-size); line-height: var(--label-line); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.taste .ts-way + .ts-kind { margin-top: 36px; }
+.taste .ts-way + .ts-way { margin-top: 28px; }
+.taste .ts-works { max-width: 58ch; margin-bottom: var(--row); font-weight: 600; text-wrap: pretty; user-select: text; -webkit-user-select: text; }
+.taste .ts-times { margin-left: var(--row); font-size: var(--label-size); font-weight: 400; color: var(--ink-3); white-space: nowrap; }
+.taste .ts-pics { display: grid; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.taste .ts-pics:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.taste .ts-place { position: relative; display: block; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.taste .ts-pic { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 10px; background: var(--chapter-empty); }
+.taste .ts-pic > .ts-img, .taste .ts-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+/* What was turned down is there to be known again, and steps back behind what they like. */
+.taste .ts-place.no:not(.on, :hover) > .ts-pic { opacity: 0.62; }
+/* The one in hand: four ink corner marks, as everywhere. */
+.taste .ts-pic::after { content: ''; position: absolute; inset: -5px; pointer-events: none; opacity: 0; --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 10px 2px no-repeat, var(--c) left top / 2px 10px no-repeat, var(--c) right top / 10px 2px no-repeat, var(--c) right top / 2px 10px no-repeat,
+    var(--c) left bottom / 10px 2px no-repeat, var(--c) left bottom / 2px 10px no-repeat, var(--c) right bottom / 10px 2px no-repeat, var(--c) right bottom / 2px 10px no-repeat; }
+.taste .ts-place.on > .ts-pic::after { opacity: 1; }
+.taste .ts-place:not(.on):hover > .ts-pic::after { opacity: 0.3; }
+.taste .ts-name, .taste .ts-of { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taste .ts-name { margin-top: var(--row); font-size: var(--text-size); line-height: var(--text-line); }
+.taste .ts-place.on > .ts-name { font-weight: 600; }
+.taste .ts-of { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.taste .ts-quote { max-width: 64ch; color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.taste .ts-quote + .ts-quote { margin-top: 6px; }
+.taste .ts-way[data-way]:not(:has(.ts-pics)) { cursor: pointer; }
+.taste .ts-loose { margin-top: 36px; }
+.taste .ts-more { display: block; height: 24px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink-3) !important; cursor: pointer; }
+.taste .ts-more:hover { color: var(--ink) !important; }
+.taste .ts-none { max-width: 44ch; color: var(--ink-3); }
+
+/* The one in hand, playing. */
+.taste .ts-large { border-radius: 12px; overflow: hidden; background: var(--chapter-empty); cursor: pointer; }
+.taste .ts-large > .ts-img, .taste .ts-large > img, .taste .ts-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.taste .ts-video { opacity: 0; }
+.taste .ts-video.there { opacity: 1; }
+.taste .ts-line { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--film-line); transform-origin: 0 50%; transform: scaleX(var(--now, 0)); opacity: 0; }
+.taste .ts-large.sound > .ts-line { opacity: 1; }
+.taste .ts-detail { box-sizing: border-box; padding: 4px 8px 24px; }
+
+/* What happens in it: a small picture for each step, in the order it plays. */
+.taste .ts-steps { display: grid; align-items: start; grid-template-columns: repeat(var(--across, 5), minmax(0, 1fr)); gap: 12px 10px; margin-bottom: 20px; }
+.taste .ts-step { display: block; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.taste .ts-frame { display: block; width: 100%; border-radius: 6px; background-color: var(--chapter-empty); background-repeat: no-repeat; box-shadow: 0 0 0 0 var(--here); }
+.taste .ts-step.now > .ts-frame { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--here); }
+.taste .ts-at, .taste .ts-what { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.taste .ts-at { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.taste .ts-what { color: var(--ink-2); text-wrap: pretty; }
+.taste .ts-step:is(.now, :hover) > .ts-what { color: var(--ink); }
+
+.taste .ts-head { display: flex; align-items: baseline; gap: var(--gap); }
+.taste .ts-head > .ts-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.taste .ts-film { flex: none; padding: 0; border: 0; background: none; font-size: var(--label-size) !important; color: var(--ink-3) !important; cursor: pointer; }
+.taste .ts-film:hover { color: var(--ink) !important; text-decoration: underline; text-underline-offset: 3px; }
+.taste .ts-why { max-width: 66ch; margin-top: 2px; text-wrap: pretty; user-select: text; -webkit-user-select: text; }
+.taste .ts-by { margin-left: var(--row); font-size: var(--label-size); color: var(--ink-3); white-space: nowrap; }
+.taste .ts-link { margin-left: var(--row); padding: 0; border: 0; background: none; font-size: var(--label-size) !important; color: var(--ink-2) !important; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; cursor: pointer; }
+.taste .ts-why > .ts-link:first-child { margin-left: 0; }
+.taste .ts-link:hover { color: var(--ink) !important; text-decoration-color: currentColor; }
+.taste .ts-said { max-width: 66ch; margin-top: var(--gap) !important; color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; user-select: text; -webkit-user-select: text; }
+.taste .ts-said > time { margin-left: var(--row); font-size: var(--label-size); color: var(--ink-3); white-space: nowrap; }
+.taste .ts-facts { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 6px var(--gap); margin-top: 20px; }
+.taste .ts-facts > dt { color: var(--ink-3); }
+
+/* Two answers to one question, neither pressed until they gave one. */
+.taste .ts-two { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--button); }
+.taste .ts-opt { height: 26px; padding: 0 var(--gap); border: 0; border-radius: var(--corner); background: none; color: var(--ink-2); cursor: pointer; }
+.taste .ts-opt:hover { color: var(--ink); }
+.taste .ts-opt.on { background: light-dark(#ffffff, #45494b); box-shadow: 0 1px 3px rgb(17 18 18 / 0.14); color: var(--ink); font-weight: 600; cursor: default; }
+.taste .ts-two.open { gap: 6px; padding: 0; background: none; }
+.taste .ts-two.open > .ts-opt { height: 30px; background: var(--button); color: var(--ink); }
+.taste .ts-two.open > .ts-opt:hover { background: var(--hair); }
+.taste .ts-opt[aria-busy=true] { opacity: 0.55; }
+.taste .ts-acts { display: flex; gap: var(--row); margin-top: 16px; }
+.taste .ts-act { height: 30px; padding: 0 14px; border: 0; border-radius: var(--corner); background: var(--button); cursor: pointer; }
+.taste .ts-act:hover { background: var(--hair); }
+.taste .ts-act.main { background: var(--ink); color: var(--page); }
+.taste .ts-edit { max-width: 66ch; margin-top: 6px; }
+.taste .ts-write { display: block; box-sizing: border-box; width: 100%; height: auto; min-height: 74px; padding: 9px 12px; resize: none; font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); }
+.taste .ts-edit > .ts-acts { margin-top: var(--row); }
+.taste :is(.ts-place, .ts-step, .ts-film, .ts-link, .ts-opt, .ts-act, .ts-more):focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+
+/* On a phone the one in hand stands over the ways, the finger has its room, and two pictures stand side by side. */
+.page.small .taste .ts-pics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.page.small .taste :is(.ts-opt, .ts-act) { height: 40px; }
+.page.small .taste .ts-more, .page.small .taste .ts-film { min-height: 40px; }
+.page.small .taste .ts-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.page.small .taste .ts-write { font-size: 16px; line-height: 22px; }
+.page.small .taste .ts-large { border-radius: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .taste .ts-pic::after { transition: opacity 120ms ease-out; }
+  .taste .ts-video { transition: opacity 140ms ease-out; }
+}

@@ -4,6 +4,7 @@
 import { h, fill, wordsWhole } from './view.js';
 import { sayOn } from './live.js';
 import { logoEl } from './logo.js';
+import { fitTabs } from './tabs.js';
 
 // `side`: the margin's share of the width, never less than `sideLeast` nor more than `sideMost`, for what is wide is there
 // to be used; `foot`: from the command row to the window's lower edge.
@@ -43,10 +44,12 @@ export function frameBar(el, fr, cmds, run, of) {
 // stepping to the neighbour (Q left, E right). Each word keeps the room it needs in the strong weight
 // whichever page is current, and the bar and its marks are drawn round it, so no word ever moves. `under`: what
 // is in front belongs to that page and is not the page itself, so that its word goes back to it.
-let views = [];
+// `all`: the pages of All Films, a row of their own while one of them is in front.
+let rows = [[]];
 let goView = () => {};
-export function setViews(list, go) { views = list; goView = go; }
+export function setViews(list, go, all = []) { rows = [list, all]; goView = go; }
 export function viewsRow(here, under = false) {
+  const views = rows.find((r) => r.some((v) => v.id === here)) ?? rows[0];
   if (views.length < 2) return null;
   const at = views.findIndex((v) => v.id === here);
   const step = (d) => { const v = views[at + d]; if (v) goView(v.id); };
@@ -75,8 +78,8 @@ if (typeof addEventListener === 'function') addEventListener('keydown', (ev) => 
 let corner = () => null;
 export function setCorner(f) { corner = f; }
 
-// The film's name, the first thing on every top line: the same button everywhere, with his films behind it
-// (film-about.js), once the page has said so (app.js).
+// The film's name, the first thing on every top line: the same button everywhere, with what is known of the film behind it
+// (film-about.js), in its tab beside the other films that are open (tabs.js), once the page has said so (app.js).
 let named = (title) => h('span', { class: 'frame-title', text: title });
 export function setName(f) { named = f; }
 export const filmTitle = (title) => named(title ?? '');
@@ -86,8 +89,14 @@ export const filmTitle = (title) => named(title ?? '');
 // that never gives way to the room the line runs out of.
 export function frameLine(el, fr, left, door = null, stays = null) {
   el.classList.add('frame-line');
-  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), stays, door, corner()]);
+  const [name, ...more] = left;
+  const tabs = name?.classList?.contains('tabs') ? name : null;
+  // What a page says beside the name stands after the tabs, so that no tab grows or moves when it comes.
+  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...(tabs ? [tabs, h('div', { class: 'frame-beside' }, ...more)] : left))), stays, door, corner()]);
   Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
+  if (tabs) fitTabs();
+  // From the line to the sheet: the tab in front reaches down to it (tabs.css).
+  el.style.setProperty('--to-sheet', `${fr.line - fr.lineTop - fr.keys}px`);
   return el;
 }
 
@@ -100,10 +109,11 @@ sayOn((parts) => {
   for (const left of document.querySelectorAll('.frame-line-left')) sayBeside(left);
 });
 function sayBeside(left) {
-  left.querySelector('.frame-said')?.remove();
+  const at = left.querySelector(':scope > .frame-beside') ?? left;
+  at.querySelector(':scope > .frame-said')?.remove();
   const on = !!beside && !!left.querySelector('.frame-title');
-  left.classList.toggle('says', on);
-  if (on) left.append(h('span', { class: 'frame-said' }, ...beside.flatMap((x, i) => [i ? ' ' : '', x.fault ? h('span', { class: 'frame-fault', text: x.text }) : x.run ? h('button', { class: 'frame-act', type: 'button', text: x.text, onmousedown: (ev) => ev.preventDefault(), onclick: () => x.run() }) : x])));
+  at.classList.toggle('says', on);
+  if (on) at.append(h('span', { class: 'frame-said' }, ...beside.flatMap((x, i) => [i ? ' ' : '', x.fault ? h('span', { class: 'frame-fault', text: x.text }) : x.run ? h('button', { class: 'frame-act', type: 'button', text: x.text, onmousedown: (ev) => ev.preventDefault(), onclick: () => x.run() }) : x])));
   return left;
 }
 

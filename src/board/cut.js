@@ -34,10 +34,14 @@ export function standCut(on, front = true) {
   const me = C;
   if (!me) return;
   if ((!on || !front) && !me.video.paused) me.video.pause();
-  const was = me.el.hidden;
+  // Drawn anew as it comes back from under another page too: its line has the film's tab in front again.
+  const back = me.el.hidden || (front && me.under);
   me.el.hidden = !on;
-  if (on && was) draw();
+  me.under = !front;
+  if (on && back) draw();
 }
+// Where they are in it, for when they come back to this film from another: the cut, the second of it, and what is in the field.
+export const cutPlace = () => C && { name: C.read.cut.name, t: C.other ? partOf(C.other)?.start_s ?? 0 : C.at, draft: C.draft, tab: C.tab };
 // The keys go to its field.
 export const typeInCut = () => C?.side?.querySelector('.cut-field')?.focus();
 export function closeCut() {
@@ -142,6 +146,7 @@ export async function openCut({ api, project, title, read, front = () => true, p
   readStory();
   readHeld();
   draw();
+  goPlaced();
 }
 
 // A version by the ids its maker gave it, as an address names it (linked.js): in the place of its part, among the others.
@@ -160,6 +165,16 @@ function seeAsked() {
   goPart(at);
   const o = othersOf(part.name).find(is);
   if (o) playOther(o, { grow: false });
+}
+
+// A cut of the film at a second of it, as a place they spoke of names it (taste.js): as soon as the page of that film is there.
+let placed = null;
+export function cutAt(project, name, t) { placed = { project, name, t }; if (C) goPlaced(); }
+function goPlaced() {
+  if (placed?.project !== C.project) return;
+  const { name, t } = placed;
+  placed = null;
+  goCut(name, t);
 }
 
 async function readHeld() {

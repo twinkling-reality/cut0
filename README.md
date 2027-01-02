@@ -88,7 +88,7 @@ page names the next act, and `J` does it: "Connect a chat" has Connect Claude, o
 `connect` do the first two. If the film is in Final Cut Pro already, `import-fcp` reads the newest backup of its
 library, and the chat puts its projects in order. The [command line](docs/reference/cli.md) says what each needs.
 
-A press on the film's name, on any page, shows all your films, with "New film" after them.
+Each film you open has a tab at the top, and All Films before them has all of your films, with "New Film" after them.
 
 The [tutorial](docs/getting-started.md) goes through each step.
 

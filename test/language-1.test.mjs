@@ -155,7 +155,7 @@ function strays(s) {
   // colour, thinned, lies over the page behind the panel.
   const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar', 'switch-sign', 'st-scope-btn', 'st-seg-btn', 'frame-key', 'lib-looked'], '140,141,141': ['grp-bar'], '1,1,1@0.55': ['place-behind'], '255,255,255@0.86': ['place-card', 'once', 'chapter-ask', 'tq-panel', 'cut-menu'], '198,198,199': ['switch-sign'],
     // The window's edge (--ground), and on it the greys and the tint as a shade of what is behind, for the Mac app's glass (board.css).
-    '236,237,239': ['body', 'html', 'canvas', 'chapters', 'page', 'cut', 'shots-view', 'sn-view', 'wp-view', 'fc-view'], '17,18,18@0.07': ['frame-view-key', 'frame-key', 'pg-act', 'set-act', 'look-way'], '30,105,254@0.13': ['grp-row'], '17,18,18@0.05': ['grp-row'] };
+    '236,237,239': ['body', 'html', 'canvas', 'chapters', 'page', 'cut', 'shots-view', 'sn-view', 'wp-view', 'fc-view'], '17,18,18@0.07': ['frame-view-key', 'frame-key', 'pg-act', 'set-act', 'look-way'], '30,105,254@0.13': ['grp-row'], '17,18,18@0.05': ['grp-row', 'tab-pic'] };
   const fill = Object.fromEntries(Object.entries(s.fill).filter(([k]) => k !== '236,240,248').map(([k, v]) => [k, only[k] ? v.filter((c) => !only[k].includes(c)) : v]).filter(([, v]) => v.length));
   return [...off(s.size, ALLOW.size).map((x) => `size ${x}`), ...off(s.weight, ALLOW.weight).map((x) => `weight ${x}`), ...text,
     ...off(fill, ALLOW.fill).map((x) => `fill ${x}`), ...s.grad.map((c) => `gradient on ${c}`)];

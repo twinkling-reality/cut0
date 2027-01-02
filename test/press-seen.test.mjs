@@ -66,7 +66,7 @@ const pages = {
     },
     first: /^button\.(frame-command|bd-press)/, sends: 5,
   },
-  'the panel of chats': { open: async () => to(`${keep((await serveChats(6, 5)).d).url}?view=agents#code=made-up`, "return !!document.querySelector('.place-chat')"), first: /^(input|button)\.place-(?!button)/, sends: 1 },
+  'the panel of chats': { open: async () => to(`${keep((await serveChats(6, 5)).d).url}?view=agents#code=made-up`, "return !!document.querySelector('.place-chat')"), first: /^(input|button)\.place-(?!button)/, sends: 1, most: MOST + 10 },
   'what waits for an answer': {
     open: async () => {
       const go = to(`${keep((await serveChats(2, 3, { offers: [offerOf()] })).d).url}#code=made-up`, "return !!document.querySelector('.place-button')");
@@ -78,9 +78,9 @@ const pages = {
   'the story, on the real daemon': { open: async () => real('story'), sends: 1 },
   'Watch, on the real daemon': { open: async () => real('watch'), sends: 1 },
 };
-for (const [name, { open, first, sends }] of Object.entries(pages)) {
+for (const [name, { open, first, sends, most = MOST }] of Object.entries(pages)) {
   test(`every control of ${name} answers its press within ${SOON_MS} ms, goes once, and says why it was refused`, { skip, timeout: 300000 }, async () => {
-    const all = await sweep(p, await open(), { most: MOST, first });
+    const all = await sweep(p, await open(), { most, first });
     const sent = all.filter((r) => r.writes);
     if (process.env.PRESS_LOG) console.log(`${name}: ${all.length} pressed, ${sent.length} send\n  ${sent.map((r) => `${r.name} ${r.changed} ${r.ms} ms`).join('\n  ')}\nall: ${all.map((r) => `${r.name} ${r.changed} ${r.asked}`).join('\n     ')}`);
     assert.deepEqual(all.flatMap(wrongs), []);

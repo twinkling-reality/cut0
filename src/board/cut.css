@@ -318,6 +318,8 @@ button.stands-place:hover { background: var(--page); }
 /* On a phone: one under another, each as wide as the screen; the versions go by in a row, and the field stands over
    what was said, so that the film stays in view while they type. */
 .cut.small { overflow-y: auto; }
+/* The page begins under the line with the film's name, and lets it be pressed. */
+.cut.small > .frame-line { z-index: 1; }
 .cut.small .cut-page { position: relative; display: flex; flex-direction: column; padding: 48px 10px 144px; }
 .cut.small :is(.cut-player, .cut-strip, .cut-branch, .cut-side) { position: relative; }
 .cut.small .cut-head { flex-wrap: wrap; row-gap: 0; height: auto; }

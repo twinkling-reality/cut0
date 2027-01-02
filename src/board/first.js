@@ -110,8 +110,8 @@ export function renderFirst(root, st, on, waiting = null) {
   const cmds = st.chap.about ? on.films.commands() : st.ask.on ? [] : all.filter((c) => !here.includes(c));
   st.chap.shown = new Set(all.map((c) => c.id));
   kids.push(h('div', { class: 'chapter-fixed' },
-    frameLine(h('div', {}), band.fr, f.project ? [filmName(st, [], on)]
-      : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow(on.over?.() ?? 'film') : null),
+    frameLine(h('div', {}), band.fr, f.project ? [on.tabs.draw(filmName(st, [], on))] : st.from ? [on.tabs.draw(h('p', { class: 'frame-title', text: 'New Film' }))]
+      : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], st.chap.about === 'films' ? viewsRow('films') : f.project ? viewsRow(on.over?.() ?? 'film') : null),
     frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id), about)));
   // The one panel, under the empty place, where his eyes are. A refusal grows it.
   const panel = top.querySelector(':scope > .chapter-ask');

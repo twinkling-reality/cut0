@@ -98,7 +98,7 @@ test('one press under a shot they like keeps it for all their films, and one in 
   await says(null);
   await key('ArrowLeft');
   await says(['Keep for All Films']);
-  await ev('document.querySelector(".cut video").play()');
+  await ev('document.querySelector(".cut video").play().catch(() => {})');
   await wait('!document.querySelector(".cut video").paused && !document.querySelector(".cut-all")');
   await ev('document.querySelector(".cut video").pause()');
   await key('ArrowLeft'); await key('ArrowLeft');

@@ -8,6 +8,10 @@
 /* What cut0 took in for this film (claude-once.js) steps away with it. */
 body:has(.chapters[data-films]) > .once { visibility: hidden; }
 .chapters .films { position: absolute; z-index: 1; }
+.chapters .films-line { display: flex; align-items: center; justify-content: space-between; }
+/* A phone has no tabs and no row of All Films: what they liked over all films is reached from here. */
+.chapters .films-taste { display: none; }
+@media (max-width: 720px) { .chapters .films-taste { display: block; height: 44px; margin: -15px -12px -15px 0; padding: 0 12px; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; } }
 .chapters .films-head { margin: 0; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; color: var(--ink-3); }
 .chapters .films-box { position: relative; overflow: visible; }
 .chapters .films-box.more { overflow: hidden auto; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 44px), transparent); }

@@ -50,7 +50,8 @@ if (typeof addEventListener === 'function') for (const type of ['click', 'change
   if (w?.sign && !w.asks && (type === 'click' || typed || (type === 'keydown' && !el.matches(FIELD)))) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
   // Whoever leaves a control, or presses another, has taken the keys from it: they are not put back.
   if (type === 'click' || type === 'pointerup' || ['Escape', 'Tab'].includes(ev.key)) for (const x of all) x.keys = false;
-  const mine = press = { el, keys: !!el && el === document.activeElement, changed: () => false, w: null, typed };
+  // So has who presses it with the pointer: Space is the page's again after that.
+  const mine = press = { el, keys: !!el && el === document.activeElement && !(type === 'click' && ev.detail > 0), changed: () => false, w: null, typed };
   if (el) watch(mine);
   setTimeout(() => { if (press === mine) press = null; }, 0);
 }, true);

@@ -6,7 +6,7 @@
 .page { --sheet-left: calc(clamp(16px, 2.5vw, 40px) + clamp(176px, 12vw, 200px) + 12px); }
 .page > [hidden] { display: none; }
 /* Closed, it fades off the film (page.js) and takes no pointer meanwhile. */
-.page.leaving { pointer-events: none; }
+:is(.page.leaving, .page.leaving *) { pointer-events: none !important; }
 .page .pg-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .page .pg-status { z-index: 2; display: flex; align-items: center; }
 .page .pg-said { margin: 0; color: var(--ink); font-size: var(--text-size); line-height: var(--text-line); }

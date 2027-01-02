@@ -251,6 +251,8 @@ button img, .item img { pointer-events: none; }
 @media (max-width: 1080px) {
   .frame-line { gap: 8px; }
   .frame-views { gap: 22px; }
+  /* The bar and the marks of the one they are in reach 18 beyond its word. */
+  .frame-views:has(+ .place-button) { margin-right: 14px; }
   .frame-views > .frame-view-key { display: none; }
   .frame-line-left + .play-button { margin: -3px 24px -3px -4px; padding: 0 5px; }
   .place-button { width: 116px; padding: 0 4px; }

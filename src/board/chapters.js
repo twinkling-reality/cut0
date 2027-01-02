@@ -608,8 +608,9 @@ export function renderChapters(root, st, on) {
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
   const length = st.film ? filmLength(st.film) : 0;
   const about = aboutRows(st, placedIn(st), on);
-  const whole = filmPlays(st).some((x) => x.preview) ? h('button', { class: 'play-button', type: 'button', text: 'Play Film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() }) : null;
-  frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(on.over?.() ?? 'film'), whole);
+  const all = st.chap.about === 'films';
+  const whole = !all && filmPlays(st).some((x) => x.preview) ? h('button', { class: 'play-button', type: 'button', text: 'Play Film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() }) : null;
+  frameLine(lineAt, band.fr, [on.tabs.draw(filmName(st, about, on)), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(all ? 'films' : on.over?.() ?? 'film'), whole);
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
   const cmds = st.chap.about && on.films ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));
