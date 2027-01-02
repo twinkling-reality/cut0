@@ -153,10 +153,31 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return here.length;
   }
 
+  // Videos that name a camera and were searched for cuts before cut0 could tell that the camera itself wrote the file, where one was
+  // found: that alone is asked now, once, behind all other work (handlers/shots.mjs). Where it did, the clip is one shot. What was
+  // read on them stays as it is: words in the scene, as on a sign, stand nowhere else.
+  function backfillWhose() {
+    const rows = openOnes(store.db.prepare(`SELECT DISTINCT o.project, o.asset FROM projects p CROSS JOIN observations o ON o.project = p.id AND o.name = $name
+      WHERE o.extractor <> 'cut0.probe' AND (json_array_length(o.value, '$.changes') > 0 OR json_array_length(o.value, '$.flashes') > 0)
+      AND NOT EXISTS (SELECT 1 FROM observations n WHERE n.project = o.project AND n.asset = o.asset AND n.name = $name AND n.event > o.event)
+      AND EXISTS (SELECT 1 FROM observations c WHERE c.project = o.project AND c.asset = o.asset AND c.name = 'meta.camera'
+        AND (json_extract(c.value, '$.make') IS NOT NULL OR json_extract(c.value, '$.model') IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'shots' AND j.ref = o.asset AND j.project = o.project
+        AND (j.status IN ('queued', 'running') OR json_extract(j.data, '$.whose')))`).all({ name: SHOTS }));
+    if (rows.length) store.atomic(() => { for (const r of rows) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'shots', data: { force: true, whose: true }, later: true }); });
+    return rows.length;
+  }
+
   // Videos ingested before cut0 looked for the shots inside them, and for what was put on them: once, behind all other
   // work (LATER_TIER), those that play in a cut before the rest.
   const backfillShots = () => laterLook('shots', SHOTS);
   const backfillMarks = () => laterLook('marks', MARKS);
+  // Those of them whose file is on this Mac and that are not held.
+  function openOnes(rows) {
+    if (!rows.length) return rows;
+    const byAsset = localByAsset(); const seen = new Map();
+    return rows.filter((r) => { const file = findLocal(byAsset, r.project, r.asset, seen); return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true; });
+  }
   function laterLook(kind, name) {
     const rows = store.db.prepare(`SELECT p.project, p.asset, max(p.event) AS came FROM asset_paths p JOIN assets a ON a.id = p.asset
       WHERE p.path LIKE '/%' AND a.type = 'video'
@@ -164,9 +185,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = ? AND j.ref = p.asset AND j.project = p.project)
       GROUP BY p.project, p.asset ORDER BY came DESC`).all(name, kind);
     if (!rows.length) return 0;
-    const byAsset = localByAsset();
-    const seen = new Map();
-    const here = rows.filter((r) => { const file = findLocal(byAsset, r.project, r.asset, seen); return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true; });
+    const here = openOnes(rows);
     if (!here.length) return 0;
     const used = new Map([...new Set(here.map((r) => r.project))].map((project) => [project, playing(project)]));
     store.atomic(() => { for (const r of here) store.enqueueJob({ project: r.project, ref: r.asset, kind, data: used.get(r.project).has(r.asset) ? { used: true } : {}, later: true }); });
@@ -618,6 +637,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillPictures,
     backfillShots,
     backfillMarks,
+    backfillWhose,
     backfillMusic,
     backfillWords,
     backfillSaid,

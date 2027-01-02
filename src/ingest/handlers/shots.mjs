@@ -1,7 +1,7 @@
 // The shots inside a clip: where one ends and the next begins (clip-read.mjs), for footage that is already edited. A
 // clip that is one shot from end to end says so. And what was put on it before: words, a logo, bars (clip-marks-read.mjs).
 // Both run behind the first look at a clip and nothing waits for them. A clip that its camera wrote is one shot and has
-// nothing on it, so neither looks for anything in it.
+// nothing on it, so neither looks for anything in it. data.whose: it was searched before, and only that is asked (backfill.mjs).
 import { ASKED } from '../asked.mjs';
 import { HELD } from '../common.mjs';
 import { SHOTS, clipShots } from '../../clip-cuts.mjs';
@@ -23,7 +23,8 @@ export function createShotsHandlers(ctx) {
     if (hold === true) return HELD;
     if (asset.type !== 'video') return { status: 'skipped', note: 'not a video' };
     const file = sourceFile(job.project, asset.id);
-    const own = await cameraClip(file, about(asset)); const found = own ?? await extractor.shots(file, { ...about(asset), onProgress: progress(job) });
+    const own = await cameraClip(file, about(asset)); if (!own && job.data?.whose) return { status: 'skipped', note: 'another program wrote this file after its camera: what was found in it before stays' };
+    const found = own ?? await extractor.shots(file, { ...about(asset), onProgress: progress(job) });
     const value = clip(SHOTS, found, hold);
     const n = value.changes.length;
     store.observe(store.startRun(await by('shots', own), job.project, { asset: asset.id, params: ASKED.shots().params }), [{ name: SHOTS, value }]);

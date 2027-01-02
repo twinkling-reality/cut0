@@ -593,6 +593,10 @@ minutes after the filming ended. A clip that fails any of these is searched like
 else. Two things are not told of a file its camera wrote: that the recording was paused and went on in the same file, and a
 date or a mark that the camera itself burns into the picture.
 
+A clip that names its camera, and was searched before cut0 could tell this and had a cut found in it, is asked it once when cut0
+starts, behind all other work. Where its camera wrote it, it is one shot from then on. What was read on it stays: most of that
+is words in the scene, as on a sign.
+
 ## Something said, and what came otherwise
 
 "Bend on two, jump on three", and they jump on two. The words are nothing alone, and neither is the jump. Three reads go together:

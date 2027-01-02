@@ -271,6 +271,8 @@ export function createIngest({
       if (sh) log(`queued a look at where the shots end in ${sh} videos ingested before, those that play in a cut first, behind all other work`);
       const ma = backfills.backfillMarks();
       if (ma) log(`queued a look at what was put on ${ma} videos ingested before, those that play in a cut first, behind all other work`);
+      const wh = backfills.backfillWhose();
+      if (wh) log(`queued the question whether its camera wrote the file itself for ${wh} ${wh === 1 ? 'video' : 'videos'} a cut was found in before, behind all other work`);
       const lk = lookH.queueAll();
       if (lk) log(`${lk === 1 ? 'one film has' : `${lk} films have`} clips the model on this Mac may describe: when nothing else is to be done`);
       const mu = backfills.backfillMusic();

@@ -46,6 +46,19 @@ test('a clip that its camera wrote is one shot with nothing on it, and is not se
   assert.deepEqual([notes.shots, notes.marks], ['one shot, as its camera wrote it', 'nothing was put on it, as its camera wrote it']);
 });
 
+test('a clip that was searched before cut0 knew that its camera wrote it is asked that once; what was found in any other stays', async () => {
+  const { createBackfills } = await import('../src/ingest/backfill.mjs'); const { createIngestContext } = await import('../src/ingest/common.mjs');
+  const b = createBackfills(createIngestContext({ store: d.store, dataDir: path.join(dir, 'data'), dirs: {}, log() {}, reads: null }), { wakeAll() {} });
+  assert.equal(b.backfillWhose(), 1, 'the one that names a camera and was searched, as another program wrote it'); await quiet(); assert.equal(b.backfillWhose(), 0, 'once');
+  const before = clipShots(d.store.db, P, idOf('camera-cut.mp4')); assert.ok(before.changes.length, 'what was found in it stays');
+  // An older reading of the file its camera wrote, and of one that names none.
+  const searched = (name) => d.store.observe(d.store.startRun(extractorActor('shots', 'ffmpeg, cut0 shots', 'test'), P, { asset: idOf(name), params: { reader: 1 } }), [{ name: 'clip.shots', value: { ...clipShots(d.store.db, P, idOf('edited.mp4')) } }]);
+  searched('camera.mp4'); searched('one.mp4'); assert.ok(clipShots(d.store.db, P, idOf('camera.mp4')).changes.length);
+  assert.equal(b.backfillWhose(), 1); await quiet();
+  assert.deepEqual(clipShots(d.store.db, P, idOf('camera.mp4')).changes, [], 'it is one shot'); assert.ok(clipShots(d.store.db, P, idOf('one.mp4')).changes.length, 'nothing says who wrote this one');
+  assert.equal(b.backfillWhose(), 0); d.ingest.remake('shots', P, idOf('one.mp4')); await quiet(); assert.deepEqual(clipShots(d.store.db, P, idOf('one.mp4')).changes, []);
+});
+
 test('what is held back is not read of, and an end inside it is told to nobody', async () => {
   const id = idOf('edited.mp4'); const [, second] = truth; const at = second.from / 24;
   d.store.hold(DAEMON, { asset: id, hold: [[at - 0.2, at + 0.2]], project: P });
