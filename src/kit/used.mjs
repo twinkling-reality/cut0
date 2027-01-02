@@ -53,7 +53,7 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   const given = told === null ? null : readSongs(told, { rate });
   if (told !== null && !given?.songs.length) throw new Error(`${given ? `No line of it names a song: ${given.wrong[0]?.why ?? 'it is empty'}` : 'This is no list of songs'}. ${SONGS_ARE}`);
   // A list of pieces that says nothing of songs takes none away that were handed over before, and so with the reason of the cut.
-  const before = !given && text !== null && !read.songs.length && had?.songs.length ? had.songs : null; read.songs = given?.songs ?? before ?? read.songs; read.why ??= had?.why ?? null;
+  const before = !given && text !== null && !read.songs.length && had?.songs.length ? had : null; read.songs = given?.songs ?? (before ?? read).songs; read.sounds = given && text === null ? [] : (before ?? read).sounds; read.why ??= had?.why ?? null;
   if (fs.existsSync(at) && fs.readdirSync(at).some((f) => f !== USED_LIST && isPartTableFile(f))) throw new Error(`${cut} was made from lists of shots, and cut0 has those. It needs no list of its pieces.`);
   const file = movie ? path.resolve(movie) : resolveSentFilmMediaInRoot(root, { name: cut, dir: at }, fmt)?.path ?? null;
   if (movie && !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`There is no film at ${file}.`);
@@ -77,7 +77,9 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   // What is never to be used in this film, or only once the person was asked (keep-out.mjs).
   const out = shots.length ? keptOutInFilm(store, project, { shots }) : []; const outLine = keepOutLine(out, { name: (x) => called.get(x.ids.find((id) => called.has(id))) ?? x.clip });
   // Whether the film plays its songs from where the list says. Where it does not, what is heard is kept, and said.
-  const listed = read.songs.length; const there = !listed || !clipOf ? null : file ? await placesOf(store, project, { root, at, file, songs: read.songs }) : { rows: read.songs, other: [], not_heard: [], why: NO_FILM }; if (there) read.songs = there.rows;
+  const there = !read.songs.length || !clipOf ? null : file ? await placesOf(store, project, { root, at, file, songs: read.songs }) : { rows: read.songs, other: [], more: [], not_heard: [], why: NO_FILM };
+  // What of it is a sound and no song is kept as that, so that no song begins or ends with it.
+  const apart = there?.rows.filter((r) => r.sound) ?? []; const listed = read.songs.length - apart.length; if (there) { read.songs = there.rows.filter((r) => !r.sound); read.sounds = [...read.sounds, ...apart]; }
   const { text: table, placed, runs_into: into, over } = usedTable(read);
   fs.mkdirSync(at, { recursive: true }); there?.keep?.();
   if (!known) {
@@ -95,12 +97,13 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   const inCut0 = store && project ? cutsFrom(store, project, root) : { in_cut0: null };
   const played = read.songs.length && clipOf ? await songsOf(store, project, { root, cut, at, file }) : null;
   const wide = placed && clipOf && file ? await widthsOf(store, project, { root, cut, at, file, called, until: Math.max(began + WIDTHS_S * 1000, performance.now() + LEAST_WIDTHS_S * 1000) }) : null;
-  const longest = [...into].sort((a, b) => b.s - a.s)[0]; const songFiles = [...new Set(read.songs.map((s) => path.basename(s.file)))];
+  const longest = [...into].sort((a, b) => b.s - a.s)[0]; const filesOf = (l) => [...new Set(l.map((s) => path.basename(s.file)))]; const songFiles = filesOf(read.songs); const noSongs = filesOf(read.sounds);
   return {
     cut, list: to, pieces: read.rows.length, clips: clips.size, placed, ...(into.length ? { cross_fades: into } : {}), ...(over ? { over_others: over } : {}), unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, ...(out.length ? { keep_out: out } : {}), unreadable: read.wrong, past_the_end: past,
-    songs: listed, ...(there?.other.length ? { songs_elsewhere: there.other.map(({ row, plays }) => ({ ...songRow(row), plays: plays.map(songRow) })) } : {}), ...(there?.not_heard.length ? { songs_not_heard: there.not_heard.map(songRow) } : {}), ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(wide ? { widths: wide.found } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
+    songs: listed, ...(noSongs.length ? { sounds: read.sounds.map((r) => ({ at_s: r.at, to_s: r.till, sound: path.basename(r.file) })) } : {}), ...(there?.other.length ? { songs_elsewhere: there.other.map(({ row, plays }) => ({ ...songRow(row), plays: plays.map(songRow) })) } : {}), ...(there?.more.length ? { songs_not_in_list: there.more.map(songRow) } : {}), ...(there?.not_heard.length ? { songs_not_heard: there.not_heard.map(songRow) } : {}), ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(wide ? { widths: wide.found } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
     line: [
       `${cut} has its list: ${count(read.rows.length, 'piece')}${clipOf ? ` of ${count(clips.size, 'clip')} cut0 knows` : ''}${listed ? `, and ${count(listed, 'stretch').replace('stretchs', 'stretches')} of ${count(songFiles.length, 'song')}${before ? ', as they were handed over before' : ''}` : ''}.`,
+      noSongs.length ? `${some(noSongs)}: none of the songs is heard in ${noSongs.length === 1 ? 'it, and it is' : 'them, and they are'} shorter than ${LEAST_S} s, so ${noSongs.length === 1 ? 'it counts as a sound and not as a song' : 'they count as sounds and not as songs'}.` : null,
       names.length ? `cut0 has no clip of this name in the film, so ${count(unknown.length, 'piece')} ${were(unknown.length)} not counted: ${some(names)}.` : null,
       near.length ? `Perhaps it is one of these, or the piece goes past its end; look, and name it so: ${near.slice(0, MOST_NAMED).map(([n, l]) => `${path.basename(n)}: ${l.join(' or ')}`).join('; ')}${near.length > MOST_NAMED ? ` and ${near.length - MOST_NAMED} more` : ''}.` : null,
       twice.length ? `More than one clip has this name, so ${count(several.length, 'piece')} ${were(several.length)} not counted: ${some(twice)}. Give the folder with it.` : null,
@@ -118,17 +121,19 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   };
 }
 
-// Which seconds of its songs the film plays, by its own sound: { rows, other, not_heard } (song-there.mjs), with keep() where it was listened to now, and why where it could not be. A name cut0
+// Which seconds of its songs the film plays, by its own sound: { rows, other, more, not_heard } (song-there.mjs), with keep() where it was listened to now, and why where it could not be. A name cut0
 // has no song of may be that of a file a song was cut into, so that stretch is held against all the songs of the film.
 const songRow = (r) => ({ at_s: r.at, to_s: r.till, song: path.basename(r.file), song_from_s: r.from });
 async function placesOf(store, project, { root, at, file, songs }) {
   const reader = createGraphDoor({ store }).reader(); const ears = createSongEars({ store }); const which = ears.songOf(project, reader); const known = ears.songs(project, reader).filter((s) => !s.page).map((s) => ({ ...s, from: store.heldOf(s.ref) ? null : s.files.find(onThisMac) ?? null }));
   const openable = known.filter((s) => s.from).map((s) => s.ref).sort(); const kept = songsKept(at, file, songs, openable); if (kept) return kept; const waves = new Map();
   const open = (s) => { if (!waves.has(s.ref)) waves.set(s.ref, (async () => ({ file: s.file ?? s.from, wave: s.from ? await waveOf(s.from) : null }))()); return waves.get(s.ref); };
-  const songOf = (name) => { const ref = which(name, name, { whole: true }) ?? which(name, name); const s = known.find((x) => x.ref === ref); return s ? open(s) : null; };
+  const refOf = (name) => which(name, name, { whole: true }) ?? which(name, name); const songOf = (name) => { const ref = refOf(name); const s = known.find((x) => x.ref === ref); return s ? open(s) : null; };
+  const longs = new Map(); const longOf = (f) => { if (!longs.has(f)) longs.set(f, onThisMac(f) ? probeMedia(f).then((p) => Number(p.format?.duration) || null, () => null) : Promise.resolve(null)); return longs.get(f); };
+  const short = async (name) => { const long = refOf(name) ? null : await longOf(path.resolve(root, name)); return long !== null && long < LEAST_S; };
   const all = async () => { const out = []; for (const s of known) if (s.seconds >= LEAST_S && !s.no_song) { const x = await open(s); if (x.wave) out.push(x); } return out; };
-  try { const found = await songsThere(songs, { film: (a, b) => waveOf(file, { from: a, lasts: b - a }), songOf, all }); return { ...found, keep: () => keepSongs(at, file, songs, found, openable) }; }
-  catch (e) { return { rows: songs, other: [], not_heard: [], why: /matches no streams/i.test(e?.stderr ?? '') ? 'the film has no sound' : 'the film or a song could not be listened to' }; }
+  try { const long = (await longOf(file)) ?? 0; const found = await songsThere(songs, { long, film: (a, b) => waveOf(file, { from: a, lasts: b - a }), songOf, all, short }); return { ...found, keep: () => keepSongs(at, file, songs, found, openable) }; }
+  catch (e) { return { rows: songs, other: [], more: [], not_heard: [], why: /matches no streams/i.test(e?.stderr ?? '') ? 'the film has no sound' : 'the film or a song could not be listened to' }; }
 }
 
 // Whether each clip is as wide in the film as it was filmed. What was found is kept beside the list, for whoever asks what is wrong with the cut, and what one call has no time for
@@ -161,12 +166,13 @@ async function songsOf(store, project, { root, cut, at, file }) {
   };
   const heard = await songsOfCut(tl, reader, { project, ears, loud, name: cut, wait: true }); const all = songChanges(store, project, tl, reader, heard);
   const called = new Map([...heard.songs.map((s) => [s.ref, s.name]), ...tl.shots.filter((s) => s.asset).map((s) => [s.asset, path.basename(s.file ?? s.media)])]); const name = (id) => called.get(id) ?? id.replace(/^(?:unknown|new):/, '');
-  const unknown = [...heard.waits].filter((id) => id.startsWith(STRANGE)).map(name); const deaf = [...heard.waits].filter((id) => !id.startsWith(STRANGE)).map(name); const less = all.checked === 'checked' ? null : all.checked.replace(/^(?:in part|not checked): /, '');
+  const unknown = [...heard.waits].filter((id) => id.startsWith(STRANGE)).map(name); const aSong = (id) => id.startsWith('new:') || heard.songs.some((s) => s.ref === id); const deaf = [...heard.waits].filter((id) => !id.startsWith(STRANGE) && aSong(id)).map(name); const ofClips = [...heard.waits].filter((id) => !id.startsWith(STRANGE) && !aSong(id)).map(name); const less = all.checked === 'checked' ? null : all.checked.replace(/^(?:in part|not checked): /, '');
   return {
     unknown, changes: changesTold(all, name), checked: all.checked,
     line: [
       unknown.length ? `cut0 has no song of this name, so how it begins and ends is not known: ${some(unknown)}. Name the file of the song itself, and put it into the folder songs of the film.` : null,
       deaf.length ? `cut0 has not listened to this song yet: ${some(deaf)}. Ask for it once with cut0 kit song . --song <name>, then hand this over again.` : null,
+      ofClips.length ? `The list names ${ofClips.length === 1 ? 'a clip' : `${ofClips.length} clips`} as a song: ${some(ofClips)}. Where ${ofClips.length === 1 ? 'it ends as one, and when it is at full force, is' : 'they end as one, and when they are at full force, is'} not known.` : null,
       all.changes.length ? 'Where one song gives way to another:' : 'No song gives way to another in it.',
       ...all.changes.map((c) => { const { head, lines } = changeWords(c, name); return [head, ...lines.map((l) => `  ${l}`)].join('\n'); }), ...all.inside.map(insideWords),
       less ? `Not measured: ${less}.` : null,

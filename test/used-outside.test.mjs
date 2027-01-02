@@ -165,6 +165,8 @@ test('a film with cross-fades keeps its seconds, what its list names as the came
   const now = await read(`cut0://problems/${P}/lake-v7`); assert.match(now.song_changes[0].says, /^0:05\.0, a song cut0 has no file of after a song cut0 has no file of\./); assert.match(now.checked.songs, /^not checked: cut0 has no file of 2 of its songs, so nothing is known of them$/); assert.ok(!/paper-boats|old-street/.test(JSON.stringify(now)));
   // Where its film is gone, nobody can hear whether its list is right, and that is said.
   fs.rmSync(path.join(f.work, 'renders/lake-v7.mp4')); const gone = await handOver('--name', 'lake-v7', '--songs', path.join(f.work, 'songs7.txt')); assert.equal(gone.code, 0, gone.err); assert.match(gone.out, /\nWhether the film plays its songs from the seconds the list says was not heard, as cut0 finds no finished film of it\.\n/);
+  // A clip in which somebody sings may stand as a song, and then that is said.
+  const sung = await handOver('--name', 'lake-v7', '--songs', put('songs8.txt', table(['film_from', 'film_to', 'song', 'song_from'], [[0, 4, 'songs/paper-boats.m4a', 10], [5, 9, 'boat.mov', 1]]))); assert.equal(sung.code, 0, sung.err); assert.match(sung.out, /\nThe list names a clip as a song: boat\.mov\. Where it ends as one, and when it is at full force, is not known\.\n/); assert.match(sung.out, /\n0:05\.0, boat\.mov after paper-boats\.m4a\n/);
 });
 
 test('a clip that comes back within seconds is said of a list that was handed over too, where it says when each piece plays', async () => {

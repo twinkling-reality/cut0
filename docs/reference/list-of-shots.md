@@ -62,7 +62,7 @@ film_from	film_to	song	song_from
 
 `song` is the file of the song itself, and `song_from` is its second that is heard first. Where the film plays a file the song was cut into, either name will do: each stretch
 is held against the sound of the finished film, and where it plays another second than the list says, or a name cut0 has no song of, the answer says which song and which second it is, and
-cut0 goes by that ([which second plays](../explanation/media.md#where-one-song-gives-way-to-another)). It is listened to once for each film and list, and again when another song has come to the film. Where the film jumps inside a song a new line begins. `fade_in` and `fade_out` may say over how many seconds it comes up or goes down.
+cut0 goes by that ([which second plays](../explanation/media.md#where-one-song-gives-way-to-another)). A song that plays where the list names none is taken in and said. A file shorter than 30 s in which none of the songs is heard, such as a last chord that rings on, counts as a sound and is named where it is heard. It is listened to once for each film and list, and again when another song has come to the film. Where the film jumps inside a song a new line begins. `fade_in` and `fade_out` may say over how many seconds it comes up or goes down.
 The songs can be handed over later, with `--songs` and no `--list`. A list of pieces that is handed over again without songs keeps them.
 
 With its songs the answer says for each place where one gives way to another ([Where one song gives way to another](../explanation/media.md#where-one-song-gives-way-to-another)) how long no song plays, how much louder or quieter the film gets, how long it is until the full hit, how

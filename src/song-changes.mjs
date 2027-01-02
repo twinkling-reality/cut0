@@ -172,7 +172,8 @@ export function changeWords(c, name = (id) => id) {
   const songs = c.song === c.after ? `${name(c.song)} comes back` : `${name(c.song)} after ${name(c.after)}`;
   const gap = c.both_s ? `Both songs are heard for ${r1(c.both_s)} s, ${span([c.at_s, c.at_s + c.both_s])}.` : c.gap_s < GAP_S ? 'No gap: it begins as the old song ends.' : `No song plays for ${r1(c.gap_s)} s before it, ${span([c.left_s, c.at_s])}.`;
   const own = c.row_s === undefined ? '' : ` That is its first note: its row begins ${r1(c.at_s - c.row_s)} s earlier, where the song itself is silent.`;
-  return { head: `${clock(c.at_s)}, ${songs}`, lines: [`${gap}${own}`, loudWords(c.loud), fullWords(c.full), endWords(c.ended), gapWords(c), countWords(c), pictureWords(c, name)].filter(Boolean) };
+  const beside = c.beside ? ` Beside the songs ${listed(c.beside.map((x) => `${name(`${STRANGE}${x.name}`, 'sound')} (${span([x.from_s, x.to_s])})`))} ${c.beside.length === 1 ? 'is' : 'are'} heard.` : '';
+  return { head: `${clock(c.at_s)}, ${songs}`, lines: [`${gap}${own}${beside}`, loudWords(c.loud), fullWords(c.full), endWords(c.ended), gapWords(c), countWords(c), pictureWords(c, name)].filter(Boolean) };
 }
 const gets = (db) => `${Math.abs(db)} dB ${db > 0 ? 'louder' : 'quieter'}`;
 export const insideWords = (x) => `${clock(x.at_s)}: inside one song${x.jumps ? ', where it jumps to another second of it,' : ''} the film gets ${gets(x.step_db)}.${x.jumps ? '' : x.own_db === null ? ' Whether the song itself does is not known.' : Math.abs(x.own_db) < 1 ? ' The song itself does not.' : ` The song itself gets ${gets(x.own_db)}.`}`;
@@ -183,7 +184,7 @@ export const insideWords = (x) => `${clock(x.at_s)}: inside one song${x.jumps ? 
 function soundsOf(store, project, tl, reader, isSong) {
   const spoken = spokenIn(store, project, reader);
   const rows = tl.parts.flatMap((p) => rowsOfPart(p, tl).filter((r) => ['pic', 'snd'].includes(r.kind) && !isMusicRow(r) && r.rec_out > r.rec_in && r.src_out > r.src_in && r.level_db !== 'mute' && !(r.level_db < HEARD_DB)).flatMap((r) => {
-    const asset = tl.clip_of(r.file, r.media); if (r.kind === 'snd' && asset && isSong(asset)) return []; const from = p.start_s + r.rec_in / tl.fps; const to = p.start_s + r.rec_out / tl.fps;
+    const asset = tl.clip_of(r.file, r.media); if (r.kind === 'snd' && (asset ? isSong(asset) : madeOutside(p))) return []; const from = p.start_s + r.rec_in / tl.fps; const to = p.start_s + r.rec_out / tl.fps;
     return [{ asset: asset && reader.shown({ asset, in_s: r.src_in, out_s: r.src_out }) ? asset : null, from, to, src_in: r.src_in, rate: (r.src_out - r.src_in) / (to - from), outside: madeOutside(p) }];
   }));
   return (a, b) => {
@@ -198,12 +199,16 @@ function soundsOf(store, project, tl, reader, isSong) {
   };
 }
 
+// The sounds a film made outside plays beside its songs, of which cut0 has no clip: a last chord that rings on, or steps that were made.
+const besideSongs = (tl) => tl.parts.filter(madeOutside).flatMap((p) => rowsOfPart(p, tl).filter((r) => r.kind === 'snd' && !isMusicRow(r) && r.rec_out > r.rec_in && !tl.clip_of(r.file, r.media)).map((r) => ({ name: path.basename(r.file || r.media || ''), from_s: r2(p.start_s + r.rec_in / tl.fps), to_s: r2(p.start_s + r.rec_out / tl.fps) })));
+
 // heard: its songs (problems-songs.mjs songsHeard), with loud, the sound of the film, or why, where that is not known.
 export function songChanges(store, project, tl, reader, { songs, played, known, waits, loud = null, why = null, begins = null }) {
   if (!played.length) return { changes: [], inside: [], checked: tl.parts.some(madeOutside) ? NO_SONGS : 'checked' };
   const ids = new Set(songs.map((s) => s.ref)); const { changes, inside } = changesIn({ played, known, loud, begins, shots: tl.shots, sounds: soundsOf(store, project, tl, reader, (id) => ids.has(id)) }); if (!changes.length) return { changes, inside, checked: 'checked' };
-  const seen = wroteOfClip(store, project, reader);
+  const seen = wroteOfClip(store, project, reader); const others = besideSongs(tl);
   for (const c of changes) {
+    const [a, b] = [Math.min(c.left_s, c.at_s), Math.max(c.left_s, c.at_s)]; const beside = others.filter((x) => x.to_s > a + CUT_S && x.from_s < b + GAP_S); if (beside.length) c.beside = beside;
     if (waits.has(c.after)) c.ended.unheard = true;
     for (const k of ['before', 'then']) { const p = c[k]; if (!p?.clip) continue; if (!reader.shown({ asset: p.clip, in_s: p.at_s, out_s: p.at_s })) { c[k] = { hidden: true, film_s: p.film_s }; continue; } const what = seen(p.clip, p.at_s, p.at_s + 0.1)?.what; if (what) p.seen = what.length > 90 ? `${what.slice(0, 87).trimEnd()}...` : what.replace(/\.$/, ''); }
   }

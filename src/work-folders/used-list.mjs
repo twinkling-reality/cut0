@@ -15,6 +15,8 @@
 // Of two pieces that are seen at once, where one runs into the next, each ends and begins in the middle of that time, as a dissolve
 // does in cut0's lists. A piece that lies inside the time of another one lies over it.
 //
+// A sound in it that is no song, such as a last chord that rings on in a made hall (song-there.mjs says which), is kept as one, with the role `effects`.
+//
 // A first line `# why: ...` says why this cut is there, as over any other list.
 import path from 'node:path';
 import { EDIT_TABLE_COLUMNS } from '../edit-table-parse.mjs';
@@ -41,8 +43,8 @@ function readerOf(table, cols, { rate, own = false }) {
   };
 }
 
-// { rows: [{ file, from, to, at, till, why }], songs: [{ file, from, to, at, till, fade_in?, fade_out?, level_db?, keys? }], wrong: [{ line, why }],
-// rate, why }: at and till in seconds of the film, null where the list does not say them. why: the reason it gives for the cut, or null. Null for a text that is no
+// { rows: [{ file, from, to, at, till, why }], songs: [{ file, from, to, at, till, fade_in?, fade_out?, level_db?, keys? }], sounds: the same of what is no song,
+// wrong: [{ line, why }], rate, why }: at and till in seconds of the film, null where the list does not say them. why: the reason it gives for the cut, or null. Null for a text that is no
 // such list. rate: the film's, where the list does not say one.
 export function readUsed(text, { rate = null } = {}) {
   const table = cellsOf(text);
@@ -51,18 +53,18 @@ export function readUsed(text, { rate = null } = {}) {
   if (!cols.clip.length || !cols.src.in || !(cols.src.out || cols.src.len)) return null;
   const own = EDIT_TABLE_COLUMNS.every((c, i) => c === table.header[i]);
   const { said, time, nameIn, place, fades } = readerOf(table, cols, { rate, own });
-  const rows = []; const songs = []; const wrong = []; const col = (r, name) => String(r[table.header.indexOf(name)] ?? '').trim();
+  const rows = []; const songs = []; const sounds = []; const wrong = []; const col = (r, name) => String(r[table.header.indexOf(name)] ?? '').trim();
   table.rows.forEach((r, i) => {
     const song = own ? r[0] === 'snd' && col(r, 'role') === 'music' : namesSound(nameIn(r)) || (cols.other.kind !== undefined && SONG_KIND.test(r[cols.other.kind] ?? ''));
-    if (own && r[0] !== 'pic' && !song) return;
+    const sound = own && r[0] === 'snd' && col(r, 'role') === 'effects'; if (own && r[0] !== 'pic' && !song && !sound) return;
     const file = nameIn(r); const from = time(r, cols.src.in); const long = time(r, cols.src.len); const to = time(r, cols.src.out) ?? (from !== null && long !== null ? from + long : null);
-    if (!file || from === null || to === null || from < 0 || !(to > from)) { wrong.push({ line: i + 1, why: !file ? 'it names no file' : from === null || to === null ? 'its seconds cannot be read' : 'it ends before it begins' }); return; }
+    if (!file || from === null || to === null || from < 0 || !(to > from)) { if (!sound) wrong.push({ line: i + 1, why: !file ? 'it names no file' : from === null || to === null ? 'its seconds cannot be read' : 'it ends before it begins' }); return; }
     const where = place(r, to - from); const why = String(r[cols.other.why] ?? '').trim();
-    if (!song) { rows.push({ file, from: round6(from), to: round6(to), ...where, why, ...(own ? { speed: Number(col(r, 'speed')) || 100, ...(Number(col(r, 'lane')) ? { lane: Number(col(r, 'lane')) } : {}), ...(/^dissolve:\d+$/i.test(col(r, 'trans_out')) ? { trans: col(r, 'trans_out') } : {}) } : {}) }); return; }
-    if (where.at === null) { wrong.push({ line: i + 1, why: 'it does not say where in the film the song plays' }); return; }
-    songs.push({ file, from: round6(from), to: round6(to), ...where, why, ...fades(r), ...(own ? Object.fromEntries(['level_db', 'keys'].map((k) => [k, col(r, k)]).filter(([, v]) => v)) : {}) });
+    if (!song && !sound) { rows.push({ file, from: round6(from), to: round6(to), ...where, why, ...(own ? { speed: Number(col(r, 'speed')) || 100, ...(Number(col(r, 'lane')) ? { lane: Number(col(r, 'lane')) } : {}), ...(/^dissolve:\d+$/i.test(col(r, 'trans_out')) ? { trans: col(r, 'trans_out') } : {}) } : {}) }); return; }
+    if (where.at === null) { if (song) wrong.push({ line: i + 1, why: 'it does not say where in the film the song plays' }); return; }
+    (song ? songs : sounds).push({ file, from: round6(from), to: round6(to), ...where, why, ...fades(r), ...(own ? Object.fromEntries(['level_db', 'keys'].map((k) => [k, col(r, k)]).filter(([, v]) => v)) : {}) });
   });
-  return { rows, songs, wrong, rate: said, why: reasonOver(table.said) };
+  return { rows, songs, sounds, wrong, rate: said, why: reasonOver(table.said) };
 }
 
 // The songs of a film from the list that has nothing else in it: { songs, wrong }, or null for a text that is none.
@@ -106,7 +108,7 @@ function laidOut(rows, frame) {
 
 // The list as cut0 keeps it: { text, placed, runs_into, over }. Where one piece has no place in the film none is given: a place that is
 // made up would send whoever looks there to another shot. runs_into: where one runs into the next, and over how many seconds.
-export function usedTable({ rows, songs = [], rate, why = null }) {
+export function usedTable({ rows, songs = [], sounds = [], rate, why = null }) {
   const { fps } = parseRate(rate); const frame = (t) => Math.round(t * fps);
   const placed = rows.every((r) => r.at !== null); const list = placed ? laidOut(rows, frame) : rows.map((r) => ({ ...r, lane: 0 }));
   const line = (row) => EDIT_TABLE_COLUMNS.map((c) => String(row[c] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t');
@@ -115,12 +117,16 @@ export function usedTable({ rows, songs = [], rate, why = null }) {
     const speed = r.speed ?? (placed ? Math.round(1000 * r.k) / 10 : 100);
     return line({ kind: 'pic', row: i + 1, ...named(r), lane: r.lane, ...(placed ? { rec_in: r.a, rec_out: r.b } : {}), ...(Math.abs(speed - 100) > 3 ? { speed } : {}), ...(r.trans ? { trans_out: r.trans } : {}) });
   });
-  // Two songs that are heard at once stand on two lanes, as sounds that play together do.
-  const ends = [];
-  const played = [...songs].sort((a, b) => a.at - b.at).map((r, i) => {
-    const [a, b] = [frame(r.at), frame(r.till)]; let n = ends.findIndex((end) => end <= a); if (n < 0) n = ends.length; ends[n] = b;
-    return line({ kind: 'snd', row: `A${i + 1}`, ...named(r), lane: -1 - n, rec_in: a, rec_out: b, level_db: r.level_db, keys: r.keys, fade_in: r.fade_in, fade_out: r.fade_out, role: 'music' });
-  });
+  // Two songs that are heard at once stand on two lanes, as sounds that play together do, and what is no song on lanes under them.
+  let under = 0; const played = [];
+  for (const [role, all] of [['music', songs], ['effects', sounds]]) {
+    const ends = [];
+    for (const r of [...all].sort((a, b) => a.at - b.at)) {
+      const [a, b] = [frame(r.at), frame(r.till)]; let n = ends.findIndex((end) => end <= a); if (n < 0) n = ends.length; ends[n] = b;
+      played.push(line({ kind: 'snd', row: `A${played.length + 1}`, ...named(r), lane: -1 - under - n, rec_in: a, rec_out: b, level_db: r.level_db, keys: r.keys, fade_in: r.fade_in, fade_out: r.fade_out, role }));
+    }
+    under += ends.length;
+  }
   return {
     text: `${[...(why ? [`# why: ${why.replace(/\s+/g, ' ')}`] : []), `# fps ${rate}`, EDIT_TABLE_COLUMNS.join('\t'), ...pieces, ...played].join('\n')}\n`, placed,
     runs_into: list.filter((r) => r.trans).map((r) => ({ at_s: Math.round((r.b / fps) * 100) / 100, s: Math.round((Number(r.trans.split(':')[1]) / fps) * 100) / 100 })), over: placed ? list.filter((r) => r.lane).length : 0,

@@ -1,12 +1,14 @@
-// Whether a film plays a song from the second its list names, and from which one where it does not. Such a list is written by whoever made the
+// Whether a film plays a song from the second its list names, from which one where it does not, and which one it plays where the list names none. Such a list is written by whoever made the
 // film (cut0 kit used). Where a song was cut into a file of its own first, the seconds somebody has at hand are those of that file, and all that
 // cut0 says of the song, when its band is in, where a line ends, where its beat lies, would be said of another place of it. So each stretch is
 // held against the sound of the film itself, by the wave (inside-sound.mjs), and where the two do not agree, what is heard counts.
 //
-//   songsThere(rows, { film, songOf, all })   rows: the songs of a list (work-folders/used-list.mjs), each { file, from, at, till, ... }
+//   songsThere(rows, { film, songOf, all, short, long })   rows: the songs of a list (work-folders/used-list.mjs), each { file, from, at, till, ... }
 //                                             film(from_s, to_s): the wave of the film there. songOf(file): the song a stretch names, { file, wave }, its wave null where
-//                                             it cannot be opened, or null where cut0 has none of that name. Then it is held against all() there are
-//                                             gives { rows, other: [{ row, plays, known }], not_heard: [row] }: rows as the film plays them, other where the
+//                                             it cannot be opened, or null where cut0 has none of that name. Then it is held against all() there are. short(file): whether a
+//                                             file cut0 has no song of is shorter than a song. Where none of them is heard in such a one it is a sound, and its row says so: sound
+//                                             long: how many seconds the film has. Where it has no row it is listened to for all of them too
+//                                             gives { rows, other: [{ row, plays, known }], more: [row], not_heard: [row] }: rows as the film plays them, more of them where the list has none, other where the
 //                                             list says it otherwise, and not_heard where only the list says it: the song was not found in the film, or, with shut, not opened
 //   keepSongs(dir, film, told, found, songs)  the same kept beside the list of the cut, for this state of the film. told: the list as it was handed over. songs: what
 //                                             names each song that could be opened
@@ -26,6 +28,7 @@ const SAME_S = 0.03; // two places so near to each other in a song are one
 const HOLE_S = 0.6; // where nothing of it is found for a shorter while, it goes on
 const SURE = 0.75; const LEAST_S = 2; // how well the waves have to agree, and over how long, for a place the list does not name
 const MOST = 12; const LOOKED_AT = 4; // the places of one song that are held against a look, and of those that fit the ones that are followed
+const FREE_S = 3; // a shorter while in which the list names no song is not listened to for one
 const SILENT = 3e-3; const STEP_S = 0.05; // of full scale: what is quieter is no note
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const levelOf = (wave, a, b) => { const [i, j] = [Math.max(0, Math.round(a * RATE)), Math.min(wave.length, Math.round(b * RATE))]; let e = 0; for (let k = i; k < j; k++) e += wave[k] ** 2; return j > i ? Math.sqrt(e / (j - i)) : 0; };
@@ -63,7 +66,7 @@ function inOrder(found, made, long) {
   return out;
 }
 
-export async function songsThere(rows, { film, songOf, all }) {
+export async function songsThere(rows, { film, songOf, all, short = async () => false, long: lasts = 0 }) {
   const out = []; const other = []; const not_heard = [];
   for (const row of rows) {
     const long = row.till - row.at; if (long < SHORT_S || Math.abs(row.to - row.from - long) > 0.1) { out.push(row); continue; }
@@ -82,7 +85,14 @@ export async function songsThere(rows, { film, songOf, all }) {
   }
   // One song may lie there in two files at once, as where its singer is taken down for some seconds: it is heard once.
   const twice = (x, i) => out.some((y, k) => k !== i && y.file === x.file && Math.abs(y.from - y.at - (x.from - x.at)) < NEAR_S && y.at <= x.at + 0.05 && y.till >= x.till - 0.05 && (y.till - y.at > x.till - x.at + 0.01 || k < i));
-  return { rows: out.filter((x, i) => !twice(x, i)), other, not_heard };
+  const heard = out.filter((x, i) => !twice(x, i)); for (const [i, r] of heard.entries()) if (await short(r.file)) heard[i] = { ...r, sound: true };
+  // A list may forget one, as where a part of the film came finished.
+  const more = []; let free = 0; const end = Math.max(lasts, ...rows.map((r) => r.till));
+  for (const r of [...rows.toSorted((a, b) => a.at - b.at), { at: end, till: end }]) {
+    const [a, b] = [free, r.at]; free = Math.max(free, r.till); if (b - a < FREE_S) continue; const songs = await all(); const made = songs.length ? await film(a, b) : null; if (!made || made.length < FREE_S * RATE) continue; for (const s of songs) s.print ??= printOf(s.wave);
+    for (const x of inOrder(heardIn(made, songs), made, made.length / RATE)) if (x.to_s - x.from_s >= FREE_S) more.push({ file: x.song.file, from: r3(x.off_s + x.from_s), to: r3(x.off_s + x.to_s), at: r3(a + x.from_s), till: r3(a + x.to_s), why: '' });
+  }
+  return { rows: [...heard, ...more].toSorted((a, b) => a.at - b.at), other, more, not_heard };
 }
 
 // ---------- kept beside the list ----------
@@ -95,21 +105,22 @@ export function keepSongs(dir, film, told, found, songs) {
   const movie = markOf(film); if (!movie) return; const to = path.join(dir, SONGS_FILE); const tmp = `${to}.${process.pid}.tmp`; try { fs.writeFileSync(tmp, `${JSON.stringify({ movie, songs, told, ...found })}\n`); fs.renameSync(tmp, to); } catch { fs.rmSync(tmp, { force: true }); }
 }
 export function songsKept(dir, film, told, songs) {
-  let v; try { v = JSON.parse(fs.readFileSync(path.join(dir, SONGS_FILE), 'utf8')); } catch { return null; } const of = markOf(film); if (!of || v?.movie?.bytes !== of.bytes || v.movie.time !== of.time || JSON.stringify(v.songs) !== JSON.stringify(songs) || ![v.told, v.rows, v.other, v.not_heard].every(Array.isArray)) return null;
-  // A list that says by now what was heard says nothing otherwise.
-  const { rows, other, not_heard } = v; return same(v.told, told) ? { rows, other, not_heard } : same(rows, told) ? { rows, other: [], not_heard } : null;
+  let v; try { v = JSON.parse(fs.readFileSync(path.join(dir, SONGS_FILE), 'utf8')); } catch { return null; } const of = markOf(film); if (!of || v?.movie?.bytes !== of.bytes || v.movie.time !== of.time || JSON.stringify(v.songs) !== JSON.stringify(songs) || ![v.told, v.rows, v.other, v.more, v.not_heard].every(Array.isArray)) return null;
+  // A list that says by now what was heard says nothing otherwise, and has its sounds apart from its songs.
+  const { rows, other, more, not_heard } = v; const sung = rows.filter((r) => !r.sound); return same(v.told, told) ? { rows, other, more, not_heard } : same(sung, told) ? { rows: sung, other: [], more: [], not_heard } : null;
 }
 
 // ---------- in words ----------
 
 const second = (s) => `${Math.round(s * 10) / 10} s`; const where = (r) => `${clock(r.at)} to ${clock(r.till)}`;
-export function thereLines({ other, not_heard, why = null }, { of, name = (f) => path.basename(f) }) {
+export function thereLines({ other, more = [], not_heard, why = null }, { of, name = (f) => path.basename(f) }) {
   // '0.6 s of it at 6:47.4, 220.3 s at 7:30.5, until 7:48.4'
   const plays = ({ row, plays: all, known }) => all.map((p, i) => { const last = all[i - 1]; const song = (last ? last.file : known ? row.file : null) === p.file ? '' : `${name(p.file)}, `; const ends = all[i + 1]?.at - p.till < 0.01 ? '' : `, until ${clock(p.till)}`; return `${song}${second(p.from)}${i && !song ? '' : ' of it'} at ${clock(p.at)}${ends}`; }).join(', ');
   const alone = (list, what) => (list.length ? [`${list.length === 1 ? 'One stretch' : `${list.length} stretches`} of songs ${what}, so what is said there goes by the list alone: ${list.map((r) => `${where(r)}, ${name(r.file)}`).join('; ')}.`] : []);
   return [
     ...(why ? [`Whether the film plays its songs from the seconds the list says was not heard, as ${why}.`] : []),
     ...(other.length ? [`The film plays ${other.length === 1 ? 'one' : other.length} of its ${of} stretches of songs from another second than the list says, and cut0 goes by what it hears:`, ...other.map((o) => `  ${where(o.row)}, ${name(o.row.file)}${o.known ? '' : ', no song cut0 knows'}, ${second(o.row.from)} in the list. Heard is ${plays(o)}.`), '  A file a song was cut into before has other seconds than the song itself.'] : []),
+    ...(more.length ? [`The film plays ${more.length === 1 ? 'a song' : 'songs'} where the list names none, and cut0 goes by what it hears: ${more.map((r) => `${where(r)}, ${name(r.file)} from ${second(r.from)} of it on`).join('; ')}.`] : []),
     ...alone(not_heard.filter((r) => !r.shut), 'could not be found in the sound of the film'), ...alone(not_heard.filter((r) => r.shut), 'could not be held against the film, as cut0 cannot open the song here'),
   ];
 }
