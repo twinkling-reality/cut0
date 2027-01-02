@@ -11,6 +11,7 @@ import { placeCopy, placeKey } from '../src/place-copies.mjs';
 import { createPlaceCopies } from '../src/places-kept.mjs';
 import { placesOf } from '../src/places.mjs';
 import { agentActor } from '../src/store.mjs';
+import { createTries, writeTries } from '../src/tries.mjs';
 import { board, request, startTestDaemon, waitFor } from './helpers.mjs';
 import { FPS, listFilm } from './list-film.mjs';
 
@@ -119,6 +120,60 @@ test('what cannot be made is said once and tried again later, an older one is me
   clock += 40 * 24 * 3600000;
   await keeper.again();
   assert.ok(!fs.existsSync(path.join(keeper.dir, '0'.repeat(24))) && have(love));
+});
+
+// A copy that costs nothing: its shape as the real one has it, and no movie in it.
+const bare = async (_, to, { more }) => { fs.mkdirSync(to, { recursive: true }); fs.writeFileSync(path.join(to, 'shape.json'), JSON.stringify({ v: 1, ...more, long_s: 3, movie: 'place.mp4', picture: 'p.jpg', sheet: { file: 's.jpg' }, marks: [] })); };
+// What was sent in a chat and is no place they spoke of: each a movie of twelve seconds.
+function sentToo(f, many) {
+  fs.mkdirSync(path.join(f.root, 'tries'), { recursive: true });
+  const one = (n) => { fs.writeFileSync(path.join(f.root, `tries/try-${n}.mp4`), 'made up'); return { n, at: `2026-05-0${n}T10:00:00.000Z`, files: [{ file: `tries/try-${n}.mp4`, long_s: 12 }], said: [], answer: 'liked' }; };
+  writeTries(f.root, { tries: Array.from({ length: many }, (_, i) => one(i + 1)), chats: {} });
+  return createTries({ rootOf: () => f.root, projects: () => ['harbour'] });
+}
+
+test('what was stopped for somebody who waits is made a little later with all that comes after it, and one over its own limit holds up no other', async (t) => {
+  const f = made(t); const tries = sentToo(f, 5); const said = []; const copies = []; const asked = [];
+  // The second one makes room, the fourth one takes more memory than it may.
+  const over = { 2: 'turn', 4: 'memory' };
+  const heavy = { run: async (_, fn) => { asked.push(1); const why = over[asked.length]; if (why) throw Object.assign(new Error(`stopped: ${why}`), { over: { why } }); return fn(); } };
+  const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir, tries, heavy, make: bare, log: (l) => said.push(l), made: (x) => copies.push(x.place.file), afterMs: 5, waitMs: 5 });
+  t.after(() => keeper.close());
+  keeper.soon();
+  await new Promise((r) => { setTimeout(r, 60); });
+  assert.equal(asked.length, 0, 'not before cut0 has its start behind it');
+  keeper.begin(5);
+  await waitFor(() => copies.length === 4, { timeoutMs: 10000 });
+  assert.deepEqual([copies, said], [[5, 4, 2, 1].map((n) => `tries/try-${n}.mp4`), ['a place of harbour could not be kept: stopped: memory']]);
+});
+
+test('a film whose folder is away keeps its copies, however long it is, and what was taken back goes once its movie is there', async (t) => {
+  const f = made(t); sentToo(f, 1); let clock = Date.now(); const said = [];
+  const love = f.say({ t: '0:06 to 0:11', verdict: 'yes', text: 'the change into the town, so good' });
+  // At one time alone: how much is shown of it is in the list of the shots, which is away with the folder.
+  const no = f.say({ t: 15, verdict: 'no', text: 'this one is too long' });
+  // Another film of theirs is there all the time.
+  const other = listFilm(t, { store: f.store, project: 'island', title: 'The island', name: 'places-kept-other' });
+  other.send('cut-1', CUT); fs.mkdirSync(path.join(other.root, 'renders'), { recursive: true }); fs.writeFileSync(path.join(other.root, 'renders/cut-1.mp4'), 'made up');
+  other.relay({ version: 'cut-1', t: '0:06 to 0:11', verdict: 'yes', text: 'I love this' });
+  // Each time as after a new start of cut0.
+  const look = async () => {
+    const tries = createTries({ rootOf: () => (fs.existsSync(f.root) ? f.root : null), projects: () => ['harbour'] });
+    const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir, tries, make: bare, now: () => clock, log: (l) => said.push(l) });
+    await keeper.go(); await keeper.close();
+    return fs.readdirSync(keeper.dir).map((k) => { const x = JSON.parse(fs.readFileSync(path.join(keeper.dir, k, 'shape.json'), 'utf8')); return `${x.project} ${x.cut ?? x.in_file} ${x.film_from_s}`; }).sort();
+  };
+  const all = await look();
+  assert.deepEqual(all, ['harbour cut-1 12', 'harbour cut-1 6', 'harbour tries/try-1.mp4 0', 'island cut-1 6']);
+  fs.renameSync(f.root, `${f.root}-away`);
+  clock += 40 * 24 * 3600000;
+  assert.deepEqual(await look(), all);
+  fs.renameSync(`${f.root}-away`, f.root);
+  assert.deepEqual(await look(), all);
+  // Taken back, and out of the list of what was sent: after a month their copies go.
+  f.press({ op: 'precedent', kind: 'reversal', scope: 'item', supersedes: [love, no], text: 'not any more' });
+  writeTries(f.root, { tries: [], chats: {} });
+  assert.deepEqual([await look(), said], [['island cut-1 6'], []]);
 });
 
 test('cut0 keeps it by itself soon after the words, and gives it to their page alone', { timeout: 600000 }, async (t) => {

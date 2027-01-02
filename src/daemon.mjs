@@ -876,7 +876,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     filmShape.ahead(opts.aheadMs ?? 15000);
     if (opts.workFolders !== false) madeWork?.ahead(opts.madeMs ?? 60000);
     clockWork?.ahead(opts.clockMs ?? 90000);
-    placesKept?.soon(opts.placesMs ?? 45000);
+    placesKept?.begin(opts.placesMs ?? 45000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
