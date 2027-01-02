@@ -18,11 +18,13 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 // The line in front: each tab as it reads, the one in front with a star before it where it stands first for good.
 const LINE = "[...document.querySelectorAll('.frame-line')].filter((e) => e.checkVisibility({ visibilityProperty: true }) && !e.closest('.leaving')).at(-1)";
 const SEEN = `const line = ${LINE}; const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, r: r.right, w: r.width }; };
-  const name = (e) => e.querySelector('.film-name > span, .tab-name, .frame-title')?.textContent ?? '';
+  const name = (e) => e.querySelector('.tab-name, .frame-title')?.textContent ?? '';
   const tabs = [...line.querySelectorAll('.tab')].filter((e) => !e.hidden);
   return { tabs: tabs.map(name), on: tabs.filter((e) => e.classList.contains('on')).map(name).join(), first: tabs.filter((e) => e.querySelector('[aria-pressed=true]') || e.classList.contains('first')).map(name), closes: tabs.filter((e) => e.querySelector('.tab-close')).map(name),
     states: tabs.map((e) => e.querySelector('.tab-state')?.textContent ?? ''), pics: tabs.filter((e) => e.querySelector('.tab-pic > img')).length, here: line.querySelector('.frame-views')?.dataset.here, where: location.search, opening: document.querySelector('.coming')?.textContent ?? null, views: [...line.querySelectorAll('.frame-view')].map((e) => e.textContent),
-    boxes: tabs.map(box), letters: tabs.slice(1).map((e) => Math.round(e.querySelector('.tab-name')?.getBoundingClientRect().width ?? 99)), named: Math.round(line.querySelector('.tab.on .film-name > span, .tab.on .tab-name')?.getBoundingClientRect().width ?? 0), cut: tabs.filter((e) => { const s = e.querySelector('.film-name > span, .tab-name'); return s && s.scrollWidth > s.clientWidth + 1; }).map(name), plus: line.querySelector('.tab-new') && box(line.querySelector('.tab-new')), row: line.querySelector('.frame-views') && box(line.querySelector('.frame-views')), more: [...line.querySelectorAll('.tab-more:not([hidden])')].map((e) => e.textContent).join(), nothing: !line.querySelector('.tabs') };`;
+    // The room in a tab after the last thing that shows in it.
+    spare: tabs.slice(1).map((e) => Math.round(e.getBoundingClientRect().right - Math.max(...[...e.querySelectorAll('.tab-pic, .frame-title, .tab-name, .tab-state, .tab-star, .tab-close')].filter((x) => x.getClientRects().length && getComputedStyle(x).opacity !== '0').map((x) => x.getBoundingClientRect().right)))),
+    boxes: tabs.map(box), letters: tabs.slice(1).map((e) => Math.round(e.querySelector('.tab-name')?.getBoundingClientRect().width ?? 99)), named: Math.round(line.querySelector('.tab.on :is(.frame-title, .tab-name)')?.getBoundingClientRect().width ?? 0), cut: tabs.filter((e) => { const s = e.querySelector('.tab-name, .frame-title'); return s && s.scrollWidth > s.clientWidth + 1; }).map(name), plus: line.querySelector('.tab-new') && box(line.querySelector('.tab-new')), row: line.querySelector('.frame-views') && box(line.querySelector('.frame-views')), more: [...line.querySelectorAll('.tab-more:not([hidden])')].map((e) => e.textContent).join(), nothing: !line.querySelector('.tabs') };`;
 const TAB = (title) => `[...${LINE}.querySelectorAll('.tab')].find((e) => e.textContent.includes(${JSON.stringify(title)}))`;
 
 async function onTabs(chrome, opts, use, { size = [1440, 900], path = '' } = {}) {
@@ -61,14 +63,27 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
         await p.shot('three');
         // Their corners are the same on every page: the picture's, and a key cap's for what is pressed.
         assert.deepEqual(await p.ev("return ['.tab-pic', '.tab-star', '.tab-close', '.tab-new'].map((x) => getComputedStyle(document.querySelector(x)).borderTopLeftRadius)"), ['4px', '5px', '5px', '5px']);
-        const was = s.boxes;
+        // A tab ends where what it shows ends, in front with its star and its cross, and nothing else is in it.
+        assert.deepEqual(s.spare, [12, 12, 6], 'no room is left over');
+        assert.deepEqual(await p.ev(`return [...${TAB(BAKERY)}.children].map((e) => e.className)`), ['tab-pic', 'tab-in', 'tab-star', 'tab-close']);
+        const was = s;
         await press(COAST);
         s = await until('the first again', (x) => x.on === COAST);
         assert.deepEqual([s.tabs, s.where], [['All Films', COAST, HARBOUR, BAKERY], '?project=f1'], 'one tab for each film');
-        // None moves when one is pressed, nor when what a page says of it comes later.
+        // None moves when what a page says of it comes later.
+        const once = (await seen()).boxes;
         await pause(600);
-        const moved = (await seen()).boxes.map((b, i) => Math.abs(b.x - was[i].x));
-        assert.ok(moved.every((by) => by < 1), JSON.stringify(moved));
+        s = await seen();
+        assert.deepEqual([s.spare, s.boxes.map((b, i) => Math.abs(b.x - once[i].x) < 1)], [[6, 12, 12], [true, true, true, true]], JSON.stringify([was.boxes, s.boxes]));
+        // Pressed twice at its end, a tab comes to the front and its signs, which are under the pointer by then, are not pressed.
+        const [x, y] = await p.ev(`const r = ${TAB(HARBOUR)}.getBoundingClientRect(); return [r.right - 30, r.top + r.height / 2];`);
+        for (const clickCount of [1, 2]) { for (const type of ['mousePressed', 'mouseReleased']) await p.tab.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount }); await pause(60); }
+        s = await until('pressed twice', (v) => v.on === HARBOUR);
+        await pause(300);
+        s = await seen();
+        assert.deepEqual([s.tabs, s.first, s.on], [['All Films', COAST, HARBOUR, BAKERY], [], HARBOUR]);
+        await press(COAST);
+        await until('the first once more', (v) => v.on === COAST);
         await p.ev('location.reload()').catch(() => {});
         await p.wait("return document.querySelectorAll('.card.part .item img').length >= 2");
         s = await until('after a reload', (x) => x.tabs.length === 4);
@@ -192,7 +207,7 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
       });
     });
 
-    for (const [w, h] of [[1440, 900], [1180, 760], [1024, 700], [800, 700]]) {
+    for (const [w, h, more] of [[1440, 900, false], [1280, 800, false], [1180, 760, true], [800, 700, true]]) {
       await t.test(`with seven films open at ${w} the names give way, and nothing lies on anything else`, async () => {
         await onTabs(chrome, { n: 7 }, async ({ p, until, seen }) => {
           await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([1, 2, 3, 4, 5, 6, 7].map((i) => ({ id: 'f' + i })))); location.reload();").catch(() => {});
@@ -204,12 +219,31 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
           for (const [i, b] of all.entries()) if (i) assert.ok(b.x >= all[i - 1].r - 1.5, `${i}: ${JSON.stringify(all)}`);
           assert.ok(s.boxes.slice(1).every((b) => b.w >= 44), 'each can be pressed');
           assert.ok(!s.cut.includes('All Films'), 'whole or not at all');
-          assert.deepEqual([s.on, !!s.more], [COAST, w === 800], 'what finds no room is under All Films');
+          assert.deepEqual([s.on, !!s.more], [COAST, more], 'what finds no room is under All Films');
+          assert.ok(s.spare.every((n) => n >= 5), `nothing stands out of its tab: ${s.spare}`);
           assert.ok(s.letters.every((n) => n === 0 || n >= 34), `a name is there or not: ${s.letters}`);
           assert.ok(s.named >= 60, `the name of the one in front can be read: ${s.named}`);
         }, { size: [w, h] });
       });
     }
+
+    await t.test('with less and less room what the films do gives way first, then the words at All Films, then names; what waits stays whole', async () => {
+      await onTabs(chrome, { n: 3, more: (i) => ({ working: i === 1 ? 2 : 0, waits: i === 2 }) }, async ({ p, until, seen }) => {
+        await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([1, 2, 3].map((i) => ({ id: 'f' + i })))); location.reload();").catch(() => {});
+        await until('the three', (x) => x.tabs.length === 4 && x.pics === 3);
+        const at = {};
+        for (const w of [1728, 1440, 1280, 1024]) {
+          await p.tab.send('Emulation.setDeviceMetricsOverride', { width: w, height: 800, deviceScaleFactor: 1, mobile: false });
+          await pause(600);
+          const s = await seen();
+          assert.ok(s.spare.every((n) => n >= 5), `nothing stands out of its tab at ${w}: ${s.spare}`);
+          at[w] = await p.ev(`const shows = (e) => !!e && e.getClientRects().length > 0; const line = ${LINE}; const of = (i) => line.querySelectorAll('.tab')[i];
+            return [shows(of(0).querySelector('.tab-name')), shows(of(2).querySelector('.tab-state')), [2, 3].every((i) => shows(of(i).querySelector('.tab-name'))), shows(of(3).querySelector('.tab-state'))];`);
+        }
+        // The words at All Films, what the second does, the names behind, what waits at the third.
+        assert.deepEqual(at, { 1728: [true, true, true, true], 1440: [true, false, true, true], 1280: [false, false, true, true], 1024: [true, false, false, true] });
+      });
+    });
 
     await t.test('on a phone there are none: the name of the film, with all films behind it', async () => {
       await onTabs(chrome, { n: 3 }, async ({ p, seen }) => {

@@ -26,7 +26,7 @@ test('the rules of his earlier films step away for his films, and stay with the 
     await p.wait("return !!document.querySelector('.first-rules.shut')");
     await p.press('.first-rules.shut .first-rules-row', 200);
     const was = await until('the rules', (s) => s.open);
-    await p.press('.film-name', 500);
+    await p.press('.tab-all > .tab-go', 500);
     // The newest worked on stands first; this one is there for he is in it.
     let s = await until('his films', (x) => x.films.length === 4 && x.rules === '0');
     assert.ok(s.films.includes('The harbour wall') && s.films.includes('The lantern boat') && s.films.at(-1) === 'New Film', s.films.join());

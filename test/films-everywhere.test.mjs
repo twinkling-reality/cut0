@@ -1,6 +1,6 @@
-// The film's name stands at the top left of every page and does the same on each: his films open behind it, over the
-// page he is on; Esc brings that page back as he left it, and a film chosen opens on Film. Walked by key and with the
-// pointer over every page of the row and over the shots of a part, on a real cut0 with two made-up films.
+// The tabs stand at the top left of every page and do the same on each: under All Films his films open over the page he is on; Esc, or the
+// film's own tab, brings that page back as he left it, and a film chosen opens on Film. Walked by key and with the pointer over every page of
+// the row and over the shots of a part, on a real cut0 with two made-up films.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ const SEEN = `const pages = [...document.body.children].filter((e) => e.querySel
     cmds: [...front.querySelectorAll('.frame-commands .frame-label')].map((e) => e.textContent), keys: document.activeElement?.className ?? null, hears: document.getElementById('board').getAttribute('aria-hidden'),
     words: front.textContent.replace(/\\s+/g, ' ').replace(/(People|Things|Places|Said|Sound|Taken|Techniques)\\d+/g, '$1'), behind: document.querySelectorAll('[data-behind]:not(.leaving)').length, same: window.__view === front };`;
 
-test('his films open behind the name on every page, and Esc goes back to the page he came from', { skip, timeout: 400000 }, async () => {
+test('All Films opens on every page, and Esc goes back to the page he came from', { skip, timeout: 400000 }, async () => {
   const dir = tempDir('films-everywhere');
   const d = await startTestDaemon('films-everywhere', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats'), claudeCode: false, fcpWatch: false });
   const chrome = await launchChrome();
@@ -46,9 +46,9 @@ test('his films open behind the name on every page, and Esc goes back to the pag
     await p.wait("return document.querySelector('.card.part .item img')");
     const film = await see();
     const FILMS = ['Canal days', 'Harbour days', 'New Film'];
-    // The name in front: where it is pressed, and where the keys are put on it.
-    const name = "[...document.querySelectorAll('.film-name')].filter((e) => getComputedStyle(e).visibility !== 'hidden').at(-1)";
-    const press = () => p.pressOn(name, 100);
+    // The tab in front: where it is pressed, and where the keys are put on it.
+    const tab = (id) => `[...document.querySelectorAll('.tab[data-tab="${id}"] > .tab-go')].filter((e) => getComputedStyle(e).visibility !== 'hidden').at(-1)`;
+    const press = (id = 'all') => p.pressOn(tab(id), 100);
     // Film's own, and then each page as he would go to it.
     const open = async (id) => {
       if (id === 'shots') { await p.press('.card.part', 600); await p.key('Return', 0); return until('the shots', (s) => s.front === 'view' && s.here === 'film'); }
@@ -69,26 +69,26 @@ test('his films open behind the name on every page, and Esc goes back to the pag
     for (const id of [...PAGES, 'shots']) {
       await open(id);
       const was = await rest(id);
-      assert.deepEqual([was.front, was.title, was.look, was.pressed, was.open], ['view', 'Harbour days', film.look, true, 'false'], `${id}: the name stands and looks as on Film`);
+      assert.deepEqual([was.front, was.title, was.look, was.open], ['view', 'Harbour days', film.look, null], `${id}: the name stands and looks as on Film`);
       // With the pointer.
       await press();
       let s = await until(`${id}: his films`, (x) => x.films.length === 3);
-      assert.deepEqual([s.front, s.here, s.look, s.open, s.behind, s.hears], ['board', was.here, film.look, 'true', 1, null], `${id}: over the page he is on`);
+      assert.deepEqual([s.front, s.here, s.title, s.behind, s.hears], ['board', 'films', 'All Films', 1, null], `${id}: over the page he is on`);
       assert.deepEqual([[...s.films].sort(), s.held, s.cmds], [[...FILMS].sort(), 'film:harbour', ['Open', 'Close']]);
       await p.wait("return document.querySelectorAll('.films .card img').length === 2");
       await p.shot(`everywhere-${id}`);
-      await press();
+      await press('harbour');
       s = await until(`${id} again`, (x) => !x.films.length);
       assert.deepEqual([s.front, s.same, s.behind, s.hears, s.words], ['view', true, 0, 'true', was.words], `${id}: as he left it`);
-      // By key: from the name, to another card, and back.
-      await p.ev(`${name}.focus();`);
+      // By key: from the tab, to another card, and back.
+      await p.ev(`${tab('all')}.focus();`);
       await p.key('Return', 50);
       s = await until(`${id}: his films by key`, (x) => x.films.length === 3);
       s = await toCanal(s);
       assert.deepEqual([s.held, s.front], ['film:canal', 'board'], `${id}: the arrows are the cards'`);
       await p.key('Esc', 100);
       s = await until(`${id} by Esc`, (x) => !x.films.length);
-      assert.deepEqual([s.front, s.same, s.words, /film-name/.test(s.keys)], ['view', true, was.words, true], `${id}: back, with the keys on the name`);
+      assert.deepEqual([s.front, s.same, s.words, /tab-go/.test(s.keys)], ['view', true, was.words, true], `${id}: back, with the keys on the tab`);
       // A film chosen opens on Film, by the keys; and back to the first with the pointer.
       await p.key('Space', 50);
       await toCanal(await until(`${id}: his films by Space`, (x) => x.films.length === 3));
@@ -106,14 +106,9 @@ test('his films open behind the name on every page, and Esc goes back to the pag
     await press();
     await until('his films over Footage', (x) => x.films.length === 3);
     await p.press('[data-key="film:harbour"]', 400);
-    let s = await until('Film', (x) => !x.films.length);
+    const s = await until('Film', (x) => !x.films.length);
     assert.deepEqual([s.front, s.here, s.title], ['board', 'film', 'Harbour days']);
-    await open('footage');
-    await press();
-    await until('his films over Footage again', (x) => x.films.length === 3);
-    await p.key('e', 100);
-    s = await at('settings');
-    assert.deepEqual([s.front, s.behind], ['view', 0]);
+    await open('settings');
     await press();
     await until('his films over Settings', (x) => x.films.length === 3);
     await p.press('.film-new', 100);

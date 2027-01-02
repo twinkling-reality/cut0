@@ -45,7 +45,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
     await until('the first film', (s) => s.title === 'First days' && s.pics === 2, 60000);
 
     // New film, his folder, and back before it is read in.
-    await p.press('.film-name', 100);
+    await p.press('.tab-all > .tab-go', 100);
     assert.deepEqual((await until('his films', (s) => s.films.length > 1)).films, ['First days', 'New Film']);
     await p.press('.film-new', 100);
     await until('the screen of a new film', (s) => s.first === 'nothing' && s.where === '?new=1');
@@ -53,7 +53,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
     await p.press('.plane.first .item.empty', 0);
     await until('the new film', (s) => s.title === 'Second days' && s.where === '?project=second-days');
     const early = ok(await boardGet(d, '/api/board/folders?project=second-days')).folders[0];
-    await p.press('.film-name', 100);
+    await p.press('.tab-all > .tab-go', 100);
     await until('both films', (s) => s.films.length === 3);
     await p.shot('real-second-film');
     await p.press('[data-key="film:first-days"]', 0);
@@ -66,7 +66,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
 
     // And to the new one again, once cut0 is done with it, however busy the Mac is: it has its clips now.
     await waitFor(async () => !['waiting', 'finding', 'reading'].includes(ok(await boardGet(d, '/api/board/folders?project=second-days')).folders[0].ingest.state), { timeoutMs: 180000 });
-    await p.press('.film-name', 100);
+    await p.press('.tab-all > .tab-go', 100);
     await until('both films', (s) => s.films.length === 3);
     await p.press('[data-key="film:second-days"]', 0);
     const there = await until('the new film with its clips', (s) => s.title === 'Second days' && s.first === 'ready' && s.clips >= 4);
@@ -83,7 +83,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
     // pressed New film.
     assert.equal(d.stream.show('second-days'), true);
     await until('the film of the chat', (s) => s.title === 'Second days' && s.where === '?project=second-days' && s.loads === 1);
-    await p.press('.film-name', 100);
+    await p.press('.tab-all > .tab-go', 100);
     await until('his films over it', (s) => s.films.length === 3);
     await p.press('.film-new', 100);
     await until('a new film once more', (s) => s.first === 'nothing' && s.where === '?new=1');
@@ -93,7 +93,7 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
     // How long it takes, from the press to the parts and to their pictures, the reads warm.
     const took = [];
     for (const to of ['second-days', 'first-days', 'second-days', 'first-days']) {
-      await p.press('.film-name', 100);
+      await p.press('.tab-all > .tab-go', 100);
       await until('the cards', (s) => s.films.length === 3);
       const t = await p.ev(`const was = document.querySelector('.frame-title').textContent; const t = performance.now(); document.querySelector('[data-key="film:${to}"]').click(); let name = 0;
         while (performance.now() - t < 5000) { await new Promise(requestAnimationFrame); if (!name && document.querySelector('.frame-title')?.textContent !== was) name = performance.now() - t; if (name && document.querySelectorAll('.card.part .item img, .plane.first .item img').length >= 2) break; } return [Math.round(name), Math.round(performance.now() - t)];`);

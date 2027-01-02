@@ -22,7 +22,7 @@ import { wordsOf, canChange, CHANGE } from './asking.js';
 import { questionBlock, answeredBlock } from './question.js';
 import { saidOfPart } from './said.js';
 import { drawPlayer } from './film-player.js';
-import { aboutRows, filmName, drawBehind, fileName } from './film-about.js';
+import { aboutRows, filmName, filmsOver, drawBehind, fileName } from './film-about.js';
 import { agoOf } from './chapters-agents.js';
 import { renderAskPanel, askTarget, verdictTarget, newVersionTarget, exchangesOf, cut, OWN, VERDICTS } from './chapters-ask.js';
 import { MOVE, OUT, calmNow, carried, drawOn } from './motion.js';
@@ -333,14 +333,16 @@ export function actsOf(st, ch) {
     (ch?.part && inFilm(ch.part.node) && (!ch.down || ch.inRow) ? st.project : (ch?.down || ch?.version?.state !== 'not built') && shotsAsk(st, ch)) && { id: 'shots', label: 'Shots' },
   ].filter(Boolean);
 }
-function commandsOf(st, ch, long) {
-  const show = (list, can) => { const out = list.filter(Boolean).slice(0, 2); out.can = [...can.filter(Boolean), ...out.map((c) => c.id)]; return out; };
+// whole: there is something to say of the whole film (film-about.js).
+function commandsOf(st, ch, long, whole = false) {
+  const show = (list, can, most = 2) => { const out = list.filter(Boolean).slice(0, most); out.can = [...can.filter(Boolean), ...out.map((c) => c.id)]; return out; };
   // While the small panel has the keys: what sends his words, and what closes it.
   if (st.ask?.on) {
     const agents = (st.ask.mode ?? 'ask') === 'ask';
     return show([{ id: 'send', keys: ['Return'], label: st.ask.mode === 'version' && agentFor(st, ch).lane ? 'Send' : SEND[st.ask.mode] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }],
       [panelOf(st, ch).exchanges.length > 1 && 'earlier', agents && otherOf(st, ch) && 'to']);
   }
+  if (st.chap.about) return show([{ id: 'escape', keys: ['Esc'], label: 'Close' }], ['movie']);
   // While something plays: to stand still or go on, and to close it; / asks about the place it stands at. In the film
   // the arrows go to the part before and after; where it waits for a part to be made, they are what goes on.
   const film = st.chap.film ? ['left', 'right'] : [];
@@ -349,14 +351,14 @@ function commandsOf(st, ch, long) {
   const x = nextOf(st.waiting ?? [], { inHand: ch?.thing?.key ?? null, passed: st.chap.passed });
   const next = x && { id: 'next', keys: ['J'], label: nextLabel(x) };
   // At rest nothing is listed but what waits for him; once he goes by the keys, what opens the part he is on.
-  if (!st.chap.open && !ch?.thing && !ch?.done) return show([next, st.partsUp && { id: 'escape', keys: ['Esc'], label: 'Cut' }, st.held && !st.partsUp && { id: 'review', keys: ['R'], label: 'Review' }, st.chap.keys && { id: 'shots', keys: ['Return'], label: 'Open' }], ['down', 'shots']);
+  if (!st.chap.open && !ch?.thing && !ch?.done) return show([next, st.partsUp && { id: 'escape', keys: ['Esc'], label: 'Cut' }, st.held && !st.partsUp && { id: 'review', keys: ['R'], label: 'Review' }, st.chap.keys && { id: 'shots', keys: ['Return'], label: 'Open' }, whole && { id: 'movie', keys: ['M'], label: 'Movie File' }], ['down', 'shots', whole && 'movie'], 3);
   const w = ch?.thing ? wordsHere(st, ch.thing) : null;
   const ask = ch?.part && askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
   // From something opened in the open part first back to it, then the part closes.
   const { again, said, older, why } = st.chap;
   const out = { id: 'escape', keys: ['Esc'], label: again || said || older || why ? 'Back' : 'Close' };
   return show([next || (!w?.words && ask), out], [...actsOf(st, ch).map((c) => c.id), ask && 'ask', w?.words && 'words', next && 'next', w?.other.reasons && 'reasons', long && 'why', 'up',
-    ch?.list.length > (ch?.row ? 1 : 0) && 'down', verdictTarget(ch) && 'verdict', newVersionTarget(ch) && 'new']);
+    ch?.list.length > (ch?.row ? 1 : 0) && 'down', verdictTarget(ch) && 'verdict', newVersionTarget(ch) && 'new', whole && 'movie']);
 }
 // The thing in hand as it reads, with what each answer sends.
 export const wordsHere = (st, x) => wordsOf(x, { project: st.project, film: st.film, plans: st.plans, projects: st.projects });
@@ -613,7 +615,7 @@ export function renderChapters(root, st, on) {
   frameLine(lineAt, band.fr, [on.tabs.draw(filmName(st, about, on)), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(all ? 'films' : on.over?.() ?? 'film'), whole);
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
-  const cmds = st.chap.about && on.films ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));
+  const cmds = on.films && filmsOver(st) ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1), about.length > 0);
   st.chap.shown = new Set(cmds.can);
   frameBar(barAt, band.fr, cmds, (id) => on.chapter?.(id), [ch?.key, ch?.thing?.key, ch?.done?.key].join(' '));
 

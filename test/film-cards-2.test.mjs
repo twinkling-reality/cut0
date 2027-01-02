@@ -158,10 +158,10 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       });
     });
 
-    await t.test('behind the film\'s name what is known of all of it; an errand to an agent is not among what he said', async () => {
+    await t.test('under Movie File what is known of all of it; an errand to an agent is not among what he said', async () => {
       const said = { said: [{ id: 'a1', how: 'ask', text: 'Tell me when the next one is there', time: '2026-01-03T10:00:00Z', part: 'film' }, { id: 'n1', how: 'note', text: 'Nobody explains the place, we see it', time: '2026-01-02T10:00:00Z', part: 'film' }] };
       await onFilm(chrome, cardsFilm(), async (p, seen) => {
-        await p.press('.film-name', 500);
+        await p.key('M', 500);
         const rows = Object.fromEntries((await seen()).about);
         assert.deepEqual([rows['Film'], rows['You Said']], ['Four friends go up the coast and come back quieter.', 'Nobody explains the place, we see it']);
         await p.key('Esc');

@@ -14,7 +14,7 @@ import { calmNow } from './motion.js';
 import { agoOf } from './chapters-agents.js';
 import { nextLabel } from './next.js';
 import { firstOf, ACTS, FIELDS, fieldOf } from './first-facts.js';
-import { filmName, drawBehind } from './film-about.js';
+import { filmName, filmsOver, drawBehind } from './film-about.js';
 import { ALLOW } from './mac-app.js';
 
 const NAME = { under: 12, line: 14 };
@@ -107,7 +107,7 @@ export function renderFirst(root, st, on, waiting = null) {
   kids.push(words);
 
   // With the panel under the empty place its commands stand in the panel, beside the field.
-  const cmds = st.chap.about ? on.films.commands() : st.ask.on ? [] : all.filter((c) => !here.includes(c));
+  const cmds = filmsOver(st) ? on.films.commands() : st.ask.on ? [] : all.filter((c) => !here.includes(c));
   st.chap.shown = new Set(all.map((c) => c.id));
   kids.push(h('div', { class: 'chapter-fixed' },
     frameLine(h('div', {}), band.fr, f.project ? [on.tabs.draw(filmName(st, [], on))] : st.from ? [on.tabs.draw(h('p', { class: 'frame-title', text: 'New Film' }))]

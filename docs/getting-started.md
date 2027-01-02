@@ -153,8 +153,8 @@ you connected:
 A version counts once it is in the film. In the Film view press a part: its other versions open under it.
 Press the one you want, then "Use This Version".
 
-To get the whole film as a movie, press the film's name at the top left. What opens has a row "Movie File":
-press "Make Movie File". cut0 makes it from your clips, with their own sound, and the row says how
+To get the whole film as a movie, press Movie File at the bottom right of the page Film, then
+"Make Movie File". cut0 makes it from your clips, with their own sound, and the row says how
 far it is. When it is done the row gives the file by its name: press it to download it. If a part is not
 ready, the row names it, says why, and offers what can be done. What the file holds and what it leaves
 out is in [Make the film file](how-to/film-file.md).

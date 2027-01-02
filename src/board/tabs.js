@@ -11,18 +11,23 @@ const KEPT = 'cut0.tabs';
 export const PHONE = 720;
 export const hasTabs = () => innerWidth > PHONE;
 
-// More films are open than there is room for: where a name would be a letter or two the others are their pictures alone, and those at the
-// end stand in one press that leads to All Films, never the one in front.
+// What gives way where there is no room for all of it, one after the other, each with how much of a name behind has to be left so that it does:
+// what the films do, the words at All Films, all names behind. After that the last tabs stand in one press that leads to All Films, never the
+// one in front.
+const WAYS = [[[], Infinity], [['calm'], 50], [['calm', 'small'], 34], [['calm', 'bare'], 0], [['calm', 'small', 'bare'], 0]];
+const MOST_NAME = 180; // as in tabs.css
 function fit(nav) {
   const more = nav.querySelector(':scope > .tab-more');
-  const closed = [...nav.querySelectorAll(':scope > .tab:not(.on, .tab-all)')];
-  if (!more || closed.length < 3) return;
-  for (const t of closed) t.hidden = false;
+  const behind = [...nav.querySelectorAll(':scope > .tab:not(.on, .tab-all)')];
+  for (const t of behind) t.hidden = false;
   more.hidden = true;
-  nav.classList.remove('bare');
-  nav.classList.toggle('bare', closed.some((t) => { const n = t.querySelector('.tab-name'); return n.clientWidth < 34 && n.scrollWidth > n.clientWidth; }));
   const over = () => nav.lastElementChild.getBoundingClientRect().right > nav.getBoundingClientRect().right + 1;
-  for (let n = 1; over() && closed.length; n++) { closed.pop().hidden = true; more.hidden = false; more.textContent = `${n} More`; }
+  const cut = (t, least) => { const n = t.querySelector('.tab-name'); return n.clientWidth < Math.min(n.scrollWidth, MOST_NAME, least) - 1; };
+  for (const [way, least] of WAYS) {
+    for (const c of ['calm', 'small', 'bare']) nav.classList.toggle(c, way.includes(c));
+    if (!over() && !behind.some((t) => cut(t, least))) return;
+  }
+  for (let n = 1; over() && behind.length; n++) { behind.pop().hidden = true; more.hidden = false; more.textContent = `${n} More`; }
 }
 // As soon as what is drawn now stands on the page, before it is seen.
 let fits = false;
@@ -73,7 +78,12 @@ export function createTabs({ list, still, here, go, all, begin, leave, name: nam
     refresh();
   }
 
-  const closes = (title, does) => h('button', { class: 'tab-close', type: 'button', tabindex: '-1', 'aria-label': `Close ${title}`, title: 'Close', onmousedown: quiet, onclick: (ev) => { ev.stopPropagation(); does(); } }, icon('remove'));
+  // A tab that comes to the front changes its width, and the tabs beside it move: the second press of a double one is not meant for what is under
+  // the pointer by then, be it its star, its cross or another tab.
+  let came = -Infinity;
+  const meant = (ev, does) => { ev.stopPropagation(); if (ev.detail < 2 || performance.now() - came > 600) does(); };
+  const goTo = (ev, id) => meant(ev, () => { came = performance.now(); go(id); });
+  const closes = (title, does) => h('button', { class: 'tab-close', type: 'button', tabindex: '-1', 'aria-label': `Close ${title}`, title: 'Close', onmousedown: quiet, onclick: (ev) => meant(ev, does) }, icon('remove'));
   const pictureOf = (src) => h('span', { class: `tab-pic${src ? '' : ' none'}` }, src ? h('img', { src, alt: '', draggable: 'false' }) : null);
   // What a film does while they are in another: an agent works in it, or something in it waits for them.
   const stateOf = (f) => h('span', { class: `tab-state${f?.waits ? ' waits' : ''}`, text: f?.waits ? 'asks you' : f?.working ? `${f.working} working` : '' });
@@ -87,11 +97,11 @@ export function createTabs({ list, still, here, go, all, begin, leave, name: nam
       const pic = pictureOf(f ? still(f) : null);
       if (t.id === me.id && !me.all && !me.fresh) {
         return h('div', { class: 'tab on', 'data-tab': t.id, 'aria-current': 'page' }, pic, h('div', { class: 'tab-in' }, name),
-          h('button', { class: 'tab-star', type: 'button', 'aria-pressed': String(!!t.first), 'aria-label': 'Keep First', title: 'Keep First', onmousedown: quiet, onclick: () => first(t.id) }, icon('star')),
+          h('button', { class: 'tab-star', type: 'button', 'aria-pressed': String(!!t.first), 'aria-label': 'Keep First', title: 'Keep First', onmousedown: quiet, onclick: (ev) => meant(ev, () => first(t.id)) }, icon('star')),
           t.first ? null : closes(title, () => close(t.id)));
       }
       const says = [title, f?.working && `${f.working} working`, f?.waits && 'something waits for you'].filter(Boolean).join(', ');
-      return h('div', { class: `tab${t.first ? ' first' : ''}`, 'data-tab': t.id }, h('button', { class: 'tab-go', type: 'button', 'aria-label': says, title, onmousedown: quiet, onpointerenter: () => soon(t.id), onclick: () => go(t.id), onauxclick: (ev) => { if (ev.button === 1) close(t.id); } },
+      return h('div', { class: `tab${t.first ? ' first' : ''}`, 'data-tab': t.id }, h('button', { class: 'tab-go', type: 'button', 'aria-label': says, title, onmousedown: quiet, onpointerenter: () => soon(t.id), onclick: (ev) => goTo(ev, t.id), onauxclick: (ev) => { if (ev.button === 1) close(t.id); } },
         pic, nameOn(title), stateOf(f)), t.first ? null : closes(title, () => close(t.id)));
     });
     return [

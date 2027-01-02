@@ -49,7 +49,7 @@ import { createLinked } from './linked.js';
 import { appLink } from './at-place.js';
 import { canChoose } from './mac-app.js';
 import { createFilms, NEW } from './films.js';
-import { filmName } from './film-about.js';
+import { filmName, filmsOver } from './film-about.js';
 import { createTabs } from './tabs.js';
 import { cornersOf, travel, calmNow } from './motion.js';
 import { createFirstFlow } from './first-flow.js';
@@ -328,7 +328,7 @@ function pageBehind() {
     for (const v of behind.plays) v.pause();
     el.dataset.behind = '';
     root.removeAttribute('aria-hidden');
-    if (behind.keys?.matches('.film-name')) queueMicrotask(() => root.querySelector('.film-name')?.focus({ preventScroll: true }));
+    if (behind.keys?.matches('.film-name, .tab-go')) queueMicrotask(() => root.querySelector('.film-name, .tab-all > .tab-go')?.focus({ preventScroll: true }));
     return;
   }
   const { el, keys, plays, id: was } = behind;
@@ -362,7 +362,7 @@ function keyOnFilm(ev) {
   if (cutWanted() || (beforeStanding(st.project) && !st.chap.loose)) return;
   if (ev.key === 'Escape' && st.partsUp && !st.chap.play) { ev.preventDefault(); st.partsUp = false; draw(); return; }
   if (ev.key === 'Enter' && firstFlow.firstMinute() && !chosenOf(st) && !st.chap.about) { ev.preventDefault(); on.first(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', m: 'movie', M: 'movie', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -392,7 +392,8 @@ function chapterDo(id) {
   if (id === 'escape' && st.ask.on) { on.askCancel(); return; }
   if (firstFlow.firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
   if (st.chap.about && id === 'escape') return on.about();
-  if (st.chap.about && (id === 'undo' || films.key(id))) return;
+  if (filmsOver(st) && (id === 'undo' || films.key(id))) return;
+  if (id === 'movie') { if (st.chap.shown?.has('movie')) on.about(); return; }
   if (id === 'undo') return firstFlow.takeOut();
   if (firstFlow.firstMinute() && id === 'escape') { if (st.chosen) return firstFlow.leaveChosen(); if (st.from) return liveSync.leaveNew(); goTo({}); draw(); return; }
   if (id === 'shots' && st.chap.play?.shots && !chosenOf(st)?.thing && !chosenOf(st)?.done) return playback.shotsNow();
@@ -740,10 +741,12 @@ startPlace({
 
 addEventListener('keydown', (ev) => {
   if (st.gone || !st.read || ev.metaKey || ev.ctrlKey || ev.altKey || placeOpen()) return;
-  if (!st.chap.about && ['Enter', ' '].includes(ev.key) && ev.target.closest?.('.film-name')) {
+  // A tab, or on a phone the film's name, is pressed by its key whatever page takes the others.
+  const named = !st.chap.about && ['Enter', ' '].includes(ev.key) ? ev.target.closest?.('.film-name, .tab-go') : null;
+  if (named) {
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    on.about();
+    named.click();
   } else if (behind) {
     ev.stopImmediatePropagation();
     keyOnFilm(ev);

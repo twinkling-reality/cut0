@@ -1,4 +1,4 @@
-// His films behind the film's name (src/board/films.js), in headless Chrome on made-up films: one card each, the
+// His films under All Films (src/board/films.js), in headless Chrome on made-up films: one card each, the
 // one he is in in the brackets, the last for a new one; another film opens in the place of this one, with no page
 // loaded again and nothing empty in between; the address says which, so back, forward and a reload keep to it;
 // and nothing of the film he left is drawn on the one he is in.
@@ -13,7 +13,7 @@ import { severalFilms, paintedFilms } from './films-made.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SEEN = `const text = (s) => document.querySelector(s)?.textContent ?? null; const cards = [...document.querySelectorAll('.films .card, .films .film-new')]; const strip = (e) => e.querySelector('.card-strip');
   const mark = [...document.querySelectorAll('.films .chapter-mark')].find((x) => x.style.display !== 'none'); const box = document.querySelector('.films-box');
-  return { title: text('.film-name') ?? text('.frame-title'), parts: [...document.querySelectorAll('.card.part')].map((e) => e.dataset.key.slice(5)), films: cards.map((e) => e.querySelector('.card-name, .frame-label').textContent), ends: cards.map((e) => e.querySelector('.card-end')?.textContent ?? ''),
+  return { title: text('.frame-title'), parts: [...document.querySelectorAll('.card.part')].map((e) => e.dataset.key.slice(5)), films: cards.map((e) => e.querySelector('.card-name, .frame-label').textContent), ends: cards.map((e) => e.querySelector('.card-end')?.textContent ?? ''),
     asks: cards.filter((e) => strip(e) && getComputedStyle(strip(e), '::after').width === '7px').map((e) => e.dataset.key), held: mark?.dataset.key ?? null, now: document.querySelector('.films [aria-current]')?.dataset.key ?? null,
     rows: new Set(cards.map((e) => e.style.top)).size, scrolls: !!box && box.scrollHeight > box.clientHeight + 1, at: box?.scrollTop ?? null, pics: cards.filter((e) => e.querySelector('img')).length,
     cmds: [...document.querySelectorAll('.frame-commands .frame-command')].map((c) => c.textContent), about: text('.film-about'), first: !!document.querySelector('.plane.first'), where: location.pathname + location.search + location.hash, loads: window.__loads, acts: 0 };`;
@@ -29,13 +29,13 @@ async function onFilms(chrome, opts, use, { path = '', size = [1440, 900], answe
   try {
     await p.wait("return document.querySelectorAll('.card.part .item img').length >= 2");
     await pause(300);
-    await use({ p, d, made, seen, until, open: async () => { await p.press('.film-name', 100); return until('the cards are there', (s) => s.films.length > 1); } });
+    await use({ p, d, made, seen, until, open: async () => { await p.press('.tab-all > .tab-go', 100); return until('the cards are there', (s) => s.films.length > 1); } });
     assert.deepEqual(p.errors, []);
   } finally { await p.close(); await d.close(); }
 }
 const three = { n: 3, more: (i) => ({ working: i === 1 ? 3 : 0, waits: i === 2 }) };
 
-test('his films behind the name, and from one to another', { skip, timeout: 600000 }, async (t) => {
+test('his films under All Films, and from one to another', { skip, timeout: 600000 }, async (t) => {
   const chrome = await launchChrome();
   try {
     await t.test('one card each, the newest worked on first, then a new one; who works, how long, and what waits', async () => {
@@ -45,7 +45,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
         assert.match(s.ends[0], /^\d+:\d\d$/);
         assert.deepEqual([s.ends[1], s.ends[3], s.asks], ['3 working', '', ['film:f3']]);
         assert.deepEqual([s.held, s.now, s.cmds], ['film:f1', 'film:f1', ['ReturnOpen', 'EscClose']]);
-        assert.match(s.about, /Four friends/);
+        assert.equal(s.about, null, 'nothing is said of one of them alone');
         await until('their pictures', (x) => x.pics === 3);
         await p.key('Esc');
         assert.equal((await until('closed', (x) => !x.films.length)).parts.length, 8);
@@ -59,7 +59,8 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
       await onFilms(chrome, { n: 8 }, async ({ p, open, seen, until }) => {
         await open();
         const held = async (k) => { await p.key(k, 60); return (await seen()).held; };
-        assert.deepEqual([await held('Left'), await held('Right'), await held('Down'), await held('Down'), await held('Up'), await held('Right')], ['film:f1', 'film:f2', 'film:f7', 'film:f7', 'film:f2', 'film:f3']);
+        // Four in a row: Down from the second row is the one for a new film, which stands first in the third.
+        assert.deepEqual([await held('Left'), await held('Right'), await held('Down'), await held('Down'), await held('Up'), await held('Right'), await held('Up'), await held('Right')], ['film:f1', 'film:f2', 'film:f6', 'film:new', 'film:f5', 'film:f6', 'film:f2', 'film:f3']);
         await p.key('Return', 0);
         // Its tab is in front with the press already.
         const s = await until('the third film', (x) => x.title === 'Ten years of the bakery' && !x.films.length);
@@ -158,7 +159,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
         assert.deepEqual(first, ['part:p1', 'Ask \u201cPacing pass\u201d']);
         // The button at the right counts who works in this film alone, from the first moment of the other.
         await p.wait("return document.querySelector('.place-button')?.textContent === '1 working'");
-        await p.ev(`window.__wrong = 0; window.__right = 0; const look = () => { const on = document.querySelector('.film-name')?.textContent === 'Harbour in winter'; const says = document.querySelector('.place-button')?.textContent;
+        await p.ev(`window.__wrong = 0; window.__right = 0; const look = () => { const on = !document.querySelector('.coming') && document.querySelector('.tab.on .frame-title')?.textContent === 'Harbour in winter'; const says = document.querySelector('.place-button')?.textContent;
           if (on && says === '1 working') window.__wrong++; else if (on && says) window.__right++; requestAnimationFrame(look); }; look();`);
         await open();
         await p.press('[data-key="film:f2"]', 0);
@@ -178,7 +179,7 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
         cut: { name: 'cut-1', told: 'All of it.', date: null, duration_s: 4, video_url: null, small_url: null, parts: [{ name: 'Coast', start_s: 0, end_s: 4 }], shots: [{ index: 1, part: 'Coast', kind: 'pic', media: 'a', asset: null, in_s: 0, out_s: 4, src_in_s: null, src_out_s: null, picture: null }], said: [], kept: [], lost: [] } };
       await onFilms(chrome, three, async ({ p }) => {
         const shown = () => p.ev("const e = document.querySelector('.cut'); return e && !e.hidden ? e.querySelector('.cut-part-name').textContent : null;");
-        const go = async (id, title) => { await p.ev(`history.pushState({}, '', '/?project=${id}'); dispatchEvent(new PopStateEvent('popstate'))`); await p.wait(`return document.querySelector('.film-name')?.textContent === ${JSON.stringify(title)}`); await pause(400); };
+        const go = async (id, title) => { await p.ev(`history.pushState({}, '', '/?project=${id}'); dispatchEvent(new PopStateEvent('popstate'))`); await p.wait(`return document.querySelector('.tab.on .frame-title')?.textContent === ${JSON.stringify(title)}`); await pause(400); };
         await p.wait("return !!document.querySelector('.cut:not([hidden])')");
         assert.equal(await shown(), 'Coast');
         await go('f2', 'Harbour in winter');

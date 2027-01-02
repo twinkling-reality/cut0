@@ -38,6 +38,8 @@ with mode 700 and every file in it 600. It holds:
 - `heard/`: how loud the newest cuts are along their length, a small file for each of the last 60 that cut0 listened to,
   so that it need not again. Without the folder it listens once more. A cut that `cut0 kit send` made has this beside its
   lists, as `SOUND.json`, and `AS-BEFORE.json`: [what of it is as it was](change-a-cut.md#the-proof) in the cut before.
+- `room.json`: how much was free on this Mac over the last days, and what of each film takes the room, as it was last counted. Without it cut0
+  counts again ([why](../how-to/keep-cut0-small.md)).
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
 - `backups/`: the [backups](../how-to/back-up-and-restore.md), unless `--backups` names another folder.
 - `key-folder.json`: the key folder of the last start. cut0 says it to you when it finds no key, and never

@@ -22,10 +22,10 @@ start, and one that was not read yet says Opening for as long as that takes.
 | "2 working", "asks you" | What goes on in a film that is not in front: so many agents work in it now, or something waits for you. |
 | The star | Keep First: the film stands first and cannot be closed until you press it again. |
 | × | Closes the tab, never the film. The one at its right comes to the front, else the one at its left, else All Films. A press with the middle button does it too. |
-| The name in front | What is known of the whole film, and under that all films. |
 
-Where there is less room the names give way, then the last tabs: "3 More" leads to All Films. Which films are open is kept in this
-browser. On a phone there are no tabs, and the film's name stands there alone.
+A tab is as wide as what it shows. Where there is less room the longest names give way first, then all of them, then the last tabs: "3 More"
+leads to All Films. Which films are open is kept in this browser. On a phone there are no tabs: the film's name stands there alone, and a
+press on it opens what is known of the whole film, with all films under it.
 
 All Films has two pages. Films has all of them as cards, the one worked on last first: what its newest version looks
 like, its length or how many chats work on it now, and a blue dot where something waits for the owner. The arrows go from
@@ -304,7 +304,7 @@ has, or by what it is.
 
 | File | Where it stands |
 | --- | --- |
-| The whole film as one movie | Behind the film's name at the top left, "Movie File". "Make Movie File" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
+| The whole film as one movie | Movie File, bottom right on the page Film, or `M`. "Make Movie File" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
 | A version for Final Cut Pro | On the version, "Download": the file a chat wrote for it. |
 
 ## Addresses
@@ -450,7 +450,7 @@ What the owner said in words stands where it belongs, newest first, the words al
 - **A version.** What was said of that version, and the verdict on it with its words ("Drop. Too long."). Where it
   became something learned, a press opens that in Settings, Learned.
 - **A shot.** "You said" at that shot in Shots, in every version that plays it.
-- **The film.** Behind the film's name at the top left, with what the film is about.
+- **The film.** Under Movie File, with what the film is about.
 
 An answer stands under the question it answers. The last thing asked of a part and its answer stand in the
 small panel `/` opens.

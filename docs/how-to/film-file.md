@@ -9,8 +9,7 @@ This is the file for watching. The file for the editor is the
 
 ## On the board
 
-On any page press the film's name at the top left. What opens has a row "Movie File". Press "Make the
-movie file". The row says how far it is and "Stop" beside it stops it. Then it gives the file by its
+On the page Film press Movie File at the bottom right, or `M`, then "Make Movie File". The row says how far it is and "Stop" beside it stops it. Then it gives the file by its
 name: a press downloads it.
 
 When something stands in the way, nothing is made, and the row names each part with why and what you can

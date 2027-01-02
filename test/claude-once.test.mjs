@@ -76,10 +76,10 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
 
   // With his films open over this one the sheet steps away, and is there again after.
   const there = () => q.ev("return [!!document.querySelector('.films .film-new'), getComputedStyle(document.querySelector('.once')).visibility]");
-  await q.press('.film-name', 500);
+  await q.press('.tab-all > .tab-go', 500);
   assert.deepEqual(await there(), [true, 'hidden']);
   await q.shot('once 3 his films');
-  await q.press('.film-name', 500);
+  await q.press('.tab[data-tab="harbour-film"] > .tab-go', 500);
   assert.deepEqual(await there(), [false, 'visible']);
 
   // The footage outside: one press.

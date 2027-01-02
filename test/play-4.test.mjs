@@ -20,7 +20,7 @@ const LONG = 'Imported from the earlier board, with everything the summer left i
 const LINE = (scope) => `const at = (e) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
   const line = document.querySelector('${scope} .frame-line'); const L = at(line);
   const seen = (e) => { const b = at(e); return !!b && b.top >= L.top - 4 && b.bottom <= L.bottom + 4; };
-  const name = line.querySelector('.film-name > span') ?? line.querySelector('.frame-title'); const count = line.querySelector('.frame-count, .pg-count'); const play = line.querySelector('.play-button'); const views = line.querySelector('.frame-views');
+  const name = line.querySelector('.frame-title'); const count = line.querySelector('.frame-count, .pg-count'); const play = line.querySelector('.play-button'); const views = line.querySelector('.frame-views');
   return { text: name.textContent, whole: name.scrollWidth <= name.clientWidth + 1, dots: getComputedStyle(name).textOverflow, name: at(name), count: count && seen(count), play: play && { seen: seen(play), ...at(play) }, views: at(views) };`;
 
 test('Play film stays in the top line; the length and then the name give way', { skip, timeout: 240000 }, async (t) => {
@@ -43,7 +43,8 @@ test('Play film stays in the top line; the length and then the name give way', {
               assert.ok(s.play.right <= row - 12, `and stands 12 clear of the row of views and the current page's marks: ${s.play.right} ${row}`);
               assert.ok(s.name.right <= s.play.left - 11.5, `the name ends before it: ${s.name.right} ${s.play.left}`);
               if (title === SHORT) assert.deepEqual([s.whole, s.count], [true, true], 'a short name stands whole, with the length');
-              if (title === LONG && w < 1280) assert.equal(s.count, false, 'a long one: the length gives way first');
+              // A long name takes 180 px of its tab at the most; where that is too much beside the length, the length gives way first.
+              if (title === LONG) assert.deepEqual([Math.round(s.name.right - s.name.left), s.count], [180, w !== 1100]);
               if (!s.whole) assert.equal(s.dots, 'ellipsis', 'a name cut ends in its dots');
               t.diagnostic(`${w} ${title.length}: name ${s.whole ? 'whole' : 'cut'} ${Math.round(s.name.left)} to ${Math.round(s.name.right)}, length ${s.count ? 'shown' : 'gone'}, Play Film ${Math.round(s.play.left)} to ${Math.round(s.play.right)} top ${Math.round(s.play.top)}, views from ${Math.round(s.views.left)}`);
               // Another view's line has no Play film and is as it was.

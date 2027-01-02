@@ -37,8 +37,8 @@ const exported = async (project, version, name) => ok(await tool(d, agent, 'expo
 // The version in hand, and the file its Download gives.
 const KNOWN = "return { does: document.querySelector('.film-known .facts-name')?.textContent ?? null, file: document.querySelector('.film-known .facts-acts a')?.title ?? null, href: document.querySelector('.film-known .facts-acts a')?.getAttribute('href') ?? null };";
 const open = (project, hash) => openPage(chrome, `http://localhost:${d.port}/?project=${project}`, { hash: hash ?? '', shots: process.env.SHOTS ?? null });
-// What is known of the whole film stands behind its name.
-const ready = async (p) => { await p.wait("return document.querySelector('.film-name')"); await pause(500); await p.press('.film-name'); await p.wait("return document.querySelector('.reading-movie')"); };
+// What is known of the whole film stands under Movie File.
+const ready = async (p) => { await p.wait("return document.querySelector('.frame-title')"); await pause(500); await p.key('M'); await p.wait("return document.querySelector('.reading-movie')"); };
 const movie = (p) => p.ev("return document.querySelector('.reading-movie')?.textContent ?? null");
 
 before(async () => {
@@ -170,7 +170,7 @@ test('the only version a chat made is taken with U, and the film is a file after
   if (await q.ev("return document.querySelectorAll('.card.version').length")) await q.key('Down');
   await q.key('U');
   await q.wait("return /^In the Film/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')");
-  await q.press('.film-name');
+  await q.key('M');
   // What stood in the way is gone by itself, and the one press is there.
   await q.wait("return document.querySelector('.reading-movie')?.textContent === 'Make Movie File'");
   await q.press('[data-movie="make"]', 0);
