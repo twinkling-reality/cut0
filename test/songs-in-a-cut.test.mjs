@@ -103,13 +103,18 @@ test('where one song gives way to another is said of a cut by its lists, and the
   assert.ok(!out.problems.some((x) => x.check === 'song_enters_quiet'), 'how loud it plays a song its list does not say');
   const version = await read(`cut0://problems/${P}/${id}`); assert.deepEqual([version.cut, facts(version)], [`cut0://problems/${P}/outside-1`, facts(own)]);
 
+  // Handed over with the seconds of files the songs were cut into first, one of them under a name cut0 has no song of: what the film plays counts, and both are said.
+  const wrong = write('songs-of-files.tsv', ['film_from', 'film_to', 'song', 'song_from'], [[0, 18.5, 'Music/paper-boats.wav', 15], [18.5, 50, 'Music/old-street.wav', 0], [54, 71, 'render/boats-short.wav', 2]]); const r2 = await kit('used', made.at, '--name', 'outside-1', '--songs', wrong, '--file', movie, '--project', P); await look(); t.diagnostic(r2.out + r2.err); assert.equal(r2.code, 0, r2.err);
+  assert.match(r2.out, /\nThe film plays 2 of its 3 stretches of songs from another second than the list says, and cut0 goes by what it hears:\n {2}0:18\.5 to 0:50\.0, old-street\.wav, 0 s in the list\. Heard is /); assert.match(r2.out, /\n {2}0:54\.0 to 1:11\.0, boats-short\.wav, no song cut0 knows, 2 s in the list\. Heard is paper-boats\.wav, 19\.3 s of it at 0:54\.0, until 1:11\.0\.\n/); assert.ok(!/has no song of this name/.test(r2.out), r2.out);
+  const heard = await read(`cut0://problems/${P}/outside-1`); assert.deepEqual(facts(heard), facts(own)); assert.ok(Math.abs(heard.song_changes[0].full_hit_in_s - a.full_hit_in_s) < 0.3, heard.song_changes[0].says);
+
   // Asked for by its name, and a version of it says where that stands.
   const asked = await tool(d, token, 'version_faults', { cut: 'outside-1' }); assert.equal(asked.status, 200, asked.text); assert.match(asked.json.text, /^cut0 checked outside-1: [^]*\nWhere one song gives way to another:\n- 0:18\.5, a[0-9a-f]{16} after a[0-9a-f]{16}\. No gap[^]*\nAll of it, each with its source: cut0:\/\/problems\/made\/outside-1$/);
   assert.match((await tool(d, token, 'version_faults', { version: id })).json.text, /\nThe whole of it, with each place where one song gives way to another: cut0:\/\/problems\/made\/outside-1$/);
   const none = await tool(d, token, 'version_faults', { cut: 'outside-7' }); assert.equal(none.status, 404); assert.match(none.text, /is no cut that was sent \(the newest: cut-1, outside-1\)/);
 
-  // Handed over again without its songs it keeps them, and its songs can be handed over alone.
+  // Handed over again without its songs it keeps them, and its songs can be handed over alone. A name cut0 has no song of, where the film plays none that it knows, stays a name.
   const again = await kit('used', made.at, '--name', 'outside-1', '--list', pieces, '--project', P); assert.match(again.out, /3 stretches of 2 songs, as they were handed over before\./, again.err);
-  const other = await kit('used', made.at, '--name', 'outside-1', '--songs', write('songs-2.tsv', ['film_from', 'film_to', 'song', 'song_from'], [[0, 18.5, 'Music/paper-boats.wav', 15], [20, 50, 'Music/rope.wav', 0]]), '--project', P, '--json'); assert.equal(other.code, 0, other.err);
-  const json = JSON.parse(other.out); assert.deepEqual([json.pieces, json.songs, json.unknown_songs, json.song_changes.length], [12, 2, ['rope.wav'], 1]); assert.match(json.line, /cut0 has no song of this name, so how it begins and ends is not known: rope\.wav\./); assert.match(json.song_changes[0].says, /^0:20\.0, rope\.wav after paper-boats\.wav\. No song plays for 1\.5 s/);
+  const other = await kit('used', made.at, '--name', 'outside-1', '--songs', write('songs-2.tsv', ['film_from', 'film_to', 'song', 'song_from'], [[0, 18.5, 'Music/paper-boats.wav', 15], [51, 53.5, 'Music/rope.wav', 0]]), '--project', P, '--json'); assert.equal(other.code, 0, other.err);
+  const json = JSON.parse(other.out); assert.deepEqual([json.pieces, json.songs, json.unknown_songs, json.song_changes.length], [12, 2, ['rope.wav'], 1]); assert.match(json.line, /cut0 has no song of this name, so how it begins and ends is not known: rope\.wav\./); assert.match(json.song_changes[0].says, /^0:51\.0, rope\.wav after paper-boats\.wav\. No song plays for 32\.5 s/);
 });

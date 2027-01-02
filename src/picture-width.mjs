@@ -92,7 +92,8 @@ export async function widthsIn(film, pieces, { open, until = Infinity }) {
 // ---------- kept ----------
 
 const markOf = (file) => { try { const st = fs.statSync(file); return st.isFile() ? { bytes: st.size, time: Math.round(st.mtimeMs) } : null; } catch { return null; } };
-const sumOf = (dir) => { try { return crypto.hash('sha256', fs.readFileSync(path.join(dir, USED_LIST)), 'hex').slice(0, 16); } catch { return null; } };
+// Of its pieces alone: another list of songs changes none of them.
+const sumOf = (dir) => { try { return crypto.hash('sha256', fs.readFileSync(path.join(dir, USED_LIST), 'utf8').split('\n').filter((l) => !l.startsWith('snd\t')).join('\n'), 'hex').slice(0, 16); } catch { return null; } };
 // { as_filmed, not_known, no_file, left: how many pieces are so, other: [those that are not as wide, with times], pieces: all of them }
 function summed(pieces) {
   const n = (f) => pieces.filter(f).length; return { as_filmed: n((x) => x.times === 1), not_known: n((x) => x.why === DIM), no_file: n((x) => x.why === NO_FILE), left: n((x) => x.why === LATER), other: pieces.filter((x) => x.times && x.times !== 1), pieces };

@@ -19,7 +19,7 @@ const NEAREST = 12; const CHANCE = 0.42;
 const QUIET = 1e-3; // of full scale: under it there is nothing to hold against anything
 const FINE = 512; const FINE_HOP = 128; const LOUDEST = 0.15;
 const JOIN_S = 0.8;
-const LAG_S = 0.1; const STANDS_OUT = 7; const PHASES = 0.75; const PHASES_UNSURE = 0.45;
+const LAG_S = 0.1; export const STANDS_OUT = 7; const PHASES = 0.75; const PHASES_UNSURE = 0.45;
 const PART_S = 0.5; const PART_STEP_S = (6 * FINE_HOP) / RATE; const BRIDGE_S = 1.2; const SHORTEST_S = 0.4; // a step is a whole number of hops: another length adds up to seconds over a long sound
 // Where the speed was changed: the share of the bits that may differ, and how far off the next place has to be.
 const RETIMED = 0.3; const RETIMED_APART = 0.05; const RETIMED_S = 2.5;
@@ -80,6 +80,13 @@ export function nearest(print, look, most = 3) {
     if (near) { if (off < near.off) Object.assign(near, { at, off }); } else found.push({ at, off });
   }
   return found.sort((a, b) => a.off - b.off).slice(0, most);
+}
+
+// The places in some clips, each { print }, where a look at a made sound fits by the print alone, from one of its seconds to another: [{ clip, off, at_s }], the nearest first.
+// at_s: how many seconds of the clip lie before the start of the made sound.
+export function nearIn(clips, print, [from, to], most = 3) {
+  const a = Math.round(from / PRINT_S); const look = print.subarray(a, Math.max(a + 1, Math.min(print.length, Math.round((to - SIZE / RATE) / PRINT_S) + 1)));
+  return clips.flatMap((clip) => nearest(clip.print, look, most).map((x) => ({ clip, off: x.off, at_s: x.at * PRINT_S - from }))).sort((x, y) => x.off - y.off).slice(0, NEAREST);
 }
 
 // ---------- the wave ----------
@@ -143,8 +150,8 @@ function without(x, y) {
   return out;
 }
 
-// The stretches of a made sound in which one clip is heard, from where it was found on, out to both sides.
-function stretchesOf(says, length_s) {
+// The stretches of a made sound in which one clip is heard, from where it was found on, out to both sides. says: as waveSays gives it.
+export function stretchesOf(says, length_s) {
   const along = says.along(0, length_s); const good = (v) => v >= PHASES_UNSURE; const out = []; let run = null;
   along.forEach((v, i) => { const [a, b] = [i * PART_STEP_S, i * PART_STEP_S + Math.min(PART_S, length_s)]; if (!good(v)) return; if (run && a - run.last <= BRIDGE_S) { run.last = b; run.all.push(v); } else out.push(run = { from: a, last: b, all: [v] }); });
   // The first and the last part reach over the edge of what is there by as much as they agree less than the rest.
@@ -164,10 +171,8 @@ export async function findInSound(made, clips, waveAt, { speeds = SPEEDS } = {})
   const level = (from, to) => { let e = 0; const [a, b] = [Math.round(from * RATE), Math.min(made.length, Math.round(to * RATE))]; for (let i = a; i < b; i++) e += made[i] ** 2; return Math.sqrt(e / Math.max(1, b - a)); };
   for (const [from, to] of looks) {
     if (level(from, to) < QUIET) continue;
-    const a = Math.round(from / PRINT_S); const look = print.subarray(a, Math.max(a + 1, Math.min(print.length, Math.round((to - SIZE / RATE) / PRINT_S) + 1)));
-    const near = clips.flatMap((c) => nearest(c.print, look).map((x) => ({ clip: c.id, off: x.off, at_s: x.at * PRINT_S - from }))).sort((x, y) => x.off - y.off).slice(0, NEAREST);
-    for (const n of near) {
-      if (found.some((f) => f.clip === n.clip && Math.abs(f.in_s - f.from_s - n.at_s) < LAG_S && f.from_s <= from + 0.2 && f.to_s >= to - 0.2)) continue;
+    for (const { clip: { id }, at_s } of nearIn(clips, print, [from, to])) {
+      const n = { clip: id, at_s }; if (found.some((f) => f.clip === n.clip && Math.abs(f.in_s - f.from_s - n.at_s) < LAG_S && f.from_s <= from + 0.2 && f.to_s >= to - 0.2)) continue;
       const clip = await waveAt(n.clip, n.at_s - 1, n.at_s + length + 1); const says = waveSays(made, clip.wave, n.at_s - clip.from_s, [from, to]); if (says.stands_out < STANDS_OUT) continue;
       for (const s of stretchesOf(says, length)) {
         const in_s = s.from_s + says.at_s + clip.from_s; const one = { clip: n.clip, from_s: s.from_s, to_s: s.to_s, in_s, out_s: in_s + s.to_s - s.from_s, speed: 1, phases: s.phases, sure: s.phases >= PHASES, by: 'wave' };
