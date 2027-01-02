@@ -63,8 +63,9 @@ test('his films open behind the name on every page, and Esc goes back to the pag
       await p.ev("window.__view = [...document.body.children].filter((e) => e.querySelector('.frame-line') && !e.classList.contains('leaving')).at(-1);");
       return see();
     };
-    // The newest worked on stands first, and cut0 may be at work on either.
-    const toCanal = (s) => p.key(s.films.indexOf('Canal days') > s.films.indexOf('Harbour days') ? 'Right' : 'Left', 100).then(see);
+    // The newest worked on stands first, and cut0 may be at work on either, also between one look and the next.
+    const TITLES = { 'film:canal': 'Canal days', 'film:harbour': 'Harbour days', 'film:new': 'New Film' };
+    const toCanal = async (s) => { for (let i = 0; i < 6 && s.held !== 'film:canal'; i++) { await p.key(s.films.indexOf('Canal days') > s.films.indexOf(TITLES[s.held]) ? 'Right' : 'Left', 100); s = await see(); } return s; };
     for (const id of [...PAGES, 'shots']) {
       await open(id);
       const was = await rest(id);
@@ -92,7 +93,7 @@ test('his films open behind the name on every page, and Esc goes back to the pag
       await p.key('Space', 50);
       await toCanal(await until(`${id}: his films by Space`, (x) => x.films.length === 3));
       await p.key('Return', 0);
-      s = await until(`${id}: the other film`, (x) => x.title === 'Canal days');
+      s = await until(`${id}: the other film`, (x) => x.title === 'Canal days' && !x.films.length);
       assert.deepEqual([s.front, s.here, s.films, s.behind], ['board', 'film', [], 0], `${id}: on Film`);
       await press();
       await until('his films on Film', (x) => x.films.length === 3);

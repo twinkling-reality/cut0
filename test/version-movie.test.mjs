@@ -53,9 +53,10 @@ test('a version without a movie is made to play from its list, and says what is 
   const black = await film_(two.url);
   assert.ok(black.length === 144 && black[10] > 200 && black[70] < 24 && black[130] > 200, String([black.length, black[10], black[70], black[130]]));
 
-  // Kept: the second time it is there at once, and it is the same one.
+  // Kept: the second time it is there at once, and it is the same one. One that was made before the lighter copy of a clip was there is made from that once more.
+  const kept = () => fs.readdirSync(path.join(dir, 'data/version-movies')).filter((f) => f.endsWith('.mp4')).length; const had = kept();
   assert.deepEqual((await ask(id('Longer'))).json, two);
-  assert.equal(fs.readdirSync(path.join(dir, 'data/version-movies')).filter((f) => f.endsWith('.mp4')).length, 2);
+  assert.deepEqual([had >= 2, kept()], [true, had]);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'data/version-movies')).filter((f) => !f.endsWith('.mp4')), [], 'and nothing else is left behind');
 
   // Where none of its clips is there any more it says which, in place of a movie.

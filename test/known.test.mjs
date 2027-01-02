@@ -67,7 +67,7 @@ test('each clip has its own four marks, a file of the same clip counts for it, a
 
 test('the film has four counts, each out of its own, and what an agent wrote confirms nothing', () => {
   const k = knownOf(store, 'lake');
-  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, talk: 6, lines: 8, heard_clearly: 5, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
+  assert.deepEqual(k, { clips: 16, photos: 1, seen_in_stills: 6, seen_in_motion: 2, watched: 2, talk: 6, lines: 8, heard_clearly: 5, confirmed_by_person: 0, motion_partly: 1, motion_nothing_measured: 1, words_not_measured: 1, not_listened: 7, voice_without_words: 1 });
   assert.equal(knownLine(k), 'Known of 16 clips: seen in stills 6, seen in motion 2 of 15 videos (1 more in part), heard clearly 5 of 8 lines in 6 clips (1 not measured, 7 not listened to yet), confirmed by a person 0.');
   assert.equal(knownOf(store, 'lake'), k, 'counted once as long as nothing changes');
   assert.equal(knownOf(store, 'lake', undefined, new Set([C.copied, COPY, C.held])).clips, 1);

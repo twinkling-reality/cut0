@@ -61,7 +61,8 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
         const held = async (k) => { await p.key(k, 60); return (await seen()).held; };
         assert.deepEqual([await held('Left'), await held('Right'), await held('Down'), await held('Down'), await held('Up'), await held('Right')], ['film:f1', 'film:f2', 'film:f7', 'film:f7', 'film:f2', 'film:f3']);
         await p.key('Return', 0);
-        const s = await until('the third film', (x) => x.title === 'Ten years of the bakery');
+        // Its tab is in front with the press already.
+        const s = await until('the third film', (x) => x.title === 'Ten years of the bakery' && !x.films.length);
         assert.deepEqual([s.films, s.loads, s.where], [[], 1, '/?project=f3']);
       });
     });

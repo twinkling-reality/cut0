@@ -57,11 +57,12 @@ export function momentsWatched(store, project, reader = OWNER_READER, { assets =
   return rows.filter(may).map((r) => { const m = momentOf(r); if (!m.with) return m; const shut = m.with.filter((id) => !named(id)); if (!shut.length) return m; const hide = (t) => shut.reduce((s, id) => s.replaceAll(id, 'a clip that is held back'), t); const left = m.with.filter((id) => named(id)); const { with: _, ...rest } = m; return { ...Object.fromEntries(Object.entries(rest).map(([k, x]) => [k, typeof x === 'string' && k !== 'id' && k !== 'asset' ? hide(x) : x])), ...(left.length ? { with: left } : {}) }; });
 }
 
-// The one sentence of a clip is what happens in its best moment, the first of those, and where nothing happens in it what it is.
+// The one sentence of a clip is what happens in its best moment, the first of those, and where nothing happens in it what it is. Whoever wrote down a
+// moment and not that they watched the clip says nothing of the rest of it: that is no sentence for the clip.
 export function writtenByWatchers(store, project, reader = OWNER_READER) {
-  const stretches = new Map(); const lines = new Map();
-  for (const m of momentsWatched(store, project, reader)) { stretches.set(m.asset, [...(stretches.get(m.asset) ?? []), m]); const best = lines.get(m.asset); if (!best || (m.score ?? 0) > (best.score ?? 0)) lines.set(m.asset, { what: m.what, at_s: m.peak_s ?? m.from_s, score: m.score }); }
-  for (const [asset, w] of watchedByClip(store, project, reader)) if (w.what && !lines.has(asset)) lines.set(asset, { what: w.what, at_s: null });
+  const stretches = new Map(); const lines = new Map(); const whole = watchedByClip(store, project, reader);
+  for (const m of momentsWatched(store, project, reader)) { stretches.set(m.asset, [...(stretches.get(m.asset) ?? []), m]); const best = lines.get(m.asset); if (whole.has(m.asset) && (!best || (m.score ?? 0) > (best.score ?? 0))) lines.set(m.asset, { what: m.what, at_s: m.peak_s ?? m.from_s, score: m.score }); }
+  for (const [asset, w] of whole) if (w.what && !lines.has(asset)) lines.set(asset, { what: w.what, at_s: null });
   return { lines, stretches };
 }
 
