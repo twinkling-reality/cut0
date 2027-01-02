@@ -304,7 +304,7 @@ export function sentenceWithout(text, said, known = {}) {
   return left && after.length && after.length < before.length && keys(readSentence(left, known).pieces) === keys(after) ? left : null;
 }
 // The words of a stretch that say something: a name of two words as one, "dog or cat" as either, each once.
-function contentOf(text) {
+export function contentOf(text) {
   const list = [];
   for (const part of text.replace(/ or (?:an? |the |some )?/g, '/').split(/[|,.;]/)) {
     const ws = part.split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/'s$/, '')).filter(Boolean);

@@ -1009,6 +1009,8 @@ over once, as a list of which clip was filmed where, with [`cut0 kit places`](..
 
 - A search takes such a name as one thing and not as its words: "a boat at Salt House" looks for a boat, and only in what was filmed at Salt House. It
   goes by each name the place has, whole, so that a white house is no Salt House.
+- A name can be a word of anything, such as kitchen or dock. Then a clip that nobody named is found as well where a kitchen is seen in it or written of
+  it, and stands after those that were named.
 - What somebody wrote who looked counts as well, where the name stands in it: a moment that an agent wrote down, and what a happening was called. The answer
   then says `as was written of it`.
 - A clip nobody named may still be there. One that was filmed in one go with one that is there comes under `near`, and says both: with what

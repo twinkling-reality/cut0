@@ -90,3 +90,12 @@ test('handed over again the list stands for what it said before: a clip that is 
 test('the person searches by the same names', () => {
   const r = queryFootage(d.store, P, { q: 'a kitchen at Salt House' }); assert.deepEqual(hits(r).map(([a]) => a), [of('talk')]); assert.equal(r.asked.pieces.place, 'Salt House');
 });
+
+test('a name that is a word of anything as well hides no clip where such a thing is seen: that one stands after those that were named', async () => {
+  // A kitchen is seen in one clip, a boat and a dock in another. Two other clips are given these words as the names of places.
+  await good(f.dir, list('plain.tsv', HEAD, ['Kitchen', 'bang', '', '', ''], ['Dock', 'loose', '', '', 'the boat dock']));
+  for (const q of ['a kitchen', 'in the kitchen', 'Kitchen']) { const r = await find(q); assert.deepEqual(hits(r).map(([a]) => a), [of('bang'), of('talk')], q); assert.equal(r.asked.pieces.place, 'Kitchen'); assert.doesNotMatch([r.matches[1].why].flat().join(' '), /at Kitchen/); }
+  assert.deepEqual(hits(await find('a boat at the dock')).map(([a]) => a), [of('jetty')]);
+  assert.deepEqual(hits(await find('the boat dock')).map(([a]) => a), [of('loose'), of('jetty')], 'all the words of a name have to be there');
+  const not = hits(await find('one person, not in the kitchen')).map(([a]) => a); assert.ok(!not.includes(of('talk')) && !not.includes(of('bang')), String(not));
+});

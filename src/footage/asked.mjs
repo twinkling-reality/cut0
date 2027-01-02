@@ -8,7 +8,7 @@ import { describedIn, namesPeople } from './described.mjs';
 import { intersectSpanLists, mergeSpans, round2, stem, subtractSpanList, wordsIn } from './common.mjs';
 import { matchCameraMotionFilter } from './filters.mjs';
 import { looksForIt, mishapOf, rootOf, waysOf } from './meanings.mjs';
-import { allSmall, hoursOf, mostOf, nth, piecesGiven, piecesTold, readSentence, saysLittle, sentenceWithout, spokenDay, understood } from './sentence.mjs';
+import { allSmall, contentOf, hoursOf, mostOf, nth, piecesGiven, piecesTold, readSentence, saysLittle, sentenceWithout, spokenDay, understood } from './sentence.mjs';
 import { DONE_WORDS, MISHAPS, askedAs, doesIt, doneNames, likeIt, mishapsIn } from './mishaps.mjs';
 
 // "Than most" is than three in five of the seconds of this footage.
@@ -294,7 +294,10 @@ const LOOK = {
     if (told?.place?.toLowerCase().includes(want) && !(spot && told.inferred)) return yes(told.inferred ? 0.9 : 1, told.inferred ? `${told.place}, by the clips filmed near it in time` : told.place);
     if (k.factsOf(c).some((f) => (['place', 'location', 'setting', 'landmark'].includes(f.kind) && String(f.label).toLowerCase().includes(want)) || (f.kind === 'vlm_shot' && String(f.raw?.place_setting ?? '').toLowerCase().includes(want)))) return yes(0.9, p.value);
     // One that somebody named for this film. A clip at another of them can be at this one too, as a house is in a town: nobody named it here, and that is all.
+    const words = spot ? byItsWords(p, c, k) : null;
+    if (words?.is === 'yes') return words;
     if (spot?.go) return p.not ? unknown(along) : { is: 'perhaps', s: 0.5, has: along, why: silent };
+    if (words && !p.not) return words;
     if (spot) return p.not ? no(silent) : unknown(silent);
     return told?.place || c.place_name ? no(`filmed at ${told?.place ?? c.place_name}`) : unknown('nothing says where it was filmed');
   },
@@ -448,6 +451,18 @@ const LOOK = {
     return c.described || k.lookable(p, c) ? no(`nothing says ${plain(p.value)}`) : unknown(`nothing says ${plain(p.value)}`, 'not_described');
   },
 };
+// The name of a place may be a word of anything: a kitchen, a dock. A clip that nobody named is found by what is seen in it or written of it then, as it is
+// where no place has that name, and stands after those that were named. Of a name of several words all have to be there at one time.
+const UNNAMED = 0.8;
+function byItsWords(p, c, k) {
+  const typed = String(p.said || p.value).replace(/^place: (?:not )?/, '');
+  const found = contentOf(` ${typed} `).map((value) => LOOK.words({ is: 'words', value, said: value }, c, k));
+  if (!found.length || !found.every((f) => f.is === 'yes' || (f.is === 'perhaps' && found.length === 1))) return null;
+  const [one, ...more] = found; const s = UNNAMED * Math.min(...found.map((f) => f.s));
+  if (!more.length) return { ...one, s };
+  const spans = found.map((f) => f.spans).reduce(intersectSpanLists);
+  return spans.length || isPhoto(c) ? yes(s, listed(found.map((f) => f.why ?? `its description says ${f.told}`)), { spans, list: found.flatMap((f) => f.list) }) : null;
+}
 // A piece in a clip, and where it must not be so, the other way round. Words and the camera do that themselves.
 function look(p, c, k) {
   const f = described(p, c, k, LOOK[p.is](p, c, k));
