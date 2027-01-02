@@ -42,6 +42,7 @@ const KNOWN = {
   'src/listen-guard.mjs': ['ps, for a moment', 'the browser of a listen'],
   'src/listen.mjs': ['the sound of a listen: one at a time, with a time limit', 'the sound of a listen', 'the sound of a listen'],
   'src/made-work.mjs': ['a thread that compares prints and starts nothing: one at a time inside heavy.run, with a limit of its own to its memory, and all it wants decoded is decoded there'],
+  'src/room.mjs': ['goes through the folders of one film once a day for how much room they take, and opens none of the files', 'tmutil, for a moment, with a time limit'],
   'src/runner.mjs': ['an agent: runs have limits of their own'],
   'src/setup/programs.mjs': ['ps, for a moment'],
   'src/starting-page.mjs': ['a small server that answers while cut0 opens a long log, and ends with that'],

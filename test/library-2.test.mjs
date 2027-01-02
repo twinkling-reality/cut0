@@ -125,11 +125,14 @@ test('a result shows the moment found: the poster stands in until it is made and
 // The page's clock, held by the test: its time, and the timers set from here on, go only when `tick`
 // says so, each timer at its own due time. How far apart two letters or two scrolls are for the rest
 // timer is then what the test says, however busy the Mac is; frames, fetches and pictures stay real.
+// `told`: once no details of clips are on their way, and what came is drawn.
 const HELD = `const realClear = clearTimeout; let now = Date.now(); let id = 1e9; const due = new Map();
   Date.now = () => now;
   window.setTimeout = (f, ms = 0, ...a) => { due.set(++id, { at: now + Math.max(0, Number(ms) || 0), f: () => f(...a) }); return id; };
   window.clearTimeout = (k) => { if (!due.delete(k)) realClear(k); };
   window.tick = (ms) => { const end = now + ms; for (;;) { const [k, t] = [...due].filter(([, x]) => x.at <= end).sort((x, y) => x[1].at - y[1].at)[0] ?? []; if (!t) break; due.delete(k); now = Math.max(now, t.at); t.f(); } now = end; };
+  const ask = fetch; let out = 0; window.fetch = (...a) => { const r = ask(...a); if (String(a[0]).includes('/api/board/media')) { out++; r.finally(() => out--).catch(() => {}); } return r; };
+  window.told = async () => { for (let still = 0; still < 2;) { await new Promise(requestAnimationFrame); still = out ? 0 : still + 1; } };
   window.rowsInView = () => { const b = document.querySelector('.lib-results').getBoundingClientRect(); return [...document.querySelectorAll('.lib-result')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > b.top && r.top < b.bottom; }); };`;
 
 test('a search typed over and a list scrolled fast ask only for what is left in view', { skip, timeout: 300000 }, async () => {
@@ -162,7 +165,8 @@ test('a search typed over and a list scrolled fast ask only for what is left in 
     assert.deepEqual(moments().map((x) => x.i).sort((a, b) => a - b), view, 'the last search: the rows in view, each asked for once');
     // Scrolled from the first to the last, a row every 16 ms of the held clock, with one stop a
     // millisecond short of the rest. What the first scroll brings comes after a quiet moment and is
-    // asked for at once; of all the rows after it, only those in view once it rests.
+    // asked for at once; of all the rows after it, only those in view once it rests. No time passes while details of
+    // clips are on their way: until it has them a row wants no picture, and is not new to the rest timer.
     d.calls.length = 0;
     const first = sorted(await p.ev(`const b = document.querySelector('.lib-results'); const end = b.scrollHeight - b.clientHeight; const tops = [...new Set(window.rowsInView().map((e) => Math.round(e.getBoundingClientRect().top)))]; const row = tops[1] - tops[0];
       const had = new Set(window.rowsInView().map((e) => e.dataset.clip)); let first = null; let step = 0;
@@ -171,6 +175,7 @@ test('a search typed over and a list scrolled fast ask only for what is left in 
         const told = new Promise((r) => b.addEventListener('scroll', r, { once: true }));
         b.scrollTop = Math.min(end, b.scrollTop + row);
         await told;
+        await window.told();
         first ??= window.rowsInView().map((e) => e.dataset.clip).filter((c) => !had.has(c));
         window.tick(++step === 20 ? 119 : 16);
       }
