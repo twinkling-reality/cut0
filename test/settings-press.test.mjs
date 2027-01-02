@@ -98,7 +98,7 @@ test('a refusal goes back and says why; a second press while the first is on its
   await p.tab.send('Page.close').catch(() => {});
 });
 
-test('for All Films it asks first where words, names or pictures leave, and the film is another one with one choice', { skip, timeout: 120000 }, async () => {
+test('for All Films it asks first where words, names or pictures leave, and only the tabs lead to another film', { skip, timeout: 120000 }, async () => {
   const p = await permissions({ slow: 1000 });
   await p.press('[data-scope=all]', 100);
   assert.equal((await at(p, 'share.private')).says, null);
@@ -122,16 +122,13 @@ test('for All Films it asks first where words, names or pictures leave, and the 
   await p.press('[data-ask=yes]', 50);
   await waitFor(() => held('share.private', OTHER), { timeoutMs: 20000 });
   await p.wait("return document.querySelector('.st-saved-text')?.textContent === 'On for All Films'");
-  // Another film's settings, from beside the name at the top: nothing of this one can be pressed meanwhile.
-  await p.ev("const e = document.querySelector('.st-film-pick'); e.value = 'winter'; e.dispatchEvent(new Event('change'));");
-  assert.deepEqual(await p.ev("return [document.querySelector('.st-rows').textContent, document.querySelectorAll('.st-switch').length]"), ['Opening Winter', 0]);
-  await p.wait(`return document.querySelector('.st-scope-btn.on')?.textContent === 'Winter' && ${sw('share.speech')}?.disabled === false`, 40000);
-  assert.equal((await at(p, 'share.speech')).says, null);
+  // The tabs are the way to another film, and nothing beside them is.
+  assert.deepEqual(await p.ev("return [document.querySelectorAll('.settings-page .tabs').length, document.querySelectorAll('.st-film-pick').length]"), [1, 0]);
   assert.deepEqual(p.errors, []);
   await p.tab.send('Page.close').catch(() => {});
 });
 
-test('until cut0 says what is set, a switch is neither on nor off and takes no press; on a phone nothing moves either', { skip, timeout: 120000 }, async () => {
+test('until cut0 says what is set, a switch is neither on nor off and takes no press; on a phone nothing moves either, and the film is another one with one choice', { skip, timeout: 120000 }, async () => {
   const p = await permissions({ width: 375, height: 812, slow: 1200 });
   const y = (await at(p, 'presence.say')).y;
   await p.press('.st-row[data-row="agent.film_parts"] > .st-switch', 100);
@@ -145,5 +142,10 @@ test('until cut0 says what is set, a switch is neither on nor off and takes no p
   await p.ev(`${sw('share.speech')}.click(); window.come();`);
   await p.wait(`return ${sw('share.speech')}?.disabled === false`);
   assert.equal((await at(p, 'share.speech')).on, held('share.speech'));
+  // No tabs here: another film's settings, from beside the name at the top. Nothing of this one can be pressed meanwhile.
+  await p.ev("const e = document.querySelector('.st-film-pick'); e.value = 'winter'; e.dispatchEvent(new Event('change'));");
+  assert.deepEqual(await p.ev("return [document.querySelector('.st-rows').textContent, document.querySelectorAll('.st-switch').length]"), ['Opening Winter', 0]);
+  await p.wait(`return document.querySelector('.st-scope-btn.on')?.textContent === 'Winter' && ${sw('share.speech')}?.disabled === false`, 40000);
+  assert.equal((await at(p, 'share.speech')).says, null);
   assert.deepEqual(p.errors, []);
 });

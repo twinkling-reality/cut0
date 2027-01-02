@@ -23,9 +23,9 @@ start, and one that was not read yet says Opening for as long as that takes.
 | The star | Keep First: the film stands first and cannot be closed until you press it again. |
 | × | Closes the tab, never the film. The one at its right comes to the front, else the one at its left, else All Films. A press with the middle button does it too. |
 
-A tab is as wide as what it shows. Where there is less room the longest names give way first, then all of them, then the last tabs: "3 More"
-leads to All Films. Which films are open is kept in this browser. On a phone there are no tabs: the film's name stands there alone, and a
-press on it opens what is known of the whole film, with all films under it.
+A tab is as wide as what it shows. Where there is less room, what the films do gives way first, then the words at All Films, then the names,
+then the last tabs: "3 More" leads to All Films. Which films are open is kept in this browser. On a phone there are no tabs: the film's name
+stands there alone, and a press on it opens what is known of the whole film, with all films under it.
 
 All Films has two pages. Films has all of them as cards, the one worked on last first: what its newest version looks
 like, its length or how many chats work on it now, and a blue dot where something waits for the owner. The arrows go from

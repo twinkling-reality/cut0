@@ -247,7 +247,7 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
     said: () => (page.small && page.phase !== 'one' && !S.editing && S.said.get(S.cur?.key)?.line) || '',
     typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field') : !!S.editing),
     leave() { S.start = null; stopEditing(); },
-    pick: filmPick,
+    pick: () => (page.small ? filmPick() : null),
     end() { clearTimeout(me.timer); clearTimeout(me.soon); clearTimeout(me.still); me.unfollow?.(); me.unheard?.(); S = null; },
   };
   return me.room;
@@ -1771,7 +1771,8 @@ function savedLine(op, value) {
 }
 const noteOf = (op) => (op?.op === 'setting' && op.scope === 'all' && op.value === true ? filmsOpenedLine(op.name) : null);
 
-// Another film's settings, from the name at the top (page.js). Nothing of this one can be pressed meanwhile.
+// Another film's settings, from the name at the top (page.js), on a phone: anywhere else the tabs are the way to another film (tabs.js).
+// Nothing of this one can be pressed meanwhile.
 function filmPick() {
   const all = (S?.d.state?.projects ?? []).filter((p) => p.id !== S.project);
   if (!S?.toFilm || !all.length) return null;

@@ -1,6 +1,7 @@
 // The films that are open, as tabs in the top line (src/board/tabs.js), in headless Chrome on made-up films: one for each film somebody
 // opened, in the order they did, there again after a reload; the star puts one first for good; closed, the one at its right takes its place;
-// and a film is on the page again that it was left on, in its cut at the second they stood at and with the note they had begun. Where there is little room the names give way and nothing else does.
+// and a film is on the page again that it was left on, in its cut at the second they stood at and with the note they had begun. Where there is little room, what the
+// films do gives way, then the words at All Films, then the names, then the last tabs.
 // CUT0_TABS_SHOTS names a folder for pictures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
