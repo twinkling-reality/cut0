@@ -51,6 +51,15 @@ test('each movie that was sent stands with what they typed next, until the next 
   assert.deepEqual([words(two), words(three)], [['both are better'], ['both are better']], 'sent one right after another, they have the same answer');
   assert.deepEqual([out.added, out.without_idea], [[1, 2, 3], [1, 2, 3]]);
   assert.match(out.line, /^3 movies new, 3 tries in cut0\.tries\.json\./);
+  assert.match(out.line, /\nThey typed this after several movies, so it stands at each of them\. It may be of one alone: take it out of said of the others\.\n {2}2, 3 \u00b7 "both are better"\n/);
+  assert.doesNotMatch((await f.shown()).line, /several movies/, 'said once');
+});
+
+test('files they put into the chat are no words of theirs, and words beside a file are', async () => {
+  const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, '@"/Users/somebody/My Songs/paper boats.m4a"'), typed(3, '@/tmp/street.m4a '), typed(4, '@"/tmp/paper boats.m4a" this song is better'), typed(5, 'ask anna@home about it')]);
+  const out = await f.shown();
+  assert.deepEqual(words(f.tries()[0]).map((w) => w.replace(/^@"[^"]*" /, '')), ['this song is better', 'ask anna@home about it']);
+  assert.doesNotMatch(out.line, /several movies/);
 });
 
 test('what they write on a card of questions after it is said of it as well', async () => {

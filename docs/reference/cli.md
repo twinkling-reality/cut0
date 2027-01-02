@@ -606,6 +606,8 @@ what stands there stays.
   `from_s` and `to_s` of that file in the list.
 - The list can be changed by hand. What cut0 cannot read in it, or has no place for, is named, and until that is put right the page shows the
   rest and this command writes nothing into the file.
+- What they typed after several movies, sent one right after another, stands at each of them. The answer names these: take it out of `said` of those
+  it is not about. A message that is nothing but files is no answer.
 
 ## call
 
@@ -790,7 +792,8 @@ cut0 check --at step|end --session <id> [--helper <id>] [--wait] [<file> ...]
 What is wrong with a version: the rule and the time it is broken at, a kept shot that is gone, a locked
 part that changed, no preview movie, and the form to give a reason in where the version or a shot has none. The first form says everything, as often as it
 is asked. With the name of a whole cut that was sent (`cut0 check lake-v2`) it says where one song gives way to another, each place with its
-seconds, what is to be put right first, and the address where the rest stands, and it waits as long as that takes. The second is for an agent's program, after a step and at the end of a turn: only what this
+seconds, what is to be put right first, and the address where the rest stands, and it waits as long as that takes. With the version that is the whole of a film
+made outside cut0 what is to be put right first in the film stands before the rest. The second is for an agent's program, after a step and at the end of a turn: only what this
 session was not told, of the files named and of what it saved, and nothing when nothing is wrong. A busy cut0 has 1.5 seconds,
 or up to a minute with `--wait`. With `--at end`, no answer in that time is said on stderr, and the command still ends with 0.
 Of a version the person turned down, and of an older one, the second form says nothing. The first says so before it says what is wrong
@@ -800,8 +803,10 @@ folder that were never sent.
 ## read
 
 ```sh
-cut0 read <cut0:// address>
+cut0 read <cut0:// address> [--json]
 ```
+
+Prints the line of what stands there, and with `--json` all of it. For `cut0://problems` what is to be put right first stands under the line, in full.
 
 ## md
 

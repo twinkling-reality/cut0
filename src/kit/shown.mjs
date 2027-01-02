@@ -11,10 +11,13 @@ import { probeMedia } from './render-part.mjs';
 const SILENT_MS = 30 * 60000;
 const MOST_TOLD = 12;
 const MOST_WRONG = 5;
+const MOST_SHARED = 5;
 const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
 const short = (t, n = 90) => { const s = t.replace(/\s+/g, ' '); return s.length > n ? `${s.slice(0, n - 1).trimEnd()}\u2026` : s; };
 const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
 const ms = (t) => Date.parse(t);
+// The files they put to a message, as Claude Code writes them, here without where they lie: where there is nothing else in it they said nothing.
+const onlyFiles = (text) => !text.replace(/@"[^"\n]+"|(?<!\S)@(?:<\w+>|\S*[/.])\S*/g, '').trim();
 const when = (t) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 // What was sent and typed since, put to the tries that were there: { added: [n], answered: [n] }.
@@ -24,6 +27,7 @@ export function addShown({ tries, chats }, { chat, read_to, events }, fileOf) {
   let n = Math.max(0, ...tries.map((t) => t.n)); let open = (was.open ?? []).filter((k) => by.has(k)); let last = was.last ?? null;
   for (const e of events) {
     if (e.typed !== undefined) {
+      if (onlyFiles(e.typed)) continue;
       if (last && ms(e.at) - ms(last) > SILENT_MS) open = [];
       if (!open.length) continue;
       for (const k of open) { by.get(k).said.push({ at: e.at, text: e.typed }); answered.add(k); }
@@ -72,6 +76,9 @@ export async function shownIn(dir, { env = process.env, records, chat, set = {},
   const open = all.tries.filter((t) => !t.idea).map((t) => t.n); const whole = all.tries.filter((t) => !t.files.some(stretchOfTry)).map((t) => t.n);
   const names = (list) => `${list.slice(0, 20).join(', ')}${list.length > 20 ? ` and ${list.length - 20} more` : ''}`;
   const told = added.map((k) => by.get(k));
+  // What they typed after several movies is put to each of them, and may be of one alone: that is for the agent to tell.
+  const at_each = new Map(); for (const t of all.tries) for (const w of t.said) { const k = `${w.at}\0${w.text}`; if (!at_each.has(k)) at_each.set(k, { text: w.text, of: [] }); at_each.get(k).of.push(t.n); }
+  const shared = [...at_each.values()].filter((x) => x.of.length > 1 && x.of.some((k) => added.includes(k) || answered.includes(k)));
   return {
     file: path.join(root, TRIES_FILE), tries: all.tries.length, added, answered, without_idea: open, whole_films: whole,
     line: [
@@ -79,6 +86,7 @@ export async function shownIn(dir, { env = process.env, records, chat, set = {},
       ...told.slice(-MOST_TOLD).map((t) => `  ${t.n} \u00b7 ${when(t.at)} \u00b7 ${t.files.map((f) => f.file).join(', ')} \u00b7 ${t.said.length ? `"${short(t.said[0].text)}"` : 'nothing said yet'}`),
       ...(told.length > MOST_TOLD ? [`  and ${told.length - MOST_TOLD} before these`] : []),
       ...(answered.filter((k) => !added.includes(k)).length ? [`They said something since of ${names(answered.filter((k) => !added.includes(k)))}.`] : []),
+      ...(shared.length ? ['They typed this after several movies, so it stands at each of them. It may be of one alone: take it out of said of the others.', ...shared.slice(-MOST_SHARED).map((x) => `  ${names(x.of)} \u00b7 "${short(x.text)}"`), ...(shared.length > MOST_SHARED ? [`  and ${shared.length - MOST_SHARED} before these`] : [])] : []),
       ...(open.length ? [`What they try is not said yet of ${names(open)}: cut0 kit shown . --try ${open.at(-1)} --part Ending --idea "..." --answer no, or write it into the file. Tries of one idea have the same idea; --after is the try it came out of. Take out of said what is of something else.`] : []),
       ...(whole.length ? [`${names(whole)} ${whole.length === 1 ? 'is' : 'are'} longer than 5 minutes: with from_s and to_s beside the file, the stretch they spoke of is a try. Without, it is not shown there.`] : []),
     ].join('\n'),

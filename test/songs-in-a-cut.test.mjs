@@ -2,6 +2,7 @@
 // songs side by side. The film, its songs and the voice in them are made here, so every fault lies at a second that is known.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { songProblems } from '../src/problems-songs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
@@ -34,6 +35,16 @@ test('a song that is cut in a sung line, comes in quietly after a loud one or st
   const better = Number(/at 0:(\d+\.\d) of the cut, ([\d.]+) s of the song/.exec(songs[0].says)[1]); assert.ok(Math.abs(better - (18.5 + made.one.lines[5][1] - 33.5)) < 0.25, songs[0].says);
   assert.match(songs[1].says, /\d+(\.\d)? dB quieter/); const full = Number(/from ([\d.]+) s of the song/.exec(songs[1].says)[1]); assert.ok(Math.abs(full - made.two.truth.sections[2].from) < 0.2, songs[1].says);
   assert.ok(!/paper-boats|old-street/.test(JSON.stringify(r)), 'no file is named');
+});
+
+test('a song that jumps out of one sung line into another is told once, with how long both are, and not as a fault for sure', () => {
+  const lines = [{ from_s: 30, to_s: 46, sure: 'sure' }, { from_s: 130, to_s: 152, sure: 'sure' }]; const cutter = { from_s: 0, seconds: 180, full_hits: [], can_stop: [], singing: { known: true, lines } };
+  const played = (from, to, at) => ({ asset: 'a1', part: 'Opening', from_s: at, to_s: at + to - from, src_in: from, src_out: to, speed: 1, heard_from_s: at, heard_to_s: at + to - from, src: (t) => from + t - at, gain: () => 0, fades_in: false, fades_out: false, level_known: false, fades_known: false });
+  const told = (second) => songProblems({ duration_s: 60, parts: [{ name: 'Opening', start_s: 0, end_s: 60 }] }, { songs: [{ ref: 'a1' }], played: [played(20, 40, 0), second], known: new Map([['a1', { cutter, heard: { step: 0.05, mix: [], voice: [] } }]]), waits: new Set() }).found.filter((x) => x.check === 'song_cut_in_line');
+  const [one, ...more] = told(played(135, 158, 20)); assert.equal(more.length, 0, 'where it goes on is no second one');
+  assert.match(one.says, /^The song jumps out of a sung line of 16 s \(30 to 46 s of the song\) into one of 22 s \(130 to 152 s of the song\)\. If both are the same words, as in a chorus that comes again, nothing is lost: cut0 did not compare them\. The nearest second between lines is /);
+  // Into a rest the line is cut, and nothing sings it to its end.
+  const [cut, ...rest] = told(played(153, 170, 20)); assert.equal(rest.length, 0); assert.match(cut.says, /^The song jumps in the middle of a sung line \(30 to 46 s of the song\)\./);
 });
 
 test('which song for a scene: each at its best place, with what is for it and against it, and the owner\'s own words before all of it', async (t) => {
