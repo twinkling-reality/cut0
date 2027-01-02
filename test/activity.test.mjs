@@ -155,6 +155,30 @@ test('an arguments cut reads the sizes of a lane\'s oldest rows, then the argume
   db.close();
 });
 
+test('the model a chat named last is found once, and after that only the calls since are read for it', () => {
+  const db = new DatabaseSync(path.join(tmpDir('activity-model'), 'calls.db'));
+  db.exec(CALLS);
+  const asked = [];
+  const watched = new Proxy(db, {
+    get: (t, k) => (k === 'prepare' ? (sql) => { const st = t.prepare(sql); return /declared_model AS model/.test(sql) ? { get: (...a) => { asked.push(a[0]); return st.get(...a); } } : st; }
+      : typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+  });
+  const activity = createActivity(watched, { tokens: () => [] }, {});
+  let k = 0;
+  const call = (lane, model, tool = 'read', args = {}) => activity.external({ key: `k${++k}`, time: new Date(Date.UTC(2026, 0, 1, 0, 0, k)).toISOString(), lane, via: 'test', tool, args, model });
+  call('one', 'model-a');
+  call('two', null);
+  assert.deepEqual([activity.laneModel('one'), activity.laneModel('two'), activity.laneModel('one'), activity.laneModel('two')], ['model-a', null, 'model-a', null]);
+  assert.deepEqual(asked, [0, 0], 'asked again with no call in between, nothing is read');
+  call('two', null);
+  assert.deepEqual([activity.laneModel('one'), activity.laneModel('two')], ['model-a', null]);
+  assert.deepEqual(asked.slice(2), [2, 2], 'and only what came after the last look');
+  call('one', 'model-b');
+  call('lead', 'model-c', 'token_mint', { lane: 'two' });
+  assert.deepEqual([activity.laneModel('one'), activity.laneModel('two'), activity.profile('one').model, activity.profile('two').model], ['model-b', 'model-c', 'model-b', 'model-c']);
+  db.close();
+});
+
 test('summaryOf blanks class instances before slicing and deep objects stay stack-safe without dropping activity rows', () => {
   const db = new DatabaseSync(path.join(tmpDir('activity-deep'), 'calls.db'));
   db.exec(CALLS);
