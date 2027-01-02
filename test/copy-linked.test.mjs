@@ -71,7 +71,8 @@ const still = (more) => record({ camera: 'stand', people: 0, seconds: 6, ...more
 const small = ['-vf', 'scale=256:144', '-r', '25', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k'];
 
 // What is heard and said in a clip is read at once, before anybody knows whether it is another file of one (copy.mjs): the looks, which
-// take long, wait for that and are not done again.
+// take long, wait for that and are not done again. On a Mac with much to do it is known before its sound was begun, and then that is taken over too.
+const looks = (read) => read.filter((x) => !/^(?:sound|speech) /.test(x));
 test('another file of a clip is linked before its looks, and takes over what was found', async () => {
   const at = path.join(dir, 'one');
   const first = await write(`${at}/camera/boat.mp4`, record({ scene: 3, take: 31, seconds: 8 }));
@@ -79,7 +80,7 @@ test('another file of a clip is linked before its looks, and takes over what was
   const second = await remake(first, `${at}/edit/opening.mov`, small);
   const m = await film('one-data');
   assert.deepEqual(await m.takeIn(`${at}/camera`), ['sound boat', 'speech boat', 'vision boat']);
-  assert.deepEqual(await m.takeIn(`${at}/edit`), ['sound opening', 'speech opening'], 'no look is done a second time');
+  assert.deepEqual(looks(await m.takeIn(`${at}/edit`)), [], 'no look is done a second time');
 
   const [a, b] = [await m.idOf(first), await m.idOf(second)];
   assert.notEqual(a, b);
@@ -154,7 +155,7 @@ test('among many clips of one length, the one it is another file of is found, ho
   const second = await remake(first, `${at}/edit/copy.mov`, small);
   const m = await film('many-data');
   assert.equal((await m.takeIn(`${at}/camera/`)).length, 45);
-  assert.deepEqual(await m.takeIn(`${at}/edit`), ['sound copy', 'speech copy']);
+  assert.deepEqual(looks(await m.takeIn(`${at}/edit`)), []);
   assert.equal(m.of(await m.idOf(second), 'copy.of')[0].value.of, await m.idOf(first));
   await m.close();
 });
