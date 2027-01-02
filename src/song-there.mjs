@@ -13,7 +13,7 @@
 //   songsKept(dir, film, told, songs)         and read again, null where that list was not held against this film with these songs, as where one has come since
 //   thereLines(found, { of, name })           what is said of it. of: how many stretches the list has. name(file): what a song is called. found.why: why nobody could listen
 //
-// A song that plays the same again after some bars is there at each of these places, and nobody can tell them apart. Then the list is right.
+// A song that plays the same again after some bars is there at each of these places, and nobody can tell them apart. Where the list names one of them, the list is right.
 import fs from 'node:fs';
 import path from 'node:path';
 import { clockTenths as clock } from './clock.mjs';
@@ -30,6 +30,7 @@ const SILENT = 3e-3; const STEP_S = 0.05; // of full scale: what is quieter is n
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const levelOf = (wave, a, b) => { const [i, j] = [Math.max(0, Math.round(a * RATE)), Math.min(wave.length, Math.round(b * RATE))]; let e = 0; for (let k = i; k < j; k++) e += wave[k] ** 2; return j > i ? Math.sqrt(e / (j - i)) : 0; };
 const fits = (made, song, off_s, [a, b]) => waveSays(made, song.wave, off_s, [a, b]).stands_out >= STANDS_OUT;
+const partsOf = (a, b) => { const n = Math.max(1, Math.round((b - a) / PART_S)); return Array.from({ length: n }, (_, i) => [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n]); };
 
 // What of some songs a stretch of a film plays, from its start to its end: [{ song, from_s, to_s, off_s }], off_s being the second of the song that
 // lies at the start of the stretch. Where more than one place of a song fits, it is the one that goes on the longest.
@@ -68,10 +69,12 @@ export async function songsThere(rows, { film, songOf, all }) {
     const long = row.till - row.at; if (long < SHORT_S || Math.abs(row.to - row.from - long) > 0.1) { out.push(row); continue; }
     const own = await songOf(row.file); if (own && !own.wave) { out.push(row); not_heard.push({ ...row, shut: true }); continue; }
     const songs = own ? [own] : await all(); const made = songs.length ? await film(row.at, row.till) : null; if (!made || made.length < SHORT_S * RATE) { out.push(row); continue; }
-    const n = Math.max(1, Math.round(long / PART_S)); const parts = Array.from({ length: n }, (_, i) => [(long * i) / n, (long * (i + 1)) / n]);
+    const parts = partsOf(0, long);
     // Where the song itself is silent there is nothing to find.
     const as = own ? parts.map(([a, b]) => (levelOf(own.wave, row.from + a, row.from + b) < SILENT ? null : fits(made, own, row.from, [a, b]))) : [false]; if (!as.includes(false)) { out.push(row); continue; }
-    for (const s of songs) s.print ??= printOf(s.wave); const found = heardIn(made, songs); if (!found.some((x) => x.song !== own || Math.abs(x.off_s - row.from) > NEAR_S)) { out.push(row); if (own && !found.length && !as.includes(true)) not_heard.push(row); continue; }
+    // Where the second of the list fits wherever the one that was found does, the song plays the same again there, and the list is right.
+    const asListed = (x) => { const there = own ? partsOf(x.from_s, x.to_s).filter((p) => fits(made, x.song, x.off_s, p)) : []; return there.length > 0 && there.every((p) => fits(made, own, row.from, p)); };
+    for (const s of songs) s.print ??= printOf(s.wave); const found = heardIn(made, songs).map((x) => (asListed(x) ? { ...x, off_s: row.from } : x)); if (!found.some((x) => x.song !== own || Math.abs(x.off_s - row.from) > NEAR_S)) { out.push(row); if (own && !found.length && !as.includes(true)) not_heard.push(row); continue; }
     // Where it is there as the list says, though under something louder, that stays.
     const told = parts.filter((p, i) => as[i] && !found.some((x) => Math.min(x.to_s, p[1]) - Math.max(x.from_s, p[0]) > SHORT_S)).map(([from_s, to_s]) => ({ song: own, from_s, to_s, off_s: row.from })); const { fade_in, fade_out, ...rest } = row;
     const plays = inOrder([...found, ...told], made, long).map((x, i, list) => ({ ...rest, ...(fade_in && !i ? { fade_in } : {}), ...(fade_out && i === list.length - 1 ? { fade_out } : {}), file: x.song === own ? row.file : x.song.file, from: r3(x.off_s + x.from_s), to: r3(x.off_s + x.to_s), at: r3(row.at + x.from_s), till: r3(row.at + x.to_s) }));

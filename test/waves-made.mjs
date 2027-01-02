@@ -11,6 +11,8 @@ export function song(seed, long, quiet = 0) {
   }
   return wave;
 }
+// A roar that covers what plays under it.
+export function noise(seed, long, loud) { const next = chance(seed); return Float32Array.from({ length: Math.round(long * RATE) }, () => loud * (next() - 0.5)); }
 // Something like talk: noise that comes and goes four times a second.
 export function talk(seed, long, loud) { const next = chance(seed); let last = 0; return Float32Array.from({ length: Math.round(long * RATE) }, (_, i) => { last = 0.75 * last + 0.25 * (next() - 0.5); return loud * last * 4 * Math.max(0, Math.sin((i / RATE) * 25)); }); }
 // A film of so many seconds: its talk, and at some of its seconds a stretch of a wave.

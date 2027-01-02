@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RATE } from '../src/inside-sound.mjs';
 import { keepSongs, songsKept, songsThere, thereLines } from '../src/song-there.mjs';
-import { film, song } from './waves-made.mjs';
+import { film, noise, song } from './waves-made.mjs';
 
 const boats = song(3, 60, 1.5); const street = song(4, 50); const file = (name) => `songs/${name}.m4a`;
 const held = async (wave, rows, { songs = { boats, street }, asked = [] } = {}) => {
@@ -28,6 +28,16 @@ test('a stretch that was made from a file the song was cut into is found in the 
   near(got.rows, [['boats', 3, 14, 0], ['boats', 14, 26, 30]]); assert.deepEqual(got.rows.map((r) => [r.fade_in ?? 0, r.fade_out ?? 0]), [[4, 0], [0, 9]]); assert.ok(Math.abs(got.rows[0].at - 3) < 0.06, 'its silent start belongs to it'); assert.deepEqual(got.other.map((o) => [o.row, o.plays, o.known]), [[list, got.rows, true]]);
   const [head, one, why] = thereLines(got, { of: 4 }); assert.equal(head, 'The film plays one of its 4 stretches of songs from another second than the list says, and cut0 goes by what it hears:');
   assert.match(one, /^ {2}0:00\.0 to 0:26\.0, boats\.m4a, 0 s in the list\. Heard is 0 s of it at 0:03\.0, (?:29\.[89]|30(?:\.[12])?) s at 0:1[34]\.[0-9], until 0:26\.0\.$/); assert.match(why, /^ {2}A file a song was cut into before has other seconds than the song itself\.$/);
+});
+
+test('a song that plays the same again stands as its list says, also where something covers a part of it', async () => {
+  const once = song(7, 16); const loop = new Float32Array(48 * RATE); for (let k = 0; k < 3; k++) loop.set(once, k * 16 * RATE); const roar = noise(11, 4, 6);
+  for (const [from, at] of [[20, 6], [20, 2], [33, 6]]) {
+    const wave = film(20, 0.05, [2, from, from + 14, loop]); roar.forEach((v, i) => { wave[at * RATE + i] += v; }); const rows = [row(2, 16, 'loop', from)];
+    assert.deepEqual(await held(wave, rows, { songs: { loop } }), { rows, other: [], not_heard: [] }, `from ${from} s, covered from ${at} s on`);
+  }
+  // From another second, which is none of those where it plays the same, it is still told.
+  const other = await held(film(20, 0.05, [2, 9, 23, loop]), [row(2, 16, 'loop', 20)], { songs: { loop } }); assert.equal(other.other.length, 1); assert.ok(Math.abs((other.other[0].plays[0].from % 16) - 9) < 0.05, JSON.stringify(other.other[0].plays));
 });
 
 test('a name cut0 has no song of is held against all of them, and one song that lies there in two files is heard once', async () => {
