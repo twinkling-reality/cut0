@@ -26,5 +26,12 @@ export function parseOfPlace(origin) {
   const m = typeof origin === 'string' ? /^(films|works):([a-z]\d+)$/.exec(origin) : null;
   return m ? { asked: m[1], of: m[2] } : null;
 }
+// And for what they said in cut0 of a movie they were sent in a chat, by its number in the film's list of those (tries.mjs). Its context says which
+// that is, for an agent that reads the words. The number, or null.
+export const ofTry = (n) => `try:${n}`;
+export function parseTry(origin) {
+  const m = typeof origin === 'string' ? /^try:([1-9]\d{0,8})$/.exec(origin) : null;
+  return m ? Number(m[1]) : null;
+}
 const cent = (s) => Math.round(s * 100) / 100;
 export const momentWords = ({ clip, in_s, out_s }) => `${cent(in_s)} to ${cent(out_s)} s of ${clip}`;

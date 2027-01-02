@@ -39,6 +39,7 @@ in all of them.
 | Page | What it shows |
 | --- | --- |
 | Story | [How the film can be told](#the-story-page): the ways to tell it side by side, the one in hand as a line through its pictures, and everything that happened in the footage. |
+| Ideas | [Every movie an agent sent you in a chat](#the-ideas-page), by the part of the film and the idea it tries, with what you said of it. It stands in the place of Story once there is one, and Story beside it only where a story was told. |
 | Film | Once a cut was sent, [that cut](#the-cut-on-the-film-page). Before anything is made, [the footage and the story](#before-there-is-a-cut). With versions and no cut yet, and with `P`, the film in order: each part a card with its name and how long it plays, or what waits there. Press a part and its other versions open under it, with one card that says what is known of the version in hand. |
 | Footage | What was filmed: every clip, who and what is in it, and which techniques are in it. |
 | Settings | What you can set, the rules your films keep to, and what was learned from your notes. |
@@ -134,6 +135,24 @@ can stand in it twice, each at a place of its own. A cut that was made of one of
 story says "made: Cut 3". Where the cut has less in it or more, it stands beside that story and says what. Once most of either is not in the other, the
 story is not what was made any more. Change it after that, and it is to be made again, with the cut beside it as it was. While an agent looks at the footage, the pictures it looks at stand
 out and get their titles as it writes them. What you hold back shows no picture, and nothing of it can be told to an agent.
+
+## The Ideas page
+
+A film is made in tries. Each movie you were sent for a part of it stands here, and plays. At the left are the parts, with how many
+tries each has. In the middle stand the tries of the one in front: those of one idea side by side under its name, in the order they came,
+and an idea that came out of a try of another one under that try, with a line from one to the other. A line says that and nothing
+else. What you liked stands in strong letters, what you turned down is paler, and what an agent is about to make stands at the end as Next,
+in its own sentence, before it is made.
+
+The one in hand is at the right: it plays, with all you said of it, each with its time, and the words it was sent with. Liked and Turned
+Down say how you took it. What an agent read in your words says so beside them, and your own press holds. A second press takes it back. In the
+field at the foot you say something of it now: it is kept with this try, and an agent is told which movie it is about.
+
+`F` shows everything of the part at once, and once more brings it back to full size. Drag the ground to move it, or scroll. With
+two fingers it gets larger and smaller. On a phone the ideas stand under one another, and the one you press comes in front.
+
+The list is a file in the film's folder, `cut0.tries.json`, which [cut0 kit shown](cli.md#kit-shown) writes. It is yours, like the movies it names.
+Nothing of it is in cut0's log but what you press or write here.
 
 ## Before there is a cut
 
@@ -710,6 +729,16 @@ On a cut:
 | `/` | Comment |
 | `P` | The parts, where the film has them |
 | `Esc` | Back from a version, put the shot down, then back to the newest cut |
+
+On Ideas:
+
+| Key | What it does |
+| --- | --- |
+| `Up`, `Down` | The part before or after |
+| `Left`, `Right` | The try before or after |
+| `Space` | Play or stop |
+| `F` | Everything of the part at once, and back to full size |
+| `C` | Say something of the one in hand |
 
 Before there is a cut:
 

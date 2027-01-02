@@ -147,8 +147,8 @@ test('one frame for every view: the top line and the command row never move', { 
       const main = await look(q, 'footage-film');
       await q.key('l');
       await q.wait("return document.querySelector('body > .page') && document.querySelectorAll('.lib-cell img').length >= 6");
-      // The clip in hand has its picture and its moments theirs.
-      await q.wait("const m = [...document.querySelectorAll('.lib-moment')]; return document.querySelector('.lib-large img') && m.length && m.every((e) => e.querySelector('img'));", 20000);
+      // The clip in hand has its picture and its moments theirs, where it is long enough to show them.
+      await q.wait("const m = [...document.querySelectorAll('.lib-moment')]; return document.querySelector('.lib-large img') && m.every((e) => e.querySelector('img'));", 20000);
       await pause(300);
       const at = await look(q, 'footage-rest');
       assert.ok(!at.cmds.some((c) => c.startsWith('Esc')), `${size}: no Esc FILM in the corner row; FILM in the row of pages is the way out`);

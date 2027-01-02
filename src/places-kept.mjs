@@ -1,5 +1,5 @@
-// Which places of the films have a copy of their own (place-copies.mjs), and when it is made: every one that they liked or turned down, and what
-// they keep for all their films, a few seconds after the words are in the log, and once after the start.
+// Which places of the films have a copy of their own (place-copies.mjs), and when it is made: every one that they liked or turned down, what
+// they keep for all their films, and each movie they were sent (tries.mjs), a few seconds after the words are in the log, and once after the start.
 //
 // One is made at a time, behind the gate for heavy work and after all else that waits. What cannot be made now, as its movie is not there, is
 // looked for again at the next start and when something new is said. A place they like never goes by itself; of those turned down the oldest go
@@ -12,6 +12,7 @@ import { keptForAll } from './loved.mjs';
 import { withJobSignal, withQos } from './media.mjs';
 import { VERSION, copyIn, makePlaceCopy, placeKey, readCopy } from './place-copies.mjs';
 import { movieOf, placesOf } from './places.mjs';
+import { stretchOfTry } from './tries.mjs';
 
 const KEPT_BYTES = 2 * 1024 ** 3;
 const AFTER_MS = 5000;
@@ -22,12 +23,13 @@ const KEY = /^[0-9a-f]{24}$/;
 const sizeOf = (dir) => { let n = 0; try { for (const f of fs.readdirSync(dir)) n += fs.statSync(path.join(dir, f)).size; } catch { /* gone meanwhile */ } return n; };
 
 // made(): told when one is there, for the page.
-export function createPlaceCopies({ store, dataDir, heavy = openGate, log = () => {}, made = () => {}, make = makePlaceCopy, now = () => Date.now(), keptBytes = KEPT_BYTES, afterMs = AFTER_MS }) {
+// tries: what each film's folder has of what was sent ({ of(project), written() }).
+export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGate, log = () => {}, made = () => {}, make = makePlaceCopy, now = () => Date.now(), keptBytes = KEPT_BYTES, afterMs = AFTER_MS }) {
   const dir = path.join(dataDir, 'places');
   const failed = new Map(); // key -> when, in this run
   const stop = new AbortController();
   let seen = null; let timer = null; let busy = null; let first = true;
-  const newest = () => store.db.prepare("SELECT (SELECT coalesce(max(event), 0) FROM precedents) AS said, (SELECT coalesce(max(event), 0) FROM level_records WHERE kind = 'reference') AS written").get();
+  const newest = () => ({ ...store.db.prepare("SELECT (SELECT coalesce(max(event), 0) FROM precedents) AS said, (SELECT coalesce(max(event), 0) FROM level_records WHERE kind = 'reference') AS written").get(), sent: tries?.written() ?? 0 });
 
   // Every place that is to have one, those they like first and the newest first: [{ key, project, place, liked }].
   async function wanted() {
@@ -41,6 +43,8 @@ export function createPlaceCopies({ store, dataDir, heavy = openGate, log = () =
     for (const { id } of store.listProjects()) {
       await breathe();
       for (const p of placesOf(store, id)) if (!p.common) take(id, p, p.liked, p.event);
+      // After those they spoke of by their time, the newest first.
+      for (const t of tries?.of(id) ?? []) for (const f of t.files) { const at = stretchOfTry(f); if (at) take(id, at, t.answer === 'liked', Date.parse(t.at) / 1e15); }
     }
     return [...by.values()].sort((a, b) => b.liked - a.liked || b.event - a.event);
   }

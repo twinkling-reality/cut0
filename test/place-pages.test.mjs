@@ -154,7 +154,7 @@ test('the page reads both, an agent neither; what an agent asked about last is t
   assert.equal((await request(`http://127.0.0.1:${d.port}/api/board/places`, { headers: { authorization: `Bearer ${token}` } })).status, 403);
   // The mark the page hears moves with each word of theirs, and as a copy is there.
   const pages = createPlacePages({ store: d.store });
-  const was = pages.mark();
+  const was = pages.state().mark;
   film.relay({ verdict: 'no', text: 'that ending is about nobody' });
-  assert.ok(was !== pages.mark() && pages.mark(1) !== pages.mark(2));
+  assert.ok(was !== pages.state().mark && pages.state(1).mark !== pages.state(2).mark);
 });

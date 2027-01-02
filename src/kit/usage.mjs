@@ -3,6 +3,7 @@
 import { GUIDE } from './columns.mjs';
 import { REPLIES_ARE } from './preview.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
+import { ANSWERS } from '../tries.mjs';
 import { USED_IS } from '../work-folders/used-list.mjs';
 import { CHANGE_IS, LINE_IS, WISH_IS } from './lay-read.mjs';
 
@@ -53,6 +54,9 @@ const COMMANDS = {
   send: ['[<dir>] --name <cut> --told "..."', 'Puts the cut on their Film page, with a copy under 30 MB for a phone. A cut that you previewed is sent as it is.', [['--name <cut>', 'what it is called, like lake-v2. A name that was sent stays with its shots'], ...SENDS, MINUTE, INSTEAD, DECLARED, NO_CLOCK, ENCODER, DATA, FORCE, JSON_OUT]],
   used: ['[<dir>] --name <cut> --list <file>', 'For a film you made without cut0 kit: hands over which seconds of which clip it plays. Until then cut0 does not know what is in it. From then on every search for what is not used yet goes by it. A newer cut needs its own list.', [
     ['--name <cut>', 'what the cut is called, like lake-v2'], ['--list <file>', `the list, - for what is typed into it. ${USED_IS}`], ['--file <film>', 'the finished film, where it is not in renders/ under that name'], DATA, JSON_OUT]],
+  shown: ['[<dir>]', 'Keeps every movie of this film that you sent in this chat, with what they typed next, in cut0.tries.json in the folder of the film. They see them in cut0 under Ideas, each idea with its tries and what they said of them. Run it after you sent something and after they answered: it adds what is new.', [
+    ['--idea "..."', 'what the newest one tries, in a few words. Tries of one idea have the same'], ['--part <part>', 'which part of the film it is a try of, as they call it'], [`--answer ${ANSWERS.join('|')}`, 'how you read what they said of it: liked, they praised it; yes, they let it pass; partly, some of it; no, turned down'],
+    ['--after <n>', 'the try it came out of, where that one was of another idea'], ['--like <id>', 'the place they like that it was built like, such as z12'], ['--try <n>', 'says these of that try, and not of the newest'], ['--chat <id>', 'reads another chat of Claude Code on this Mac, an earlier one in which the film was made'], DATA, JSON_OUT]],
   try: ['[<dir>] --part <part> --name <name> --why "..."', 'One part another way, beside the one the film has. The first time it copies the list for you to change, the second time it makes the part.', [
     ['--part <part>', 'which part'], ['--name <name>', 'a short name of its own, like quieter'], ['--why "..."', 'what it tries that the one before does not'], ['--asked "..."', 'what they said, word for word'],
     ['--from <cut or version>', 'which version it starts from; left out, the one in the newest cut'], ['--list <file>', 'a list that you changed already'], ENCODER, DATA, FORCE, JSON_OUT]],

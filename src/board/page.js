@@ -56,8 +56,9 @@ const WORDS = '.lib-words, .bd-words, .tq-words, .rv-words, .st-detail';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // Where everything sits at a window W by H, in window pixels. `grid` is the middle, `box` the element that
-// scrolls it (8 wider all round for the corner marks, and the scroll bar); `right` runs from x to r.
-export function layoutOf(W, H, { field = true, phase = 'middle', beside = false, status = false } = {}) {
+// scrolls it (8 wider all round for the corner marks, and the scroll bar); `right` runs from x to r. `split`: where the
+// right begins, as a share of the width.
+export function layoutOf(W, H, { field = true, phase = 'middle', beside = false, status = false, split = 0.5 } = {}) {
   const fr = frameOf(W, H);
   const at = (o) => ({ ...o, fr, box: { left: `${o.grid.x - 8}px`, top: `${o.grid.y - 8}px`, width: `${o.wide}px`, height: `${o.grid.h + 8}px` }, across: () => {
     const cols = clamp(Math.floor((o.grid.w + GAP) / ((o.small ? LEAST_SMALL : LEAST) + GAP)), 3, ACROSS);
@@ -75,7 +76,7 @@ export function layoutOf(W, H, { field = true, phase = 'middle', beside = false,
     const y = beside && one ? Math.round(top + 0.62 * (bottom - top)) : top;
     return at({ small: true, search, status: statusBox, over: { y: over, h: TOUCH }, top, end: bottom, bottom: beside && one ? y - 20 : bottom, list: { x: 10, y: over, w: W - 20, h: bottom - over }, grid: { x: 18, y, w: W - 36, h: bottom - y }, wide: W - 20, right: { x: 18, r: W - 18 } });
   }
-  const mid = Math.round(W / 2);
+  const mid = Math.round(W * split);
   const w = Math.round(clamp(0.12 * W, 176, 200));
   const x = fr.left + w + 28;
   // The lists end one clear gap above the command row: the bottom band is the commands' alone.
@@ -89,8 +90,8 @@ export function layoutOf(W, H, { field = true, phase = 'middle', beside = false,
 
 // The page over the board; whoever opens it has its sheet loaded. `order` the headings' keys as they stand (any other
 // after them), `field` whether it has the one field, `round` whether Down from the last row comes to the first,
-// `here` its name in the row of views, or, `under`, that of the page it belongs to.
-export function openPage({ name, label, here, title, order = [], field = true, round = false, under = false, closed = () => {} }) {
+// `here` its name in the row of views, or, `under`, that of the page it belongs to; `split` where its right begins.
+export function openPage({ name, label, here, title, order = [], field = true, round = false, under = false, split, closed = () => {} }) {
   const P = { rooms: [], front: null, open: null, cur: null, keys: 'middle', unfolded: null, from: null, phase: 'middle', lay: null, small: false, rowAt: new Map(), gone: false };
   const search = h('input', { class: 'field pg-field', type: 'text', spellcheck: 'false', autocomplete: 'off', enterkeyhint: 'search' });
   const el = h('section', { class: `page ${name}`, 'aria-label': label }, h('header', { class: 'pg-top' }), field ? h('div', { class: 'pg-search' }, h('span', { class: 'pg-whole', 'aria-hidden': 'true' }), search, h('span', { class: 'frame-key', text: '/' })) : null,
@@ -212,7 +213,7 @@ export function openPage({ name, label, here, title, order = [], field = true, r
     P.small = innerWidth <= SMALL;
     const beside = P.small && !!P.front.beside?.();
     const statusEl = P.front.status?.() ?? null;
-    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl });
+    const lay = P.lay = layoutOf(innerWidth, innerHeight, { field, phase: P.phase, beside, status: !!statusEl, split });
     el.classList.toggle('small', P.small);
     el.dataset.phase = P.small ? (beside && P.phase === 'one' ? 'both' : P.phase) : 'all';
     for (const r of P.rooms) r.el.hidden = r !== P.front;

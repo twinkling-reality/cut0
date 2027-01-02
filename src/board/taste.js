@@ -20,7 +20,7 @@ import { clipAsk, stillsKeeper } from './grid.js';
 import { notRead, waiting } from './waiting.js';
 import { fadeHead } from './fade.js';
 import { playSign } from './icons.js';
-import { calmNow } from './motion.js';
+import { playerOf } from './place-play.js';
 
 const KINDS = [['opening', 'Openings', 'Opening'], ['change', 'Changes', 'Change'], ['ending', 'Endings', 'Ending'], ['moment', 'Moments', 'Moment']];
 const ONE = Object.fromEntries(KINDS.map(([k, , one]) => [k, one]));
@@ -81,11 +81,11 @@ function waysRoom(page, { api, film: goFilm }) {
   const R = { read: null, wrong: null, side: 'liked', where: 'all', way: null, place: null, edit: null, busy: null, line: null, gone: null, more: new Set(), rules: new Map(), ended: false, soon: 0 };
   const urls = new Map(); // a clip -> where its file is, where a place has no copy of its own
   const keeper = stillsKeeper(api, () => page.drawSoon());
-  const V = { el: h('video', { class: 'ts-video', playsinline: true, preload: 'auto' }), of: null, sound: false, frame: 0 };
   const mid = h('div', { class: 'ts-mid pg-mid scroll-fade' });
   const large = h('div', { class: 'ts-large pg-one' });
   const detail = h('div', { class: 'ts-detail pg-one scroll-fade' });
   const el = h('div', { class: 'taste' }, mid, large, detail);
+  const player = playerOf({ large, draw: () => page.drawSoon(), at: lit });
   const wait = waiting(page.el, (W, H) => { const { grid: g, right: r, top } = page.lay ?? { grid: { x: 240, y: 60, w: 440 }, right: { x: 740, r: W - 36 }, top: 60 }; const [pw, w] = [(g.w - GAP) / 2, Math.min(r.r - r.x, (LARGE * H * 16) / 9)]; return [0, 1, 2].flatMap((i) => [{ line: [g.x, g.y + i * 210, g.w * 0.7] }, { pic: [g.x, g.y + 28 + i * 210, pw, (pw * 9) / 16] }, { pic: [g.x + pw + GAP, g.y + 28 + i * 210, pw, (pw * 9) / 16] }]).concat(page.small ? [] : [{ pic: [r.x, top, w, (w * 9) / 16] }]); });
 
   // ---------- what there is ----------
@@ -129,50 +129,16 @@ function waysRoom(page, { api, film: goFilm }) {
 
   // ---------- it plays ----------
 
-  const keyOf = (p) => { const f = fileOf(p); return f ? `${f.url}#${f.from}` : null; };
-  function stop() {
-    cancelAnimationFrame(V.frame);
-    V.el.pause();
-    V.sound = false;
+  // Which of the small pictures plays.
+  function lit(t) {
+    const steps = [...detail.querySelectorAll('.ts-step')];
+    const at = steps.findLastIndex((s) => Number(s.dataset.t) <= t + 0.05);
+    steps.forEach((s, i) => s.classList.toggle('now', i === at));
   }
-  // From `at`, its own second. Without its sound it goes round until somebody presses it.
-  function play(p, { sound, at = 0 }) {
-    const f = fileOf(p);
-    if (!f) return;
-    const key = keyOf(p);
-    if (V.of !== key) { V.of = key; V.el.src = f.url; V.el.classList.remove('there'); }
-    Object.assign(V, { sound, from: f.from, to: f.to });
-    V.el.muted = !sound;
-    const go = () => { V.el.currentTime = f.from + at; };
-    if (V.el.readyState >= 1) go(); else V.el.addEventListener('loadedmetadata', go, { once: true });
-    V.el.play().catch(() => { /* this browser lets nothing play until it is pressed */ });
-    follow();
-  }
-  V.el.addEventListener('seeked', () => V.el.classList.add('there'));
-  V.el.addEventListener('playing', () => { V.el.classList.add('there'); page.drawSoon(); });
-  V.el.addEventListener('pause', () => page.drawSoon());
-  // How far it is: the line under it, and which of the small pictures plays.
-  function follow() {
-    cancelAnimationFrame(V.frame);
-    const step = () => {
-      const t = V.el.currentTime - V.from;
-      if (V.el.currentTime >= V.to - 0.03 || V.el.ended) {
-        if (V.sound) { V.el.pause(); V.el.currentTime = V.from; } else { V.el.currentTime = V.from; V.el.play().catch(() => {}); }
-      }
-      large.style.setProperty('--now', String(Math.min(1, Math.max(0, t / (V.to - V.from)))));
-      const steps = [...detail.querySelectorAll('.ts-step')];
-      const at = steps.findLastIndex((s) => Number(s.dataset.t) <= t + 0.05);
-      steps.forEach((s, i) => s.classList.toggle('now', i === at));
-      if (!V.el.paused) V.frame = requestAnimationFrame(step);
-    };
-    V.frame = requestAnimationFrame(step);
-  }
-  const plays = () => V.sound && !V.el.paused;
   function press() {
     const p = inHand()?.p;
     if (!p) return;
-    if (plays()) V.el.pause();
-    else if (V.sound && V.of === keyOf(p)) { V.el.play().catch(() => {}); follow(); } else play(p, { sound: true });
+    player.press(fileOf(p));
     page.draw();
   }
 
@@ -181,7 +147,7 @@ function waysRoom(page, { api, film: goFilm }) {
   function take({ w, p }, pressed = false) {
     const same = R.way === w.id && R.place === (p?.id ?? null);
     Object.assign(R, { way: w.id, place: p?.id ?? null, edit: null, line: null });
-    if (!same) stop();
+    if (!same) player.stop();
     if (pressed) page.chose();
     page.draw();
     mid.querySelector('.ts-way.on')?.scrollIntoView({ block: 'nearest' });
@@ -218,7 +184,7 @@ function waysRoom(page, { api, film: goFilm }) {
     const ops = [...notForAll(p), ...(p.id === p.kept ? [] : [...by].map(([project, ids]) => ({ op: 'precedent', project, kind: 'reversal', scope: 'item', supersedes: ids, text: p.liked ? 'Not liked any more.' : 'Not turned down any more.' })))];
     R.gone = { id: p.id, name: p.name ?? ONE[p.where], ops, timer: setTimeout(() => sent(), UNDO_MS) };
     Object.assign(R, { place: null, edit: null });
-    stop();
+    player.stop();
     page.draw();
   }
   // What was dropped is sent now: its time is over, something else is dropped, or the page is left.
@@ -312,7 +278,7 @@ function waysRoom(page, { api, film: goFilm }) {
       ...(w.rule && (w.rule.id || times(w) >= RULE_FROM) ? fact('Avoid In', two('Avoid In', w.rule.level, [['person', 'All Films', () => avoid(w, 'person')], ['work', short(filmOf(film)), () => avoid(w, 'work')]])) : []),
     ];
     return [
-      steps.length && p.copy ? h('div', { class: 'ts-steps', style: { '--across': String(steps.length <= 5 ? Math.max(steps.length, 4) : Math.ceil(steps.length / 2)) } }, ...steps.map((s) => h('button', { class: 'ts-step', type: 'button', 'data-t': String(s.t), 'aria-label': `${clockOf(s.t)}, ${s.what}`, onmousedown: quiet, onclick: () => { play(p, { sound: true, at: s.t }); page.draw(); } },
+      steps.length && p.copy ? h('div', { class: 'ts-steps', style: { '--across': String(steps.length <= 5 ? Math.max(steps.length, 4) : Math.ceil(steps.length / 2)) } }, ...steps.map((s) => h('button', { class: 'ts-step', type: 'button', 'data-t': String(s.t), 'aria-label': `${clockOf(s.t)}, ${s.what}`, onmousedown: quiet, onclick: () => { player.play(fileOf(p), { sound: true, at: s.t }); page.draw(); } },
         h('span', { class: 'ts-frame', style: frameStyle(p.copy, s.t) }), h('span', { class: 'ts-at', text: clockOf(s.t) }), h('span', { class: 'ts-what', text: s.what })))) : null,
       h('div', { class: 'ts-head' }, h('h2', { class: 'ts-title', text: p ? p.name ?? ONE[p.where] : ONE[w.where] }), h('button', { class: 'ts-film', type: 'button', text: [filmOf(film), p?.cut ? `${clockOf(p.from_s)} to ${clockOf(p.until_s)}` : null].filter(Boolean).join(' \u00b7 '), title: 'Open Film', onmousedown: quiet, onclick: () => goFilm(film, p) })),
       editing ? h('div', { class: 'ts-edit' }, h('textarea', { class: 'field ts-write', rows: '3', maxlength: '600', 'aria-label': s.liked ? 'What Makes It Work' : 'Why Not', placeholder: s.liked ? 'What makes it work' : 'Why it did not work', spellcheck: 'true' }, R.edit.text ?? s.text ?? ''), h('div', { class: 'ts-acts' }, h('button', { class: 'ts-act main', type: 'button', text: 'Save', onmousedown: quiet, onclick: () => save() }), h('button', { class: 'ts-act', type: 'button', text: 'Cancel', onmousedown: quiet, onclick: () => { R.edit = null; page.draw(); } })))
@@ -326,7 +292,7 @@ function waysRoom(page, { api, film: goFilm }) {
     const it = inHand();
     large.hidden = !it?.p;
     detail.hidden = !it;
-    if (!it) { stop(); return; }
+    if (!it) { player.stop(); return; }
     const { x, r } = lay.right;
     const H = lay.bottom - lay.top;
     const shape = shapeOf(it.p);
@@ -335,14 +301,12 @@ function waysRoom(page, { api, film: goFilm }) {
     if (it.p) {
       Object.assign(large.style, { left: `${x}px`, top: `${lay.top}px`, width: `${w}px`, height: `${hh}px` });
       const img = pictureOf(it.p, 'large');
-      const can = !!fileOf(it.p);
+      const can = fileOf(it.p);
       large.classList.toggle('none', !img);
-      large.classList.toggle('sound', V.sound);
-      if (V.of !== keyOf(it.p)) V.el.classList.remove('there');
+      large.classList.toggle('sound', player.sound);
       large.onclick = can ? press : null;
-      fill(large, [img, can ? V.el : null, can ? h('i', { class: 'ts-line' }) : null, can ? playSign(large.querySelector('.picture-play'), plays(), press) : null].filter(Boolean));
-      // It moves as soon as it is in hand, as a picture that moves, and never by itself where that is asked for.
-      if (can && V.of !== keyOf(it.p) && !calmNow() && !page.small) play(it.p, { sound: false });
+      fill(large, [img, can ? player.el : null, can ? h('i', { class: 'ts-line' }) : null, can ? playSign(large.querySelector('.picture-play'), player.plays(), press) : null].filter(Boolean));
+      player.show(can, { still: page.small });
     }
     const top = lay.top + (hh ? hh + GAP : 0);
     Object.assign(detail.style, { left: `${x - 8}px`, top: `${top}px`, width: `${r - x + 16}px`, maxHeight: `${lay.bottom - top}px` });
@@ -351,7 +315,7 @@ function waysRoom(page, { api, film: goFilm }) {
     fill(detail, told(it));
     if (typed !== null) { const f = detail.querySelector('.ts-write'); if (f && f.value !== typed) f.value = typed; }
     fadeHead(detail);
-    follow();
+    player.follow();
   }
 
   const section = (key, heading) => {
@@ -367,7 +331,7 @@ function waysRoom(page, { api, film: goFilm }) {
       const [side, where] = row.split(':');
       Object.assign(R, { side, where, edit: null });
       const first = items()[0];
-      if (!inHandIn()) { Object.assign(R, { way: first?.w.id ?? null, place: first?.p?.id ?? null }); stop(); }
+      if (!inHandIn()) { Object.assign(R, { way: first?.w.id ?? null, place: first?.p?.id ?? null }); player.stop(); }
       mid.scrollTop = 0;
     },
     draw(lay) {
@@ -383,7 +347,7 @@ function waysRoom(page, { api, film: goFilm }) {
     // While they write, what ends it stands under the field.
     commands: () => (R.edit ? [] : [
       R.gone ? { id: 'undo', keys: ['U'], label: 'Undo' } : null, { id: 'groups', keys: ['\u2191', '\u2193'], label: 'Groups' }, items().length > 1 ? { id: 'step', keys: ['\u2190', '\u2192'], label: 'Moments' } : null,
-      fileOf(inHand()?.p) ? { id: 'play', keys: ['Space'], label: plays() ? 'Pause' : 'Play' } : null,
+      fileOf(inHand()?.p) ? { id: 'play', keys: ['Space'], label: player.plays() ? 'Pause' : 'Play' } : null,
     ].filter(Boolean)),
     command(id) {
       if (id === 'play') press(); else if (id === 'step') step(1); else if (id === 'undo') undo();
@@ -401,15 +365,14 @@ function waysRoom(page, { api, film: goFilm }) {
       return false;
     },
     back() { if (!R.edit) return false; R.edit = null; return true; },
-    leave: stop,
+    leave: player.stop,
     changed() { clearTimeout(R.soon); R.soon = setTimeout(() => { if (!R.ended && !R.edit && !R.busy) load(); }, 400); },
     end() {
       sent();
       R.ended = true;
       clearTimeout(R.soon);
       wait.done();
-      stop();
-      V.el.removeAttribute('src');
+      player.end();
       keeper.stop();
     },
   };

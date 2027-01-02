@@ -483,6 +483,25 @@ With the id of a place of a film, as the tool `taste` gives it (`z12`, or `t12` 
 cut0 keeps of that place alone, and its pictures on one sheet. Then what happens in it second by second, as an agent wrote it, and what cut0
 [measured there](../explanation/story-records.md#before-something-is-made).
 
+## kit shown
+
+```sh
+cut0 kit shown [<folder>] [--part <part>] [--idea <name>] [--answer liked|yes|partly|no] [--after <n>] [--like <id>] [--try <n>] [--chat <id>] [--project <id>] [--json]
+```
+
+Keeps every movie of this film that was sent to the person in this chat, with what they typed next, in `cut0.tries.json` in the film's folder. They see
+them on the page [Ideas](board.md#the-ideas-page). Run it after something was sent, and again after they answered: it adds what is new, and
+what stands there stays.
+
+- It reads the chat where Claude Code keeps it on this Mac, and nothing else. `--chat` names an earlier one in which the film was made.
+- `--idea` and `--part` say what the newest one tries. Tries of one idea have the same name. `--after` names the try it came out of, where that
+  was another idea, and `--like` the place they like that it was built like. `--try` says these of an earlier one.
+- `--answer` is how you read what they said: `liked`, they praised it; `yes`, they let it pass; `partly`, some of it; `no`, turned down. The page
+  says that an agent read it so, and what they press there themselves holds.
+- A movie of more than five minutes is a whole film and stands on the Film page. Here it is a try only by the seconds that are meant:
+  `from_s` and `to_s` of that file in the list.
+- The list can be changed by hand. A line cut0 cannot read is named, and the others stay.
+
 ## call
 
 ```sh

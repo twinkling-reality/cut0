@@ -110,6 +110,7 @@ import { notSearched, leftOutLine } from './not-searched.mjs';
 import { createMarkdownViews } from './door-graph/markdown.mjs';
 import { exportClass } from './private-source.mjs';
 import { checkMadeFile, lovedFor, lovedTold } from './loved.mjs';
+import { parseTry } from './note-origin.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -380,7 +381,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     return `${what}${q}${words}${st}${lv}`;
   }
   const compactLine = (p, line) => ({
-    id: p.id, uri: p.uri, line, kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
+    // Said of one try (ideas.js): which one, as its movie is in no cut.
+    id: p.id, uri: p.uri, line, ...(p.context && parseTry(p.origin) ? { about: p.context } : {}), kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
     scene: p.scene, topics: p.topics, voice: p.voice, words: p.words, ...(p.decision ? { decision: p.decision } : {}),
     level: p.level ?? 'work', ...(p.level && p.level !== 'work' && p.project ? { from: p.project } : {}), ...(p.identity ? { identity: p.identity } : {}), ...(p.outlet ? { outlet: p.outlet } : {}), ...(p.lock ? { lock: p.lock } : {}),
   });

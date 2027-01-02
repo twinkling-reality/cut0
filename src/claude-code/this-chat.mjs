@@ -15,8 +15,8 @@ import { defaultRoot } from './places.mjs';
 import { parseLine, typedOf } from './transcript.mjs';
 
 const CHUNK = 8 * 1024 * 1024;
-const LONGEST = 2 * 1024 * 1024; // of one line: a message with pictures in it is longer, and its words are short
-const SESSION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const LONGEST = 2 * 1024 * 1024; // of one line: a message with pictures in it is longer, and its words are short
+export const SESSION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const wordsOf = (t) => String(t ?? '').normalize('NFKC').toLowerCase().replace(/['\u2018\u2019]/g, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 const flat = (t) => ` ${wordsOf(t).join(' ')} `;
 // A sentence with something left out of it, as an agent quotes it: its parts, in their order.
@@ -30,7 +30,7 @@ function standsIn(parts, said) {
 const MOSTLY = 0.6;
 
 // The lines of a file from its last to its first.
-function* fromTheEnd(file) {
+export function* fromTheEnd(file) {
   const { fd, stat } = openRegularNoFollow(file);
   try {
     let rest = Buffer.alloc(0);
@@ -48,7 +48,7 @@ function* fromTheEnd(file) {
     if (rest.length) yield rest;
   } finally { fs.closeSync(fd); }
 }
-const recordOf = (root, session) => {
+export const recordOf = (root, session) => {
   let dirs = [];
   try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return null; }
   return dirs.map((d) => path.join(root, d.name, `${session}.jsonl`)).find((f) => { try { return fs.lstatSync(f).isFile(); } catch { return false; } }) ?? null;

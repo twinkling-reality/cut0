@@ -2,7 +2,7 @@
 import { Refused } from './api.js';
 import { letGo } from './answered.js';
 import { h } from './view.js';
-import { viewsRow } from './frame.js';
+import { viewsChanged, viewsRow } from './frame.js';
 import { sheet } from './live.js';
 import { lacksClips } from './model.js';
 import { PAGES } from './page-words.js';
@@ -10,7 +10,7 @@ import { markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { still } from './canvas.js';
 import {
-  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, cutPlace, rereadCut, preloadView, tasteChanged,
+  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, cutPlace, rereadCut, preloadView, tasteChanged, ideasChanged,
 } from './lazy-views.js';
 import { placeChanged, openPlace } from './one-place.js';
 import { readOnce, onceGone } from './claude-once.js';
@@ -32,7 +32,7 @@ const CLIPS_MS = 3000;
 const CLIPS_SHARE = 15; // and so many times as long as the last reading took: a large film is not read without end while its clips are measured
 const CLIPS_MOST_MS = 60000;
 // The pages a film is on again when they come back to it by its tab (tabs.js).
-const COMES_BACK = ['story', 'footage', 'settings'];
+const COMES_BACK = ['story', 'ideas', 'footage', 'settings'];
 const SEEN = 'cut0.seen';
 const LOOKED = 'cut0.film';
 
@@ -387,7 +387,13 @@ export function createLiveSync({
       if (msg.event === 'show' && (st.project || st.from)) return showFilm(d?.project);
       if (msg.event === 'waiting' && Array.isArray(d?.listens)) st.listensAll = d.listens;
       if (['event', 'call', 'jobs', 'resync'].includes(msg.event)) films.changed(!!st.chap.about, on.tabs.ids().some((id) => id !== st.project));
-      if (msg.event === 'places' && d?.mark) { const was = placesAt; placesAt = d.mark; if (was && was !== placesAt) tasteChanged(); }
+      if (msg.event === 'places' && d?.mark) {
+        const was = placesAt; const had = JSON.stringify(st.has);
+        placesAt = d.mark;
+        st.has = { ideas: Array.isArray(d.ideas) ? d.ideas : [], stories: Array.isArray(d.stories) ? d.stories : [] };
+        if (was && was !== placesAt) { tasteChanged(); ideasChanged(); }
+        if (had !== JSON.stringify(st.has)) { draw(); viewsChanged(); drawPhoneDock(); }
+      }
       if (!st.project) {
         if (st.from) { st.agents?.message(msg); return; }
         if (msg.event !== 'event') return;

@@ -36,6 +36,7 @@ import {
   openFaceCheck, closeFaceCheck, faceCheckOpen,
   openClipQuestions, closeClipQuestions, clipQuestionsOpen,
   openTaste, closeTaste, tasteOpen,
+  openIdeas, closeIdeas, ideasOpen,
   openingView, onViewLoadError, onViewOpened, warmSecondaryViews,
 } from './lazy-views.js';
 import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
@@ -87,7 +88,8 @@ const nothingYet = () => ({
   coming: null, // another film they pressed, while it is read for the first time
   back: null, // where they were in this one's cut, until it is there
 });
-const st = { gone: false, away: null, live: createLive(), listensAll: [], ...nothingYet() };
+// has: which films have tries, and which a told story (stream.mjs, places).
+const st = { gone: false, away: null, live: createLive(), listensAll: [], has: { ideas: [], stories: [] }, ...nothingYet() };
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && (p.status !== 'failed' || !!p.still); };
@@ -648,12 +650,18 @@ const VIEWS = {
   watch: { label: 'Watch', isOpen: watchOpen, close: closeWatch, open: (ver) => openWatch({ api, project: st.project, title: st.title, version: ver, closed: draw }) },
   'face-check': { label: 'Face Check', isOpen: faceCheckOpen, close: closeFaceCheck, open: () => openFaceCheck({ api, project: st.project, title: st.title, closed: () => goView('settings', 'analysed') }) },
   taste: { label: 'Taste', isOpen: tasteOpen, close: closeTaste, open: (at) => openTaste({ api: mac, at, film: goPlace, closed: draw }) },
+  ideas: { label: 'Ideas', isOpen: ideasOpen, close: closeIdeas, open: () => openIdeas({ api, project: st.project, title: st.title, film: goPlace, closed: draw }) },
   'clip-questions': { label: 'Clip Questions', isOpen: clipQuestionsOpen, close: closeClipQuestions, open: (from) => openClipQuestions({ api, project: st.project, title: st.title, nameOf: nameOfLane, closed: draw, back: () => { if (from) goView(from); } }) },
   'story-plan': { label: 'Plan', isOpen: () => st.writes, close: () => { st.writes = false; closeBefore(); draw(); }, open: () => { if (beforeStanding(st.project)) return; st.writes = true; draw(); firstFlow.readFirst().then(draw); } },
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) liveSync.reread(); } }) },
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
 };
-const ROW = ['story', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
+// A film whose tries are there has Ideas, and Story beside it only where somebody told one: of every other film Story stands in that place.
+const ROW = ['story', 'ideas', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
+function rowNow() {
+  const id = st.coming ?? st.project; const tries = st.has.ideas.includes(id);
+  return ROW.filter((p) => (p.id === 'ideas' ? tries : p.id !== 'story' || !tries || st.has.stories.includes(id)));
+}
 const ALL = [{ id: 'films', label: 'Films' }, { id: 'taste', label: 'Taste' }];
 const pageOf = (id) => (id === 'face-check' ? 'settings' : id === 'clip-questions' ? 'footage' : [...ROW, ...ALL].some((p) => p.id === id) ? id : 'film');
 // The run of questions about clips, and from which page it was opened: that one is there again after it.
@@ -717,7 +725,7 @@ function drawPhoneDock(activeId = currentViewId()) {
     phoneDockEl = h('nav', { class: 'phone-dock', 'aria-label': 'Mobile views', 'data-testid': 'phone-dock' });
     document.body.append(phoneDockEl);
   }
-  fill(phoneDockEl, ROW.map((t) => h('button', { class: `phone-dock-btn${pageOf(activeId) === t.id ? ' on' : ''}`, type: 'button', 'data-dock-view': t.id, 'aria-current': activeId === t.id ? 'page' : pageOf(activeId) === t.id ? 'true' : null, onclick: () => goView(t.id) },
+  fill(phoneDockEl, rowNow().map((t) => h('button', { class: `phone-dock-btn${pageOf(activeId) === t.id ? ' on' : ''}`, type: 'button', 'data-dock-view': t.id, 'aria-current': activeId === t.id ? 'page' : pageOf(activeId) === t.id ? 'true' : null, onclick: () => goView(t.id) },
     h('span', { text: t.label }))));
 }
 
@@ -769,7 +777,7 @@ async function askFromPlace(text, to) {
   return null;
 }
 
-setViews(ROW, (id) => goView(id), ALL);
+setViews(rowNow, (id) => goView(id), ALL);
 on.footage = () => goView('footage');
 on.first = () => firstFlow.firstAct();
 startOnce({ api: mac, project: () => (st.gone ? null : st.project), draw: () => draw(), film: () => { location.hash = ''; location.reload(); }, footage: () => firstFlow.firstAct(), changed: placeChanged });

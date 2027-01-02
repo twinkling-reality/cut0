@@ -63,7 +63,8 @@ import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
-import { readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
+import { inferProjectRoot, readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
+import { createTries } from './tries.mjs';
 import { keptInFilm } from './kept-in-film.mjs';
 import { foldersOf } from './agent-loop/connection.mjs';
 import { readSwitches } from './work-folders/settings.mjs';
@@ -270,6 +271,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
   let loop = null;
   let placesKept = null;
+  let triesTimer = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
     onStep: (...a) => { at = a; count.step(...a); meter?.step(...a); servers.apart?.at(a, count); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
@@ -575,8 +577,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // itself; it trades the link's one-time code for the session and reads the board with it.
   const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  const placePages = createPlacePages({ store });
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => ({ mark: placePages.mark(copiesMade) }), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
+  const tries = createTries({ rootOf: (id) => inferProjectRoot(store, id), projects: () => store.listProjects().map((p) => p.id), log, ...(opts.triesMs && { noneMs: opts.triesMs }) });
+  const placePages = createPlacePages({ store, tries });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => placePages.state(copiesMade), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   // Every film as a card, from the same reads its own page has.
@@ -612,7 +615,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const madeWork = opts.madePieces === false ? null : createMadeWork({ store, extractor, dataDir: realData, sourceOf: ingest.sourceOf, heavy, log });
   const clockWork = opts.clocks === false ? null : createClockWork({ store, heavy, log });
   let copiesMade = 0;
-  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, heavy, log, made: () => { copiesMade++; stream?.wake(['places']); }, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
+  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, tries, heavy, log, made: () => { copiesMade++; stream?.wake(['places']); }, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
+  // A movie that was sent is written into the film's folder by the chat it was sent in, and in no log: looked for every few seconds.
+  let triesAt = tries.written();
+  triesTimer = setInterval(() => { const at = tries.written(); if (at !== triesAt) { triesAt = at; stream.wake(['places']); placesKept?.soon(); } }, opts.triesMs ?? 5000);
+  triesTimer.unref();
   const sentViews = {
     route(p, q) {
       if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
@@ -821,6 +828,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await folderSongs.stop();
     await madeWork?.close();
     await clockWork?.close();
+    clearInterval(triesTimer);
     await placesKept?.close();
     await ingest.stop();
     extractor.closeWorkers?.();

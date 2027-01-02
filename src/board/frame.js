@@ -45,11 +45,12 @@ export function frameBar(el, fr, cmds, run, of) {
 // whichever page is current, and the bar and its marks are drawn round it, so no word ever moves. `under`: what
 // is in front belongs to that page and is not the page itself, so that its word goes back to it.
 // `all`: the pages of All Films, a row of their own while one of them is in front.
-let rows = [[]];
+// `list` may be a function, where what a film has decides which pages it has.
+let rows = () => [[]];
 let goView = () => {};
-export function setViews(list, go, all = []) { rows = [list, all]; goView = go; }
+export function setViews(list, go, all = []) { rows = () => [typeof list === 'function' ? list() : list, all]; goView = go; }
 export function viewsRow(here, under = false) {
-  const views = rows.find((r) => r.some((v) => v.id === here)) ?? rows[0];
+  const both = rows(); const views = both.find((r) => r.some((v) => v.id === here)) ?? both[0];
   if (views.length < 2) return null;
   const at = views.findIndex((v) => v.id === here);
   const step = (d) => { const v = views[at + d]; if (v) goView(v.id); };
@@ -60,6 +61,13 @@ export function viewsRow(here, under = false) {
     // The bar and its mark, out of the row's flow, placed on the word he is on (board.css).
     at < 0 ? null : h('i', { class: 'frame-view-bar', 'aria-hidden': 'true' }),
     at < 0 ? null : h('i', { class: 'frame-view-mark', 'aria-hidden': 'true' }, h('i', { class: 'tl' }), h('i', { class: 'tr' }), h('i', { class: 'bl' }), h('i', { class: 'br' })));
+}
+// What a film has decides which pages it has, so a row that stands is drawn again once that changed, on every page that is open.
+export function viewsChanged() {
+  for (const was of document.querySelectorAll('.frame-views')) {
+    const now = viewsRow(was.dataset.here, was.querySelector('.frame-view.here')?.getAttribute('aria-current') === 'true');
+    if (now) was.replaceWith(now);
+  }
 }
 // Q and E step along the row from the view in front (the last row in the page that is not going),
 // whatever view takes the other keys; not while typing.

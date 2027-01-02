@@ -4,8 +4,11 @@
 // `like`, and the reason that several of their words have in common), and it is told as that.
 //
 //   GET /api/board/places                   { films: [{ id, title }], liked: [way], turned_down: [way], loose: [word] }
-//   GET /api/board/places?project=<film>    { film, tries: [place], liked: [place], reasons: [{ id, where, liked, text, of }], ideas: [{ id, where, text, by, time }] }
+//   GET /api/board/places?project=<film>    { film, tries: [try], liked: [place], reasons: [{ id, where, liked, text, of }], ideas: [{ id, where, text, by, time }] }
 //
+//   try      of a film whose folder has a list of what was sent (tries.mjs), each of those; else each place they spoke of. It is a place with part,
+//            idea, told (what the agent wrote beside it), movies: [{ file, from_s, until_s, copy }], where it has more than one, also: the ids of
+//            those that were sent with it and have the same answer, and took_by: the id of their own answer, where they gave it in cut0
 //   way      { id, where, kinds, works: { text, by: "them" | "agent", theirs } | null, rule: { text, id, film, level } | null, places: [place], words: [word] }
 //            words: of theirs, with no place. rule: of what they turned down, the rule it would be, with its id, film and level where they made it one
 //   place    { id, film, liked, state, where, name, cut | file, from_s, until_s, said, why, by, theirs, steps, made, after, like, idea, time, kept, far, far_by, copy, clip }
@@ -27,6 +30,7 @@ import { cutsOf, placeNow, placesOf, samePlace } from './places.mjs';
 import { round6 } from './records.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { shotAt } from './sent-films.mjs';
+import { partOfTry, stretchOfTry, calledBy, saidHere, whereOfTry } from './tries.mjs';
 import { WHERE, whereAsked, whereSaid } from './where-in-film.mjs';
 import { theirs, wording } from './whose-words.mjs';
 
@@ -150,15 +154,31 @@ export function allWays(store) {
   return { films: [...films].map(([id, t]) => ({ id, title: t })), liked: sorted(liked), turned_down: sorted(noWays), loose: noes.filter((w) => !taken.has(w.id)).sort((a, b) => b.time.localeCompare(a.time)) };
 }
 
+// A movie they were sent, as the agent wrote it into the film's list. Of one it did not say what it is yet, the name of its file tells it.
+// What they said of it in cut0 itself stands after that, and how they took it, pressed by themselves, holds (tries.mjs saidHere).
+function sentTold(store, project, t, all, here) {
+  const movies = t.files.map((f) => { const at = stretchOfTry(f); return at && { ...at, copy: copyOf(placeKey(project, at), placeCopy(store, project, at)) }; }).filter(Boolean);
+  if (!movies.length) return null;
+  const same = (x) => x.n !== t.n && x.said.length > 0 && x.said[0].at === t.said[0]?.at;
+  const state = here?.took ?? t.answer ?? null;
+  return {
+    id: `m${t.n}`, n: t.n, film: project, liked: ['liked', 'yes'].includes(state), state, took_by: here?.took_by ?? null, where: whereOfTry(t), part: partOfTry(t), idea: t.idea ?? calledBy(t.files[0].file), named: !!t.idea, name: null,
+    file: movies[0].file, from_s: movies[0].from_s, until_s: movies[0].until_s, said: [...t.said.map((w, i) => ({ id: `m${t.n}-${i}`, text: w.text, time: w.at })), ...(here?.said ?? [])], told: t.told, why: null, by: null, theirs: null, steps: [], made: null,
+    after: t.after === null ? null : `m${t.after}`, like: t.like, time: t.at, kept: null, far: null, far_by: null, copy: movies[0].copy, clip: null, ...(movies.length > 1 ? { movies } : {}), also: all.filter(same).map((x) => `m${x.n}`),
+  };
+}
+
 // Every try at a place of one film, the first they spoke of first, with what they like that one could be built like, and what is about to be
 // made: the sentence an agent asked about before it began (like-before.mjs), as long as no try of that place came after it.
-export function triesOf(store, project) {
+export function triesOf(store, project, { sent = [] } = {}) {
   const cuts = cutsOf(store, project);
   const all = placesOf(store, project, { cuts });
   const over = allWays(store);
   const liked = over.liked.flatMap((w) => w.places.map((p) => ({ ...p, works: w.works }))).filter((p) => p.film !== project || p.liked);
   const of = new Map(liked.filter((p) => p.film === project).map((p) => [p.id, p]));
-  const tries = all.filter((p) => !p.common).map((p) => of.get(p.id) ?? placeTold(store, project, p, { cuts })).sort((a, b) => a.time.localeCompare(b.time) || a.from_s - b.from_s);
+  const spoken = () => all.filter((p) => !p.common).map((p) => of.get(p.id) ?? placeTold(store, project, p, { cuts })).sort((a, b) => a.time.localeCompare(b.time) || a.from_s - b.from_s);
+  const here = sent.length ? saidHere(store, project) : null;
+  const tries = sent.length ? sent.map((t) => sentTold(store, project, t, sent, here.get(t.n))).filter(Boolean) : spoken();
   const last = new Map();
   for (const t of tries) last.set(t.where, t.time);
   const ideas = [];
@@ -174,11 +194,14 @@ export function triesOf(store, project) {
   };
 }
 
-export function createPlacePages({ store }) {
+// tries: what each film's folder has of what was sent ({ of(project), written() }, tries.mjs).
+export function createPlacePages({ store, tries = null }) {
   const last = store.db.prepare('SELECT (SELECT max(event) FROM precedents) AS said, (SELECT max(event) FROM level_records) AS kept');
+  const told = store.db.prepare("SELECT DISTINCT project FROM story_ways WHERE status = 'standing'");
   return {
-    // Moves with each word of theirs, with what is kept or written down of a place, and as a copy of one is there (`copies` so far).
-    mark(copies = 0) { const { said, kept } = last.get(); return `${said ?? 0}-${kept ?? 0}-${copies}`; },
+    // mark: moves with each word of theirs, with what is kept or written down of a place, as a copy of one is there (`copies` so far), and with what
+    // was sent. ideas: the films that have tries; stories: those somebody told a story of. By these the page knows which of its pages a film has.
+    state(copies = 0) { const { said, kept } = last.get(); return { mark: `${said ?? 0}-${kept ?? 0}-${copies}-${tries?.written() ?? 0}`, ideas: tries?.films() ?? [], stories: told.all().map((r) => r.project) }; },
     route(p, query) {
       if (p !== '/api/board/places') return undefined;
       const bad = [...query.keys()].find((k) => k !== 'project');
@@ -187,7 +210,7 @@ export function createPlacePages({ store }) {
       if (project === null) return allWays(store);
       checkProjectId(project, 'project');
       store.needProject(project);
-      return triesOf(store, project);
+      return triesOf(store, project, { sent: tries?.of(project) ?? [] });
     },
   };
 }

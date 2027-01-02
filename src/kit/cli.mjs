@@ -160,7 +160,7 @@ function fromRecords(a, usual, ask) {
   let store = null; try { store = openStore(file, { readOnly: true }); return ask(store); } catch { return null; } finally { store?.close(); }
 }
 // The commands that go by the lists of the film.
-const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used'];
+const BY_ITS_LISTS = ['song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'export', 'used', 'shown'];
 
 // What went wrong, in one line and with no trace of the program. Somebody waits for every one of these commands, so what
 // they make is made on all cores that are free, behind the apps in front (withQos, media.mjs).
@@ -349,6 +349,14 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
       const out = await handOver(dir, { name: typeof a.name === 'string' ? a.name : null, text, movie: typeof a.file === 'string' ? a.file : null, store, project });
       const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null;
       emit(a, id ? { ...out, version: id, line: `${out.line}\nIn cut0 it is ${id}.` } : out);
+      return 0;
+    }
+
+    if (sub === 'shown') {
+      const { shownIn } = await import('./shown.mjs');
+      const set = Object.fromEntries(['try', 'part', 'idea', 'answer', 'after', 'like'].filter((k) => a[k] !== undefined).map((k) => { if (a[k] === true || a[k] === '') throw new Said(`--${k} needs something after it. cut0 kit shown --help says what.`); return [k, String(a[k])]; }));
+      if (a.chat === true) throw new Said('Say which chat: --chat <its id>.');
+      emit(a, await shownIn(args[0] ?? '.', { chat: typeof a.chat === 'string' ? a.chat : undefined, set }));
       return 0;
     }
 

@@ -426,6 +426,13 @@ and nothing more. A split edit (sound and picture cut at different times, as in 
 L-cut) cannot be exported: say so in your answer rather than export the same ranges twice. After
 three exports of a run refused for the owner's noes, the run ends and asks the owner.
 
+## Movies you send in the chat
+
+After you sent a movie of a part, and again after they answered: `cut0 kit shown . --part "<part>" --idea "<what it tries>" --answer liked|yes|partly|no`.
+Every try stands then on their page Ideas, beside the ones before it, with what they said. Before you make the next one, read
+`cut0.tries.json` in the film's folder: what of this part they liked last, and what they said no to. Build it like the one they liked, and say in
+one line what is different. `--after <n>` where it came out of a try of another idea.
+
 ## Show the person footage in the chat
 
 Call `show_footage` every time you would make a contact sheet, a grid of frames or a screenshot: give a few `clips`
