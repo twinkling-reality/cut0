@@ -334,10 +334,24 @@ export const toReadSaid = (n) => (n ? `${toRead(n)} for who is in ${n === 1 ? 'i
 const kept = forgettable();
 const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), someone: Object.freeze([]), seenBy: () => [], looked: () => null, named: () => new Map(), letters: () => new Map(), byLetter: () => null, byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], numbered: () => null, at: () => null });
 
+// Every read of a film asks for it, and it counts every face: so it is counted once for as long as the log stands still.
+const marked = forgettable();
 function mark(store, project) {
+  const upTo = facesUpTo(store, project);
+  const { id, hash } = store.head();
+  const at = `${id}:${hash}:${upTo}`;
+  let all = marked.get(store.db);
+  if (!all) marked.set(store.db, (all = new Map()));
+  const was = all.get(project);
+  if (was?.at === at) return was.mark;
+  const now = markNow(store, project, upTo);
+  all.set(project, { at, mark: now });
+  return now;
+}
+function markNow(store, project, upTo) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
   return [
-    of(facesAnd(['fcp.file', 'meta.taken']), project, facesUpTo(store, project)),
+    of(facesAnd(['fcp.file', 'meta.taken']), project, upTo),
     of('SELECT MAX(event) AS m, COUNT(*) AS c FROM holds'), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM assets'),
     of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project),
   ].join('|');
