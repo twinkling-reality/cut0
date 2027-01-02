@@ -147,18 +147,21 @@ test('what was stopped for somebody who waits is made a little later with all th
   assert.deepEqual([copies, said], [[5, 3, 1, 4].map((n) => `tries/try-${n}.mp4`), ['a place of harbour could not be kept: stopped: memory']]);
 });
 
-test('one that has to make room each time comes after the others, and is left after a few times', async (t) => {
-  for (const why of ['mac', 'turn']) {
-    const f = made(t); const tries = sentToo(f, 4); const said = []; const begun = [];
-    // The newest of them comes first, and never gets through.
-    const make = async (movie, to, o) => { begun.push(o.more.in_file); if (o.more.in_file === 'tries/try-4.mp4') throw Object.assign(new Error(`stopped: ${why}`), { over: { why } }); return bare(movie, to, o); };
-    const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir, tries, make, log: (l) => said.push(l), afterMs: 5, waitMs: 5 });
-    t.after(() => keeper.close());
-    keeper.begin(5);
-    await waitFor(() => said.length === 1, { timeoutMs: 10000 });
-    await new Promise((r) => { setTimeout(r, 60); });
-    assert.deepEqual([begun, said], [[4, 3, 2, 1, 4, 4].map((n) => `tries/try-${n}.mp4`), [`a place of harbour could not be kept: stopped: ${why}`]]);
-  }
+test('one that has to make room each time comes after the others, less and less often, and is made once there is room', async (t) => {
+  const f = made(t); const tries = sentToo(f, 4); const said = []; const begun = []; let room = false;
+  // The newest of them comes first, and does not get through.
+  const make = async (movie, to, o) => { begun.push([o.more.in_file, Date.now()]); if (o.more.in_file === 'tries/try-4.mp4' && !room) throw Object.assign(new Error('stopped: mac'), { over: { why: 'mac' } }); return bare(movie, to, o); };
+  const copies = []; const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir, tries, make, log: (l) => said.push(l), made: (x) => copies.push(x.place.file), afterMs: 5, waitMs: 20 });
+  t.after(() => keeper.close());
+  keeper.begin(5);
+  await waitFor(() => begun.length === 8, { timeoutMs: 10000 });
+  assert.deepEqual([begun.map(([file]) => file), said], [[4, 3, 2, 1, 4, 4, 4, 4].map((n) => `tries/try-${n}.mp4`), []]);
+  const [second, , , last] = begun.slice(4).map(([, at]) => at);
+  assert.ok(last - second >= 40 + 80 + 160 - 10, `${last - second} ms`);
+  // Something new is said: nobody waits for that long wait to end.
+  room = true; const at = Date.now(); keeper.soon();
+  await waitFor(() => copies.length === 4, { timeoutMs: 10000 });
+  assert.ok(Date.now() - at < 300, `${Date.now() - at} ms`);
 });
 
 test('a film whose folder is away keeps its copies, however long it is, and what was taken back goes once its movie is there', async (t) => {

@@ -3,8 +3,8 @@
 //
 // One is made at a time, behind the gate for heavy work and after all else that waits. What cannot be made now, as its movie is not there, is
 // looked for again at the next start and when something new is said. One that was stopped for somebody who waits comes again a minute later, after
-// the others; where that happens each time it is one of those that cannot be made now. A place they like never goes by itself; of those turned
-// down the oldest go where all of them take too much room.
+// the others, and after a longer and longer while where that happens again. A place they like never goes by itself; of those turned down the
+// oldest go where all of them take too much room.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
@@ -22,7 +22,6 @@ const LEFT_MS = 30 * 24 * 3600 * 1000;
 const WAIT_MS = 60000;
 // Why the gate stopped a job (heavy/gate.mjs) that is no fault of the job: it made room, or the Mac was short of memory.
 const NOT_ITS_OWN = new Set(['turn', 'mac']);
-const STOPS = 3;
 const KEY = /^[0-9a-f]{24}$/;
 
 const sizeOf = (dir) => { let n = 0; try { for (const f of fs.readdirSync(dir)) n += fs.statSync(path.join(dir, f)).size; } catch { /* gone meanwhile */ } return n; };
@@ -35,7 +34,7 @@ export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGa
   const stopped = new Map(); // key -> how often it had to make room, in this run
   const stop = new AbortController();
   const faults = new Map(); // project -> what was said of it last, where its places could not be read
-  let seen = null; let timer = null; let busy = null; let first = true; let begun = false;
+  let seen = null; let timer = null; let due = 0; let busy = null; let first = true; let begun = false;
   const newest = () => ({ ...store.db.prepare("SELECT (SELECT coalesce(max(event), 0) FROM precedents) AS said, (SELECT coalesce(max(event), 0) FROM level_records WHERE kind = 'reference') AS written").get(), sent: tries?.written() ?? 0 });
 
   const short = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 200);
@@ -108,9 +107,7 @@ export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGa
       try { if (await one(x)) { n++; made(x); } } catch (e) {
         if (stop.signal.aborted) return n;
         // Stopped, and not by what it took itself: its turn comes again with the next look, which is a whole one.
-        const made_room = e?.over ? NOT_ITS_OWN.has(e.over.why) : e?.name === 'AbortError';
-        if (made_room) stopped.set(x.key, stops(x) + 1);
-        if (made_room && stops(x) < STOPS) { seen = null; soon(waitMs); return n; }
+        if (e?.over ? NOT_ITS_OWN.has(e.over.why) : e?.name === 'AbortError') { stopped.set(x.key, stops(x) + 1); seen = null; soon(Math.min(waitMs * 2 ** (stops(x) - 1), AGAIN_MS)); return n; }
         failed.set(x.key, now());
         log(`a place of ${x.project} could not be kept: ${short(e)}`);
       }
@@ -127,8 +124,14 @@ export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGa
     })().catch((e) => { log(`the places of the films could not be looked at: ${short(e)}`); return 0; }).finally(() => { busy = null; });
     return busy;
   }
-  // Something may be new: looked at a little later, once for all that comes together. Before the first look (begin) nobody needs to say so.
-  function soon(ms = afterMs) { if (stop.signal.aborted || timer || !begun) return; timer = setTimeout(() => { timer = null; const was = busy; go().then(() => { if (was) soon(ms); }); }, ms); timer.unref?.(); }
+  // Something may be new: looked at a little later, once for all that comes together, and sooner than a look that was put off for longer. Before the
+  // first look (begin) nobody needs to say so.
+  function soon(ms = afterMs) {
+    const at = Date.now() + ms;
+    if (stop.signal.aborted || !begun || (timer && due <= at)) return;
+    clearTimeout(timer); due = at;
+    timer = setTimeout(() => { timer = null; const was = busy; go().then(() => { if (was) soon(ms); }); }, ms); timer.unref?.();
+  }
   return {
     dir, go, soon,
     // The first look comes so much later, when cut0 has its start behind it.
