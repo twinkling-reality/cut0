@@ -188,6 +188,15 @@ test('while cut0 still listens the page says so, then opens what it found, or th
     await wait("return document.querySelector('.grp-strip.open') && !document.querySelector('[data-section=learned]');");
     assert.equal(await words(), '');
   });
+  // Whoever did not ask for it sees no heading that comes and goes again.
+  Object.assign(learned, { entries: [], looking: true });
+  await page(learned, '?rule=first', async ({ ev, wait }) => {
+    await wait("return document.querySelector('.grp-strip.open');");
+    await pause(1200);
+    assert.equal(await ev("return document.querySelectorAll('[data-section=learned]').length;"), 0);
+    Object.assign(learned, { entries: [found], looking: false });
+    await wait("return document.querySelector('[data-section=learned]');");
+  });
 });
 
 test('every version has its name under the line, clear of the next, and each break its own', { skip, timeout: 240000 }, async () => {

@@ -127,7 +127,7 @@ test('the film page plays the newest cut, with what was said of it, what is like
   await ev('document.querySelector("[data-act=like]").click()');
   await liked(true);
   await becomes(() => keptShots(d.store, 'made').map((k) => [k.asset, k.in_s, k.out_s]), [[lake.asset, 0, 2]]);
-  assert.deepEqual(await comments(), ['0:00 too long', '0:03 + *']);
+  await becomes(comments, ['0:00 too long', '0:03 + *']);
 
   // What he types stays while the page draws itself again, and is said of the shot in hand.
   await key('/');

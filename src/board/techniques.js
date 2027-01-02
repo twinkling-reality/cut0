@@ -338,10 +338,11 @@ function sections() {
   const all = T.lists.reduce((n, l) => n + l.items.length, 0);
   return [{ key: 'techniques', heading: 'Techniques', count: all || null, rows, empty: T.concepts && !T.said && !rows.length ? 'Not Analysed Yet' : null }];
 }
-// The rules' headings, as drawn with no more of a long one than its window, and Learned where there is something.
-function ruleSections(whole = false) {
+// The rules' headings, as drawn with no more of a long one than its window, and Learned where there is something. While it is only being looked for
+// it is there for whoever stands on it: a heading that comes and goes again says nothing.
+function ruleSections(whole = false, on = T.open) {
   const all = T.rules.sections().map((s) => (!whole && s.key === T.page.open ? T.rules.window(s, T.open) : s));
-  const learned = T.learned.there() ? [{ key: LEARNED, heading: 'Learned', count: T.learned.count() || null, alone: true }] : [];
+  const learned = T.learned.count() || (on === LEARNED && T.learned.there()) ? [{ key: LEARNED, heading: 'Learned', count: T.learned.count() || null, alone: true }] : [];
   // The first suggestion to come while he is here stands under all of them, so that nothing moves.
   const under = all.length > 1 && all.at(-1).key === 'suggested' ? all.length - 1 : all.length;
   return [...all.slice(0, under), ...learned, ...all.slice(under)];
@@ -1243,7 +1244,7 @@ function goRule(key) {
   T.page.draw();
 }
 function standOn(key) {
-  const all = ruleSections(true).map((s) => ({ key: s.key, rows: s.alone ? [s.key] : s.rows.filter((r) => !r.skip).map((r) => r.key) }));
+  const all = ruleSections(true, key).map((s) => ({ key: s.key, rows: s.alone ? [s.key] : s.rows.filter((r) => !r.skip).map((r) => r.key) }));
   const s = all.find((x) => x.rows.includes(key)) ?? all.find((x) => x.rows.length);
   T.open = null;
   if (!s) return T.page.stand(null, all[0]?.key ?? null, T.room);

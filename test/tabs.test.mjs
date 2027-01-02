@@ -232,7 +232,8 @@ test('back in a film they are at the second of the cut they left, with the note 
   const chrome = await launchChrome();
   t.after(() => chrome.close());
   const p = await openPage(chrome, d.bootstrap.replace('/#', '/?project=harbour#'), { width: 1440, height: 900, hash: '', pictures: false });
-  const at = () => p.ev("const v = document.querySelector('.cut video'); return v && v.readyState >= 2 && !v.seeking ? { on: document.querySelector('.cut .tab.on').textContent.trim(), t: Math.round(v.currentTime), note: document.querySelector('.cut-field').value } : null");
+  // The tab of a pressed film is in front at once, and until that film is read the one before it stands under it.
+  const at = () => p.ev("const v = document.querySelector('.cut video'); return v && v.readyState >= 2 && !v.seeking && !document.querySelector('.coming') ? { on: document.querySelector('.cut .tab.on').textContent.trim(), t: Math.round(v.currentTime), note: document.querySelector('.cut-field').value } : null");
   const until = async (what, f) => { let s = null; for (let i = 0; i < 300; i++) { s = await at().catch(() => null); if (s && f(s)) return s; await pause(60); } return assert.fail(`${what}: ${JSON.stringify(s)}`); };
   const go = (id) => p.pressOn(`[...document.querySelectorAll('.tab[data-tab="${id}"] .tab-go')].find((e) => e.checkVisibility() && !e.closest('.leaving'))`, 0);
   await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([{ id: 'harbour' }, { id: 'island' }])); location.reload();").catch(() => {});
