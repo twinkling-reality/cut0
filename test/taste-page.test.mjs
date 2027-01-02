@@ -224,6 +224,19 @@ test('a shot they keep for all their films without a word, and a reason read in 
   await p.key('Return');
   s = await until('their words', (x) => x.why?.includes('Your words'));
   assert.equal(s.why, 'It is fun when the picture dancesYour wordsCorrect');
+  // Said better, that takes the place of it, and an empty field takes it back: no two of them stand.
+  const standing = () => d.store.listPrecedents({ project: 'harbour', status: 'standing', kind: ['note'] }).filter((x) => x.origin?.startsWith('works:')).map((x) => x.words.text);
+  await press('Correct');
+  await p.ev('document.activeElement.select()');
+  await p.type('The picture dances');
+  await p.key('Return');
+  await until('said better', (x) => x.why === 'The picture dancesYour wordsCorrect');
+  assert.deepEqual(standing(), ['The picture dances']);
+  await press('Correct');
+  await p.ev("const f = document.activeElement; f.value = ''");
+  await press('Save');
+  await until('the reading again', (x) => x.why === `${BEAT}Read by an agentCorrect`);
+  assert.deepEqual(standing(), []);
   await press('Moment, The Harbour');
   s = await until('the shot', (x) => x.title === 'Moment');
   assert.deepEqual([s.why, s.said, s.on], ['Add Reason', [], ['All Films']]);

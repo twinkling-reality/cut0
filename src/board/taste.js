@@ -204,7 +204,7 @@ function waysRoom(page, { api, film: goFilm }) {
   }
   // The sentence beside a place: what makes it work, or why it did not. Of what several tries were turned down for it is that reason, and not the
   // one of the try in hand.
-  const sentence = ({ w, p }) => (w.rule || !p ? { id: w.id, film: w.rule?.film ?? w.words[0]?.film, liked: !w.rule, text: w.works?.text ?? null, theirs: w.works?.theirs ?? null }
+  const sentence = ({ w, p }) => (w.rule || !p ? { id: w.id, film: w.rule?.film ?? w.words[0]?.film, liked: !w.rule, text: w.works?.text ?? null, theirs: w.works?.theirs ?? null, own: w.works?.theirs ?? null }
     : { id: p.id, film: p.film, liked: p.liked, text: p.why ?? w.works?.text ?? null, theirs: p.theirs ?? (p.why ? null : w.works?.theirs ?? null), own: p.theirs });
   function edit(s) {
     R.edit = { of: s.id };
