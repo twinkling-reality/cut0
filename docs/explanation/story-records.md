@@ -356,8 +356,12 @@ that nobody passed on is not there, so it never says that they liked nothing. Pl
 model is asked, and nothing is held up by it.
 
 What they said without a yes or a no is in it under `also_said`. A no that says only how bad it was comes after all that say why, and a sentence written
-down twice is told and counted once. Praise of another film of theirs is no yes to this one. Where the film keeps its tries (`cut0.tries.json`), `tried` has how many were made
-for that place and how they took them, the last one they liked, to hold the next one against, and the nearest of the others. A no then says of which try it was.
+down twice is told and counted once. Praise of another film of theirs is no yes to this one.
+
+Where the film keeps its tries (`cut0.tries.json`), `tried` has how many were made for that place and how they took them, the last one they liked, to hold
+the next one against, and every idea tried there with what they said to it. All of them, because an idea comes back in other words: "everybody in one
+picture" has no word in common with "the last table". cut0 finds only words. Whoever is about to make something reads the list, says which of them it
+repeats, and what is different now.
 
 Of each place they liked or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
 and the one they spoke of goes. In that copy it measures what happens (`src/place-shape.mjs`): where the camera comes closer and how near it is at the end, where one picture

@@ -63,7 +63,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   your question as `context`: the next chat has both.
 - Before you make an opening, a change from one part to the next, an ending or a whole cut, ask `taste` with one sentence
   of it. Build on what made the one they liked work, not on how it looked. Where yours comes near something they turned down, do it otherwise, or
-  say when you show it what is different now. Where they liked nothing of the kind yet, show something small first.
+  say when you show it what is different now. `tried.ideas` has every idea already tried for that place: read them all, for yours may be one of
+  them in other words. Where they liked nothing of the kind yet, show something small first.
 - Before you make a version of a part, see `cut0://so-far/<project>/tried`: what was tried and why it was dropped. Try with
   `cut0 kit try`, with `--why` and their words in `--asked`, so that the next chat knows of it. Where they said no to something
   like it, it says so before you change the list, by the words alone. Then try another way, unless they ask for it again.
