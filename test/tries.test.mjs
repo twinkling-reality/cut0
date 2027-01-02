@@ -83,6 +83,19 @@ test('run again it adds what came since, and leaves what was written and taken o
   await assert.rejects(f.shown({ set: { after: '2' } }), /no other try 2/);
 });
 
+test('what is written into the file while the movies are looked at stays in it', async () => {
+  const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, 'too slow')]);
+  await f.shown({ set: { idea: 'The Boat First' } });
+  f.say(...sent(9, [`${f.film}/renders/opening-1.mp4`], 'Lighter.'), typed(10, 'better'));
+  let looked = 0;
+  const more = await f.shown({ set: { idea: 'Light' }, probe: async () => {
+    // By hand, or by another chat, in the middle of it.
+    if (!looked++) { const file = readTries(f.film); file.tries[0].answer = 'partly'; file.tries[0].said[0].text = 'too slow, but the boat is good'; writeTries(f.film, file); }
+    return { format: { duration: '12.5' } };
+  } });
+  assert.deepEqual([more.added, looked, f.tries().map((t) => [t.n, t.idea, t.answer, words(t)])], [[2], 2, [[1, 'The Boat First', 'partly', ['too slow, but the boat is good']], [2, 'Light', null, ['better']]]]);
+});
+
 test('a file that is put right by hand is read as far as it can be, and never written over where it is broken', async () => {
   const f = made(() => [typed(0, 'hello')]);
   assert.deepEqual([(await f.shown()).tries, fs.existsSync(path.join(f.film, TRIES_FILE))], [0, false], 'nothing was sent: no file for it');

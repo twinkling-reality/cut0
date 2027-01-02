@@ -84,12 +84,15 @@ function read(t, i, wrong) {
 // { tries, chats, wrong, there }: the first that was sent first. What of it cannot be read is in wrong, and the rest is there: whoever writes the
 // file anew writes only what was read, so with something in wrong it is not to be written. A file that is no JSON, or that may not be read now,
 // throws.
-export function readTries(root) {
-  let text = null;
-  try { text = fs.readFileSync(path.join(root, TRIES_FILE), 'utf8'); } catch (e) {
+export function triesText(root) {
+  try { return fs.readFileSync(path.join(root, TRIES_FILE), 'utf8'); } catch (e) {
     if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`${TRIES_FILE} cannot be read: ${e.code ?? e.message}.`);
-    return { tries: [], chats: {}, wrong: [], there: false };
+    return null;
   }
+}
+export function readTries(root) {
+  const text = triesText(root);
+  if (text === null) return { tries: [], chats: {}, wrong: [], there: false };
   let given;
   try { given = JSON.parse(text); } catch (e) { throw new Error(`${TRIES_FILE} is no JSON any more: ${e.message}. Put it right first.`); }
   const wrong = []; const all = isObj(given) ? given : {};

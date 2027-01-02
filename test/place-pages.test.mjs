@@ -109,6 +109,16 @@ test('what they turned down stands by its reason, with the tries cut0 knows a pl
   assert.deepEqual(rule(), [false, 'harbour', null]);
 });
 
+test('a reason read in two films, and made a rule in the first, is of its own film in each: what they say of it there stands there', (t) => {
+  const { one, two, store, say, write, press } = films(t);
+  const [a, b] = [one, two].map((f) => write(f, NOWHERE, { said: [say(f, { verdict: 'no', text: 'suddenly there is a boat', topics: ['transition'] }), say(f, { verdict: 'no', text: 'no reason at all to go there', topics: ['transition'] })] }));
+  const way = (id) => allWays(store).turned_down.find((w) => w.id === id);
+  press({ op: 'rule', project: way(a).film, text: way(a).rule.text, level: 'person' });
+  assert.deepEqual([a, b].map((id) => [way(id).film, way(id).rule.film]), [['harbour', 'harbour'], ['island', 'harbour']]);
+  press({ op: 'precedent', project: way(b).film, kind: 'note', scope: 'item', text: 'It comes out of nothing', question: 'Why not?', origin: `works:${b}` });
+  assert.deepEqual([a, b].map((id) => way(id).works.by), ['agent', 'them']);
+});
+
 test('a word about another film stands with that film\'s place, and says in which film they said it', (t) => {
   const { two, store, radio } = films(t);
   const again = two.relay({ film: 'harbour', verdict: 'yes', text: 'the radio in the opening of the harbour is still the best' }).items[0].id;

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sentHere } from '../claude-code/shown.mjs';
-import { ANSWERS, MOVIE, TRIES_FILE, readTries, stretchOfTry, writeTries } from '../tries.mjs';
+import { ANSWERS, MOVIE, TRIES_FILE, readTries, stretchOfTry, triesText, writeTries } from '../tries.mjs';
 import { probeMedia } from './render-part.mjs';
 
 const SILENT_MS = 30 * 60000;
@@ -44,7 +44,7 @@ export function addShown({ tries, chats }, { chat, read_to, events }, fileOf) {
 // set: { try, part, idea, answer, after, like }, what the agent says of one of them: of the newest where no number is given.
 export async function shownIn(dir, { env = process.env, records, chat, set = {}, probe = probeMedia } = {}) {
   const root = path.resolve(dir); const at = real(root);
-  const had = readTries(root); const all = { tries: had.tries, chats: { ...had.chats } };
+  const text = triesText(root); const had = readTries(root); const all = { tries: had.tries, chats: { ...had.chats } };
   if (had.wrong.length) throw new Error([`${TRIES_FILE} cannot be read in ${count(had.wrong.length, 'place')}, so nothing was written into it. Put it right and run this again:`, ...had.wrong.slice(0, MOST_WRONG).map((w) => `  ${w.n ? `Try ${w.n}` : w.field}: ${w.fix}`), ...(had.wrong.length > MOST_WRONG ? [`  and ${had.wrong.length - MOST_WRONG} more`] : [])].join('\n'));
   const of = chat ?? env.CLAUDE_CODE_SESSION_ID;
   const here = sentHere({ env, ...(records ? { root: records } : {}), chat: of, since: all.chats[of]?.read_to ?? null });
@@ -65,6 +65,8 @@ export async function shownIn(dir, { env = process.env, records, chat, set = {},
       t[k] = k === 'after' ? Number(v) : String(v).trim() || null;
     }
   }
+  // Written by hand or from another chat while the movies were looked at: from the start, with what stands there now.
+  if (triesText(root) !== text) return shownIn(dir, { env, records, chat, set, probe });
   // Nothing was sent, and nothing is there: no file for it.
   if (all.tries.length || had.there) writeTries(root, all);
   const open = all.tries.filter((t) => !t.idea).map((t) => t.n); const whole = all.tries.filter((t) => !t.files.some(stretchOfTry)).map((t) => t.n);

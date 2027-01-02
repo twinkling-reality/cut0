@@ -130,7 +130,7 @@ export function allWays(store) {
     // Made a rule as an agent read it, it is that rule still where they put the reason in their own words since.
     const stands = as ? rules.find((x) => [r.why, r.read].some((t) => t && x.words.includes(plain(t)))) ?? null : null;
     return {
-      id: r?.id ?? told[0].id, where, kinds: WHERE.filter((w) => w === where || told.some((p) => p.where === w)), works: one ? { text: one.why, by: one.theirs ? 'them' : 'agent', theirs: one.theirs ?? null } : null,
+      id: r?.id ?? told[0].id, film: r?.film ?? told[0].film, where, kinds: WHERE.filter((w) => w === where || told.some((p) => p.where === w)), works: one ? { text: one.why, by: one.theirs ? 'them' : 'agent', theirs: one.theirs ?? null } : null,
       rule: as ? { text: as, id: stands?.id ?? null, film: stands?.film ?? r.film, level: stands?.level ?? null } : null, places: told, words: (r?.said ?? []).filter((w) => !had.has(w.id)).map((w) => word(w, r.film)),
     };
   };
