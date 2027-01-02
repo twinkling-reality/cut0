@@ -39,6 +39,7 @@ import { songsInCut } from './as-agreed.mjs';
 import { forAll } from './loved.mjs';
 import { songNames } from './story-plan.mjs';
 import { clipOfRow, inferProjectRoot, partsKept, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
+import { undoneIn } from './undone.mjs';
 import { begunIn } from './work-folders/begun.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { wording } from './whose-words.mjs';
@@ -175,7 +176,9 @@ export function createFilmCut({ store, followed = null }) {
     const said = saidOf(project, tl, film.replies ?? [], (n) => from.cut(n));
     // The words about a shot it lost stand with that shot, and so does the reply to them.
     const repliedIn = (x) => said.find((n) => n.reply && (n.id === x.id || x.said?.includes(n.id)));
-    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut })(withWhys(from, project, film, shotsOfCut(tl)), songsInCut(store, project, tl), { self: [film.name], heard: tl.voices });
+    // What they had taken out before and is back, in the cut that goes on, unless they were told why under their own words.
+    const back = film.name === current ? undoneIn(store, project, { root: from.root, name: film.name, reader: OWNER_READER }).undone.filter((x) => x.axis === 'in' && x.clip && !(film.replies ?? []).some((r) => r.note === x.id)) : [];
+    const before = beforeLaid(store, project, OWNER_READER, { root: from.root, cutOf: from.cut })(withWhys(from, project, film, shotsOfCut(tl)), songsInCut(store, project, tl), { self: [film.name], heard: tl.voices, back });
     return {
       project,
       newest: current,

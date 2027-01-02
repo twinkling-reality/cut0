@@ -7,6 +7,7 @@
 //             theirs where the person put it there and nobody is asked why
 //     songs   [{ asset | null, name, at_s }]
 //     heard   [{ asset, in_s, at_s, end_s }], where the sound of a clip is laid beside the pictures, where that is known
+//     back    what they had taken out of an earlier cut and is in this one again, as undone.mjs has it, where that was looked for
 //     self    what the cut itself is called, so that a no to it is not said of it again
 //   toldTo(out)                                    the same as an answer to an agent has it
 //   seenBy(out)                                    the same for the person: at most four short lines, and behind them each place
@@ -21,6 +22,7 @@ import { saidOfSongs } from './as-agreed.mjs';
 import { comesAgain, timesSaid } from './clip-comes-again.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { OWNER_READER } from './footage/common.mjs';
+import { rowsOf } from './places.mjs';
 import { unlookedChecker } from './happenings.mjs';
 import { momentsIn as momentsSaid, standingOf } from './moments-said.mjs';
 import { momentsIn as momentsFound } from './moments-read.mjs';
@@ -84,11 +86,11 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
   const oneMoment = (a, b) => (one(a.asset) !== one(b.asset) ? null : moments().get(one(a.asset))?.find((m) => [a, b].every((s) => Math.min(m.after.to_s, s.out_s) - Math.max(m.before.from_s, s.in_s) > 0)) ?? null);
   const goesOn = (a, b) => one(a.asset) === one(b.asset) && Math.abs(b.in_s - a.out_s) <= ON_S;
 
-  return (given, songs = [], { self = [], heard = [] } = {}) => {
+  return (given, songs = [], { self = [], heard = [], back = [] } = {}) => {
     const shots = given.filter((s) => s.asset && store.heldOf(s.asset) !== true).map((s, i) => ({ ...s, n: s.n ?? i + 1 })); const at = (s) => ({ shot: s.n, at_s: s.at_s ?? null, ...(s.name ? { name: s.name } : {}), ...(s.part ? { part: s.part } : {}) });
     const none = shots.filter((s, i) => i && !s.theirs && !givesCause(s.why) && !goesOn(shots[i - 1], s) && !oneMoment(shots[i - 1], s) && !linked()(shots[i - 1], s));
     const videos = shots.filter((s) => typeOf(s.asset) === 'video'); const still = videos.filter((s) => !inMotion(s));
-    const said = [...songsIn(songs), ...momentsIn(shots), ...noes()(shots, self)]; const unlooked = looked()(shots.map((s) => s.asset)); const again = comesAgain(shots, one, heard);
+    const said = [...back.map((x) => ({ what: 'moment', says: 'no', back: true, clip: x.clip.asset, in_s: x.clip.in_s, out_s: x.clip.out_s, text: x.text, ...(x.by ? { by: x.by } : {}), id: x.id, time: x.time, shot: x.shot, at_s: x.at_s })), ...songsIn(songs), ...momentsIn(shots).filter((x) => !back.some((b) => b.id === x.id)), ...noes()(shots, self)]; const unlooked = looked()(shots.map((s) => s.asset)); const again = comesAgain(shots, one, heard);
     if (!none.length && !still.length && !said.length && !unlooked && !again.length) return null;
     return { shots: shots.length, cause: { none: none.length, of: shots.filter((s) => !s.theirs).length, at: none.map(at), ...(none.length ? linksLeft(linked()) : {}) }, still: { shots: still.length, of: videos.length, clips: new Set(still.map((s) => one(s.asset))).size, unlooked: unlooked ? looked()(still.map((s) => s.asset))?.shots ?? 0 : 0, at: still.map(at) }, ...(again.length ? { again } : {}), said, unlooked: unlooked && { shots: unlooked.shots, of: unlooked.of, clips: unlooked.clips } };
   };
@@ -108,14 +110,17 @@ export function beforeLaid(store, project, reader = OWNER_READER, { root = null,
 // ---------- versions and cuts they said no to ----------
 
 const HALF = 0.5; const FEW_SHOTS = 2;
+const WHOLE_S = 120; // a cut that is longer is a film, and has more in it than the one thing a sentence was of
 const mostly = (a, b, one) => one(a.asset) === one(b.asset) && Math.min(a.out_s, b.out_s) - Math.max(a.in_s, b.in_s) >= (a.out_s - a.in_s) * HALF - 1e-6;
 // The versions and whole cuts they said no to, as that still stands: a function of shots that gives those of which half or more of the shots are played again, by the
-// same seconds of the same clips. A version is no other one because it is a later one: its own seconds say what it is.
+// same seconds of the same clips. A version is no other one because it is a later one: its own seconds say what it is. Where a sentence was passed on
+// with a whole film, and somebody put it since to a place of it or to a reason (places.mjs), it was of that and not of every shot there is.
 function versionsTurnedDown(store, project, reader, { cutOf, one }) {
   const rows = store.listPrecedents({ project, kind: 'rejection', classes: ['D', 'P'].filter((c) => reader.seen(project, c)) }).filter((p) => p.status === 'standing' && !p.superseded_by && ['owner', 'relayed'].includes(p.voice));
+  const placed = new Set(rowsOf(store, project).flatMap((r) => r.place.said));
   const list = rows.flatMap((p) => {
     const cut = /^cut:(.+)$/.exec(p.origin ?? '')?.[1] ?? null; const base = { says: 'no', what: 'version', text: p.words?.text ?? p.rejected?.find((r) => r.reason)?.reason ?? null, ...wording(p), id: p.id, time: p.time };
-    if (cut) return [{ ...base, name: cut, of: () => { const tl = cutOf(cut); return tl?.sent === false ? [] : shotsOfCut(tl); } }];
+    if (cut) return [{ ...base, name: cut, of: () => { const tl = cutOf(cut); return tl?.sent === false || (placed.has(p.id) && tl?.duration_s > WHOLE_S) ? [] : shotsOfCut(tl); } }];
     return [...new Set((p.rejected ?? []).map((r) => r.id).filter((id) => /^b\d+$/.test(id ?? '')))].map((id) => ({ ...base, name: id, of: () => shotsOfVersion(store, store.getBranch(id)) }));
   });
   return (shots, self) => list.filter((x) => !self.includes(x.name)).flatMap((x) => {
@@ -169,13 +174,15 @@ export function toldTo(out, { files = true, how = 'Say of each why it follows th
 // For the person: { lines: [{ kind, text }], places: [{ kind, heading, list: [{ at_s, shot, part?, text? }] }] }.
 // most: so many places of each kind go along; none of them with 0.
 export function seenBy(out, { most = MOST_PLACES } = {}) {
-  if (!out) return null; const { cause, still, said, again = [] } = out; const kinds = (says) => said.filter((x) => x.says === says).length; const [no, unsure] = [kinds('no'), kinds('unsure')]; const lines = [];
-  if (said.length) lines.push({ kind: 'said', count: said.length, text: said.length === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
+  if (!out) return null; const { cause, still, said, again = [] } = out; const lines = [];
+  // Said twice of one version it is one thing.
+  const kinds = (says) => new Set(said.filter((x) => x.says === says).map((x, i) => (x.what === 'version' ? x.name : i))).size; const [no, unsure] = [kinds('no'), kinds('unsure')];
+  if (said.length) lines.push({ kind: 'said', count: no + unsure, text: no + unsure === 1 ? `You ${said_[said[0].says]} ${said[0].what === 'song' ? `its song ${said[0].name}` : said[0].what === 'version' ? `a version much like it` : 'a moment in it'}` : [no && `You said no to ${no} ${no === 1 ? 'thing' : 'things'} in it`, unsure && `${no ? 'you' : 'You'} were not sure about ${unsure}${no ? '' : ` ${unsure === 1 ? 'thing' : 'things'} in it`}`].filter(Boolean).join(', ') });
   if (cause.none) lines.push({ kind: 'cause', count: cause.none, text: `${cause.none} of ${shots_(cause.of)} with no cause given`, ...(cause.links === NOT_YET ? { open: true } : {}) });
   if (again.length) lines.push({ kind: 'again', count: again.length, text: again.length === 1 ? `One clip comes back ${timesSaid(again[0].at, clock)}` : `${again.length} clips come back within seconds` });
   if (still.shots) lines.push({ kind: 'still', count: still.shots, text: `${still.shots} of ${shots_(still.of)} from clips never seen in motion${still.unlooked ? `, ${still.unlooked === still.shots ? (still.shots === 1 ? 'nor looked at' : 'none of them looked at') : `${still.unlooked} of them not looked at`}` : ''}` });
   else if (out.unlooked) lines.push({ kind: 'looked', count: out.unlooked.shots, text: `${out.unlooked.shots} of ${shots_(out.unlooked.of)} from clips nobody looked at` });
-  const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : 'This moment');
+  const about = (x) => (x.what === 'song' ? `The song ${x.name}` : x.what === 'version' ? `${x.again} of its ${shots_(x.of)} again` : x.back ? 'You had this taken out' : 'This moment');
   if (!most) return { lines };
   return { lines, places: [
     said.length ? { kind: 'said', heading: 'Turned Down', list: said.map((x) => ({ at_s: x.at_s, shot: x.shot ?? null, says: x.says, about: about(x), ...(x.what === 'version' ? { cut: x.name } : {}), text: x.text, ...(x.by ? { by: x.by } : {}), day: x.time ? day(x.time) : null })) } : null,

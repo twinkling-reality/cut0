@@ -220,4 +220,19 @@ test('a whole film handed over is the newest cut there is, and a short piece to 
   // The command line gives an address as its line, which only counts it: here it stands under it in full.
   const r = await cut0(['read', `cut0://problems/${P}/sea-v4`, '--data', path.join(f.root, 'data'), '--token', agent], { cwd: f.root });
   assert.match(r.out, new RegExp(`^sea-v4: 1 problem to put right first[^\\n]*\\n${first.source}\\n`), r.out + r.err);
+
+  // The person has it on the page of the film, at its second and with their own words.
+  const noes = async () => { const { before } = (await f.board(`/api/board/film-cut?project=${P}`)).cut; return [before?.lines.find((l) => l.kind === 'said')?.text ?? null, ...(before?.places.find((x) => x.kind === 'said')?.list.map((x) => [Math.round(x.at_s), x.about, x.text]) ?? [])]; };
+  assert.deepEqual(await noes(), ['You said no to a moment in it', [32, 'You had this taken out', 'we dont need this part']]);
+
+  // A no that was passed on with a whole film: the next film is much like it, and that is one thing however often they said it.
+  const long = ['boat', 'gull', 'net', 'lamp', 'boat', 'gull', 'net'].map((c) => [`${c}.mov`, 0, 20]); await over('sea-v5', ...long);
+  const two_said = (await f.ask(teller, 'relay', { project: P, version: 'sea-v5', verdicts: [{ text: 'nothing in it is about the sea', verdict: 'no' }, { text: 'it feels like an advert', verdict: 'no' }] })).items.map((x) => x.id);
+  assert.deepEqual(two_said.map((x) => f.d.store.getPrecedent(x).origin), ['cut:sea-v5', 'cut:sea-v5']);
+  await over('sea-v6', ...long.filter(([c]) => c !== 'lamp.mov'), ['rope.mov', 13, 20]);
+  const [line, ...list] = await noes(); assert.equal(line, 'You said no to a version much like it'); assert.deepEqual(list.map((x) => x[1]), ['6 of its 7 shots again', '6 of its 7 shots again']);
+  // An agent put them to what they were of, the ending: then it was no no to the whole film, and nothing of it is in this one.
+  const reads = await f.lane('reads', ['read', 'propose']);
+  await f.ask(reads, 'propose', { project: P, references: [{ level: 'work', reason: 'It tells of the boats and not of who is in them', ai_made: true, place: { where: 'ending', said: two_said } }] });
+  assert.deepEqual(await noes(), [null]);
 });

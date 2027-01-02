@@ -239,7 +239,9 @@ till then an agent that wants to send you the whole film [hears that the first m
 
 <a id="warnings"></a>**Warnings.** Beside the name of the cut stands how many things speak against it, where any do. A press opens them, four lines at most: what of it
 you said no to or were not sure about, how many shots have no cause given, which clip comes back again and again within seconds, and how many are from clips never seen in motion, with how many of those nobody looked at. A press on a line says
-where, and a press on a place goes there. The agent heard the same [before it made the cut](change-a-cut.md#before-it-is-made). The version in
+where, and a press on a place goes there. In the newest cut a moment you had taken out before and that is back stands there first, with what you said of it then,
+unless you were told why. A no to a whole film counts against a later one that is mostly the same. Once it stands at one place of that film, or with the
+reason of others, on the page [Taste](../explanation/story-records.md#taste), it is about that and not about every shot. The agent heard the same [before it made the cut](change-a-cut.md#before-it-is-made). The version in
 hand has the same lines under its name, every other one the first of them.
 
 Beside each part's name stands how many versions of it there are; a press there, or on Versions beside the picture, opens
