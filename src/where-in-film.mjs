@@ -25,7 +25,7 @@ const SAID = {
 };
 // What is about to be made is told in other words than what was seen.
 const ASKED = {
-  change: /\bchange(?:s|d|over)?\b(?=.*\b(?:from|to|into|between)\b)|\bfrom\b.{2,80}\b(?:to|into)\b|\b(?:goes|going|go|cuts?|cutting|turns?|leads?|hands?) (?:over |on )?(?:in)?to\b|\bbetween\b.{2,80}\band\b/i,
+  change: /\bchange(?:s|d|over)?\b(?=.*\b(?:from|to|into|between)\b)|\bfrom\b.{2,80}\b(?:to|into)\b|\b(?:goes|going|go|cuts?|cutting|turns?|leads?|hands?) (?:over |on )?(?:in)?to\b|\bbetween\b.{2,80}\band\b|\b(?:old|previous|first|last|one) (?:song|track)\b.*\b(?:new|next|second|other|another)\b|\b(?:new|next|second|other) (?:song|track)\b.*\b(?:old|previous|first|last) (?:one|song|track)\b/i,
   opening: /\b(?:opens?|starts?|begins?|starting|beginning) (?:with|on|in|at|the film|the video)\b|\b(?:beginning|start) of\b|\b(?:it|film|video|movie) (?:opens|starts|begins)\b/i,
   ending: /\b(?:ends?|closes?|finish(?:es)?) (?:with|on|in|at|the film|the video)\b|\bend of\b|\b(?:it|film|video|movie) (?:ends|closes|finishes)\b/i,
 };

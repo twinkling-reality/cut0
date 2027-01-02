@@ -23,6 +23,7 @@ test('what somebody is about to make is told in other words, and names a place t
   for (const [text, where] of [
     ['I need a change from the hills to the night at the harbour', 'change'], ['get from the market to the boat', 'change'], ['the day goes into the night', 'change'], ['between the swim and the dinner', 'change'],
     ['the film starts with a radio on a wall', 'opening'], ['how it ends with the letters', 'ending'], ['an ending out of postcards', 'ending'], ['we eat at the market', null],
+    ['the old song ends, somebody lights a lamp and the new song starts on the light', 'change'], ['the second song begins while the first one still rings', 'change'], ['the film opens with a new song', 'opening'], ['the last song ends on the letters', 'ending'],
   ]) assert.equal(whereAsked(text), where, text);
 });
 
