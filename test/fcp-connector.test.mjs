@@ -118,8 +118,8 @@ test('project/event names are always stored as class P for the owner; media/mark
   assert.ok(ev().includes(NAMES.project), 'project name stored as Class P for owner');
   assert.ok(!ev().includes(NAMES.marker), 'marker text not stored while share.private is off');
   const lane = await mint(d, 'lane-b', ['read']);
-  const find = (text) => tool(d, lane, 'find', { project: 'film', text });
-  assert.equal((await find('Ocean Cut')).json.items.length, 0, 'agents never see Class P project name while share.private is off');
+  const found = async (text) => { const { json } = await tool(d, lane, 'find', { project: 'film', text }); return [...json.items, ...(json.records ?? []).filter((r) => r.type !== 'concept')].length; };
+  assert.equal(await found('Ocean Cut'), 0, 'agents never see Class P project name while share.private is off');
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: true })).status, 201);
   const res = await importFcp({ project: 'film', bundle: v2 });
   assert.equal(res.status, 201, res.text);
@@ -129,9 +129,9 @@ test('project/event names are always stored as class P for the owner; media/mark
   assert.ok(named.length >= 5);
   assert.ok(named.every((o) => o.class === 'P'));
   assert.ok(ev().includes(NAMES.project) && ev().includes(NAMES.marker));
-  assert.equal((await find('Ocean Cut')).json.items.length > 0, true, 'found while shared');
+  assert.ok(await found('Ocean Cut') > 0, 'found while shared');
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: false })).status, 201);
-  assert.equal((await find('Ocean Cut')).json.items.length, 0, 'withheld once share.private is off');
+  assert.equal(await found('Ocean Cut'), 0, 'withheld once share.private is off');
 });
 
 test('the newest finished automatic backup is the default source', async () => {

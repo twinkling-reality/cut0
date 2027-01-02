@@ -53,7 +53,7 @@ const ANY = {
 };
 const OWN = {
   precedent: { source: [], kind: 'note', scope: 'item' }, practice: { source: [] }, verdict: { target: 'b1', verdict: 'reject' },
-  happening: { act: 'take_back' }, clip_answer: { act: 'skip', key: 'q0000000000000001' },
+  happening: { act: 'take_back' }, clock: { act: 'take_back' }, clip_answer: { act: 'skip', key: 'q0000000000000001' },
   branch: { ranges: [{ asset: clipId(1), in: 0, out: 1 }], sources: [] }, asset: { type: 'video', probe: { duration: 9, width: 1920, height: 1080 } }, run: { params: {} },
 };
 const ACTORS = {

@@ -131,7 +131,7 @@ test('with no room on the disk the sender reads what to do, over each way in', a
   const { d } = await made(t, 'log-full');
   const lane = await mint(d, 'lane-a', ['read', 'propose', 'post']);
   d.store.db.exec("CREATE TEMP TRIGGER made_up_full BEFORE INSERT ON main.events BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END");
-  const line = 'Not Saved: the disk cut0 keeps its data on is full. Make room on it, then send this again.';
+  const line = 'Not saved: the disk cut0 keeps its data on is full. Make room on it, then send this again.';
   const r = await words(d, 'full');
   assert.deepEqual([r.status, r.json.line], [507, line]);
   const m = await request(`${d.api}/mcp`, {

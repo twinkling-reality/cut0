@@ -138,7 +138,7 @@ test('nothing of a clip with a stretch held back crosses, nor what was measured 
   for (const kind of ['motion', 'follow']) store.enqueueJob({ project: 'other', ref: id, kind });
   f.ingest.kick(); await f.ingest.idle();
   assert.deepEqual([f.m.of('follow'), f.m.of('motion')], [1, 1], 'measured from end to end');
-  assert.deepEqual(await f.again('winter', 'motion', id), [], 'and that is taken for the first film');
+  assert.deepEqual(said(f, 'winter', id)['motion.ydif'], said(f, 'other', id)['motion.ydif'], 'and that is what both films have, without being asked for');
 });
 
 test('faces are taken over only where the owner has them looked for in that film', async (t) => {

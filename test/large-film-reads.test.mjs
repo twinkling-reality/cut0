@@ -20,6 +20,7 @@ const OWNER = Object.freeze({ owner: true, seen: () => true, shown: () => true }
 const HOLD = Object.freeze({ port: 0, workFolders: false, claudeCode: false, fcpWatch: false });
 const EXPLAIN = '/api/board/explain?project=film';
 const TECHNIQUES = '/api/board/techniques?project=film';
+const STORY = '/api/board/story?project=film';
 const MOST_MS = 20000;
 
 let d;
@@ -61,11 +62,13 @@ const named = async (title) => assert.ok((await ownerPost(d, 'project_title', { 
 test('what a whole film is made of and its techniques read each clip that plays once, and next to nothing after one more event', async () => {
   const explained = await cost(EXPLAIN);
   assert.equal(explained.answer.film.arc.length, 6);
-  within(explained, 22, 'what the film is made of, first after a start,');
+  // With it what the checks of the versions go by, read ahead for the story (daemon/in-turns.mjs).
+  within(explained, 33, 'what the film is made of, first after a start,');
   const techniques = await cost(TECHNIQUES);
   assert.equal(techniques.answer.versions, film.versions.length);
   assert.ok(techniques.answer.film.length >= 6 && techniques.answer.other.length >= 6, techniques.answer.line);
   within(techniques, 15, 'the techniques, read after it,');
+  within(await cost(STORY), 6, 'the story, for which the most was read ahead,');
   await named('Another name');
   const again = await cost(EXPLAIN);
   assert.equal(again.answer.project.title, 'Another name');

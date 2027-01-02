@@ -10,7 +10,7 @@ import { OWNER_READER } from '../src/footage/common.mjs';
 import { readHappenings } from '../src/happenings.mjs';
 import { onStory, pause, skip } from './story-open.mjs';
 
-const P = 'made'; const DAYS = [3, 43, 10, 15, 20, 25, 30, 35]; const SEEN = ['a garden gnome stands on the wall', 'the gnome sits on the dashboard', 'a hill', 'a road', 'the sea', 'a street', 'a table', 'trees'];
+const P = 'made'; const DAYS = [3, 43, 10, 15, 20, 25, 30, 35]; const SEEN = ['this garden gnome stands on the wall', 'the same gnome sits on the dashboard', 'a hill', 'a road', 'the sea', 'a street', 'a table', 'trees'];
 function filmed({ d, clips }) {
   clips.forEach((c, i) => {
     d.store.observe(d.store.startRun(extractorActor('vision', 'apple', 'test'), P, { asset: c.asset }), [{ name: 'meta.taken', about: { asset: c.asset }, value: { time: new Date(Date.UTC(2024, 0, 1 + DAYS[i], 12)).toISOString().replace('.000', '') } }]);

@@ -38,7 +38,7 @@ test('ingest with the lead token; status, find, read and propose with a lane tok
   assert.equal(st.code, 0);
   assert.equal(JSON.parse(st.stdout).ingest.idle, true);
   const f = await cli(['find', 'loudness', '--project', 'demo', '--json'], env);
-  assert.ok(JSON.parse(f.stdout).count >= 1);
+  assert.equal(JSON.parse(f.stdout).records[0].name, 'loudness.summary');
   const claims = path.join(dir, 'claims.json');
   fs.writeFileSync(claims, JSON.stringify([{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }]));
   const p = await cli(['propose', '--project', 'demo', '--file', claims], env);
