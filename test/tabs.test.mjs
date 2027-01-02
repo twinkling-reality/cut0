@@ -1,7 +1,7 @@
 // The films that are open, as tabs in the top line (src/board/tabs.js), in headless Chrome on made-up films: one for each film somebody
 // opened, in the order they did, there again after a reload; the star puts one first for good; closed, the one at its right takes its place;
 // and a film is on the page again that it was left on, in its cut at the second they stood at and with the note they had begun. Where there is little room, what the
-// films do gives way, then the words at All Films, then the names, then the last tabs.
+// films do gives way, then the words at All Films, then the names, then the star and the cross in front, then the last tabs.
 // CUT0_TABS_SHOTS names a folder for pictures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ const SEEN = `const line = ${LINE}; const box = (e) => { const r = e.getBounding
     states: tabs.map((e) => e.querySelector('.tab-state')?.textContent ?? ''), pics: tabs.filter((e) => e.querySelector('.tab-pic > img')).length, here: line.querySelector('.frame-views')?.dataset.here, where: location.search, opening: document.querySelector('.coming')?.textContent ?? null, views: [...line.querySelectorAll('.frame-view')].map((e) => e.textContent),
     // The room in a tab after the last thing that shows in it.
     spare: tabs.slice(1).map((e) => Math.round(e.getBoundingClientRect().right - Math.max(...[...e.querySelectorAll('.tab-pic, .frame-title, .tab-name, .tab-state, .tab-star, .tab-close')].filter((x) => x.getClientRects().length && getComputedStyle(x).opacity !== '0').map((x) => x.getBoundingClientRect().right)))),
-    boxes: tabs.map(box), letters: tabs.slice(1).map((e) => Math.round(e.querySelector('.tab-name')?.getBoundingClientRect().width ?? 99)), named: Math.round(line.querySelector('.tab.on :is(.frame-title, .tab-name)')?.getBoundingClientRect().width ?? 0), cut: tabs.filter((e) => { const s = e.querySelector('.tab-name, .frame-title'); return s && s.scrollWidth > s.clientWidth + 1; }).map(name), plus: line.querySelector('.tab-new') && box(line.querySelector('.tab-new')), row: line.querySelector('.frame-views') && box(line.querySelector('.frame-views')), more: [...line.querySelectorAll('.tab-more:not([hidden])')].map((e) => e.textContent).join(), nothing: !line.querySelector('.tabs') };`;
+    boxes: tabs.map(box), letters: tabs.slice(1).map((e) => Math.round(e.querySelector('.tab-name')?.getBoundingClientRect().width ?? 99)), named: Math.round(line.querySelector('.tab.on :is(.frame-title, .tab-name)')?.getBoundingClientRect().width ?? 0), cut: tabs.filter((e) => { const s = e.querySelector('.tab-name, .frame-title'); return s && s.scrollWidth > s.clientWidth + 1; }).map(name), plus: line.querySelector('.tab-new') && box(line.querySelector('.tab-new')), play: line.querySelector('.play-button') && box(line.querySelector('.play-button')), row: line.querySelector('.frame-views') && box(line.querySelector('.frame-views')), more: [...line.querySelectorAll('.tab-more:not([hidden])')].map((e) => e.textContent).join(), nothing: !line.querySelector('.tabs') };`;
 const TAB = (title) => `[...${LINE}.querySelectorAll('.tab')].find((e) => e.textContent.includes(${JSON.stringify(title)}))`;
 
 async function onTabs(chrome, opts, use, { size = [1440, 900], path = '' } = {}) {
@@ -208,7 +208,7 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
       });
     });
 
-    for (const [w, h, more] of [[1440, 900, false], [1280, 800, false], [1180, 760, true], [800, 700, true]]) {
+    for (const [w, h, more] of [[1440, 900, false], [1280, 800, false], [1180, 760, false], [1024, 720, false], [900, 700, true], [800, 700, true], [740, 700, true]]) {
       await t.test(`with seven films open at ${w} the names give way, and nothing lies on anything else`, async () => {
         await onTabs(chrome, { n: 7 }, async ({ p, until, seen }) => {
           await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([1, 2, 3, 4, 5, 6, 7].map((i) => ({ id: 'f' + i })))); location.reload();").catch(() => {});
@@ -216,7 +216,7 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
           await pause(300);
           const s = await seen();
           await p.shot(`seven-${w}`);
-          const all = [...s.boxes, s.plus, s.row];
+          const all = [...s.boxes, s.plus, s.play, s.row].filter((b) => b.w > 0); assert.equal(s.plus.w > 0, w > 760, 'a new film, where there is room for it');
           for (const [i, b] of all.entries()) if (i) assert.ok(b.x >= all[i - 1].r - 1.5, `${i}: ${JSON.stringify(all)}`);
           assert.ok(s.boxes.slice(1).every((b) => b.w >= 44), 'each can be pressed');
           assert.ok(!s.cut.includes('All Films'), 'whole or not at all');
@@ -227,6 +227,23 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
         }, { size: [w, h] });
       });
     }
+
+    await t.test('where the name in front was cut for room, its star and its cross come under the pointer, and the cross closes it', async () => {
+      await onTabs(chrome, { n: 7 }, async ({ p, until, press }) => {
+        await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([1, 2, 3, 4, 5, 6, 7].map((i) => ({ id: 'f' + i })))); location.reload();").catch(() => {});
+        await until('all seven', (x) => x.tabs.length === 8 && x.pics >= 6);
+        const own = () => p.ev(`const t = ${TAB(COAST)}; return [...t.querySelectorAll('.tab-star, .tab-close')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, shows: Number(getComputedStyle(e).opacity) }; }).concat({ r: t.getBoundingClientRect().right });`);
+        assert.deepEqual((await own()).map((e) => e.shows).slice(0, 2), [0, 0]);
+        const [x, y] = await p.ev(`const r = ${TAB(COAST)}.querySelector('.tab-in').getBoundingClientRect(); return [r.x + 8, r.y + r.height / 2];`);
+        await p.tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await pause(300);
+        const [star, close, tab] = await own();
+        assert.deepEqual([star.shows, close.shows, star.r <= close.x + 0.5, close.r < tab.r], [1, 1, true, true], JSON.stringify([star, close, tab]));
+        await p.shot('tight-pointer');
+        await press(COAST, '.tab-close');
+        await until('the one at its right is in front', (s) => s.on === HARBOUR && !s.tabs.includes(COAST));
+      }, { size: [1024, 720] });
+    });
 
     await t.test('with less and less room what the films do gives way first, then the words at All Films, then names; what waits stays whole', async () => {
       await onTabs(chrome, { n: 3, more: (i) => ({ working: i === 1 ? 2 : 0, waits: i === 2 }) }, async ({ p, until, seen }) => {

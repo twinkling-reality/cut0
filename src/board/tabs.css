@@ -17,7 +17,9 @@
 .tab.on { z-index: 1; flex: none; color: var(--ink); }
 /* What waits stands beside the name and takes none of its share. */
 .tab:not(.on):has(.tab-state.waits) { flex-basis: 55px; }
-:is(.tab-name, .tab-in) { max-width: 180px; }
+/* The longest a name is. The one in front takes more, while there is room for all of the others. */
+:is(.tab-name, .tabs.calm .tab-in) { max-width: 180px; }
+.tab-in { max-width: 280px; }
 .tab.on > .tab-pic { margin-left: 9px; }
 .tab.on > :last-child { margin-right: 6px; }
 /* The tab itself: 32 high, its foot on the sheet. The hairline is the sheet's own, and ends where the two meet. */
@@ -34,7 +36,8 @@
 .tab-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab-name::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: var(--name-weight); }
-/* No room for all of it (fit in tabs.js): what a film does but for what waits, the words at All Films, the names behind. */
+/* No room for all of it (fit in tabs.js): what a film does but for what waits, and a name in front past the length of the others, the words
+   at All Films, the names behind. Last the one in front: its star and its cross come under the pointer, over the end of its name. */
 .tabs.calm > .tab .tab-state:not(.waits), .tabs.bare > .tab:not(.on, .tab-all) .tab-name, .tabs.small > .tab-all:not(.on) .tab-name { display: none; }
 .tab-state { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tab-state:empty { display: none; }
@@ -66,8 +69,13 @@
 .tab-close > .icon { width: 15px; height: 15px; }
 .tab:not(.on):is(:hover, :focus-within) > .tab-close { opacity: 1; }
 .tab:not(.on):has(> .tab-close):hover > .tab-go { mask-image: linear-gradient(90deg, #000 calc(100% - 38px), transparent calc(100% - 24px)); }
+.tabs.tight > .tab.on { flex: 0 1 auto; min-width: 110px; }
+.tabs.tight > .tab.on > :is(.tab-star, .tab-close) { position: absolute; top: 2px; right: 6px; margin: 0; opacity: 0; }
+.tabs.tight > .tab.on > .tab-star:not(:last-child) { right: 25px; }
+.tabs.tight > .tab.on:is(:hover, :focus-within) > :is(.tab-star, .tab-close) { opacity: 1; }
+.tabs.tight > .tab.on:has(> .tab-star):is(:hover, :focus-within) > .tab-in { mask-image: linear-gradient(90deg, #000 calc(100% - 52px), transparent calc(100% - 38px)); }
 :is(.tab-star, .tab-close, .tab-new):hover { background: var(--button); color: var(--ink); }
-.tab[hidden], .tab-more[hidden] { display: none; }
+.tab[hidden], .tab-more[hidden], .tabs.least > .tab-new { display: none; }
 .tab-more { flex: none; height: 22px; margin: 0; padding: 0 6px 0 12px; border: 0; background: none; color: var(--ink-3); font: inherit; letter-spacing: inherit; white-space: nowrap; cursor: pointer; }
 .tab-more:hover { color: var(--ink); }
 .tab-new { position: relative; width: 26px; height: 26px; margin-left: 5px; }

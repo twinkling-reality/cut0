@@ -43,8 +43,8 @@ test('Play film stays in the top line; the length and then the name give way', {
               assert.ok(s.play.right <= row - 12, `and stands 12 clear of the row of views and the current page's marks: ${s.play.right} ${row}`);
               assert.ok(s.name.right <= s.play.left - 11.5, `the name ends before it: ${s.name.right} ${s.play.left}`);
               if (title === SHORT) assert.deepEqual([s.whole, s.count], [true, true], 'a short name stands whole, with the length');
-              // A long name takes 180 px of its tab at the most; where that is too much beside the length, the length gives way first.
-              if (title === LONG) assert.deepEqual([Math.round(s.name.right - s.name.left), s.count], [180, w !== 1100]);
+              // A long name takes 280 px of its tab at the most, and 180 where there is less room; where that is too much beside the length, the length gives way first.
+              if (title === LONG) assert.deepEqual([Math.round(s.name.right - s.name.left), s.count], [w === 1280 ? 280 : 180, w !== 1100]);
               if (!s.whole) assert.equal(s.dots, 'ellipsis', 'a name cut ends in its dots');
               t.diagnostic(`${w} ${title.length}: name ${s.whole ? 'whole' : 'cut'} ${Math.round(s.name.left)} to ${Math.round(s.name.right)}, length ${s.count ? 'shown' : 'gone'}, Play Film ${Math.round(s.play.left)} to ${Math.round(s.play.right)} top ${Math.round(s.play.top)}, views from ${Math.round(s.views.left)}`);
               // Another view's line has no Play film and is as it was.

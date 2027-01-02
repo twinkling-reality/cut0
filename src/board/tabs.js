@@ -12,9 +12,10 @@ export const PHONE = 720;
 export const hasTabs = () => innerWidth > PHONE;
 
 // What gives way where there is no room for all of it, one after the other, each with how much of a name behind has to be left so that it does:
-// what the films do, the words at All Films, all names behind. After that the last tabs stand in one press that leads to All Films, never the
-// one in front.
-const WAYS = [[[], Infinity], [['calm'], 50], [['calm', 'small'], 34], [['calm', 'bare'], 0], [['calm', 'small', 'bare'], 0]];
+// what the films do, and what the name in front has over the length of the others, the words at All Films, all names behind, the star and the
+// cross in front with the end of its name. After that the last tabs stand in one press that leads to All Films, never the one in front, and
+// where even that has no room, the way to a new film goes, which is in All Films too.
+const WAYS = [[[], Infinity], [['calm'], 50], [['calm', 'small'], 34], [['calm', 'bare'], 0], [['calm', 'small', 'bare'], 0], [['calm', 'small', 'bare', 'tight'], 0]];
 const MOST_NAME = 180; // as in tabs.css
 function fit(nav) {
   const more = nav.querySelector(':scope > .tab-more');
@@ -24,10 +25,11 @@ function fit(nav) {
   const over = () => nav.lastElementChild.getBoundingClientRect().right > nav.getBoundingClientRect().right + 1;
   const cut = (t, least) => { const n = t.querySelector('.tab-name'); return n.clientWidth < Math.min(n.scrollWidth, MOST_NAME, least) - 1; };
   for (const [way, least] of WAYS) {
-    for (const c of ['calm', 'small', 'bare']) nav.classList.toggle(c, way.includes(c));
+    for (const c of ['calm', 'small', 'bare', 'tight', 'least']) nav.classList.toggle(c, way.includes(c));
     if (!over() && !behind.some((t) => cut(t, least))) return;
   }
   for (let n = 1; over() && behind.length; n++) { behind.pop().hidden = true; more.hidden = false; more.textContent = `${n} More`; }
+  nav.classList.toggle('least', over());
 }
 // As soon as what is drawn now stands on the page, before it is seen.
 let fits = false;

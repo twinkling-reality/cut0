@@ -160,7 +160,9 @@ async function walk(chrome, how, size, t) {
       }
     });
     const rest = await s.until('the version', (x) => x.name === 'Slower crossing' && x.gone.length === 1);
-    assert.deepEqual([rest.gone, rest.topFault, rest.rows], [['Gone, liked'], ['a liked shot is gone'], ['Slower crossing | 9', 'First crossing | 10']]);
+    // What is gone stands in the top line, in its short words where a narrow window leaves no room for all of them (kept.js).
+    const told = (said, full, short) => assert.ok(said === full || (size[0] < 1200 && said === short), `${size.join(' by ')}: ${said}`);
+    assert.deepEqual([rest.gone, rest.topFault.length, rest.rows], [['Gone, liked'], 1, ['Slower crossing | 9', 'First crossing | 10']]); told(rest.topFault[0], 'a liked shot is gone', 'liked shot gone');
     // A version without a movie of its own plays here too: Play is among the four, and Versions gives way.
     if (keys) assert.deepEqual(rest.commands, ['←→ Shots', 'Space Play', 'K Lock', 'Esc Film']);
 
@@ -218,7 +220,7 @@ async function walk(chrome, how, size, t) {
     await s.until('it is in the list by itself', (x) => x.rows[0]?.startsWith('Tighter crossing'));
     await act('new version', async () => { if (keys) await s.key('up'); else await s.click(row('Tighter crossing')); });
     const v = await s.until('what it broke', (x) => x.name === 'Tighter crossing' && x.gone.length);
-    assert.deepEqual([v.gone, v.topFault[0]], [['Gone, kept'], 'a kept shot is gone'], 'the worst first, with nothing played');
+    assert.deepEqual(v.gone, ['Gone, kept'], 'the worst first, with nothing played'); told(v.topFault[0], 'a kept shot is gone', 'kept shot gone');
     assert.match(v.film[4], /Kept, shorter$/);
     assert.match(v.facts.Changed, /^(\d+, 1 you kept is shorter|1, you kept it)$/);
     assert.equal(v.facts.Locked, 'Changed here');
