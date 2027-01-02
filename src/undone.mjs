@@ -407,7 +407,8 @@ function undoneFrom(store, project, { root, name, films, last, reader = AGENT, w
   if (!last) return none;
   const cut = cutsRead(store, project, root);
   const [was, now] = [cut(last.name), cut(name)];
-  if (!was || !now) return none;
+  // unread: the cut whose list does not say when its pieces play. Nothing can be held against it, and whoever asks says so.
+  if (!was || !now) return { ...none, unread: now ? last.name : name };
   // Of a cut that was sent: what they had said by then, of the cuts before it.
   const sent = name === null ? null : films.findIndex((f) => f.name === name);
   const known = (w) => sent === null || (films.findIndex((f) => f.name === w.cut) < sent && !(Date.parse(w.time) > Date.parse(films[sent].date)));

@@ -2,6 +2,7 @@
 // once such a cut was sent all the same, among what is wrong with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { ownerPost, startTestDaemon, tmpDir, tool } from './helpers.mjs';
 import { freePort } from './free-port.mjs';
@@ -52,4 +53,15 @@ test('a save that makes a shot as long again as they found too long is told, and
   f.send('cut-5', day(6), null, { ...now(), replies: [{ note: id, text: 'It is long again, so that the song can end.', at_s: null }] });
   await look();
   assert.deepEqual(await problems('cut-5'), []);
+  // Where the list of a cut does not say when its pieces play none of this can be told, and that is said.
+  f.send('cut-6', day(6), null, now());
+  for (const part of ['Day', 'Night']) {
+    const file = path.join(path.dirname(f.list(part)), 'sent/cut-6', path.basename(f.list(part))); const at = ['rec_in', 'rec_out'].map((c) => fs.readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith('kind')).split('\t').indexOf(c));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map((l) => (/^(?:pic|snd)\t/.test(l) ? l.split('\t').map((x, i) => (at.includes(i) ? '' : x)).join('\t') : l)).join('\n'));
+  }
+  await look();
+  const all = await call('read', { uri: `cut0://problems/${P}/cut-6` });
+  assert.match(all.checked['what they asked for before'], /^not checked: the list of cut-6 does not say when each of its pieces plays/);
+  assert.match(all.line, /Not checked: .*what they asked for before/);
+  const before = await call('read', { uri: `cut0://problems/${P}/cut-5` }); assert.equal(before.checked['what they asked for before'], undefined);
 });

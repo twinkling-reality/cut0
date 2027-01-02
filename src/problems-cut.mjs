@@ -155,6 +155,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   // Taken back with a word to them of why is no fault: they have read it under their own words.
   const replies = repliesByNote(store, project);
   const back = undoneIn(store, project, { root, name, reader });
+  if (back.unread) checked['what they asked for before'] = `not checked: the list of ${back.unread} does not say when each of its pieces plays, so what they said of a second cannot be held against it`;
   // A cut that is an earlier one again was gone back to: that is told, and holds nothing up.
   for (const x of unanswered(back.undone, [...replies].flatMap(([note, all]) => all.filter((r) => r.cut === name).map((r) => ({ note, text: r.text }))))) {
     add({ blocking: !back.back, source: 'owner note', check: 'asked_for_and_undone', at_s: x.at_s, part: x.part, says: x.line, clips: x.clip ? [x.clip.asset] : [], id: x.id });
