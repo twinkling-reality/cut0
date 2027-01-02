@@ -659,8 +659,8 @@ With the first clip in it is [the page before a cut](#before-there-is-a-cut).
 The screen goes on from one to the next by itself. A question an agent asks before anything is cut
 comes before these.
 
-Before there is a version the film has the rules it starts with, when there are films before it: right of the empty
-place, and once there is footage behind their row under the story. They are those the
+A film begins free. When there are films before it, their rules are one closed line with how many there are: right of the
+empty place, and once there is footage as a row under the story. Opened, they are those the
 owner gave an earlier film alone, waiting for his answer, then those that hold for all his work. One is
 open at a time: the moment it came from (a picture from the version it was said of and one from the first that kept it), his
 words, how often he said it and since which version it holds, and the answers on their number keys: keep

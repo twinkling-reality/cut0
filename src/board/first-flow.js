@@ -78,7 +78,7 @@ export function createFirstFlow({
         return {
           first: st.first ?? factsOf({ project: st.project }), said: st.said, to: nameNow(st.first?.chats[0]?.lane) ?? st.first?.chats[0]?.name, work: workNow(), waits: st.first ? firstWaits() : null, asked: ch && (ch.thing || ch.done) ? readingOf(st, ch, on) : null, undo: !!undoOf(),
           answer: st.ask.on ? { text: st.ask.text, hint: st.ask.mode === 'comment' ? 'Comment' : 'Your Own Words', wrong: st.ask.line } : null,
-          rules: rules ? { name: firstRules.name(), count: rules, node: (w) => firstRules.node({ x: 0, y: 0, w, high: 600 }) } : null,
+          rules: rules ? { name: firstRules.name(), count: rules, node: (w) => firstRules.node({ x: 0, y: 0, w, high: 600 }, { open: true }) } : null,
           parts: !!st.film?.root.children.length, back: st.writes, made: st.writes ? [] : madeParts(),
         };
       },
