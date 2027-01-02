@@ -1,6 +1,6 @@
 // What happens at a place of a film, second by second, as it is measured off a small movie of that place (place-copies.mjs): where the camera
 // comes closer or goes back, where one picture turns into another, where it is dark, and where the sound comes in, stops, grows or falls away,
-// with what of that falls together. So a place they loved can be built again by what it does, and not by how it looks. No model is asked. What
+// with what of that falls together. So a place they liked can be built again by what it does, and not by how it looks. No model is asked. What
 // was not clear is left out: no mark says that nothing was seen there, and not that nothing happens.
 //
 //   readPlace(file, { width, height, long_s })    { marks: [{ t, until?, what }], show_s, long_s }, t in seconds of that movie. show_s: the picture
@@ -241,13 +241,27 @@ export function marksOf({ looks = [], moves = [], changes: all = [], loud = null
 // One of them as a line: "3.6 to 9.9 s: The camera comes closer".
 export const markLine = (m) => `${m.until === undefined ? sec(m.t) : `${r1(m.t)} to ${sec(m.until)}`}: ${m.what}`;
 
-// The picture that shows a place best: in the middle of where the camera goes into something, else of its middle part the one with the most in it.
-const MIDDLE = [0.2, 0.8];
+// The picture that shows a place best: halfway to what the camera goes into, else of its middle part the one with the most fine detail that
+// stands still. One that the camera wipes over, or that is half a picture on its way into the next, shows nobody what is there.
+const INTO = 1.9; const MIDDLE = [0.2, 0.8]; const STILL = 0.6;
 export function shownAt({ looks = [], moves = [], long_s }) {
-  const [move] = moves.filter((z) => z.by >= 1.9).sort((a, b) => b.by - a.by);
-  if (move) return r1((move.t + move.until) / 2);
-  const some = looks.map((l, i) => ({ t: i / RATE, n: l.spread ?? 0 })).filter((x) => x.t >= long_s * MIDDLE[0] && x.t <= long_s * MIDDLE[1]);
-  return some.length ? r1(some.reduce((a, b) => (b.n > a.n + 0.5 ? b : a)).t) : r1(long_s / 2);
+  const all = looks.map((l, i) => ({ t: i / RATE, n: (l.fine ?? 0) - STILL * (l.moved ?? 0) }));
+  const [move] = moves.filter((z) => z.by >= INTO).sort((a, b) => b.by - a.by);
+  const half = move ? r1((move.t + move.until) / 2) : null;
+  if (move && (all[Math.round(half * RATE)]?.n ?? 0) >= 0) return half;
+  const some = all.filter((x) => x.t >= long_s * MIDDLE[0] && x.t <= long_s * MIDDLE[1]);
+  return some.length ? r1(some.reduce((a, b) => (b.n > a.n + 0.2 ? b : a)).t) : r1(long_s / 2);
+}
+// What is seen in each picture: how light it is, how much fine detail it has, and how much of it is another one in the picture before and after.
+function looksOf(frames, w, h) {
+  const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]); return n / a.length; };
+  const steps = frames.map((f, i) => (i ? apart(frames[i - 1], f) : 0));
+  return frames.map((f, i) => {
+    let n = 0; let fine = 0;
+    for (const v of f) n += v;
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { const o = y * w + x; fine += Math.abs(f[o + 1] - f[o]) + Math.abs(f[o + w] - f[o]); }
+    return { light: n / f.length, fine: fine / f.length, moved: (steps[i] + (steps[i + 1] ?? 0)) / 2 };
+  });
 }
 
 // ---------- read ----------
@@ -261,7 +275,7 @@ async function pictures(file, w, h) {
 export async function readPlace(file, { width, height, long_s }) {
   const [w, h] = stampOf(width, height);
   const frames = await pictures(file, w, h);
-  const looks = frames.map((f) => { let n = 0; let q = 0; for (const v of f) { n += v; q += v * v; } const light = n / f.length; return { light, spread: Math.sqrt(Math.max(0, q / f.length - light * light)) }; });
+  const looks = looksOf(frames, w, h);
   const { changes } = await readShots(file, { width, height, duration: long_s });
   const moves = await movesIn(frames, w, h, { changes });
   const loud = await loudOf(file);

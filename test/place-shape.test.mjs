@@ -11,8 +11,8 @@ const [W, H] = [96, 54];
 // A picture of patches that only it has, so that it is like nothing but itself: seen from s times as near.
 const patches = (seed) => { let x = seed; const next = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }; const g = Array.from({ length: 41 * 41 }, () => 30 + next() * 190); return (u, v) => { const [a, b] = [(u + 1) * 20, (v + 1) * 20]; const [i, j] = [Math.max(0, Math.min(39, Math.floor(a))), Math.max(0, Math.min(39, Math.floor(b)))]; const [fu, fv] = [a - i, b - j]; return (g[j * 41 + i] * (1 - fu) + g[j * 41 + i + 1] * fu) * (1 - fv) + (g[(j + 1) * 41 + i] * (1 - fu) + g[(j + 1) * 41 + i + 1] * fu) * fv; }; };
 const picture = (of, s) => { const b = Buffer.alloc(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) b[y * W + x] = Math.max(0, Math.min(255, Math.round(of(((x - W / 2) / (W / 2)) / s, ((y - H / 2) / (H / 2)) / s)))); return b; };
-const light = (n, spread = 30) => ({ light: n, spread });
-const lights = (...runs) => runs.flatMap(([s, n, spread]) => Array.from({ length: Math.round(s * 10) }, () => light(n, spread)));
+const light = (n, fine = 30, moved = 0) => ({ light: n, fine, moved });
+const lights = (...runs) => runs.flatMap(([s, ...look]) => Array.from({ length: Math.round(s * 10) }, () => light(...look)));
 // How loud it is, as the reader gives it: each tenth of a second of the 0.4 seconds around it, and nothing where those are not all there yet.
 // Runs of [seconds, dB] or [seconds, dB at first, dB at the end].
 function loud(...runs) {
@@ -48,7 +48,6 @@ test('what of the picture and of the sound falls together is told as one', () =>
     loud: loud([8, -34], [4, -16]),
   });
   assert.deepEqual(told(marks), ['2 to 6 s: The camera comes closer, more than 10 times as near at the end', '6.1 to 6.6 s: One picture turns into the next', '8 s: Cut, and the sound comes in with it']);
-  assert.equal(shownAt({ moves: [{ t: 2, until: 6, by: 12, closer: true }], looks: lights([12, 120]), long_s: 12 }), 4);
 });
 
 test('a slow rise of the sound is told from where it begins to where it is there, and a step is none', () => {
@@ -69,8 +68,11 @@ test('the dark is told where the rest is not dark, a few cuts by their times and
   assert.deepEqual(told(marksOf({ long_s: 12, looks: lights([12, 90]), changes: Array.from({ length: 11 }, (_, i) => cut(1 + i)) })), ['1 to 11 s: 11 cuts, one each 1 s']);
   // Through one plain colour, which the light says.
   assert.deepEqual(told(marksOf({ long_s: 8, looks: lights([3, 100], [1, 240], [4, 100]), changes: [{ kind: 'fade', from_s: 2.6, to_s: 4.4, plain_s: [3, 4] }] })), ['2.6 to 4.4 s: The picture goes through white into the next']);
-  // The one with the most in it is the picture of the place.
-  assert.equal(shownAt({ looks: lights([2, 90, 20], [3, 10, 4], [1, 90, 60], [4, 90, 20]), long_s: 10 }), 5);
+  // Its picture is halfway to what the camera goes into, else the one with the most detail that stands still, and not one that the camera wipes over, nor one of its very edges.
+  assert.equal(shownAt({ looks: lights([2, 90, 90], [1, 90, 60, 80], [2, 10, 4], [1, 90, 50, 2], [2.1, 90, 20], [1.9, 90, 90]), long_s: 10 }), 5);
+  assert.equal(shownAt({ moves: [{ t: 2, until: 6, by: 12, closer: true }], looks: lights([12, 120]), long_s: 12 }), 4);
+  assert.equal(shownAt({ moves: [{ t: 2, until: 6, by: 12, closer: true }], looks: lights([2, 90, 20], [4, 90, 20, 60], [6, 90, 20]), long_s: 12 }), 6, 'a flash on the way is no picture of it');
+  assert.equal(shownAt({ looks: [], long_s: 7 }), 3.5);
 });
 
 test('a movie made here is read: it stands, the camera comes closer, and with the cut the sound comes in', { timeout: 600000 }, async () => {
