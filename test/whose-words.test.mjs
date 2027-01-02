@@ -122,6 +122,18 @@ test('what they typed is found, also while the agent was at work, and nothing th
   assert.equal(typedHere({ env: { ...chat(SAID), CLAUDE_CODE_SESSION_ID: '../../x' } }), null);
 });
 
+test('what they wrote on a card of questions or behind a slash command is theirs, and an answer they chose there is not', () => {
+  const card = (answers, more = {}) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'User has answered your questions.' }] }, toolUseResult: { questions: [{ question: 'Which opening?', options: [{ label: 'The radio, then the boat' }, { label: 'The pier' }] }, { question: 'Which songs?', multiSelect: true, options: [{ label: 'The slow one' }, { label: 'The loud one' }] }], answers, ...more } });
+  const here = typedHere({ env: chat([
+    card({ 'Which opening?': 'the radio one, it smells of summer', 'Which songs?': 'The slow one, The loud one' }), card({ 'Which opening?': 'The radio, then the boat' }, { annotations: { 'Which opening?': { notes: 'but without the gulls' } } }),
+    card({ 'Which songs?': ['The slow one', 'a third one, by the sea'] }), line({ type: 'user', toolUseResult: 'answers', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: '"answers": the lamp is broken' }] } }),
+    typed('<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the last shot has to go</command-args>'),
+  ]) });
+  const theirs = (...texts) => here(texts).map((x) => x.theirs);
+  assert.deepEqual(theirs('The radio one, it smells of summer.', 'but without the gulls', 'a third one by the sea', 'the last shot has to go'), [true, true, true, true]);
+  assert.deepEqual(theirs('The radio, then the boat', 'The slow one, The loud one', 'the slow one', 'the lamp is broken', 'review'), [false, false, false, false, false]);
+});
+
 test('a message typed in the middle of a turn is heard as theirs, and one of another chat is not', () => {
   assert.equal(typedOf(JSON.parse(amid('make it shorter'))), 'make it shorter');
   assert.equal(typedOf(JSON.parse(amid('make it shorter', 'task-notification'))), null);

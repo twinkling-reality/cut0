@@ -3,13 +3,13 @@
 // the one chat that runs it, or of the one it is told, and keeps nothing itself.
 //
 //   sentHere({ env, root, chat, since })    null where that chat is not known, else { chat, read_to, events }
-//       events: in their order, { sent: [file], told, at } for what was sent, movie or not, and { typed: text, at } for what they typed, each
-//       once: a message that had to wait for the agent can be in the record two times
+//       events: in their order, { sent: [file], told, at } for what was sent, movie or not, and { typed: text, at } for what they typed, as a
+//       message or on a card of questions, each once: a message that had to wait for the agent can be in the record two times
 //       since: a time; only what is newer is read, and a long record only as far as that
 import { redactText } from '../redact.mjs';
 import { defaultRoot } from './places.mjs';
 import { LONGEST, SESSION, fromTheEnd, recordOf } from './this-chat.mjs';
-import { itemsOf, parseLine, typedOf } from './transcript.mjs';
+import { answeredOf, itemsOf, parseLine, typedOf } from './transcript.mjs';
 
 const SENDS = 'SendUserFile';
 const MOST_TEXT = 4000;
@@ -24,11 +24,11 @@ export function sentHere({ env = process.env, root = defaultRoot(env), chat = en
   for (const raw of fromTheEnd(file)) {
     const sends = raw.includes(`"${SENDS}"`) && raw.includes('"tool_use"');
     const fails = !sends && raw.includes('"is_error":true');
-    const types = !sends && !fails && raw.length <= LONGEST && (raw.includes('"type":"user"') || raw.includes('"queued_command"')) && !raw.includes('"tool_result"');
+    const types = !sends && !fails && raw.length <= LONGEST && (raw.includes('"type":"user"') || raw.includes('"queued_command"')) && (!raw.includes('"tool_result"') || raw.includes('"answers"'));
     if (!sends && !fails && !types) continue;
     const o = parseLine(raw.toString('utf8'));
     if (fails) { for (const x of itemsOf(o)) if (x.kind === 'result' && x.error) failed.add(x.id); continue; }
-    const typed = types ? typedOf(o) : null;
+    const typed = types ? typedOf(o) ?? answeredOf(o) : null;
     if (types && !typed) continue;
     const at = timeOf(o);
     if (!at) continue;

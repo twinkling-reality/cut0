@@ -53,6 +53,13 @@ test('each movie that was sent stands with what they typed next, until the next 
   assert.match(out.line, /^3 movies new, 3 tries in cut0\.tries\.json\./);
 });
 
+test('what they write on a card of questions after it is said of it as well', async () => {
+  const card = (min, answer) => JSON.stringify({ type: 'user', timestamp: at(min), sessionId: CHAT, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'answered' }] }, toolUseResult: { questions: [{ question: 'Which one?', options: [{ label: 'This one' }, { label: 'None' }] }], answers: { 'Which one?': answer } } });
+  const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), card(2, 'this one, and darker'), card(3, 'This one'), typed(4, 'and shorter')]);
+  await f.shown();
+  assert.deepEqual(words(f.tries()[0]), ['this one, and darker', 'and shorter']);
+});
+
 test('run again it adds what came since, and leaves what was written and taken out', async () => {
   const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, 'too slow'), typed(3, 'my back hurts')]);
   await f.shown({ set: { part: 'Opening', idea: 'The Boat First', answer: 'no' } });

@@ -4,15 +4,15 @@
 // and off until they turn it on.
 //
 //   typedHere({ env, root })   null where no chat is known, else (texts) => for each { theirs, near }. theirs: it stands in one message of
-//                              theirs, letter for letter but for capitals, spaces and signs; near: where it does not, the sentence of theirs
-//                              that has most of its words, if one has
+//                              theirs, or in what they wrote on a card of questions or behind a slash command, letter for letter but for
+//                              capitals, spaces and signs; near: where it does not, the sentence of theirs that has most of its words, if one has
 //
 // A record can be a gigabyte long, and what is passed on was mostly said just now: it is read from its end, and only as far as it takes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openRegularNoFollow } from '../io-safe.mjs';
 import { defaultRoot } from './places.mjs';
-import { parseLine, typedOf } from './transcript.mjs';
+import { answeredOf, commandedOf, parseLine, typedOf } from './transcript.mjs';
 
 const CHUNK = 8 * 1024 * 1024;
 export const LONGEST = 2 * 1024 * 1024; // of one line: a message with pictures in it is longer, and its words are short
@@ -62,8 +62,9 @@ export function typedHere({ env = process.env, root = defaultRoot(env) } = {}) {
     const asked = texts.map((text) => ({ parts: partsOf(text), words: new Set(wordsOf(text)), theirs: false, near: null, most: 0 }));
     for (const raw of fromTheEnd(file)) {
       if (asked.every((x) => x.theirs)) break;
-      if (raw.length > LONGEST || !(raw.includes('"type":"user"') || raw.includes('"queued_command"')) || raw.includes('"tool_result"')) continue;
-      const typed = typedOf(parseLine(raw.toString('utf8')));
+      if (raw.length > LONGEST || !(raw.includes('"type":"user"') || raw.includes('"queued_command"')) || (raw.includes('"tool_result"') && !raw.includes('"answers"'))) continue;
+      const o = parseLine(raw.toString('utf8'));
+      const typed = typedOf(o) ?? answeredOf(o) ?? commandedOf(o);
       if (!typed) continue;
       const said = flat(typed);
       for (const x of asked) {

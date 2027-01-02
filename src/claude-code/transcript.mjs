@@ -149,6 +149,18 @@ export function typedOf(o) {
   return text;
 }
 
+// What they typed that is no message of its own: into a card of questions, where it stands in what came back of the tool, and behind a slash
+// command. An answer they chose on a card is worded by whoever asked, and none of these.
+const mainLine = (o) => !!o && typeof o === 'object' && o.type === 'user' && o.isMeta !== true && o.isSidechain !== true && !o.agentId;
+export function answeredOf(o) {
+  const { questions, answers, annotations } = (mainLine(o) && o.toolUseResult) || {};
+  if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return null;
+  const offered = new Set(questions.flatMap((q) => (Array.isArray(q?.options) ? q.options : []).map((x) => x?.label)));
+  const own = (a) => typeof a === 'string' && !offered.has(a) && !a.split(', ').every((x) => offered.has(x));
+  return [...Object.values(answers).flat().filter(own), ...Object.values(annotations ?? {}).map((x) => x?.notes)].filter((t) => typeof t === 'string' && t.trim()).join('\n') || null;
+}
+export const commandedOf = (o) => (mainLine(o) && typeof o.message?.content === 'string' && /<command-args>([\s\S]*?)<\/command-args>/.exec(o.message.content)?.[1].trim()) || null;
+
 // Token usage and optional cost recorded on an assistant message or result line (no message text).
 const posInt = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 export function usageOfRecord(o) {
