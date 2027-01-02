@@ -18,7 +18,7 @@ export const BIN_DIR = path.join(os.tmpdir(), 'cut0-test-bin');
 // No test reaches the person's own Claude Code or their keys, by any road: a stand-in that refuses is the
 // first claude on the PATH, here and in every command a test starts with this environment.
 process.env.PATH = [path.join(ROOT, 'test', 'fixtures', 'no-agent'), process.env.PATH].filter(Boolean).join(path.delimiter);
-for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ID']) delete process.env[k];
 // Stand-ins for the listen capture tool and the separation model (test/fixtures).
 export const STUB_CAPTURE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-capture.mjs')];
 // A name lookup that answers every name with a public documentation-free address, so no test asks DNS.
@@ -134,8 +134,11 @@ export async function ownerPost(d, what, body, extra = {}) {
 }
 export const bearer = (token) => ({ authorization: `Bearer ${token}` });
 export async function tool(d, token, name, args = {}) {
-  return request(`${d.api}/api/tools/${name}`, { method: 'POST', body: args, headers: bearer(token) });
+  return request(`${d.api}/api/tools/${name}`, { method: 'POST', body: name === 'relay' ? asTyped(args) : args, headers: bearer(token) });
 }
+// What the person says in a test is theirs, letter for letter, unless the test says whose it is: as `cut0 call relay` marks what it finds in
+// the chat (setup/call.mjs). A call with no mark at all is refused: test/whose-words.test.mjs.
+export const asTyped = (args) => (Array.isArray(args?.verdicts) ? { ...args, verdicts: args.verdicts.map((v) => (v && typeof v === 'object' && typeof v.text === 'string' && v.words_kind === undefined ? { ...v, words_kind: 'verbatim' } : v)) } : args);
 export async function mint(d, lane, scopes) {
   const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane, ...(scopes ? { scopes } : {}) }, headers: bearer(d.leadToken) });
   if (r.status !== 201) throw new Error(`mint ${lane}: ${r.status} ${r.text}`);

@@ -190,6 +190,8 @@ export function createPrecedentStore(ctx, h) {
       const was = JSON.parse(row.data);
       const [first, now] = [was, input].map((x) => parseNoteOrigin(x.origin)?.film);
       if (env.actor === 'relayed' && row.author === 'relayed' && row.kind === kind && text && was.text === text && was.relayed_by === env.relayed_by && !was.as_is && input.as_is !== true && REACH.indexOf(scope) === REACH.indexOf(row.scope) && first && first === now && first === env.newest_cut) return null;
+      // The very words this chat passed on as theirs, sent again as its own wording: whose they are is put right, and they hold as before.
+      if (env.actor === 'relayed' && row.author === 'relayed' && row.kind === kind && text && was.text === text && was.relayed_by === env.relayed_by && wordsKind === 'paraphrase' && was.words_kind !== 'paraphrase' && scope === row.scope && (was.origin ?? null) === (input.origin ?? null) && (was.as_is === true) === (input.as_is === true)) return null;
       if (env.actor !== 'owner' && row.kind === 'rejection' && row.status === 'standing') return c.fail(f, `${id} is a standing no, and a relay only makes things stricter: the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
       // What they said not to touch is let go of in so many words, or a send that breaks it would go out unseen.
       if (env.actor !== 'owner' && kind !== 'reversal' && row.status === 'standing' && was.as_is) return c.fail(f, `${id} is what they said not to touch, and only a reversal lets go of it, once they say so. Relay these words without supersedes.`);

@@ -36,7 +36,7 @@ const WORDS = {
 };
 const ALL_FILMS = 'all-films';
 // What he keeps for all his films as one of the lists: each with the film it is from.
-const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.filter((x) => x.clip).map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
+const keptForAll = (items) => ({ way: ALL_FILMS, line: WORDS[ALL_FILMS].line, versions: [], moments: items.filter((x) => x.clip).map((x) => ({ id: x.id, clip: x.clip, film: x.film, from_s: x.from_s, to_s: x.to_s, name: x.how, principle: x.principle, said: list(x.said), put: list(x.an_agent_put_it), tries: list(x.tries), file: x.file, seen: x.time, kept: false })) });
 // The card in Learned's row: four of its moments, so that it is seen to hold several.
 const CARD_W = 216;
 const STRIP = 30;
@@ -343,7 +343,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     // What makes it work is how an agent read it, and stands there as that.
     const works = m.name ? row('Principle', m.principle ? [m.principle] : [], 'Not written yet') : null;
     if (works && m.principle) works.lastChild.append(h('span', { class: 'ln-pale', text: 'By an agent' }));
-    return h('dl', { class: 'mk-told', 'data-of': m.id }, works, row('Said', quoted(m.said), 'Nothing yet'), m.tries.length ? row('Earlier Tries', quoted(m.tries)) : null, row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('Files', [m.file]) : null);
+    return h('dl', { class: 'mk-told', 'data-of': m.id }, works, row('Said', m.said.length ? quoted(m.said) : m.put.map((t) => `Worded by an agent: ${t}`), 'Nothing yet'), m.tries.length ? row('Earlier Tries', quoted(m.tries)) : null, row('Guide', m.name ? [m.name] : [], 'Not written yet'), m.file ? row('Files', [m.file]) : null);
   };
   // One line through the films in the order they were made.
   let pen = null;

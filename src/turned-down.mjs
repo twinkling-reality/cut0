@@ -6,6 +6,7 @@ import { clock, quoted } from './agent-loop/words.mjs';
 import { stem } from './footage/common.mjs';
 import { terms } from './graph/schema.mjs';
 import { parseNoteOrigin } from './note-origin.mjs';
+import { wording } from './whose-words.mjs';
 
 // Words that say nothing of an idea, and those that any idea may have, which alone make no two alike.
 const EMPTY = new Set('no not never don doesn isn should shall may might must again please only very really much want need think know see show put go get come back thing things way look looks feel feels film video movie cut shot clip part scene version idea kind'.split(' '));
@@ -26,7 +27,7 @@ export function turnedDown(store, project, idea, { seen = (cls) => cls === 'D', 
       const named = p.rejected.flatMap((r) => [r.label, r.id]).filter(Boolean);
       const n = Math.max(...[text, asked, ...named, ...named.map((x) => whys.get(x.toLowerCase()))].map(near));
       const to = asked ?? named.find((x) => x !== text);
-      return { id: p.id, n, time: p.time, line: `${text ? quote(text, 200) : 'no'}${to ? ` to ${quote(to, 120)}` : ''} (${p.id}, ${clock(p.time)})` };
+      return { id: p.id, n, time: p.time, line: `${text ? `${p.words?.text && wording(p).by ? 'an agent put it so: ' : ''}${quote(text, 200)}` : 'no'}${to ? ` to ${quote(to, 120)}` : ''} (${p.id}, ${clock(p.time)})` };
     }).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || b.time.localeCompare(a.time)).slice(0, 3).map(({ id, line }) => ({ id, line }));
 }
 export const SAID_NO = 'They said no to something like it before';

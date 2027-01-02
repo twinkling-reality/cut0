@@ -1076,7 +1076,7 @@ export const FULL_TOOLS = [
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'Record the owner\'s words from chat, verbatim: verdicts from the lead and from a chat the owner connected, all else from the lead only. '
-      + 'Fast batch mode: pass verdicts ([{text, verdict: yes | lock | no | unsure | note | rule | correction | reversal, t?, clip?, in?, out?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
+      + 'Fast batch mode: pass verdicts ([{text, words_kind: verbatim | paraphrase, verdict: yes | lock | no | unsure | note | rule | correction | reversal, t?, clip?, in?, out?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
       + 'Where they name a time in the film ("3:12 too long") or a stretch ("0:20 to 0:27"), give it as t, one verdict for each: cut0 finds the shots and answers say_back; tell them in your own words what is kept and noted, by the time and what is seen there, never by a shot\'s number. A yes keeps a shot, wherever it goes; lock is for "don\'t touch it": that stretch stays whole, as it is. '
       + 'What they answer to a single clip you showed them is {verdict: yes | no | unsure, clip, in, out, text: their words, with the reason they gave}, also before there is any cut, and one for each where they answer several at once: a yes is kept for the film, a no left out of it, unsure asked again. '
       + 'Pass on what they like as much as what they turn down, at its time. Where they name another film of theirs ("start it like The harbour"), give {film: its title, verdict: yes, text, topics}: cut0 finds the place there, tells you what made it work and keeps it for all their films. Words of a place that has an id take place instead of t. '
@@ -1100,7 +1100,7 @@ export const FULL_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              text: { type: 'string', description: 'owner words, verbatim' },
+              text: { type: 'string', description: 'what they said or wrote, letter for letter, slips and all. Where you have to put it into words yourself, words_kind says so' },
               t: { type: 'string', maxLength: 40, description: 'the time they named on the clock of the film they were sent, as they said it: "3:12", or a stretch: "0:20 to 0:27". cut0 finds the shot in version, or in the film sent last, and answers which it is.' },
               clip: { type: 'string', maxLength: 17, description: 'with in and out, the clip whose seconds they answered to (yes, no, unsure) or said something else of (note); alone, the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
               in: { type: ['number', 'string'], description: 'with clip: where the moment they mean begins, in seconds of the clip, as you showed it' },
@@ -1120,7 +1120,7 @@ export const FULL_TOOLS = [
               context: { type: 'string' },
               said_at: { type: 'string' },
               chat_time: { type: 'string' },
-              words_kind: { type: 'string', enum: ['verbatim', 'paraphrase'] },
+              words_kind: { type: 'string', enum: ['verbatim', 'paraphrase'], description: 'with text, always: verbatim where it is what they said or wrote, letter for letter; paraphrase where you put it into words, in whole or in part. Only verbatim is told as what they said. The same words sent again as paraphrase put an earlier verbatim right' },
               class: { type: 'string', enum: ['D', 'P'] },
               supersedes: { type: 'array', items: { type: 'string' } },
               origin: { type: 'string' },
@@ -1129,7 +1129,7 @@ export const FULL_TOOLS = [
                 items: { type: 'object', properties: { file: { type: 'string' }, quote: { type: 'string' } }, required: ['file', 'quote'], additionalProperties: false },
               },
             },
-            required: ['text'],
+            required: ['text', 'words_kind'],
             additionalProperties: false,
           },
         },

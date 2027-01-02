@@ -173,7 +173,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     const film = readSentFilmTimeline(store, project, { working: true, lists: true });
     if (!film.parts.some((p) => p.list && whole(p.list) === whole(from.file))) return out;
     const mine = new Set(names.map(listKey)); const now = { ...film, name: null }; const kept = keptInFilm(store, project, now, { agent: true });
-    for (const x of kept.lost) if (x.said?.includes(x.id) && x.was && mine.has(listKey(x.was.part))) out.push({ key: x.id, text: `${x.id}: ${plain(x.line)}${x.text ? ` In their words: ${quoted(x.text, 80)}` : ''}` });
+    for (const x of kept.lost) if (x.said?.includes(x.id) && x.was && mine.has(listKey(x.was.part))) out.push({ key: x.id, text: `${x.id}: ${plain(x.line)}${x.text ? ` ${x.by ? 'An agent put it so' : 'In their words'}: ${quoted(x.text, 80)}` : ''}` });
     for (const x of momentsIn(store, project, now, { kept }).used) if (mine.has(listKey(x.part)) && reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })) out.push({ key: x.id, text: `${x.id}: It plays ${momentWords(x)}, and they said no to that moment${x.text ? `: ${quoted(x.text, 80)}` : '.'}` });
     for (const x of undoneIn(store, project, { reader, plain, quoted }).undone) if (x.part && mine.has(listKey(x.part))) out.push({ key: `undone ${x.id}`, text: x.line });
     return out;

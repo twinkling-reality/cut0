@@ -39,6 +39,9 @@ const list = (x) => (Array.isArray(x) ? x : []);
 const dayOf = (at) => { const d = new Date(at ?? NaN); return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
 export const clockOf = (s) => { const n = Math.max(0, Math.floor(s + 1e-6)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
 const quoted = (t) => `\u201c${t.trim()}\u201d`;
+// What they said, in quotation marks, and what an agent wrote of it, as that.
+const asSaid = (x) => (x.by === 'agent' ? [x.text.trim(), h('span', { class: 'ts-by', text: 'Worded by an agent' })] : [quoted(x.text)]);
+const headOf = (x) => (x.by === 'agent' ? x.text.trim() : quoted(x.text));
 const quiet = (ev) => ev.preventDefault();
 export const placeFile = (copy, what) => `/api/board/place?${new URLSearchParams({ key: copy.key, what })}`;
 // One of the small pictures of a place, by its second: where it stands on the sheet that has all of them.
@@ -271,14 +274,14 @@ function waysRoom(page, { api, film: goFilm }) {
     const n = times(w);
     const words = w.places.length ? [] : w.words.slice(0, 2);
     return h('section', { class: `ts-way${on ? ' on' : ''}`, 'data-way': w.id, ...(w.places.length ? {} : { onclick: () => take({ w, p: null }, true) }) },
-      h('h3', { class: 'ts-works' }, w.works?.text ?? quoted(w.places[0]?.said[0]?.text ?? w.words[0].text), R.side === 'turned_down' && n > 1 ? h('span', { class: 'ts-times', text: `${n} times` }) : null),
-      w.places.length ? h('div', { class: 'ts-pics' }, ...w.places.map((p) => placeEl(w, p))) : null, ...words.map((x) => h('p', { class: 'ts-quote', 'data-word': x.id, text: quoted(x.text) })));
+      h('h3', { class: 'ts-works' }, w.works?.text ?? headOf(w.places[0]?.said[0] ?? w.words[0]), R.side === 'turned_down' && n > 1 ? h('span', { class: 'ts-times', text: `${n} times` }) : null),
+      w.places.length ? h('div', { class: 'ts-pics' }, ...w.places.map((p) => placeEl(w, p))) : null, ...words.map((x) => h('p', { class: 'ts-quote', 'data-word': x.id }, ...asSaid(x))));
   }
   function looseEl() {
     const l = loose();
     if (R.side !== 'turned_down' || !l.length) return null;
     const open = R.more.has(R.where);
-    return h('section', { class: 'ts-loose' }, h('h3', { class: 'ts-kind', text: 'No Reason Yet' }), ...l.slice(0, open ? l.length : QUOTES).map((x) => h('p', { class: 'ts-quote', 'data-word': x.id, text: quoted(x.text) })),
+    return h('section', { class: 'ts-loose' }, h('h3', { class: 'ts-kind', text: 'No Reason Yet' }), ...l.slice(0, open ? l.length : QUOTES).map((x) => h('p', { class: 'ts-quote', 'data-word': x.id }, ...asSaid(x))),
       l.length > QUOTES ? h('button', { class: 'ts-more', type: 'button', text: open ? 'Show Less' : `Show ${l.length - QUOTES} More`, onclick: () => { if (open) R.more.delete(R.where); else R.more.add(R.where); page.draw(); } }) : null);
   }
   function middle(lay) {
@@ -314,7 +317,7 @@ function waysRoom(page, { api, film: goFilm }) {
       h('div', { class: 'ts-head' }, h('h2', { class: 'ts-title', text: p ? p.name ?? ONE[p.where] : ONE[w.where] }), h('button', { class: 'ts-film', type: 'button', text: [filmOf(film), p?.cut ? `${clockOf(p.from_s)} to ${clockOf(p.until_s)}` : null].filter(Boolean).join(' \u00b7 '), title: 'Open Film', onmousedown: quiet, onclick: () => goFilm(film, p) })),
       editing ? h('div', { class: 'ts-edit' }, h('textarea', { class: 'field ts-write', rows: '3', maxlength: '600', 'aria-label': s.liked ? 'What Makes It Work' : 'Why Not', placeholder: s.liked ? 'What makes it work' : 'Why it did not work', spellcheck: 'true' }, R.edit.text ?? s.text ?? ''), h('div', { class: 'ts-acts' }, h('button', { class: 'ts-act main', type: 'button', text: 'Save', onmousedown: quiet, onclick: () => save() }), h('button', { class: 'ts-act', type: 'button', text: 'Cancel', onmousedown: quiet, onclick: () => { R.edit = null; page.draw(); } })))
         : h('p', { class: 'ts-why' }, s.text, s.text ? h('span', { class: 'ts-by', text: s.theirs ? 'Your words' : 'Read by an agent' }) : null, h('button', { class: 'ts-link', type: 'button', text: s.text ? 'Correct' : 'Add Reason', onmousedown: quiet, onclick: () => edit(s) })),
-      ...words.slice(-SAID).map((x) => h('blockquote', { class: 'ts-said', 'data-word': x.id }, quoted(x.text), h('time', { text: dayOf(x.time) }))),
+      ...words.slice(-SAID).map((x) => h('blockquote', { class: 'ts-said', 'data-word': x.id }, ...asSaid(x), h('time', { text: dayOf(x.time) }))),
       facts.length ? h('dl', { class: 'ts-facts' }, ...facts) : null,
       p && !editing ? h('div', { class: 'ts-acts' }, h('button', { class: 'ts-act', type: 'button', text: 'Remove', onmousedown: quiet, onclick: () => drop(p) })) : null,
     ].filter(Boolean);

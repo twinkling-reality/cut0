@@ -19,6 +19,7 @@ import { ofFilms, parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
 import { cutsOf, placeClock, placeNow, placesOf, samePlace, stretchOf } from './places.mjs';
 import { Refusal, isStr } from './refusal.mjs';
 import { WHERE_WORDS, whereAt, whereSaid } from './where-in-film.mjs';
+import { theirs } from './whose-words.mjs';
 
 export const FOR = Object.freeze({ all_films: 'all', this_film: 'this' });
 const FILMS = '(?:films?|videos?|movies?|edits?|reels?|vlogs?|projects?)';
@@ -102,15 +103,18 @@ export function farAnswer(store, project, p) {
   return r ? { far: r.far, id: r.id } : null;
 }
 export const farSaid = (store, project, p) => farAnswer(store, project, p)?.far ?? null;
-// What they are asked, in words that a yes answers.
-const questionOf = (p, quoted) => `You liked ${p.name ? quoted(p.name) : `what happens at ${placeClock(p)}`}${p.said[0]?.text ? `: ${quoted(p.said.at(-1).text)}` : ''}. Do you want something like it in your other films too, or only in this one?`;
+// What they are asked, in words that a yes answers. Only a sentence of theirs is put to them as theirs (whose-words.mjs).
+const questionOf = (p, quoted) => {
+  const own = p.said.filter(theirs).at(-1);
+  return `You liked ${p.name ? quoted(p.name) : `what happens at ${placeClock(p)}`}${own?.text ? `: ${quoted(own.text)}` : ''}. Do you want something like it in your other films too, or only in this one?`;
+};
 // What to ask them about what they just said: of the places they praised now, the first that nobody asked about, and the line for the agent.
 export function askFor(store, project, said, { reader = OWNER_READER, cuts, quoted = (t) => `"${t}"` } = {}) {
-  const now = said.filter((x) => praises(x.text));
+  const now = said.filter((x) => theirs(x) && praises(x.text));
   if (!now.length) return null;
   const all = placesOf(store, project, { reader, cuts }).filter((p) => p.liked && !p.common);
   const ids = new Set(said.map((x) => x.id));
-  const before = (p) => p.said.some((w) => !ids.has(w.id) && praises(w.text));
+  const before = (p) => p.said.some((w) => !ids.has(w.id) && theirs(w) && praises(w.text));
   const p = now.map((x) => all.find((q) => q.said.some((w) => w.id === x.id))).find((q) => q && !before(q) && !farSaid(store, project, q) && !placeForAll(store, project, q.id, { cuts }).had);
   if (!p) return null;
   const id = p.said.find((w) => w.kind === 'pick')?.id ?? p.said[0].id;

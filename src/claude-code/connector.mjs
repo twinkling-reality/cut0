@@ -56,17 +56,14 @@ import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from './settings.mjs';
 import { keepHeard, lineKey, heardDraft, heardBoard, heardCount, hasHeard, heardPlaces } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
-import { folderNameOf, placeFor } from './places.mjs';
+import { defaultRoot, folderNameOf, placeFor } from './places.mjs';
 import { leftOut } from './left-out.mjs';
 import { diskFull } from '../sqlite-safe.mjs';
 import { marksOf, signedText, whole } from '../read-marks.mjs';
 import { day } from '../local-time.mjs';
 
-export { folderNameOf };
+export { defaultRoot, folderNameOf };
 
-export const defaultRoot = (env = process.env) => (typeof env?.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
-  ? path.join(path.resolve(env.CLAUDE_CONFIG_DIR.trim()), 'projects')
-  : path.join(os.homedir(), '.claude', 'projects'));
 export const EVERY_MS = 2000;
 // A folder turned on is read back this far: the sessions written to in the day before.
 export const LOOKBACK_MS = 24 * 3600 * 1000;

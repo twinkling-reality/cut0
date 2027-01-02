@@ -100,7 +100,7 @@ const SAY = {
     fields: { premise: '', replace: 'true: in place of an earlier grouping by agents', parts: '', patch: '', prior_routes: '' },
   },
   relay: {
-    what: 'For the lead only: record the owner\'s words from chat, word for word. With post: the answer to it (text*, chat_time, option or yes). With precedent: a rule, pick or no, with exactly the scope they gave. Else: their words on a project. For the rest, and what each holds, read cut0://ask/relay.',
+    what: 'For the lead only: record the owner\'s words from chat, word for word; words_kind says whether text is theirs (verbatim) or yours (paraphrase). With post: the answer to it (text*, chat_time, option or yes). With precedent: a rule, pick or no, with exactly the scope they gave. Else: their words on a project. For the rest, and what each holds, read cut0://ask/relay.',
     fields: { text: 'the owner\'s words', story: '{choose} or {story, change}: what they said of the ways to tell the film', about: '', model: '', precedent: '{kind*, scope: item | kind | rule, text*, words_kind: verbatim | paraphrase, ...}', practice: '', identity: '', outlet: '', placement: '', override: '', arc: '', series: '', reference: '' },
   },
 };

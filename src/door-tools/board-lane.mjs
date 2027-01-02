@@ -330,7 +330,10 @@ export function createBoardLaneTools({
 
     relay(ctx, a = {}) {
       // A chat the person connected themself is one they talk in: what they say of the film there is kept. The rest is the lead's.
-      if (!((a.verdicts !== undefined || a.story !== undefined) && ctx.by_person && ctx.scopes.includes('propose'))) need(ctx, 'relay');
+      const theirsToo = ctx.by_person && ctx.scopes.includes('propose');
+      // Nothing is in it: what is missing is the words, and no right of this chat's.
+      if (theirsToo && Object.keys(a).every((k) => ['project', 'version', 'model', 'chat_time'].includes(k))) throw new Refusal({ field: 'verdicts', fix: 'nothing is in this. Pass on what the person said as verdicts: [{"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "words_kind": "verbatim" | "paraphrase", "t"?, "version"?, "topics"?}], one for each thing they said.' });
+      if (!((a.verdicts !== undefined || a.story !== undefined) && theirsToo)) need(ctx, 'relay');
       const bad = unknownFields(a, [
         'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class', 'model',
         'version', 'verdicts',

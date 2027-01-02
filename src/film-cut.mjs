@@ -41,6 +41,7 @@ import { songNames } from './story-plan.mjs';
 import { clipOfRow, inferProjectRoot, partsKept, readSentFilmTimeline, readSentLedger, resolveSentFilmMediaInRoot } from './sent-films.mjs';
 import { begunIn } from './work-folders/begun.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
+import { wording } from './whose-words.mjs';
 
 const PICTURES_KEPT = 20000;
 
@@ -133,7 +134,7 @@ export function createFilmCut({ store, followed = null }) {
         const on = parseNoteOrigin(p.origin) ?? (typeof p.sequence === 'string' && Number.isFinite(p.t) ? { film: p.sequence.replace(/^sent:/, ''), t: p.t } : p.origin === ofCut(tl.name) && p.kind !== 'rule' ? { film: tl.name, t: null } : null);
         const reply = replied.get(p.id);
         if (!reply && on?.film !== tl.name) return [];
-        return [{ id: p.id, t: on?.film === tl.name ? on.t : timeOfReply(tl, reply, on, read), kind: p.kind, text: p.words?.text ?? p.text ?? '', ...(reply ? { reply: reply.text } : {}) }];
+        return [{ id: p.id, t: on?.film === tl.name ? on.t : timeOfReply(tl, reply, on, read), kind: p.kind, text: p.words?.text ?? p.text ?? '', ...wording(p), ...(reply ? { reply: reply.text } : {}) }];
       })
       .sort((a, b) => (a.t ?? -1) - (b.t ?? -1));
   }
@@ -191,7 +192,7 @@ export function createFilmCut({ store, followed = null }) {
         // A shot they keep that the newest cut has not: its picture is from the last cut that had it.
         lost: lost.map((x) => {
           const was = x.was && from.file(x.was.film) ? from.cut(x.was.film).shots.find((s) => s.index === x.was.shot) : null;
-          return { id: x.id, state: x.state, lost_s: x.lost_s ?? null, text: x.text ?? null, ...(x.said ? { said: x.said } : {}), ...(x.shot ? { shot: x.shot } : {}), ...(repliedIn(x) ? { reply: repliedIn(x).reply } : {}), was: was ? { cut: x.was.film, part: was.part, t: was.film_in_s, picture: picture(from.file(x.was.film), middle(was)) } : null };
+          return { id: x.id, state: x.state, lost_s: x.lost_s ?? null, text: x.text ?? null, ...(x.by ? { by: x.by } : {}), ...(x.said ? { said: x.said } : {}), ...(x.shot ? { shot: x.shot } : {}), ...(repliedIn(x) ? { reply: repliedIn(x).reply } : {}), was: was ? { cut: x.was.film, part: was.part, t: was.film_in_s, picture: picture(from.file(x.was.film), middle(was)) } : null };
         }),
       },
       cuts: [...films].reverse().map((f, i, all) => {
@@ -427,7 +428,7 @@ export function createFilmCut({ store, followed = null }) {
       const made = cut ? null : /^made:([^:]+)(?::(\d+(?:\.\d+)?))?$/.exec(p.origin ?? '');
       const there = cut && v.at.find((x) => cut.film === x.cut && cut.t >= x.from_s - 1e-3 && cut.t < x.to_s);
       if (cut ? !there : !v.made.includes(made?.[1])) return [];
-      return [{ id: p.id, t: cut ? round6(cut.t - there.from_s) : made[2] === undefined ? null : Number(made[2]), text: words(p), wants: partChosen(p, names) === now.name, done: v.at.some((x) => x.date && p.time && x.date > p.time) }];
+      return [{ id: p.id, t: cut ? round6(cut.t - there.from_s) : made[2] === undefined ? null : Number(made[2]), text: words(p), ...wording(p), wants: partChosen(p, names) === now.name, done: v.at.some((x) => x.date && p.time && x.date > p.time) }];
     });
   }
   // The picture of each version of a part, `cut` being the one that has `own`: the first shot that the one it came from does
@@ -456,7 +457,7 @@ export function createFilmCut({ store, followed = null }) {
       id: idOf(v), cuts: v.cuts, made: v.made, at: v.play ?? null, date: v.date, duration_s: round6(v.long_s), play: urls?.url ? { ...v.play, ...urls } : null,
       shots: v.shots.length,
       against: differs,
-      said: here.filter((n) => n.text && !n.wants).map(({ id, t, text }) => ({ id, t, text })).sort((a, b) => (a.t ?? -1) - (b.t ?? -1)),
+      said: here.filter((n) => n.text && !n.wants).map(({ id, t, text, by }) => ({ id, t, text, ...(by ? { by } : {}) })).sort((a, b) => (a.t ?? -1) - (b.t ?? -1)),
     };
   }
   // The versions agents made of a film, the newest first, each read when it is first asked for: `playing` gives those

@@ -2,7 +2,8 @@
 // opening, a title, the change from one part to the next, an ending, a whole cut, or any idea in one sentence. What they liked is there
 // to be built like again, by what makes it work. What they turned down stands together where it is about the same thing, with the reason
 // where somebody understood it, and with the words that come back. It is found by the place in the film and by the words, with no model. It
-// decides nothing: how much stands behind it is said with it, and a reason an agent read out of their words is told as that.
+// decides nothing: how much stands behind it is said with it, and a reason an agent read out of their words is told as that, as is a
+// sentence an agent put for them (whose-words.mjs).
 //
 //   likeBefore(store, project, { idea, where, film }, { reader, cuts, quoted })    the answer of the tool (TASTE_TOOL below)
 //   inShort(store, project, { reader })                                            the same of a whole film, by its places, for a brief
@@ -25,6 +26,7 @@ import { cutsOf, placeClock, placesOf } from './places.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { themes } from './turned-down.mjs';
 import { WHERE, WHERE_WORDS, likeWord, whereAsked, whereSaid } from './where-in-film.mjs';
+import { bothOf, theirs, wording } from './whose-words.mjs';
 
 export const TASTE_TOOL = {
   name: 'taste', title: 'What they liked and turned down that is like it',
@@ -58,21 +60,23 @@ function judged(store, project, { reader, cuts }) {
   const places = placesOf(store, project, { reader, cuts });
   const had = new Set(places.filter((p) => !p.common).flatMap((p) => p.said.map((w) => w.id)));
   const text = (x) => [x.name, x.why, ...(x.steps ?? []).map((s) => s.what), ...x.said.map((w) => w.text)].filter(Boolean).join('. ');
-  const items = places.filter((p) => !p.common).map((p) => ({ id: p.id, liked: p.liked, warm: p.liked && (!!p.why || p.said.some((w) => praises(w.text))), wheres: [p.where], name: p.name ?? null, said: p.said, why: p.why ?? null, theirs: p.theirs ?? null, place: p, text: text(p), event: p.event, time: p.time }));
+  const items = places.filter((p) => !p.common).map((p) => ({ id: p.id, liked: p.liked, warm: p.liked && (!!p.why || p.said.some((w) => theirs(w) && praises(w.text))), wheres: [p.where], name: p.name ?? null, said: p.said, why: p.why ?? null, theirs: p.theirs ?? null, place: p, text: text(p), event: p.event, time: p.time }));
   const [rules, wishes] = [[], []];
   for (const p of store.listPrecedents({ project, status: 'standing' })) {
     if (had.has(p.id) || !ours(p) || parseOfPlace(p.origin) || !(reader.owner || reader.seen(project, p.class)) || parseMoment(p.origin) || /^clip:/.test(p.origin ?? '')) continue;
     const of = [p.words.text, ...(p.topics ?? []), p.kind_of, p.question, p.context].filter(Boolean).join('. ');
-    const one = { id: p.id, wheres: whereSaid(of), name: null, said: [{ id: p.id, kind: p.kind, text: p.words.text, time: p.said_at ?? p.time }], why: null, place: null, text: of, event: Number(p.id.slice(1)), time: p.time };
+    const one = { id: p.id, wheres: whereSaid(of), name: null, said: [{ id: p.id, kind: p.kind, text: p.words.text, ...wording(p), time: p.said_at ?? p.time }], why: null, place: null, text: of, event: Number(p.id.slice(1)), time: p.time };
     if (['rule', 'correction'].includes(p.kind)) rules.push(one);
     else if (p.kind === 'rejection') items.push({ ...one, liked: false });
-    else if (p.kind === 'pick' || (p.kind === 'note' && !p.question && onlyPraises(p.words.text))) items.push({ ...one, liked: true, warm: praises(p.words.text) });
+    else if (p.kind === 'pick' || (p.kind === 'note' && !p.question && theirs(one.said[0]) && onlyPraises(p.words.text))) items.push({ ...one, liked: true, warm: theirs(one.said[0]) && praises(p.words.text) });
     else if (p.kind === 'note' && !p.question) wishes.push(one);
   }
   return { items, rules, wishes, readings: places.filter((p) => p.common) };
 }
 const ofWhere = (where) => (x) => !where || x.wheres.includes(where);
-const words = (...lists) => lists.flat().flatMap((x) => x.said.map((w) => ({ id: w.id, text: w.text, event: x.event })));
+const words = (...lists) => lists.flat().flatMap((x) => x.said.filter(theirs).map((w) => ({ id: w.id, text: w.text, event: x.event })));
+// What they said, in an answer: in their own words, and where there are none, as an agent put it.
+const saidIn = (said, tell, most = MOST.quotes) => { const { own, put } = bothOf(said); return own.length || !put.length ? { they_said: own.slice(0, most).map(tell) } : { an_agent_put_it: put.slice(0, most).map(tell) }; };
 
 // ---------- words that come back ----------
 
@@ -187,17 +191,19 @@ function keptItem(store, r) {
     id: r.id, liked: true, warm: true, wheres: [where], why: r.loved.principle ?? null, event: Number(r.id.slice(1)), place: null,
     text: [r.loved.place?.name, r.loved.principle, ...(r.loved.place?.steps ?? []).map((s) => s.what), ...r.loved.said.map((w) => w.text)].filter(Boolean).join('. '),
     told: {
-      id: r.id, ...(told.name ? { name: told.name } : {}), where, ...(told.principle ? { what_makes_it_work: told.principle.text, ...whose(r.loved.theirs) } : {}), they_said: told.said,
+      id: r.id, ...(told.name ? { name: told.name } : {}), where, ...(told.principle ? { what_makes_it_work: told.principle.text, ...whose(r.loved.theirs) } : {}), ...saidIn(r.loved.said, (w) => w.text, r.loved.said.length),
       ...(told.long_s ? { long_s: told.long_s } : {}), ...(told.steps ? { steps: told.steps } : {}), ...(told.measured ? { measured: told.measured } : {}), ...(told.with ? { made_with: told.with } : {}), from: 'another film of theirs, kept for all of them', more: `cut0://reference/${r.id}`, watch: `cut0 kit taste ${r.id}`,
     },
   };
 }
 // What cut0 measured there itself: where the camera moves, the picture turns into another one and the sound comes in or stops.
 const measured = (store, project, p) => { const m = p ? measuredIn(placeCopy(store, project, p), MOST.measured) : []; return m.length ? { measured: m } : {}; };
+// The last of them, in the order they were said.
+const newest = (said) => { const { own, put } = bothOf(said); return (own.length ? own : put).slice(-MOST.quotes); };
 function tellLiked(x, more = {}) {
   const p = x.place;
   return {
-    id: x.id, ...(x.name ? { name: x.name } : {}), where: x.wheres[0] ?? null, ...(x.warm ? {} : { only_a_yes: true }), ...(x.why ? { what_makes_it_work: x.why, ...whose(x.theirs) } : {}), they_said: x.said.slice(-MOST.quotes).map((w) => cut(w.text)),
+    id: x.id, ...(x.name ? { name: x.name } : {}), where: x.wheres[0] ?? null, ...(x.warm ? {} : { only_a_yes: true }), ...(x.why ? { what_makes_it_work: x.why, ...whose(x.theirs) } : {}), ...saidIn(newest(x.said), (w) => cut(w.text)),
     ...(p ? { at: `${placeClock(p)} of ${p.cut ?? p.file}`, ...(p.steps ? { steps: p.steps.map((s) => ({ after_s: Math.max(0, Math.round((s.t - p.from_s) * 10) / 10), what: s.what })) } : {}), ...more, ...(p.made?.with ? { made_with: p.made.with } : {}), watch: `cut0 kit taste ${x.id}` } : { at: 'not known: find it, and write it down with propose, references, place' }),
     from: 'this film',
   };
@@ -214,10 +220,10 @@ function together(fits, readings, { at, idea }) {
     const with_it = why ? fits.filter((o) => o.x.said.some((w) => why.said.some((y) => y.id === w.id))) : [f];
     for (const o of with_it) used.add(o.x.id);
     const said = with_it.flatMap((o) => o.x.said).filter((w, i, l) => l.findIndex((y) => y.text.trim().toLowerCase() === w.text.trim().toLowerCase()) === i);
-    const words = why || said.length > MOST.quotes ? telling(said, `${why?.why ?? ''}. ${idea}`) : said;
+    const told = why || said.length > MOST.quotes ? telling(said, `${why?.why ?? ''}. ${idea}`) : said;
     out.push({
       ids: with_it.map((o) => o.x.id), ...(f.x.name && !why ? { name: f.x.name } : {}), where: at && f.same ? at : f.x.wheres[0] ?? null, ...(f.both.length ? { shares: sharedWords(idea, f.both) } : {}), ...(why ? { because: why.why, ...whose(why.theirs), times: why.said.length } : f.x.why ? { because: f.x.why, read_by: 'an agent, not confirmed by them' } : {}),
-      they_said: words.slice(0, MOST.quotes).map((w) => `${cut(w.text)} (${day(w.time)})`), ...(f.x.place ? { watch: `cut0 kit taste ${f.x.id}` } : {}),
+      ...saidIn(told, (w) => `${cut(w.text)} (${day(w.time)})`), ...(f.x.place ? { watch: `cut0 kit taste ${f.x.id}` } : {}),
     });
   }
   return out;
@@ -252,12 +258,14 @@ function howSure({ at, turned_down, liked, yes, like, no, idea }) {
   const words = by.length ? `Some share words with your idea: ${by.slice(0, 6).join(', ')}.` : like.length || no.length ? 'None shares a word with your idea: they are only of the same place in a film.' : '';
   return [first, words].filter(Boolean).join(' ');
 }
+// The first of what they said to it: in quotation marks where it is theirs.
+const first = (x, quoted) => (x.they_said?.[0] ? quoted(x.they_said[0]) : x.an_agent_put_it?.[0] ?? null);
 function lineOf(out, { quoted }) {
   const like = out.build_it_like[0]; const not = out.not_like[0];
   return [
     out.how_sure,
-    like ? `Closest to what they liked: ${like.name ? quoted(like.name) : quoted(like.they_said[0] ?? 'a shot they kept')}${like.what_makes_it_work ? `. What makes it work: ${quoted(like.what_makes_it_work)}` : ''}. Build on what makes it work, not on how it looked.` : 'They liked nothing of this kind yet: show them something small before you finish it.',
-    not ? `Closest to what they turned down: ${quoted(not.because ?? not.they_said[0])}. Where yours comes near it, do it otherwise, or say when you show it what is different now.` : null,
+    like ? `Closest to what they liked: ${like.name ? quoted(like.name) : first(like, quoted) ?? 'a shot they kept'}${like.what_makes_it_work ? `. What makes it work: ${quoted(like.what_makes_it_work)}` : ''}. Build on what makes it work, not on how it looked.` : 'They liked nothing of this kind yet: show them something small before you finish it.',
+    not ? `Closest to what they turned down: ${not.because ? quoted(not.because) : first(not, quoted)}. Where yours comes near it, do it otherwise, or say when you show it what is different now.` : null,
     out.comes_back.length ? `What comes back in their noes: ${out.comes_back.map((x) => `${quoted(x.words)} ${times(x.times)}`).join(', ')}.` : null,
   ].filter(Boolean).join(' ');
 }

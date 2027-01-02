@@ -22,6 +22,7 @@ import { chosenOf, happenings, idsNow, sameOrder, standsAs, storyRows } from './
 import { filmSong, filmSongs, namedSongs } from './film-songs.mjs';
 import { plannedStory, songNames } from './story-plan.mjs';
 import { listKey } from './work-folders/version-file.mjs';
+import { saidSo, wording } from './whose-words.mjs';
 
 const MOST = 4; // so many songs or parts are named, and how many more there are
 const few = (names) => listed(names.length > MOST ? [...names.slice(0, MOST), `${names.length - MOST} more`] : names);
@@ -66,7 +67,7 @@ function saidIn(store, project) {
   const rows = store.db.prepare(`SELECT p.id, p.event, p.time, p.kind, p.class, p.data, d.data AS decided FROM precedents p LEFT JOIN decisions d ON d.id = p.decision
     WHERE p.project = ? AND p.author IN ('owner', 'relayed') AND p.status IN ('standing', 'open') AND p.superseded_by IS NULL`).all(project).map((r) => {
     const x = JSON.parse(r.data); const d = r.decided ? JSON.parse(r.decided) : null; const label = (id) => d?.options?.find((o) => o.id === id)?.label ?? null; const cut = /^cut:(.+)$/.exec(x.origin ?? '')?.[1] ?? null;
-    return { id: r.id, event: r.event, time: r.time, text: x.text ?? '', asked: [d?.question ?? x.question, x.context].filter(Boolean).join(' '), picked: label(x.pick), turned: (x.rejected ?? []).map((o) => label(o.option)).filter(Boolean), yes: r.kind === 'pick', no: r.kind === 'rejection', cut: cut ?? parseNoteOrigin(x.origin)?.film ?? null, whole: cut !== null, kept: r.class === 'P' };
+    return { id: r.id, event: r.event, time: r.time, text: x.text ?? '', ...wording(x), asked: [d?.question ?? x.question, x.context].filter(Boolean).join(' '), picked: label(x.pick), turned: (x.rejected ?? []).map((o) => label(o.option)).filter(Boolean), yes: r.kind === 'pick', no: r.kind === 'rejection', cut: cut ?? parseNoteOrigin(x.origin)?.film ?? null, whole: cut !== null, kept: r.class === 'P' };
   });
   return [...rows, ...answersOn(store.db, project).map((a) => ({ id: a.id, event: a.event, time: a.time, text: a.text ?? '', asked: a.question ?? '', picked: a.option, turned: [], yes: a.yes === true, no: a.yes === false, cut: null, whole: false, kept: false }))].sort((a, b) => b.event - a.event);
 }
@@ -126,7 +127,7 @@ export function saidOfSongs(store, project, songs, { reader, root = null }) {
   return list.flatMap((s, index) => {
     if (!s.names.length || (s.asset && !reader.shown({ asset: s.asset, in_s: null, out_s: null }))) return [];
     const { is, by, came_up } = word(s); if (!is || is === 'other' || came_up || (by?.kept && !reader.seen(project, 'P'))) return [];
-    return [{ index, asset: s.asset, name: s.name ?? labelOf(s.asset), says: { for: 'yes', against: 'no', unsure: 'unsure' }[is], text: by?.text ?? '', asked: by?.asked ?? '', id: by?.id ?? null, time: by?.time ?? null }];
+    return [{ index, asset: s.asset, name: s.name ?? labelOf(s.asset), says: { for: 'yes', against: 'no', unsure: 'unsure' }[is], text: by?.text ?? '', ...(by?.by ? { by: by.by } : {}), asked: by?.asked ?? '', id: by?.id ?? null, time: by?.time ?? null }];
   });
 }
 
@@ -137,7 +138,7 @@ function songSays(store, project, tl, { reader, root, files }) {
   const word = wordsOn(store, project, { said: saidIn(store, project), plan, songs, root, labelOf }); const none = []; const other = []; const out = [];
   for (const s of songs) {
     const { is, by } = word(s); if (is === 'for') continue;
-    if (is === 'against' && !by.kept) out.push({ check: 'song_turned_down', ...at(s), says: `Of its song, ${naming(s)}, they said ${quoted(by.text || by.asked, 160)} (${by.id}). Take another one, or ask them again.` });
+    if (is === 'against' && !by.kept) out.push({ check: 'song_turned_down', ...at(s), says: `Of its song, ${naming(s)}, ${by.text ? saidSo(by) : 'they said'} ${quoted(by.text || by.asked, 160)} (${by.id}). Take another one, or ask them again.` });
     else (is === 'other' && open ? other : none).push(s);
   }
   const agreed = (plan?.agreed ? plan.songs : []).filter((s) => !s.asset || reader.shown({ asset: s.asset, in_s: null, out_s: null })).map((s) => (s.title ? plain(s.title) : naming({ asset: s.asset, name: labelOf(s.asset) ?? s.asset })));

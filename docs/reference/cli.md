@@ -499,6 +499,10 @@ read from the key folder and never printed, so a call can do what that chat may 
 the tool's answer as JSON. In a chat whose program runs no hooks of cut0's, what was decided since and what is wrong
 with a version it saved follow on the standard error, once.
 
+For `relay` it looks first whether the person typed those words in this chat, where the chat's own record is on this Mac
+(Claude Code's): found, they are marked `verbatim`; not found and not marked, nothing is sent, and the nearest sentence
+they did type is printed. The record is read here and goes nowhere.
+
 ## mcp
 
 ```sh

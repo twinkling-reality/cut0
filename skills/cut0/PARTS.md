@@ -235,11 +235,17 @@ What the owner says in chat counts as said, with nothing for them to confirm. Wh
   "project": "<project>",
   "version": "film-v7p",
   "verdicts": [
-    { "text": "<owner's verbatim words>", "verdict": "no", "scope": "item", "topics": ["credits"] },
-    { "text": "<owner's verbatim words>", "verdict": "yes", "scope": "part", "part": "arc-a", "topics": ["pacing"] }
+    { "text": "<what they typed, letter for letter>", "words_kind": "verbatim", "verdict": "no", "scope": "item", "topics": ["credits"] },
+    { "text": "<what they typed, letter for letter>", "words_kind": "verbatim", "verdict": "yes", "scope": "part", "part": "arc-a", "topics": ["pacing"] }
   ]
 }
 ```
+
+`words_kind` says whose wording `text` is: `verbatim` where it is letter for letter what they typed or said, `paraphrase`
+where you put it into words, in whole or in part. Nothing is kept without it. Copy their sentence rather than sum it up: only
+their own words are told in quotation marks later, and only those count as praise or as something they keep saying. Sent with
+`cut0 call relay` from a chat on this Mac, cut0 looks their words up in the chat and marks them itself. A sentence marked
+wrongly before is put right by sending the same text again with the right mark.
 
 Where they name a time in the film they were sent ("3:12 too long, 4:05 keep"), give one verdict for each
 time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the name the film was sent under as

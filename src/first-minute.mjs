@@ -23,6 +23,7 @@ import { round6 } from './records.mjs';
 import { inferProjectRoot, readSentFilmTimeline } from './sent-films.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { shotsOfVersion } from './before-laid.mjs';
+import { andSo, wording } from './whose-words.mjs';
 
 export const LONG_S = 75; export const MINUTE_S = 60;
 const LEAST_S = 30; // a shot that ends sooner ends no first minute
@@ -64,7 +65,7 @@ export function firstMinute(store, project, { root = null, cutOf = (name) => rea
     const all = store.listPrecedents({ project, status: 'standing' }).filter((p) => ['pick', 'rejection'].includes(p.kind) && ['owner', 'relayed'].includes(p.voice) && !p.superseded_by);
     const num = (p) => Number(String(p.id).slice(1)); all.sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')) || num(b) - num(a));
     list = all.flatMap((p) => {
-      const base = { id: p.id, says: p.kind === 'pick' ? 'yes' : 'no', text: (reader?.owner || (p.class ?? 'D') === 'D' || reader?.seen?.(project, p.class)) ? p.words?.text ?? p.text ?? null : null, time: p.time ?? null }; const on = parseNoteOrigin(p.origin); const whole = /^cut:(.+)$/.exec(p.origin ?? '')?.[1] ?? null;
+      const base = { id: p.id, says: p.kind === 'pick' ? 'yes' : 'no', text: (reader?.owner || (p.class ?? 'D') === 'D' || reader?.seen?.(project, p.class)) ? p.words?.text ?? p.text ?? null : null, ...wording(p), time: p.time ?? null }; const on = parseNoteOrigin(p.origin); const whole = /^cut:(.+)$/.exec(p.origin ?? '')?.[1] ?? null;
       if (on) return on.t <= 1 && on.until >= LEAST_S ? [{ ...base, cut: on.film, end_s: on.until, pics: /^b\d+$/.test(on.film), rows: () => rowsOf(on.film).rows }] : [];
       // Of a cut as a whole a yes is one to its first minute too; a no to all of it says nothing of where it is wrong.
       if (whole) { const small = rowsOf(whole).long_s <= LONG_S; return base.says === 'yes' || small ? [{ ...base, cut: whole, end_s: endOf(rowsOf(whole).ends, rowsOf(whole).long_s), rows: () => rowsOf(whole).rows }] : []; }
@@ -79,7 +80,7 @@ export function firstMinute(store, project, { root = null, cutOf = (name) => rea
       const ends = rows.filter((r) => r.kind === 'pic').map((r) => r.to); const end_s = round6(endOf(ends, long_s)); const small = long_s <= LONG_S; let was = null;
       for (const s of standing()) {
         const its = s.rows(); if (!its.length) continue; const [a, b] = pics || s.pics ? [picsOnly(rows), picsOnly(its)] : [rows, its];
-        if (sameTill(a, b, Math.min(s.end_s, small ? long_s : s.end_s), one)) return { says: s.says, end_s, small, id: s.id, text: s.text, cut: s.cut, time: s.time };
+        if (sameTill(a, b, Math.min(s.end_s, small ? long_s : s.end_s), one)) return { says: s.says, end_s, small, id: s.id, text: s.text, ...(s.by ? { by: s.by } : {}), cut: s.cut, time: s.time };
         if (s.says === 'yes') was ??= s;
       }
       return { says: null, end_s, small, ...(was && was.cut !== self ? { changed: { cut: was.cut, id: was.id } } : {}) };
@@ -90,7 +91,7 @@ export function firstMinute(store, project, { root = null, cutOf = (name) => rea
 // is: what of() gives. call: what sends the first minute alone. again: how the whole goes out all the same, where it was held up.
 export function smallFirst(is, { long_s, call, again = null, name = 'this cut' }) {
   if (!is || is.small || is.says === 'yes' || !(long_s > LONG_S)) return null;
-  const why = is.says === 'no' ? `They said no to the first minute of ${name}${is.text ? `: ${quoted(is.text, 160)}` : ''} (${is.id}).`
+  const why = is.says === 'no' ? `They said no to the first minute of ${name}${andSo(is, (t) => quoted(t, 160))} (${is.id}).`
     : is.changed ? `They said yes to the first minute of ${is.changed.cut}, and in ${name} it is another one now.` : `They have not said yes to the first minute of ${name} yet.`;
   return `Small first. ${why} The whole is ${clock(long_s)} long: show them ${clock(0)} to ${clock(is.end_s)} of it, and the rest once they say yes. ${call}${again ?? ''}`;
 }

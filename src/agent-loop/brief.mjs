@@ -28,6 +28,7 @@ import { outgrown, toldBefore } from '../learned.mjs';
 import { forBrief, shortLines } from '../like-before.mjs';
 import { lovedBefore } from '../loved.mjs';
 import { ownerRulesOf } from '../owner-rules.mjs';
+import { saidSo } from '../whose-words.mjs';
 import { OF_MOMENTS, WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
@@ -91,9 +92,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
   // single moments that hold, as they are named (stands.mjs).
   function rulingLine(r, older = null, noes = new Map()) {
     const p = store.getPrecedent(r.id);
-    const by = r.voice === 'owner' ? '' : `, passed on by ${plain(p?.relayed_by ?? 'another chat')}`;
+    const by = r.voice === 'owner' ? '' : `, passed on by ${plain(p?.relayed_by ?? 'another chat')}${p?.words?.kind === 'paraphrase' ? ' in its own words' : ''}`;
     const what = r.kind === 'rejection' ? (r.scope === 'kind' ? `no to ${quoted(r.kind_of, MOST_TITLE)}` : r.scope === 'rule' ? 'a no' : noes.has(r.id) ? `no to ${noes.get(r.id)}` : `no to ${p?.rejected?.map((x) => plain(x.id ?? 'one item')).slice(0, 3).join(', ') || 'one item'}`) : r.kind === 'correction' ? 'a correction' : 'a rule';
-    return `- ${r.id} (${what}${by}${r.scene && r.scene !== FILM ? `, for part ${r.scene}` : ''}${reachOf(r.level)})${r.words ? `: ${quoted(r.words.text, RULING)}` : ''}${older ? ` Earlier they said ${quoted(older.words.text, 90)} (${older.id}): where the two differ, this one holds.` : ''}`;
+    return `- ${r.id} (${what}${by}${r.scene && r.scene !== FILM ? `, for part ${r.scene}` : ''}${reachOf(r.level)})${r.words ? `: ${quoted(r.words.text, RULING)}` : ''}${older ? ` Earlier ${saidSo(older)} ${quoted(older.words.text, 90)} (${older.id}): where the two differ, this one holds.` : ''}`;
   }
   // What the words of a rule are about, read once for all it is held against.
   const saidIn = (() => { const kept = new Map(); return (text) => { if (kept.size > 2000) kept.clear(); if (!kept.has(text)) kept.set(text, { themes: themes(text), long: saysHowLong(text), leans: leaningsOf(text) }); return kept.get(text); }; })();

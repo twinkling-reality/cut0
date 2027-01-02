@@ -28,6 +28,7 @@ import { Refusal, isObj, isStr, singleLine, unknownFields } from './refusal.mjs'
 import { parseTimecode } from './resolve.mjs';
 import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
 import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
+import { wording } from './whose-words.mjs';
 
 const FIELDS = ['name', 'cut', 'file', 'from', 'to', 'said', 'where', 'liked', 'steps', 'made', 'after', 'like', 'idea'];
 const MOVIE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
@@ -41,7 +42,7 @@ const SAME = 0.6;
 const YES_NO = ['pick', 'rejection'];
 // What a word of theirs is to the place it is on: a yes, a no, or neither. A note that is praise and nothing else is a yes: somebody who types
 // "I love this" under a shot has said it, and presses nothing for it.
-const meant = (p) => (YES_NO.includes(p.kind) ? p.kind : p.kind === 'note' && !p.question && onlyPraises(p.words?.text) ? 'pick' : null);
+const meant = (p) => (YES_NO.includes(p.kind) ? p.kind : p.kind === 'note' && !p.question && p.words?.kind !== 'paraphrase' && onlyPraises(p.words?.text) ? 'pick' : null);
 const OF_PLACE = /^place:z\d+$/;
 // What they say of this film while they work on another one ("start it like the opening of The harbour", place-said.mjs) is in the log of that
 // other one, with this film in its origin, and the id of the place where that was known.
@@ -213,13 +214,14 @@ export const reasonsOf = (store, project) => store.db.prepare("SELECT id, json_e
 export const reasonFor = (reasons, ids) => reasons.find((r) => ids.includes(r.of)) ?? null;
 
 // The places of a film as whoever asks may have them, the newest first. Each: { id, liked, where, name, cut | file, from_s, until_s, said:
-// [{ id, kind, text, time }], why, theirs, steps, made, after, like, idea, common, event, time, by }. why: what makes it work or why it does not, as
-// the agent `by` reads it, or in their own words: then `theirs` is the id of those, and `read` what the agent had read. What they keep to
-// themselves is not in it, and a place whose words were all taken back is none any more.
+// [{ id, kind, text, by, time }], why, theirs, steps, made, after, like, idea, common, event, time, by }. why: what makes it work or why it does not, as
+// the agent `by` reads it, or in their own words: then `theirs` is the id of those, and `read` what the agent had read. by of a word:
+// 'agent' where an agent worded it (whose-words.mjs). What they keep to themselves is not in it, and a place whose words were all taken
+// back is none any more.
 export function placesOf(store, project, { reader = OWNER_READER, cuts = cutsOf(store, project) } = {}) {
   const words = new Map([...store.listPrecedents({ project, status: 'standing' }), ...saidElsewhere(store, project)]
     .filter((p) => ['owner', 'relayed'].includes(p.voice) && p.words?.text && !p.superseded_by && (reader.owner || reader.seen(p.project, p.class))).map((p) => [p.id, p]));
-  const told = (p) => ({ id: p.id, kind: p.kind, text: p.words.text, time: p.said_at ?? p.time, ...(p.project === project ? {} : { film: p.project }), ...(p.class === 'D' ? {} : { private: true }) });
+  const told = (p) => ({ id: p.id, kind: p.kind, text: p.words.text, ...wording(p), time: p.said_at ?? p.time, ...(p.project === project ? {} : { film: p.project }), ...(p.class === 'D' ? {} : { private: true }) });
   const rows = rowsOf(store, project);
   const out = rows.flatMap((r) => {
     const { said: ids, ...at } = r.place;

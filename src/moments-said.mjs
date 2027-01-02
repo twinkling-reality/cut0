@@ -46,15 +46,16 @@ export function answersOf(store, project, reader = null) {
     const on = all.filter((c) => sameOf(canon, c, range)).sort((a, b) => at(b) - at(a));
     if (!on.length) return null;
     const same = on.filter((c) => c.says === on[0].says);
-    return { says: on[0].says, time: on[0].time, text: same.map((c) => more(c.text)).find(Boolean) ?? null, of: same.map(({ id, said }) => ({ id, ...(said ? { said } : {}) })) };
+    const told = same.find((c) => more(c.text));
+    return { says: on[0].says, time: on[0].time, text: told ? more(told.text) : null, ...(told?.by ? { by: told.by } : {}), of: same.map(({ id, said }) => ({ id, ...(said ? { said } : {}) })) };
   };
 }
 const mayHear = (project, reader) => (c) => !reader || reader.seen(project, c.private ? 'P' : 'D');
-// The same of what they said of it that is no answer, a note: [{ id, time, text }], the oldest first.
+// The same of what they said of it that is no answer, a note: [{ id, time, text, by? }], the oldest first.
 export function notesOn(store, project, reader = null) {
   const canon = keepsOf(store).canonOf(project);
   const all = saidOfMoments(store, project, 'note').filter(mayHear(project, reader));
-  return (range) => all.filter((c) => c.text && sameOf(canon, c, range)).map(({ id, time, text }) => ({ id, time, text }));
+  return (range) => all.filter((c) => c.text && sameOf(canon, c, range)).map(({ id, time, text, by }) => ({ id, time, text, ...(by ? { by } : {}) }));
 }
 
 // ---------- the answer, passed on ----------
@@ -115,7 +116,7 @@ export function momentsIn(store, project, tl, { kept = keptInFilm(store, project
     shots ??= (tl?.shots ?? []).filter((s) => s.kind === 'pic' && s.asset).map((s) => ({ asset: s.asset, in: s.src_in_s, out: s.src_out_s, at: s.film_in_s, end: s.film_out_s, shot: s }));
     return moments.flatMap((c) => {
       const at = c.left.map(([from_s, to_s]) => standsIn({ shots, pieces: [] }, { from_s, to_s }, (a) => canon(a) === canon(c.asset))).find((x) => x?.shot);
-      return at ? [{ id: c.id, clip: c.asset, in_s: c.in_s, out_s: c.out_s, text: c.private ? null : more(c.text), shot: at.shot.index, part: at.shot.part, at_s: at.at_s }] : [];
+      return at ? [{ id: c.id, clip: c.asset, in_s: c.in_s, out_s: c.out_s, text: c.private ? null : more(c.text), ...(c.by ? { by: c.by } : {}), shot: at.shot.index, part: at.shot.part, at_s: at.at_s }] : [];
     });
   };
   return { used: played(said.no), unsure: played(said.unsure), missed: (kept.missed ?? []).map((x) => ({ ...x, text: more(x.text) })) };

@@ -27,6 +27,7 @@ import { matchShots } from './work-folders/changes.mjs';
 import { readProjectFormat } from './work-folders/project-format.mjs';
 import { markAt, marksMoved, marksOf } from './loudness-marks.mjs';
 import { listKey } from './work-folders/version-file.mjs';
+import { theirs, wording } from './whose-words.mjs';
 
 // Two lists name the same place of a clip when they are this near: one is in frames, the other in seconds.
 const SAME_S = 0.05;
@@ -337,7 +338,7 @@ function rowsWords(rows, { plain, shown, parts }) {
 // One of them (inFilm, inVersion) in a line: what is not as it was, with what to put back; that it stands whole at another
 // time; or null, where there is nothing to say. shown: whether a clip's range may be told (an asset and its in_s and out_s).
 export function stretchLine(x, { plain = String, quoted = (s) => `"${s}"`, shown = () => true, words = !x.private } = {}) {
-  const what = `${x.clock} of ${plain(x.film)}${words && x.text ? ` (${quoted(x.text, 80)})` : ''}`;
+  const what = `${x.clock} of ${plain(x.film)}${words && x.text ? ` (${theirs(x) ? '' : 'an agent put it so: '}${quoted(x.text, 80)})` : ''}`;
   const but = x.sound_free?.length ? ` Its sound at ${listed(x.sound_free.map((w) => w.at))} may be another, as they asked since.` : '';
   if (x.state === 'whole') return x.moved_s ? `They said not to touch ${what}: it is whole, and starts ${secs(x.moved_s)} ${x.moved_s > 0 ? 'later' : 'earlier'} now.` : null;
   const see = (r) => !r.asset || shown({ asset: r.asset, in_s: r.src_in, out_s: r.src_out });
@@ -423,8 +424,8 @@ export function createStretches({ store }) {
     const rows = said(project);
     if (!rows.length || !root) return [];
     const cut = cutsOf(project, root);
-    const all = rows.map((p) => { const w = wasOf(p.origin, cut); return w && { id: p.id, event: Number(p.id.slice(1)), time: p.time, text: p.words?.text ?? null, private: p.class === 'P', ...w }; }).filter(Boolean).sort((a, b) => a.event - b.event);
-    for (const p of soundOf(project)) for (const x of all) { const w = Number(p.id.slice(1)) > x.event ? placeIn(x, p, cut) : null; if (w) { (x.was.free ??= []).push([w.from, w.to]); (x.sound_free ??= []).push({ id: p.id, from: w.from, at: `${clock(w.from / x.was.fps)} to ${clock(w.to / x.was.fps)}`, text: p.class === 'P' ? null : p.words?.text ?? null, ...(p.class === 'P' ? { private: true } : {}) }); } }
+    const all = rows.map((p) => { const w = wasOf(p.origin, cut); return w && { id: p.id, event: Number(p.id.slice(1)), time: p.time, text: p.words?.text ?? null, ...wording(p), private: p.class === 'P', ...w }; }).filter(Boolean).sort((a, b) => a.event - b.event);
+    for (const p of soundOf(project)) for (const x of all) { const w = Number(p.id.slice(1)) > x.event ? placeIn(x, p, cut) : null; if (w) { (x.was.free ??= []).push([w.from, w.to]); (x.sound_free ??= []).push({ id: p.id, from: w.from, at: `${clock(w.from / x.was.fps)} to ${clock(w.to / x.was.fps)}`, text: p.class === 'P' ? null : p.words?.text ?? null, ...wording(p), ...(p.class === 'P' ? { private: true } : {}) }); } }
     for (const x of all) x.sound_free = x.sound_free?.sort((a, b) => a.from - b.from).map(({ from: _f, ...w }) => w);
     return all.filter((x, i) => !all.slice(i + 1).some((y) => y.film !== x.film && shares(x, y) && compare(x.was, cut(y.film).bed).state === 'touched'));
   }
@@ -464,7 +465,7 @@ export function createStretches({ store }) {
   }
   // Those an agent may read of, as `brief` lists them.
   const forReader = (project, reader) => standing(project).filter((x) => reader.seen(project, x.private ? 'P' : 'D')).map((x) => ({ ...x, sound_free: x.sound_free?.filter((w) => reader.seen(project, w.private ? 'P' : 'D')) })).map((x) => ({
-    id: x.id, cut: x.film, at: x.clock, shots: x.shots, parts: x.parts, text: x.text,
+    id: x.id, cut: x.film, at: x.clock, shots: x.shots, parts: x.parts, text: x.text, ...(x.by ? { by: x.by } : {}),
     line: `Do not touch ${x.clock} of ${x.film}, ${x.shots.length === 1 ? `shot ${x.shots[0]}` : `shots ${x.shots[0]} to ${x.shots.at(-1)}`} in ${listed(x.parts)}: the same shots, order, lengths and sound, right after one another. It may start at another time.${x.sound_free?.length ? ` Its sound at ${listed(x.sound_free.map((w) => w.at))} may be another, as they asked since.` : ''}`,
   }));
   const out = ({ was: _w, event: _e, ...x }, { shift: _s, ...r }) => ({ ...x, ...r });

@@ -9,7 +9,7 @@
 //   way      { id, where, kinds, works: { text, by: "them" | "agent", theirs } | null, rule: { text, id, film, level } | null, places: [place], words: [word] }
 //            words: of theirs, with no place. rule: of what they turned down, the rule it would be, with its id, film and level where they made it one
 //   place    { id, film, liked, state, where, name, cut | file, from_s, until_s, said, why, by, theirs, steps, made, after, like, idea, time, kept, far, far_by, copy, clip }
-//   word     { id, film, where, text, time }
+//   word     { id, film, where, text, by, time }      by: "agent" where an agent worded it, and nothing where the words are theirs (whose-words.mjs)
 //
 // A way they like begins with the place the others were built like, and is called by what makes that one work. Of what they turned down each
 // reason an agent read is one, and a try can stand under more than one of them. loose: their noes to an opening, a change or an ending in
@@ -28,6 +28,7 @@ import { round6 } from './records.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { shotAt } from './sent-films.mjs';
 import { WHERE, whereAsked, whereSaid } from './where-in-film.mjs';
+import { theirs, wording } from './whose-words.mjs';
 
 const MOST_IDEAS = 2;
 // A reason is made a rule of theirs in these words, and known again by them.
@@ -36,9 +37,10 @@ const ruleText = (where, text) => `No ${where} like this: ${text}`.slice(0, RULE
 const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const AT = { start: 'opening', end: 'ending' };
 // A plain yes lets a place pass. Liked is what they praised, what an agent wrote down as liked, and what they keep for all their films.
-const warm = (p) => p.liked && (!!p.why || p.said.some((w) => praises(w.text)));
+const praised = (w) => theirs(w) && praises(w.text);
+const warm = (p) => p.liked && (!!p.why || p.said.some(praised));
 const stateOf = (p) => {
-  const [yes, no] = [p.said.some((w) => w.kind === 'pick' || (w.kind === 'note' && praises(w.text))), p.said.some((w) => w.kind === 'rejection')];
+  const [yes, no] = [p.said.some((w) => w.kind === 'pick' || (w.kind === 'note' && praised(w))), p.said.some((w) => w.kind === 'rejection')];
   return yes && no ? 'partly' : p.liked ? (warm(p) ? 'liked' : 'yes') : 'no';
 };
 const copyOf = (key, c) => c && { key, long_s: c.long_s, width: c.width, height: c.height, sheet: { every_s: c.sheet.every_s, across: c.sheet.across, count: c.sheet.count }, marks: (c.marks ?? []).map((m) => ({ t: m.t, ...(m.until === undefined ? {} : { until: m.until }), what: m.what })) };
@@ -98,7 +100,7 @@ export function allWays(store) {
     for (const w of store.listPrecedents({ project, status: 'standing', kind: ['rejection'] })) {
       if (byWord.has(w.id) || !['owner', 'relayed'].includes(w.voice) || !w.words?.text || w.superseded_by || /^(?:clip|keep|unsure|film):/.test(w.origin ?? '')) continue;
       const where = whereSaid([w.words.text, ...(w.topics ?? []), w.question].filter(Boolean).join('. '))[0];
-      if (where && where !== 'moment') noes.push({ id: w.id, film: project, where, text: w.words.text, time: w.said_at ?? w.time });
+      if (where && where !== 'moment') noes.push({ id: w.id, film: project, where, text: w.words.text, ...wording(w), time: w.said_at ?? w.time });
     }
   }
   // Kept, and its words in its film were taken back since, or a shot they keep, which is no place of a film: told as it was kept.
@@ -110,7 +112,7 @@ export function allWays(store) {
     keptAs.set(r.id, r.id);
   }
 
-  const word = (w, film) => ({ id: w.id, film, text: w.text, time: w.time });
+  const word = (w, film) => ({ id: w.id, film, text: w.text, ...(w.by ? { by: w.by } : {}), time: w.time });
   const like = (p) => { const now = p.like ? placeNow(store, p.like) : null; return !now ? null : places.has(now) ? now : keptAs.get(now) ?? byWord.get(now) ?? null; };
   // The place that one they like goes back to, and how many lie between.
   const rootOf = (id) => { const had = new Set([id]); let at = id; for (let up = like(places.get(at).p); up && !had.has(up) && places.get(up).p.liked; up = like(places.get(at).p)) { had.add(up); at = up; } return { root: at, deep: had.size - 1 }; };

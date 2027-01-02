@@ -22,6 +22,7 @@ import { inferProjectRoot, partsKept, partsTold, readSentLedger, readSentFilmTim
 import { stretchesOf } from './stretches.mjs';
 import { listKey } from './work-folders/version-file.mjs';
 import { listed, plural, round2 } from './agent-loop/words.mjs';
+import { wording } from './whose-words.mjs';
 
 // How much longer or louder a thing has to be than it was to be another: more than a frame, and what is heard. And how much of
 // a moment has to play for it to be in the film.
@@ -191,7 +192,7 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
       if (!seen.has(x)) seen.set(x, mine.map((s) => follow(was, s, x, via)).filter(Boolean));
       return seen.get(x);
     };
-    const wish = (x) => out.push({ id: r.id, time: r.time, text, private: r.class === 'P', cut: was.tl.name, t: on?.t ?? null, at: on ? clock(on.t) : null, part, clip: null, plainly: true, shots: there, ...x });
+    const wish = (x) => out.push({ id: r.id, time: r.time, text, ...wording(d), private: r.class === 'P', cut: was.tl.name, t: on?.t ?? null, at: on ? clock(on.t) : null, part, clip: null, plainly: true, shots: there, ...x });
     // A shot that ends later is longer.
     const leans = d.as_is ? [] : leaningsOf(text).filter((x) => !x.when).map((x) => (x.axis === 'late end' && x.of === 'here' ? { ...x, axis: 'long' } : x));
     // What is only known by what was done for it holds nobody back while they said something there of the newest cut that this
@@ -297,7 +298,7 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
     const older = (w) => w.axis === 'long' && w.of === 'film' && Number(w.id.slice(1)) < Number(r.id.slice(1));
     for (const w of out) if ((said.dir && w.id === r.id) || (w.limit !== undefined ? lifts(said, w) : older(w) && lifts(said, { limit: w.then, dir: w.dir }))) w.off = true;
     if (!said.dir) continue;
-    out.push({ id: r.id, time: r.time, text: d.text, private: r.class === 'P', cut: /^cut:/.test(d.origin ?? '') ? d.origin.slice(4) : null, t: null, at: null, part: null, clip: null, plainly: true, axis: 'long', dir: said.dir, of: 'film', limit: said.limit, then: said.limit, shots: () => [], now: (y) => y.tl.duration_s, key: () => 'long film' });
+    out.push({ id: r.id, time: r.time, text: d.text, ...wording(d), private: r.class === 'P', cut: /^cut:/.test(d.origin ?? '') ? d.origin.slice(4) : null, t: null, at: null, part: null, clip: null, plainly: true, axis: 'long', dir: said.dir, of: 'film', limit: said.limit, then: said.limit, shots: () => [], now: (y) => y.tl.duration_s, key: () => 'long film' });
   }
   return out.filter((w) => !w.off).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 }
@@ -341,7 +342,7 @@ export const stretchWords = (x) => (x.axis === 'long' && x.of === 'shot' && x.sh
 function lineOf(x, w, { plain, quoted, done, before, these, shown }) {
   // A clip they hold back from agents is not named to one.
   const id = x.clip && shown(x.clip) ? x.clip.asset : null;
-  const says = w.private ? `They said something of it that is private (${w.id})` : `They said ${quoted(w.text, 90)} (${w.id})`;
+  const says = w.private ? `They said something of it that is private (${w.id})` : `${w.by ? 'An agent put it so:' : 'They said'} ${quoted(w.text, 90)} (${w.id})`;
   const at = w.at ? ` at ${w.at} of ${plain(w.cut)}` : w.cut ? ` of ${plain(w.cut)}` : '';
   if (w.limit !== undefined) return `${says}${at}. The film is ${clock(x.now)} long in ${these}${before === null ? '' : `, and ${clock(before.now)} in ${plain(before.name)}`}.`;
   const shot = x.shots[0];
@@ -410,7 +411,7 @@ function undoneFrom(store, project, { root, name, films, last, reader = AGENT, w
     const mine = { ...w, private: w.private && !reader.owner && !reader.seen(project, 'P') };
     (done || worse ? out.undone : out.not_yet).push({
       worse: !done && worse,
-      id: w.id, time: w.time, ...(w.since ? { since: w.since } : {}), axis: x.axis, of: x.of, part: x.part, shot: x.shots[0]?.index ?? null, at_s: x.shots[0]?.film_in_s ?? null, clip: x.clip && shown(x.clip) ? x.clip : null, then: round2(w.then), before: done || worse ? round2(before) : null, now: round2(x.now), least: x.least, most: x.most, want: x.axis === 'in' ? null : wantWords(x), text: mine.private ? null : w.text,
+      id: w.id, time: w.time, ...(w.since ? { since: w.since } : {}), axis: x.axis, of: x.of, part: x.part, shot: x.shots[0]?.index ?? null, at_s: x.shots[0]?.film_in_s ?? null, clip: x.clip && shown(x.clip) ? x.clip : null, then: round2(w.then), before: done || worse ? round2(before) : null, now: round2(x.now), least: x.least, most: x.most, want: x.axis === 'in' ? null : wantWords(x), text: mine.private ? null : w.text, ...(w.by && !mine.private ? { by: w.by } : {}),
       line: lineOf(x, mine, { plain, quoted, done, before: (done || worse) && x.axis !== 'in' ? { name: last.name, now: before } : null, these, shown }),
     });
   }

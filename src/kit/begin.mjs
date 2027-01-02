@@ -32,6 +32,7 @@ import { chosenOf } from '../stories.mjs';
 import { plannedStory, storyPlanBriefLine } from '../story-plan.mjs';
 import { asChat } from './as-chat.mjs';
 import { wishesIn } from './asked.mjs';
+import { typedHere } from '../claude-code/this-chat.mjs';
 import { MOST, nameOf, pageOf } from './begin-page.mjs';
 import { openLine, playedIn } from '../moments.mjs';
 import { word } from './command-words.mjs';
@@ -95,15 +96,19 @@ async function opened({ open, dir, until, keyDir, recounts = null }) {
 // Nothing of what they keep to themselves: an agent would hear from "kept before" that it is there.
 const saidAlready = (store, project) => new Set(store.db.prepare("SELECT json_extract(data, '$.text') AS text FROM precedents WHERE project = ? AND author IN ('relayed', 'owner') AND class <> 'P' AND superseded_by IS NULL").all(project).map((r) => r.text));
 
+// What is not in what they typed in this chat, is told as the agent put it, and holds no more than that. A wish of a list is the line over
+// the list and its own, which stand apart in the message.
+const whose = (wishes, here) => { const seen = here?.(wishes.map((w) => w.text.replace(/:\s+/g, ': ... '))); return wishes.map((w, i) => (!seen || seen[i].theirs ? { ...w, words_kind: 'verbatim' } : { ...w, verdict: 'note', words_kind: 'paraphrase' })); };
 async function keepWishes(store, project, message, at) {
-  const had = saidAlready(store, project); const all = wishesIn(message); const verdicts = all.filter((w) => !had.has(w.text)); const again = all.length - verdicts.length;
+  const had = saidAlready(store, project); const all = wishesIn(message); const verdicts = whose(all.filter((w) => !had.has(w.text)), typedHere()); const again = all.length - verdicts.length; const put = verdicts.filter((w) => w.words_kind === 'paraphrase').length;
   if (!all.length) return ['Nothing was in what you gave with --asked, so nothing was kept.'];
   if (!verdicts.length) return [`All of it was kept before, ${plural(all.length, 'wish', 'wishes')}.`];
   // Right after their yes the chat may not have its key yet, or cut0 is on its way up.
   let r = null; for (let i = 0; i < 6 && !r; i++) { if (i) await nap(EVERY_MS); r = await asChat(at, 'relay', { project, verdicts }); }
   if (!r) return ['NOT kept: cut0 did not answer for the chat of this folder. Run cut0 use here, then this again.'];
   if (r.status > 299) return [`NOT kept: ${String(r.out?.line ?? 'cut0 did not take it.').replace(/^Refused[.:] /, '')}`];
-  return [`Kept in their own words, ${plural(verdicts.length, 'wish', 'wishes')}${again ? `, and ${again} were kept before` : ''}: every chat after you reads them too. What they say later goes in the same way, or with relay.`];
+  const own = verdicts.length - put; const kept = [own && `in their own words, ${plural(own, 'wish', 'wishes')}`, put && `as you put it, ${plural(put, 'wish', 'wishes')}`].filter(Boolean).join(', and ');
+  return [`Kept ${kept}${again ? `, and ${again} were kept before` : ''}: every chat after you reads them too.${put ? ' What is kept as you put it is not in what they typed in this chat: give their message as they wrote it.' : ''} What they say later goes in the same way, or with relay.`];
 }
 // What was kept so far, as cut0 tells it to the chat (agent-loop/brief.mjs): of its page, the rules and the wishes.
 const KEPT = /^(?:What they asked for|The owner's standing rulings)/;

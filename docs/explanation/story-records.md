@@ -27,7 +27,8 @@ Agents propose:
 Only the owner records precedents: a pick, a no, a rule and the like, with the owner's words marked
 verbatim or paraphrase, quoted by text and file (never by line number), and a status of standing,
 open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
-It is never widened without the owner. A pick or a no is on a decision's options, or on versions
+It is never widened without the owner. Only words marked verbatim are told as theirs, in quotation marks, and only those
+count as praise or as something that comes back. What an agent put into words is told as that. A pick or a no is on a decision's options, or on versions
 of one scene (`branches`) the owner compared without a decision; a newer ruling on the same decision,
 or on that scene's versions, supersedes the older. A ruling relayed from chat never replaces one of
 the owner's own, nor a standing no: only the owner rules again, on the board. (The chat that relayed a no may put the same

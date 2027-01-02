@@ -111,6 +111,8 @@ button.cut-name:hover > .icon { color: var(--ink); }
 .cut-comment .icon { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
 .cut-comment span + .icon { margin-left: 6px; }
 .cut-gone { display: block; color: var(--fault); }
+/* Under a note that an agent put into its own words. */
+.cut-by { display: block; font-size: var(--label-size); color: var(--ink-3); }
 /* What their agent replied, under their words. */
 .cut-reply { display: block; margin-top: 4px; color: var(--ink-3); }
 .cut-comment > .cut-still { width: 64px; height: 36px; margin-right: var(--gap); }

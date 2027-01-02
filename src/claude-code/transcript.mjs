@@ -121,17 +121,22 @@ export function titleOfRecord(o, { isSubagent = false } = {}) {
 }
 
 // What the person typed on one line of a main session, for the heard records (heard.mjs): the
-// text blocks of a user line that carries no tool result, with Claude Code's wrappers (system
+// text blocks of a user line that carries no tool result, or of a message they sent while the agent
+// was still at work, which Claude Code gives it in the middle of its turn and writes as an attachment, with Claude Code's wrappers (system
 // reminders, slash command names, arguments and output, hook output, opened files) taken out with
 // their content. Pictures, tool results, the agent's text, meta lines, compaction summaries,
-// interrupts and subagent or sidechain lines give null. The text is as typed: redaction is the
+// interrupts, subagent or sidechain lines, and what Claude Code marks as sent by another chat or by a
+// task (origin) give null. The text is as typed: redaction is the
 // caller's.
 const WRAP_NAME = /<([a-z][a-z0-9]*(?:[-_][a-z0-9]+)+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
 const WRAP_OPEN = /<\/?[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+(?:\s[^>]*)?\/?>/gi;
 export function typedOf(o) {
-  if (!o || typeof o !== 'object' || o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.agentId) return null;
+  if (!o || typeof o !== 'object' || o.isMeta === true || o.isSidechain === true || o.agentId) return null;
+  const amid = o.type === 'attachment' && o.attachment?.type === 'queued_command' ? o.attachment : null;
+  const sender = (amid ?? o).origin?.kind;
+  if (amid ? sender !== 'human' || amid.isMeta === true : o.type !== 'user' || (sender && sender !== 'human')) return null;
   if (o.isCompactSummary === true || o.isVisibleInTranscriptOnly === true || o.toolUseResult !== undefined) return null;
-  const content = o.message?.content;
+  const content = amid ? amid.prompt : o.message?.content;
   let texts;
   if (typeof content === 'string') texts = [content];
   else if (Array.isArray(content)) {

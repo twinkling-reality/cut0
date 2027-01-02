@@ -15,6 +15,7 @@ import { clipsOfFilm, theirWords } from '../their-words.mjs';
 import { keptPlace } from '../loved.mjs';
 import { hears as hearsFilm } from '../own-film.mjs';
 import { cutsOf } from '../places.mjs';
+import { MARK, wording } from '../whose-words.mjs';
 import { answerNote, askFor, calledPlace, farChecked, filmMeant, keepPlace, placeFirst, placeMeant, placeThere, praises, whereItStands, worthWriting } from '../place-said.mjs';
 
 const KIND_MAP = Object.freeze({
@@ -105,6 +106,9 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   }
   checkProjectId(project, 'project');
   store.needProject(project);
+  // Whose wording it is, is never guessed: taken for theirs, a sentence an agent wrote would be told to every chat as what they said.
+  const unmarked = verdicts.flatMap((v, i) => (v && typeof v === 'object' && isStr(v.text) && (v.words_kind === undefined || v.words_kind === null) ? [{ field: `verdicts[${i}].words_kind`, fix: `say whose words these are: ${MARK}.` }] : []));
+  if (unmarked.length) throw new Refusal(unmarked);
   // What they said is taken as they said it; the rest is the agent's, who names no file.
   verdicts = verdicts.map((v, i) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: theirWords(v.text, `verdicts[${i}].text`, clipsOfFilm(store, project)) } : v));
   checkShape(verdicts.map((v) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: undefined } : v)), 'verdicts');
@@ -173,7 +177,8 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     throw new Refusal({ field: `verdicts[${i}].t`, fix: theirs ? `they kept ${places[i].name} in cut0 itself, so only they can stop keeping it, there, on the Film page.` : `nothing is kept at ${places[i].clock} in ${places[i].film}, or within ${EDGE_S} s of it. Ask which moment they mean.` });
   });
   // Said already: the same words, with the same answer, at the same time.
-  const said = store.db.prepare("SELECT id, kind FROM precedents WHERE project = ? AND author IN ('relayed', 'owner') AND kind = ? AND json_extract(data, '$.origin') = ? AND json_extract(data, '$.text') = ? AND coalesce(json_extract(data, '$.as_is'), 0) = ? AND superseded_by IS NULL ORDER BY event DESC LIMIT 1");
+  const said = store.db.prepare("SELECT id, kind, json_extract(data, '$.words_kind') AS words FROM precedents WHERE project = ? AND author IN ('relayed', 'owner') AND kind = ? AND json_extract(data, '$.origin') = ? AND json_extract(data, '$.text') = ? AND coalesce(json_extract(data, '$.as_is'), 0) = ? AND superseded_by IS NULL ORDER BY event DESC LIMIT 1");
+  const asTheirs = store.db.prepare("SELECT id, coalesce(said_at, time) AS at FROM (SELECT id, event, time, json_extract(data, '$.said_at') AS said_at, data FROM precedents WHERE project = ? AND author = 'relayed' AND kind = ? AND scope = 'item' AND superseded_by IS NULL) WHERE json_extract(data, '$.text') = ? AND json_extract(data, '$.relayed_by') = ? AND coalesce(json_extract(data, '$.words_kind'), 'verbatim') = 'verbatim' AND coalesce(json_extract(data, '$.origin'), '') = ? AND coalesce(json_extract(data, '$.as_is'), 0) = ? ORDER BY event DESC");
   // Of a cut as a whole, where they name no time.
   const { films } = readSentLedger(store, project);
   const sent = new Set(films.map((f) => f.name));
@@ -212,7 +217,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       const also = Object.keys(v).find((k) => !['suggestion', 'text', 'verdict', 'words_kind', 'said_at', 'chat_time'].includes(k));
       if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out: a yes to a suggestion holds as it was asked, for this film.` });
       if (!['rule', 'pick', 'rejection'].includes(kind)) throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'to a suggestion the verdict is "rule", where they say yes, or "no".' });
-      const x = takenBySaying(store, project, { id: v.suggestion, text: v.text, no: kind === 'rejection', words_kind: v.words_kind ?? 'verbatim', said_at: v.said_at ?? v.chat_time ?? null }, { reader: hears.reader ?? OWNER_READER, mayHear: hears.typed === true, field: `verdicts[${i}].suggestion`, plain: hears.plain });
+      const x = takenBySaying(store, project, { id: v.suggestion, text: v.text, no: kind === 'rejection', words_kind: v.words_kind, said_at: v.said_at ?? v.chat_time ?? null }, { reader: hears.reader ?? OWNER_READER, mayHear: hears.typed === true, field: `verdicts[${i}].suggestion`, plain: hears.plain });
       const r = store.addPrecedent({ ...voice, of_suggestion: true }, project, x.precedent);
       recorded++;
       items.push({ id: r.id, kind: x.precedent.kind, scope: x.precedent.scope, suggestion: v.suggestion, taken: x.taken, text: x.taken ? x.precedent.question : undefined, line: x.line });
@@ -226,7 +231,9 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       throw new Refusal({ field: `verdicts[${i}].version`, fix: `this yes does not say to what. Where this chat does not know it, ask the person which piece they mean, then give it as version, or as t its time in a cut they were sent.${newest.length ? ` The newest here: ${newest.join(', ')}.` : ''}` });
     }
     const far = v.for === undefined ? null : kind === 'pick' && (places[i] || meant[i].p) ? farChecked(store, project, v, { liked: true, said: [] }, { field: `verdicts[${i}]`, answer: false, hears }) : (() => { throw new Refusal({ field: `verdicts[${i}].for`, fix: 'for goes with a yes: what they like at that place.' }); })();
-    const wordsKind = v.words_kind ?? 'verbatim';
+    const wordsKind = v.words_kind;
+    // Passed on as theirs before, and now as what this chat made of it: it is put right, and no second time the same.
+    const own = wordsKind !== 'paraphrase';
     const at = places[i];
     const ver = at?.film ?? v.version ?? defaultVersion ?? null;
     const of = clips[i];
@@ -236,7 +243,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       if (v.origin) throw new Refusal({ field: `verdicts[${i}].origin`, fix: 'leave origin out where t is given: cut0 writes it.' });
       // What is kept now is let go, however often they said so before.
       const before = isStr(v.text) && !lets[i] && !sounds[i] ? said.get(project, kind, at.origin, v.text, locks[i] ? 1 : 0) : null;
-      if (before) {
+      if (before && (own || before.words === 'paraphrase')) {
         duplicates++;
         items.push({ id: before.id, kind: before.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, at: outOf(at), said_back: saidBack(at, before.kind, held[i], { lock: locks[i] }) });
         continue;
@@ -244,7 +251,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     }
     const again = of && isStr(v.text) && kind !== 'reversal' ? said.get(project, kind, of.origin, v.text, 0) : null;
     // Said again after they had changed their mind, it is a new word.
-    if (again && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
+    if (again && (own || again.words === 'paraphrase') && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
     // Said of a cut as a whole, it is about what they say, and not a choice of that cut.
     const what = thing || (sent.has(ver) && isStr(v.text) ? v.text : ver);
     const scene = v.scene ?? v.part ?? (v.scope === 'work' ? 'film' : undefined);
@@ -273,11 +280,13 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       ...(v.context || ver || thing ? { context: [thing ? `About ${thing}` : ver ? `About ${ver}` : null, v.context || null].filter(Boolean).join(': ') } : {}),
       ...(v.class ? { class: v.class } : {}),
     };
+    const wrong = own || !isStr(v.text) ? [] : asTheirs.all(project, kind, v.text.trim(), voice.relayed_by, prec.origin ?? '', locks[i] ? 1 : 0);
+    if (wrong.length) { prec.supersedes = [...new Set([...prec.supersedes ?? [], ...wrong.map((x) => x.id)])]; if (!prec.said_at && !prec.chat_time) prec.said_at = wrong.at(-1).at; }
     const r = store.addPrecedent({ ...voice, newest_cut: newest }, project, prec);
     if (r.duplicate) duplicates++;
     else recorded++;
     // What they like in another film and name here, and what they say is for all of them, goes along into every film.
-    const kept = there && kind === 'pick' ? keepPlace(store, voice, meant[i].film, there, { more: [{ id: r.id, text: v.text, ...(v.class && v.class !== 'D' ? { private: true } : {}) }] })
+    const kept = there && kind === 'pick' ? keepPlace(store, voice, meant[i].film, there, { more: [{ id: r.id, text: v.text, ...wording(v), ...(v.class && v.class !== 'D' ? { private: true } : {}) }] })
       : far === 'all' ? keepPlace(store, voice, project, placeMeant(store, project, r.id, { cuts }).p.id, { cuts }) : null;
     items.push({ id: r.id, kind, scope, class: v.class ?? 'D', duplicate: r.duplicate, ...(kept ? { kept: kept.id, line: there ? `They mean ${calledPlace({ p: there })}: cut0://reference/${kept.id} has what makes it work and how it was made, as far as anybody wrote it down. Show it to them, so that it is the one they mean.${unwritten(store, meant[i].film, kept.id, r.id)}` : `It goes along into all their films as ${kept.id}. They take it back under Taste.` } : {}), ...(of ? { clip: of.clip, said_back: of.said_back } : {}), ...(at ? { at: outOf(at), said_back: saidBack(at, kind, held[i], { lock: locks[i], let_go: free[i], sound: sounds[i] ? stretchesOf(store).clockIn(project, free[i][0].id, at.film, { origin: at.origin }) : null }) } : {}), ...(sounds[i] ? { frees: 'sound' } : {}) });
   }
@@ -291,7 +300,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const mine = new Set(items.filter((x) => !x.duplicate && !x.suggestion).map((x) => x.id));
   const how = { plain: hears.plain, quoted: hears.quoted };
   const learnt = (what, f) => { try { return f(); } catch (e) { if (hears.log) hears.log(`${what}: ${e.message}`); return []; } };
-  const said_now = items.flatMap((x, i) => (mine.has(x.id) && verdicts[i].text && x.for === undefined ? [{ id: x.id, text: verdicts[i].text, kind: x.kind, at: Boolean(places[i] || clips[i] || verdicts[i].origin) }] : []));
+  const said_now = items.flatMap((x, i) => (mine.has(x.id) && verdicts[i].text && x.for === undefined ? [{ id: x.id, text: verdicts[i].text, ...wording(verdicts[i]), kind: x.kind, at: Boolean(places[i] || clips[i] || verdicts[i].origin) }] : []));
   // One question at a time, and what they like comes first.
   const howFar = said_now.length ? learnt('Whether what they like is for all their films', () => [askFor(store, project, said_now.filter((x) => ['pick', 'note'].includes(x.kind) && x.at), { reader: hears.reader ?? OWNER_READER, cuts, ...how })].filter(Boolean))[0] : null;
   const ask = mine.size && !howFar ? learnt('What they ask for again and again', () => suggestionsIn(store, project, hears.reader ?? OWNER_READER, { ...how, newly: mine }))[0] : null;

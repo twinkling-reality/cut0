@@ -18,6 +18,7 @@ import { inside } from './media.mjs';
 import { formatClock as formatClockBase } from './clock.mjs';
 import { ofCut, parseNoteOrigin } from './note-origin.mjs';
 import { DEFAULT_FPS } from './frame-rate.mjs';
+import { wording } from './whose-words.mjs';
 
 export const SENT_FILM_OBS = 'sent.film';
 const PICTURE = /^\.(?:jpe?g|png|heic|heif|tiff?|webp|gif|dng)$/;
@@ -137,7 +138,7 @@ export function readSentLedger(store, project, { root = null, format = null, rea
     for (const f of list) {
       if (named.get(f.name).test(refText) || on?.film === f.name || p.origin === ofCut(f.name)) {
         if (!verdictsByFilm.has(f.name)) verdictsByFilm.set(f.name, []);
-        verdictsByFilm.get(f.name).push({ id: p.id, kind: p.kind, verified: p.voice === 'owner', ...(on?.film === f.name ? { at: formatClockBase(on.t, { hours: true, floor: true }) } : {}), text: text.slice(0, 200) });
+        verdictsByFilm.get(f.name).push({ id: p.id, kind: p.kind, verified: p.voice === 'owner', ...(on?.film === f.name ? { at: formatClockBase(on.t, { hours: true, floor: true }) } : {}), text: text.slice(0, 200), ...wording(p) });
       }
     }
   }
@@ -314,6 +315,7 @@ export function sentFilmWatchPins(store, project, sequenceKey) {
       t: round6(atS),
       clock: formatClockBase(atS, { hours: true, floor: true }),
       text: data.words?.text ?? data.text ?? '',
+      ...wording(data),
       resolution: data.resolution ?? null,
       time: row.time ?? null,
     });
