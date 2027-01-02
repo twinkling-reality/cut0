@@ -84,6 +84,7 @@ export const COMMANDS = {
       compare: takes({ values: 'made data keys project', lists: 'real', flags: 'json', count: 1 }),
       song: takes({ values: 'song length within big-at big ends start data keys project', lists: 'keep without use', flags: 'json names', count: 1 }),
       stories: takes({ values: 'data keys project', flags: 'json', count: 2 }),
+      room: takes({ values: 'data keys project', flags: 'json', count: 1 }),
       taste: takes({ values: 'data keys', flags: 'json', count: 1 }),
       lay: takes({ values: 'name told replies set-ups encoder data keys project', lists: 'say why happens', flags: 'story make instead first-minute whole no-clock json', count: 2 }),
       voices: takes({ values: 'data keys project since', flags: 'json', count: 1 }),
