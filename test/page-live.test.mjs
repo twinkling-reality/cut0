@@ -307,14 +307,16 @@ test('started again with other page files, or not knowing him, the page says how
     assert.equal(await said(p), null);
     assert.equal(await p.ev("return sessionStorage.getItem('cut0.typed');"), null, 'kept no longer than needed');
 
-    // Its key folder does not know him any more.
+    // Its key folder does not know him any more. The film's pictures are there before it goes.
+    const pictures = "return document.querySelectorAll('img.picture').length > 0;";
+    await p.wait(pictures);
     await f.stop();
     await tell(p, STOPPED);
     fs.rmSync(path.join(f.keys, 'session'));
     const d = await f.start({ boardDir: files });
     await tell(p, CLOSED);
     assert.equal((await field(p)).text, words, 'the page stays, and the words');
-    assert.ok(await p.ev("return document.querySelectorAll('img.picture').length > 0;"), 'the film stays');
+    assert.ok(await p.ev(pictures), 'the film stays');
     await enter(p);
     await pause(700);
     assert.equal((await field(p)).text, words, 'what could not be sent is his again');
