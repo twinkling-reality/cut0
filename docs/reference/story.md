@@ -139,7 +139,11 @@ cut0 read it, and never later than that. `date` is the same as a day and minute 
 id) and `current` (boolean) appear on Final Cut project versions grouped or patched through `film`
 (`parts` or `patch`) or `film_parts` (`parts` or `patch`). A `"not built"` version with no sequence yet has `side: null`, `preview: null`, and
 its planned `duration_s` (or null). `side` is what a preview shows, withheld when it
-holds media the owner holds. `checks` summarizes per-version craft findings (when any). `steps` are the `{id, do}` of the steps made for it. `reasons` is
+holds media the owner holds. `checks` summarizes per-version craft findings (when any). `before` is what stands against it before anybody watches
+it, left out where nothing does: `{lines: [{kind, count, text}]}`, with `kind` `said` (the person said no to something in it, or was not
+sure), `cause` (shots with no cause given), `again` (clips that come back within seconds), `still` (shots from clips never seen in motion)
+or `looked` (shots from clips nobody looked at). Where each of them is stands in the read of the cut on the Film page
+([HTTP API](http-api.md), `/api/board/film-cut`). `unlooked` is `{shots, of}`, how many of its shots are from clips nobody looked at. `steps` are the `{id, do}` of the steps made for it. `reasons` is
 `{recommended, note, rationale, why, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
 until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
 `rejected` or `withheld`. An option of an order choice has `order` (the scene ids) and `time` in place of

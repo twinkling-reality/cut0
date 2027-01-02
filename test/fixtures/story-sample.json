@@ -127,7 +127,7 @@
               },
               "id": "v31d1c53bed762d3e",
               "status": "ready",
-              "url": "/media/preview/v31d1c53bed762d3e?exp=1798400037&sig=NsKo2CxyapOfy5Ffm4-zfl0s1JoCvDp_CGorPTlAKhI"
+              "url": "/media/preview/v31d1c53bed762d3e?exp=1798875892&sig=va0ZvjH_5ZA0s9PX8sz7XJSbCfa6s-Mw9aowbQQWiDI"
             },
             "choices": [
               {
@@ -142,7 +142,7 @@
                     "colour": 3
                   }
                 },
-                "time": "2026-12-27T18:33:57.170Z",
+                "time": "2027-01-02T06:44:50.092Z",
                 "question": null,
                 "context": null,
                 "status": "open",
@@ -162,7 +162,7 @@
                         "colour": 3
                       }
                     },
-                    "time": "2026-12-27T18:33:57.170Z",
+                    "time": "2027-01-02T06:44:50.092Z",
                     "branch": "b102",
                     "parent": null,
                     "state": null,
@@ -187,7 +187,7 @@
                       },
                       "id": "v68b041f96050e31d",
                       "status": "ready",
-                      "url": "/media/preview/v68b041f96050e31d?exp=1798400037&sig=dqe5R0jZP7qZXLkNeeMoT9p4X6QFMk6Ah_NZsnBghQw"
+                      "url": "/media/preview/v68b041f96050e31d?exp=1798875892&sig=to0cXsZKHr04tnHmW56XlN5COyAyln65FLo184hvAyA"
                     },
                     "films": [],
                     "checks": {
@@ -242,6 +242,15 @@
                     "unlooked": {
                       "shots": 1,
                       "of": 1
+                    },
+                    "before": {
+                      "lines": [
+                        {
+                          "kind": "still",
+                          "count": 1,
+                          "text": "1 of 1 shot from clips never seen in motion, nor looked at"
+                        }
+                      ]
                     },
                     "reasons": {
                       "withheld": "hidden until you pick"
@@ -337,7 +346,7 @@
                 "scene": null,
                 "thread": "th110",
                 "run": null,
-                "since": "2026-12-27T18:33:57.219Z"
+                "since": "2027-01-02T06:44:50.382Z"
               }
             ],
             "suggested": [],
@@ -413,14 +422,14 @@
           "by": {
             "owner": true
           },
-          "time": "2026-12-27T18:33:57.210Z"
+          "time": "2027-01-02T06:44:50.371Z"
         },
         "line": {
           "text": "Tighten the middle rhythm before the ending.",
           "by": {
             "owner": true
           },
-          "time": "2026-12-27T18:33:57.214Z"
+          "time": "2027-01-02T06:44:50.374Z"
         },
         "planned_after": null,
         "planned_position": null,
@@ -473,7 +482,7 @@
                 "colour": 2
               }
             },
-            "time": "2026-12-27T18:33:57.203Z",
+            "time": "2027-01-02T06:44:50.347Z",
             "question": null,
             "context": null,
             "status": "picked",
@@ -494,7 +503,7 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-27T18:33:57.143Z",
+                "time": "2027-01-02T06:44:50.061Z",
                 "branch": "b98",
                 "parent": null,
                 "state": null,
@@ -530,6 +539,15 @@
                   "shots": 1,
                   "of": 1
                 },
+                "before": {
+                  "lines": [
+                    {
+                      "kind": "still",
+                      "count": 1,
+                      "text": "1 of 1 shot from clips never seen in motion, nor looked at"
+                    }
+                  ]
+                },
                 "reasons": {
                   "recommended": false,
                   "note": null,
@@ -553,7 +571,7 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-27T18:33:57.160Z",
+                "time": "2027-01-02T06:44:50.083Z",
                 "branch": "b100",
                 "parent": null,
                 "state": null,
@@ -589,6 +607,15 @@
                   "shots": 1,
                   "of": 1
                 },
+                "before": {
+                  "lines": [
+                    {
+                      "kind": "still",
+                      "count": 1,
+                      "text": "1 of 1 shot from clips never seen in motion, nor looked at"
+                    }
+                  ]
+                },
                 "reasons": {
                   "recommended": false,
                   "note": null,
@@ -612,7 +639,7 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-27T18:33:57.203Z",
+                "time": "2027-01-02T06:44:50.347Z",
                 "branch": "b108",
                 "parent": "b98",
                 "state": "building",
@@ -631,7 +658,7 @@
                     "colour": 2
                   }
                 },
-                "held_time": "2026-12-27T18:33:57.203Z",
+                "held_time": "2027-01-02T06:44:50.347Z",
                 "side": {
                   "branch": "b108"
                 },
@@ -657,6 +684,15 @@
                 "unlooked": {
                   "shots": 1,
                   "of": 1
+                },
+                "before": {
+                  "lines": [
+                    {
+                      "kind": "still",
+                      "count": 1,
+                      "text": "1 of 1 shot from clips never seen in motion, nor looked at"
+                    }
+                  ]
                 },
                 "reasons": {
                   "recommended": false,
@@ -708,7 +744,7 @@
           {
             "id": "t106",
             "text": "Keep the slow walk in.",
-            "time": "2026-12-27T18:33:57.180Z",
+            "time": "2027-01-02T06:44:50.120Z",
             "by": {
               "owner": true
             }
@@ -730,7 +766,7 @@
             "scene": "sc89-2",
             "thread": null,
             "run": null,
-            "since": "2026-12-27T18:33:57.124Z"
+            "since": "2027-01-02T06:44:50.049Z"
           }
         ],
         "suggested": [],
@@ -849,7 +885,7 @@
         {
           "id": "t118",
           "text": "Keep it grey.",
-          "time": "2026-12-27T18:33:57.220Z",
+          "time": "2027-01-02T06:44:50.384Z",
           "by": {
             "owner": true
           }
@@ -870,7 +906,7 @@
           "scene": null,
           "thread": "th110",
           "run": null,
-          "since": "2026-12-27T18:33:57.219Z"
+          "since": "2027-01-02T06:44:50.382Z"
         }
       ],
       "name": "The weather",
@@ -897,7 +933,7 @@
           "colour": 3
         }
       },
-      "time": "2026-12-27T18:33:57.174Z",
+      "time": "2027-01-02T06:44:50.105Z",
       "status": "open",
       "scene": "sc89-3",
       "at_s": 1,
@@ -935,7 +971,7 @@
       "by": {
         "owner": true
       },
-      "time": "2026-12-27T18:33:57.216Z",
+      "time": "2027-01-02T06:44:50.378Z",
       "class": "D"
     }
   ],
@@ -954,7 +990,7 @@
       "scene": "sc89-2",
       "thread": null,
       "run": null,
-      "since": "2026-12-27T18:33:57.124Z"
+      "since": "2027-01-02T06:44:50.049Z"
     },
     {
       "lane": "lane-sky",
@@ -970,7 +1006,7 @@
       "scene": null,
       "thread": "th110",
       "run": null,
-      "since": "2026-12-27T18:33:57.219Z"
+      "since": "2027-01-02T06:44:50.382Z"
     }
   ],
   "connected": [
@@ -987,7 +1023,7 @@
       },
       "scene": null,
       "thread": null,
-      "since": "2026-12-27T18:33:57.133Z"
+      "since": "2027-01-02T06:44:50.054Z"
     },
     {
       "lane": "lane-pace",
@@ -1002,7 +1038,7 @@
       },
       "scene": "sc89-2",
       "thread": null,
-      "since": "2026-12-27T18:33:57.124Z"
+      "since": "2027-01-02T06:44:50.044Z"
     },
     {
       "lane": "lane-sky",
@@ -1017,7 +1053,7 @@
       },
       "scene": null,
       "thread": "th110",
-      "since": "2026-12-27T18:33:57.219Z"
+      "since": "2027-01-02T06:44:50.382Z"
     }
   ],
   "names": {
