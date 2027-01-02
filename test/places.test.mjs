@@ -127,3 +127,12 @@ test('what they keep to themselves is told to no agent', (t) => {
   const reader = { seen: (_p, c) => c !== 'P', shown: () => true };
   assert.deepEqual([f.places().length, f.places({ reader }).length], [1, 0]);
 });
+
+test('the cuts that were sent are listed once, however many of them they spoke of', (t) => {
+  const f = made(t);
+  for (let n = 3; n <= 8; n++) { f.send(`cut-${n}`, CUT); f.say({ version: `cut-${n}`, t: '0:02 to 0:12', verdict: 'yes', text: `the radio again, in number ${n}` }); }
+  const { db } = f.store; let listed = 0;
+  db.prepare = (sql) => { if (/name = 'work_folder\.film' ORDER BY event/.test(sql)) listed++; return Object.getPrototypeOf(db).prepare.call(db, sql); };
+  t.after(() => { delete db.prepare; });
+  assert.deepEqual([f.places().length, listed], [6, 1]);
+});

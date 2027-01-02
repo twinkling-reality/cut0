@@ -25,7 +25,7 @@ import { parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
 import { hears } from './own-film.mjs';
 import { insideFolder, round6 } from './records.mjs';
 import { Refusal, isObj, isStr, singleLine, unknownFields } from './refusal.mjs';
-import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
+import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, sentFilm, shotAt } from './sent-films.mjs';
 import { parseTimecode } from './timecode.mjs';
 import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
 import { wording } from './whose-words.mjs';
@@ -56,11 +56,11 @@ const over = (a, b) => Math.min(a.until_s, b.until_s) - Math.max(a.from_s, b.fro
 const film = (p) => p.cut ?? p.file ?? null;
 export const samePlace = (a, b) => !!film(a) && film(a) === film(b) && over(a, b) > SAME * Math.min(a.until_s - a.from_s, b.until_s - b.from_s);
 
-// A film's cuts, each read once.
+// A film's cuts, each read once, and what they share too.
 export function cutsOf(store, project) {
-  const had = new Map();
+  const had = new Map(); let of;
   return (name = null) => {
-    if (!had.has(name)) { let tl = null; try { tl = readSentFilmTimeline(store, project, { name }); } catch { /* its list is gone */ } had.set(name, tl?.sent ? tl : null); }
+    if (!had.has(name)) { let tl = null; try { tl = readSentFilmTimeline(store, project, { name, of: of ??= sentFilm(store, project) }); } catch { /* its list is gone */ } had.set(name, tl?.sent ? tl : null); }
     return had.get(name);
   };
 }

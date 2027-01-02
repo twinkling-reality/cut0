@@ -377,19 +377,24 @@ export function rowsOfPart(part, { rate = null } = {}) {
 // Whether a part is such a film, of which its list says only what it plays and when: not how loud, nor what is faded.
 export const madeOutside = (part) => !!part.list && path.basename(part.list) === USED_LIST;
 
-// working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
-// lists: also the file of each part's list, voices, where the sound of a clip is laid beside the pictures, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
-export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null, over = false } = {}) {
+// What is the same for every cut of a film: its folder, how that is laid out, the list of its parts, the cuts that were sent, which clip a row
+// plays, and how its parts are told. Whoever reads several cuts reads this once.
+export function sentFilm(store, project, { root: folder = null, format = null } = {}) {
   store.needProject(project);
   const root = folder ?? inferProjectRoot(store, project);
   const fmt = format ?? (root && fs.existsSync(root) ? readProjectFormat(root, store, project) : null);
   const manifest = root && fmt ? readFilmManifest(root, fmt) : liveManifest(store, project);
-  const ledger = readSentLedger(store, project, { root, format: fmt, reader: { owner: true }, words: false });
+  return { root, fmt, manifest, ledger: readSentLedger(store, project, { root, format: fmt, reader: { owner: true }, words: false }), assetOf: clipOfRow(store, project, root), told: partsTold(store, project) };
+}
+
+// working: the lists as they stand now, before they are sent. root: the film's folder, where the caller knows it.
+// lists: also the file of each part's list, voices, where the sound of a clip is laid beside the pictures, and clip_of, which tells the clip of a row, for who reads more in it (film-story.mjs); never for an answer.
+// of: what is the same for every cut of the film (sentFilm), from whoever reads several of them.
+export function readSentFilmTimeline(store, project, { name = null, t = null, working = false, root: folder = null, lists = false, format = null, over = false, of = sentFilm(store, project, { root: folder, format }) } = {}) {
+  const { root, fmt, manifest, ledger, assetOf, told } = of;
   const targetName = name || ledger.current;
   const film = working ? null : ledger.films.find((f) => f.name === targetName) ?? null;
   const fps = manifest?.fps || fmt?.fps || DEFAULT_FPS; const rate = manifest?.rate ?? fmt?.fps_rate ?? DEFAULT_FPS_RATE;
-
-  const assetOf = clipOfRow(store, project, root);
 
   const shots = []; const voices = [];
   const partsOut = [];
@@ -483,7 +488,6 @@ export function readSentFilmTimeline(store, project, { name = null, t = null, wo
   }
 
   shots.sort((a, b) => a.film_in_s - b.film_in_s || a.index - b.index).forEach((s, i) => { s.index = i + 1; });
-  const told = partsTold(store, project);
   for (const s of shots) s.part = told(s.part);
   for (const p of partsOut) p.name = told(p.name);
   const totalDurationS = partsOut.length
