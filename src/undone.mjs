@@ -433,8 +433,8 @@ function undoneFrom(store, project, { root, name, films, last, reader = AGENT, w
   }
   for (const k of ['undone', 'not_yet']) out[k].sort((a, b) => (a.at_s ?? -1) - (b.at_s ?? -1));
   if (out.undone.length && root) {
-    const film = kitFilm(root, { store, project });
-    const dir = name === null ? film.partsDir : film.sent.films.find((f) => f.name === name)?.full_dir;
+    const film = kitFilm(root, { store, project, needed: false });
+    const dir = name === null ? film?.partsDir : film?.sent.films.find((f) => f.name === name)?.full_dir;
     if (dir) {
       const told = partsTold(store, project);
       const chose = new Map([...choseOf(store, project, film, dir)].map(([part, time]) => [listKey(told(part)), time]));

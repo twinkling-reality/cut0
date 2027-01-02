@@ -330,12 +330,17 @@ async function gotKey(a, out) {
   return false;
 }
 
-async function call(a, method, route, body) {
+// What is wrong with a version or a cut: its line counts it, and what is to be put right first stands under it in full.
+const firstToo = (out) => {
+  const first = (out.problems ?? []).filter((x) => x.blocking);
+  return first.length ? [out.line, ...first.map((x) => `- ${Number.isFinite(x.at_s) ? `At ${x.at_s} s: ` : ''}${x.says}`), ...(out.problems.length > first.length ? ['With --json you get the rest too.'] : [])].join('\n') : out.line;
+};
+async function call(a, method, route, body, words = (out) => out.line) {
   const { code, out } = await send(a, method, route, body);
   if (code) return code;
   const mints = route === '/api/tokens';
   if (mints && !(await gotKey(a, out))) return 1;
-  console.log(a.json ? JSON.stringify(out) : out.line ?? JSON.stringify(out, null, 2));
+  console.log(a.json ? JSON.stringify(out) : words(out) ?? JSON.stringify(out, null, 2));
   if (mints && a.json === undefined) console.log(out.token);
   return 0;
 }
@@ -830,7 +835,7 @@ async function main(argv) {
       if (a.project === undefined && a.part === undefined && a.scene === undefined && a.topics === undefined) return endNow(await (await import('../src/cli-chat.mjs')).brief(a, { keysOf, apiOf }));
       return tool('brief', { project: a.project, ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
     case 'md': return markdownFiles(a);
-    case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`);
+    case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`, undefined, firstToo);
     case 'propose': return tool('propose', { project: a.project, claims: readFileJson(a.file) });
     case 'post': return tool('board_post', readFileJson(a.file));
     case 'withdraw':

@@ -80,3 +80,6 @@ puts a better list in its place. A cut that has lists of its parts takes none.
 From then on every answer goes by it, by the second: what is in the film, what is not used yet, repeats, what came before. The other
 seconds of a used clip are not in the film, and are offered after the clips that nobody used. A list stands for its own cut alone. Where a newer cut has none, cut0 says
 that what it knows is of the older one. What the person picks of a part later stands beside the list.
+
+A film that was handed over so is the newest cut there is, also where cut0 itself sent an earlier one: the Film page opens with it and a page that is open goes on
+to it. One that is less than half as long as the cut before it is a piece to try something in, and takes no such place.

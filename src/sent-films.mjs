@@ -57,6 +57,15 @@ export function recordSentFilm(store, env, project, film) {
   return payload;
 }
 
+// The newest cut by its name: the one sent last, or a film made outside cut0 whose list was handed over after it (cut0 kit used). One that is less
+// than half as long as the film is a piece to try something in, and not the film. list: the cuts, the oldest first. sent: the one sent last.
+const handedOver = (f) => f.tables?.length === 1 && f.tables[0] === USED_LIST;
+function newestWhole(list, sent) {
+  const named = list.findIndex((f) => f.name === sent); const at = named >= 0 && !handedOver(list[named]) ? named : list.findLastIndex((f) => !handedOver(f));
+  const film = Math.max(0, ...(at < 0 ? list : [list[at]]).map((f) => f.total_duration_s ?? 0));
+  return list.findLast((f, i) => i > at && handedOver(f) && !f.first_minute && (f.total_duration_s ?? film) >= film / 2)?.name ?? list[at]?.name ?? sent;
+}
+
 // Read the sent ledger for a project (merging stored sent.film observations, work_folder.film
 // observations with sent=true, and live folder discovery when available). words: also what was said of each.
 export function readSentLedger(store, project, { root = null, format = null, reader = { owner: true }, words = true } = {}) {
@@ -124,7 +133,7 @@ export function readSentLedger(store, project, { root = null, format = null, rea
   for (let i = 0; i < list.length; i++) {
     if (!list[i].parent && i > 0) list[i].parent = list[i - 1].name;
   }
-  const currentName = lastSent ?? list.findLast((x) => x.current)?.name ?? list.at(-1)?.name ?? null;
+  const currentName = newestWhole(list, lastSent ?? list.findLast((x) => x.current)?.name ?? null) ?? list.at(-1)?.name ?? null;
 
   // Attach any relayed/owner precedents that reference a sent film by name
   const precedents = words ? store.listPrecedents({ project, status: 'standing' }) : [];
@@ -574,18 +583,23 @@ function lastSentFile(store, project, of) {
   const files = lastFiles.get(store);
   const had = files.get(project);
   // A film that has a folder only since then is looked at anew, by whoever knows the folder.
-  if (had && Date.now() - had.at < LOOKED_MS && (of === undefined || of === had.root)) return had.file;
-  let file = null; let root = null;
+  if (had && Date.now() - had.at < LOOKED_MS && (of === undefined || of === had.root)) return had;
+  let file = null; let dir = null; let root = null;
   try {
     root = of ?? inferProjectRoot(store, project);
-    const last = root ? readProjectFormat(root, store, project)?.last_sent_file : null;
-    file = last ? path.resolve(root, last) : null;
+    const { last_sent_file: last, sent_dir: sent } = (root && readProjectFormat(root, store, project)) || {};
+    file = last ? path.resolve(root, last) : null; dir = sent ? path.resolve(root, sent) : null;
   } catch { /* it has none */ }
-  files.set(project, { at: Date.now(), file, root });
-  return file;
+  files.set(project, { at: Date.now(), file, dir, root });
+  return { file, dir };
+}
+const changedAt = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+// When a list of a film made outside cut0 was last handed over (cut0 kit used): nobody sent that film from here, and it is as new as one that was.
+function handedAt(dir) {
+  try { return Math.max(0, ...fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => changedAt(path.join(dir, e.name, USED_LIST)))); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
 }
 // Of one film, the part of it the log does not have: for what is kept by the state of the log and has replies in it. root: its folder, where it is known.
-export const sentMark = (store, project, root) => { const file = lastSentFile(store, project, root); return (file && fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs) || 0; };
+export const sentMark = (store, project, root) => { const { file, dir } = lastSentFile(store, project, root); return Math.max(file ? changedAt(file) : 0, dir ? handedAt(dir) : 0); };
 export function createSentMarks(store) {
   const recorded = store.db.prepare('SELECT MAX(event) AS at FROM observations WHERE project = ? AND name = ?');
   return () => Object.fromEntries(store.db.prepare('SELECT id FROM projects ORDER BY id').all().flatMap(({ id }) => {

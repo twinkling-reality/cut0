@@ -25,10 +25,12 @@ export const withReason = (text, why) => (why ? `# why: ${String(why).replace(/\
 // Two lists that hold the same rows, whatever is said over them.
 export const sameRows = (a, b) => { const of = (t) => bare(t).split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim() && !l.trim().startsWith('#')).join('\n'); return of(a) === of(b); };
 
-export function kitFilm(rootDir, { store = null, project = null, format = null } = {}) {
+// needed: false gives null for a film that has no list of its parts, as one that was made outside cut0 and only handed over.
+export function kitFilm(rootDir, { store = null, project = null, format = null, needed = true } = {}) {
   const root = path.resolve(rootDir);
   const fmt = format ?? readProjectFormat(root, store, project);
   const manifest = readFilmManifest(root, fmt);
+  if (!manifest?.parts.length && !needed) return null;
   if (!manifest?.parts.length) throw new Error(`No FILM.tsv parts found in ${root}. Run "cut0 kit init" first.`);
   const under = fmt.parts_dir ?? 'film/v1';
   const { rate, fps } = parseKitRate(fmt.fps ?? manifest.rate ?? '24000/1001');

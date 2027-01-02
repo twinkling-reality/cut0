@@ -9,7 +9,7 @@ import { CLIPS, P, cut0, madeFilm, ok } from './loop-made.mjs';
 import { ownerPost } from './helpers.mjs';
 import { EDIT_TABLE_COLUMNS } from '../src/edit-table.mjs';
 import { extractorActor } from '../src/store.mjs';
-import { readSentFilmTimeline } from '../src/sent-films.mjs';
+import { readSentFilmTimeline, readSentLedger } from '../src/sent-films.mjs';
 import { footageIn } from '../src/kit/footage.mjs';
 import { reasonOf } from '../src/says-why.mjs';
 import { readUsed, usedTable } from '../src/work-folders/used-list.mjs';
@@ -187,4 +187,37 @@ test('a version followed from a list is told by when each piece plays there, and
   // The other camera is slowed, so the film is further on than what it takes of its clip.
   const slowed = (second, third) => told([['pic', 'boat.mov', 1, 0, 1], ['pic', 'gull.mov', 1, 1, 3, 50], ['pic', 'boat.mov', second, 3, 4], ['pic', 'net.mov', 1, 4, 6, 50], ['pic', 'boat.mov', third, 6, 7], ['pic', 'lamp.mov', 1, 7, 9]]);
   assert.deepEqual(await slowed(3, 5), [3]); assert.deepEqual(await slowed(4, 7), []);
+});
+
+test('a whole film handed over is the newest cut there is, and a short piece to try something in is not; what they threw out and is back in it is the first thing said of it', async () => {
+  put('film/v1/sent/sea-v1/OPENING.tsv', placed(['boat.mov', 0, 20], ['gull.mov', 0, 20]));
+  put('film/v1/sent/sea-v1/SENT.json', JSON.stringify({ date: new Date(Date.now() - 1000).toISOString(), total_duration_s: 40, parts: [{ name: 'Opening', frames: 960, starts: 0 }] }));
+  put('film/v1/LAST-SENT.txt', 'renders/sea-v1-phone.mp4\n');
+  await f.look();
+  const newest = () => readSentLedger(f.d.store, P, { root: f.work }).current;
+  // The length of a movie is measured as it is handed over, and these are none.
+  const over = async (name, ...rows) => {
+    put(`renders/${name}.mp4`, 'a film'); put(`film/v1/sent/${name}/SENT.json`, JSON.stringify({ name, total_duration_s: rows.reduce((sum, [, a, b]) => sum + b - a, 0) }));
+    const r = await handOver('--name', name, '--list', put(`${name}.txt`, placed(...rows))); assert.equal(r.code, 0, r.err); return /In cut0 it is (b\d+)\./.exec(r.out)[1];
+  };
+  assert.equal(newest(), 'sea-v1');
+  await over('sea-try', ['lamp.mov', 0, 10]);
+  assert.equal(newest(), 'sea-v1');
+  const two = await over('sea-v2', ['boat.mov', 0, 20], ['rope.mov', 0, 12]);
+  assert.equal(newest(), 'sea-v2');
+
+  // What they say of a second is said of that cut from then on.
+  const teller = await f.lane('teller', ['read', 'relay']);
+  const [{ id }] = (await f.ask(teller, 'relay', { project: P, verdicts: [{ text: 'we dont need this part', verdict: 'no', t: '0:25' }] })).items;
+  assert.equal(f.d.store.getPrecedent(id).origin.includes('sea-v2'), true, f.d.store.getPrecedent(id).origin);
+  await over('sea-v3', ['boat.mov', 0, 20], ['gull.mov', 2, 14]);
+  const four = await over('sea-v4', ['boat.mov', 0, 20], ['gull.mov', 2, 14], ['rope.mov', 1, 12]);
+  const check = async (version) => (await f.ask(agent, 'version_faults', { version })).text;
+  assert.doesNotMatch(await check(two), /To put right first/);
+  const said = await check(four); const first = /- At 31\.99 s: They said ['"]we dont need this part['"] \(\w+\) at 0:25 of sea-v2, and it was taken out\. It is back in sea-v4: [^\n]+/;
+  assert.match(said, new RegExp(`^To put right first in sea-v4:\\n${first.source}\\ncut0 checked ${four} `), said);
+  assert.match(said, new RegExp(`\\nThe whole of it, with each place where one song gives way to another: cut0://problems/${P}/sea-v4$`), said);
+  // The command line gives an address as its line, which only counts it: here it stands under it in full.
+  const r = await cut0(['read', `cut0://problems/${P}/sea-v4`, '--data', path.join(f.root, 'data'), '--token', agent], { cwd: f.root });
+  assert.match(r.out, new RegExp(`^sea-v4: 1 problem to put right first[^\\n]*\\n${first.source}\\n`), r.out + r.err);
 });

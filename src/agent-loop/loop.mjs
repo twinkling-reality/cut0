@@ -20,7 +20,7 @@ import { createBrief } from './brief.mjs';
 import { createStands } from './stands.mjs';
 import { createWakes } from './wakes.mjs';
 import { createHandOver } from './hand-over.mjs';
-import { cutSays } from './cut-told.mjs';
+import { cutSays, firstSays } from './cut-told.mjs';
 import { fitting, listed, plural, safeWords } from './words.mjs';
 import { moreLine } from './ask.mjs';
 import { hearsByItself, toldBeside } from './connection.mjs';
@@ -491,9 +491,19 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         wrong.push(...[...downAmong(w.project, named)].map(([id, x]) => stands.downLine(id, x)));
         wrong.push(apart(w, named, true).text);
         // Of a film made outside cut0 what its songs do, and what is found in the whole of it, stands at its cut.
-        const cuts = [...new Set(named.map((id) => cutUsed(follows?.fileOf?.(w.project, id)?.file ?? '')).filter(Boolean))].map((name) => `The whole of it, with each place where one song gives way to another: ${problemsAt(encodeURIComponent(w.project), encodeURIComponent(name))}`);
+        const cuts = [...new Set(named.map((id) => cutUsed(follows?.fileOf?.(w.project, id)?.file ?? '')).filter(Boolean))].map((name) => ({ name, at: problemsAt(encodeURIComponent(w.project), encodeURIComponent(name)) }));
         const none = !c.text && !wrong.some(Boolean);
-        return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text, ...cuts), c.heard);
+        if (none) return answer(w, a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.', c.heard);
+        const whole = cuts.map(({ at }) => `The whole of it, with each place where one song gives way to another: ${at}`);
+        const said = (first) => answer(w, join(...first, ...wrong, c.text, ...whole), c.heard);
+        // What is to be put right first there is said here too, and before the small things: a link alone is passed over.
+        const first = async ({ name, at }) => {
+          try { return clean(firstSays(await graph.read(at, null, true))); } catch (e) {
+            if (!(e instanceof Refusal)) throw e;
+            return clean(`What is to be put right first in ${plain(name)} could not be read: ${e.problems?.[0]?.fix ?? e.message}`);
+          }
+        };
+        return cuts.length ? Promise.all(cuts.map(first)).then(said) : said([]);
       }
       // A chat cut0 was joined to while it ran, and a helper nobody briefed: what it starts with, now.
       const gave = handed(w);
