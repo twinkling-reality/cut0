@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal } from '../src/refusal.mjs';
 import { agentActor } from '../src/store.mjs';
-import { placeClock, placesOf } from '../src/places.mjs';
+import { allWays } from '../src/place-pages.mjs';
+import { placeClock, placesOf, samePlace } from '../src/places.mjs';
 import { listFilm } from './list-film.mjs';
 import { mint, startTestDaemon, tool } from './helpers.mjs';
 
@@ -92,6 +93,19 @@ test('a movie in the folder of the film is a place too, and a try names the one 
   f.wrong({ name: 'No', file: 'renders/ending-9.mp4', from: 0, to: 2, said: [one] }, 'place.file', /not there/);
   f.wrong({ name: 'No', file: '../other/ending.mp4', from: 0, to: 2, said: [one] }, 'place.file', /inside that folder/);
   f.wrong({ name: 'No', file: 'renders/ending-1.mp4', from: 0, to: 2, said: [one], after: 'z999' }, 'place.after', /id of the try/);
+});
+
+test('a cut and the movie of that name in the folder of the film are one film, and a sentence that was passed on twice is said once', (t) => {
+  const f = made(t); for (const n of ['cut-2', 'cut-2-short']) fs.writeFileSync(path.join(f.root, `renders/${n}.mp4`), 'made up');
+  const said = { verdict: 'yes', text: 'the radio on the wall, I love that', said_at: '2026-05-03T10:00:00Z' };
+  const noted = f.say({ ...said, version: 'cut-2', t: '0:02 to 0:08' }); const again = f.say({ ...said, said_at: '2026-05-03T10:00:00.000Z', context: 'of the opening they were sent' }); assert.notEqual(noted, again);
+  const at = f.ref({ name: 'Radio', file: 'renders/cut-2.mp4', from: 0, to: 14, said: [again] });
+  const [one, ...more] = f.places(); assert.deepEqual([one.id, more.length], [at, 0]); assert.deepEqual(one.said.map((w) => w.id).sort(), [noted, again].sort(), 'both are known by their ids');
+  const { liked } = allWays(f.store); assert.equal(liked.length, 1); assert.deepEqual(liked[0].places.map((p) => [p.name, p.said.length]), [['Radio', 1]]);
+  // Another sentence on it is another one, also where the words are the same and the day is not; and a movie of another name is another film.
+  f.say({ ...said, said_at: '2026-05-04T10:00:00Z', version: 'cut-2', t: '0:03 to 0:09' }); assert.equal(allWays(f.store).liked[0].places[0].said.length, 2);
+  const short = f.say({ verdict: 'yes', text: 'the short one is lovely' }); f.ref({ name: 'Short Radio', file: 'renders/cut-2-short.mp4', from: 0, to: 14, said: [short] }); assert.equal(f.places().length, 2);
+  assert.ok(samePlace({ file: 'renders/cut-2.mp4', from_s: 0, until_s: 9 }, { cut: 'cut-2', from_s: 2, until_s: 8 }) && !samePlace({ file: 'renders/cut-2.mp4', from_s: 0, until_s: 9 }, { file: 'old/cut-2.mp4', from_s: 0, until_s: 9 }) && !samePlace({ cut: 'cut-2', from_s: 0, until_s: 9 }, { cut: 'cut-1', from_s: 0, until_s: 9 }));
 });
 
 test('through its door cut0 takes the movie of a place by its file, and no other file name, and tells it to no other film', { timeout: 120000 }, async (t) => {

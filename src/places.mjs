@@ -56,8 +56,10 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const clock = (s) => formatClock(s, { hours: true, floor: true });
 export const placeClock = (p) => (p.from_s === null || p.from_s === undefined ? null : `${clock(p.from_s)} to ${clock(Math.ceil(p.until_s))}`);
 const over = (a, b) => Math.min(a.until_s, b.until_s) - Math.max(a.from_s, b.from_s);
-const film = (p) => p.cut ?? p.file ?? null;
-export const samePlace = (a, b) => !!film(a) && film(a) === film(b) && over(a, b) > SAME * Math.min(a.until_s - a.from_s, b.until_s - b.from_s);
+// A cut, and a movie in the folder of its film that has its name, are one: whoever notes something of a cut says its name, and whoever hands over what they made says the file.
+const named = (file) => file.split('/').at(-1).replace(/\.[^.]+$/, '');
+const sameFilm = (a, b) => (a.cut && b.cut ? a.cut === b.cut : a.file && b.file ? a.file === b.file : a.cut && b.file ? a.cut === named(b.file) : !!a.file && !!b.cut && b.cut === named(a.file));
+export const samePlace = (a, b) => sameFilm(a, b) && over(a, b) > SAME * Math.min(a.until_s - a.from_s, b.until_s - b.from_s);
 
 // A film's cuts, each read once, and what they share too.
 export function cutsOf(store, project) {

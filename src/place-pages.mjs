@@ -32,7 +32,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { shotAt } from './sent-films.mjs';
 import { partOfTry, stretchOfTry, calledBy, saidHere, whereOfTry } from './tries.mjs';
 import { WHERE, whereAsked, whereSaid } from './where-in-film.mjs';
-import { theirs, wording } from './whose-words.mjs';
+import { once, theirs, wording } from './whose-words.mjs';
 
 const MOST_IDEAS = 2;
 // A reason is made a rule of theirs in these words, and known again by them.
@@ -60,7 +60,7 @@ function placeTold(store, project, p, { cuts, kept = null }) {
   const answer = kept || !p.liked ? null : farAnswer(store, project, p);
   return {
     id: p.id, film: project, liked: p.liked, state: stateOf(p), where: p.where, name: p.name ?? null, ...(p.cut ? { cut: p.cut } : { file: p.file }), from_s: p.from_s, until_s: p.until_s,
-    said: p.said, why: p.why ?? null, by: p.theirs ? 'them' : p.why ? 'agent' : null, theirs: p.theirs ?? null, steps: (p.steps ?? []).map((s) => ({ t: round6(Math.max(0, s.t - p.from_s)), what: s.what })),
+    said: once(p.said), why: p.why ?? null, by: p.theirs ? 'them' : p.why ? 'agent' : null, theirs: p.theirs ?? null, steps: (p.steps ?? []).map((s) => ({ t: round6(Math.max(0, s.t - p.from_s)), what: s.what })),
     made: p.made ?? null, after: p.after ?? null, like: p.like ?? null, idea: p.idea ?? null, time: p.said.at(-1)?.time ?? p.time,
     kept: kept?.id ?? null, far: kept ? 'all' : answer?.far ?? null, far_by: answer?.far === 'this' ? answer.id : null,
     copy, clip: copy ? null : clipAt(p.cut ? cuts(p.cut) : null, p),
