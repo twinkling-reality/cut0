@@ -236,3 +236,33 @@ test('a whole film handed over is the newest cut there is, and a short piece to 
   await f.ask(reads, 'propose', { project: P, references: [{ level: 'work', reason: 'It tells of the boats and not of who is in them', ai_made: true, place: { where: 'ending', said: two_said } }] });
   assert.deepEqual(await noes(), [null]);
 });
+
+test('what became in it of each thing they said of the cut before is handed over with it, or later and alone, and they read it under their own words', async () => {
+  const teller = await f.lane('answers', ['read', 'relay']);
+  const films = () => readSentLedger(f.d.store, P, { root: f.work }).films.map((x) => x.name);
+  const hand = (name, rows, ...more) => { put(`renders/${name}.mp4`, 'a film'); put(`film/v1/sent/${name}/SENT.json`, JSON.stringify({ name, total_duration_s: rows.reduce((sum, [, a, b]) => sum + b - a, 0) })); return handOver('--name', name, '--list', put(`${name}.txt`, placed(...rows)), ...more); };
+  const replies = (...list) => put('replies.json', JSON.stringify(list));
+  assert.equal((await hand('bay-v1', [['boat.mov', 0, 20], ['gull.mov', 0, 20], ['net.mov', 0, 20]])).code, 0);
+  const [long, dark, mine] = (await f.ask(teller, 'relay', { project: P, verdicts: [{ text: 'the boat goes on for ever', verdict: 'note', t: '0:05' }, { text: 'why is it dark here', verdict: 'note', t: '0:25' }, { text: 'quokka softly', verdict: 'note', t: '0:45', class: 'P' }] })).items.map((x) => x.id);
+
+  // Before anything is kept: a comment that is none, a time past the end, and words that are missing.
+  const two = [['boat.mov', 0, 4], ['lamp.mov', 0, 20], ['net.mov', 0, 20]];
+  for (const [list, why] of [[[{ note: 't0', text: 'It is gone.' }], /t0 is no comment of this film\. Nothing was kept\./], [[{ note: long, at: '1:10', text: 'It is gone.' }], /gives "1:10" as its time, and the cut is 0:44 long\. Nothing was kept\./], [[{ note: long, text: ' ' }], /has no words\. Nothing was kept\./]]) {
+    const r = await hand('bay-v2', two, '--replies', replies(...list)); assert.equal(r.code, 2); assert.match(r.err, why); assert.equal(fs.existsSync(path.join(f.work, 'film/v1/sent/bay-v2/USED.tsv')), false);
+  }
+
+  // With the list: the one that was answered is open no longer, and the answer names those that were not, a private one by its id alone.
+  const one = await hand('bay-v2', two, '--replies', replies({ note: long, at: '0:02', text: 'The boat plays for 4 s now.' })); assert.equal(one.code, 0, one.err);
+  assert.match(one.out, /They read 1 reply of yours under their own words with bay-v2 on the Film page\./); assert.match(one.out, new RegExp(`2 comments on bay-v1 have no reply: ${dark}, ${mine}\\. Give this command --replies, and no list again, to say what became of them\\.`)); assert.doesNotMatch(one.out, /quokka/);
+  const open = async () => (await read(`cut0://notes/${P}?status=open`)).notes.map((n) => n.id).filter((id) => [long, dark, mine].includes(id)); assert.deepEqual(await open(), [dark]);
+  const note = (await read(`cut0://notes/${P}`)).notes.find((n) => n.id === long); assert.deepEqual([note.status, note.verified, note.latest_answer.id, note.latest_answer.text], ['answered', false, 'bay-v2', 'The boat plays for 4 s now.']);
+  const said = async () => (await f.board(`/api/board/film-cut?project=${P}`)).cut.said.filter((n) => n.reply).map((n) => [n.t, n.text, n.reply]); assert.deepEqual(await said(), [[2, 'the boat goes on for ever', 'The boat plays for 4 s now.']]);
+  const problems = await read(`cut0://problems/${P}/bay-v2`); assert.deepEqual(problems.problems.filter((x) => x.check === 'unanswered_owner_note').map((x) => x.id).filter((id) => [long, dark].includes(id)), [dark]); assert.ok(problems.measured.some((x) => /--replies of cut0 kit used\.$/.test(x)), JSON.stringify(problems.measured));
+
+  // Later and alone: the list stays as it is, an answer said again takes the place of the first, and whoever reads hears of it at once.
+  const list = path.join(f.work, 'film/v1/sent/bay-v2/USED.tsv'); const was = fs.readFileSync(list, 'utf8'); const before = films();
+  const later = await handOver('--name', 'bay-v2', '--replies', replies({ note: dark, at: '0:10', text: 'A lamp is lit there.' }, { note: long, at: '0:01', text: 'Four seconds of it are left.' })); assert.equal(later.code, 0, later.err);
+  assert.match(later.out, /They read 2 replies of yours under their own words with bay-v2/); assert.match(later.out, new RegExp(`1 comment on bay-v1 has no reply: ${mine}\\.`)); assert.doesNotMatch(later.out, /has its list|quokka/);
+  assert.deepEqual([await open(), await said(), fs.readFileSync(list, 'utf8') === was, films()], [[], [[1, 'the boat goes on for ever', 'Four seconds of it are left.'], [10, 'why is it dark here', 'A lamp is lit there.']], true, before]);
+  const none = await handOver('--name', 'bay-v9', '--replies', replies({ note: dark, text: 'A lamp is lit there.' })); assert.equal(none.code, 2); assert.match(none.err, /cut0 finds no cut called bay-v9 here that a reply could stand beside/);
+});

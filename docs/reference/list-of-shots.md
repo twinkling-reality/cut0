@@ -77,6 +77,11 @@ of the whole film. The movie is found by its name in the folder for previews, el
 cut0 has no clip of, the lines it left out and why, and a cut that was sent later. The rest of the list is taken. The same command again
 puts a better list in its place. A cut that has lists of its parts takes none.
 
+`--replies replies.json` says what became in this cut of each comment on the one before, as `cut0 kit send` does
+([the file](../how-to/cut-by-cut.md)): the person reads it under their own words on the Film page, the comment is open no longer, and the
+answer names those that have no reply. It goes with the list or comes later and alone, and a reply to the same comment takes the place of the
+first. A comment that is not of this film, or a time past the end of the cut, and nothing is kept. Whether it is as they wanted is for them to say.
+
 From then on every answer goes by it, by the second: what is in the film, what is not used yet, repeats, what came before. The other
 seconds of a used clip are not in the film, and are offered after the clips that nobody used. A list stands for its own cut alone. Where a newer cut has none, cut0 says
 that what it knows is of the older one. What the person picks of a part later stands beside the list.

@@ -18,7 +18,7 @@ import { comesAgain } from './clip-comes-again.mjs';
 import { shotsOfCut } from './before-laid.mjs';
 import { comesBack, inPart, problemsAt, problemsOf } from './problems.mjs';
 import { findRepeats } from './repeat-finder.mjs';
-import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
+import { madeOutside, readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
 import { shotEndsInFilm } from './continuity/shot-ends.mjs';
 import { sceneProblems } from './problems-scene.mjs';
 import { stretchLine, stretchesOf } from './stretches.mjs';
@@ -188,6 +188,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
 
   // What was measured and nobody asked to be otherwise.
   const measured = [];
+  if (lately.length) measured.push(`What became of a sentence of theirs is said with the cut, and they read it under their own words: --replies of cut0 kit ${tl.parts.some(madeOutside) ? 'used' : 'send'}.`);
   if (older) measured.push(`${plural(older, 'older sentence')} of theirs ${older === 1 ? 'has' : 'have'} no answer either: cut0://notes/${project}?status=open.`);
   const all = together(again.measurements.overlaps);
   if (all.length && !again.rule_count) measured.push(...all.slice(0, MOST_TWICE).map(twiceSaid), ...(all.length > MOST_TWICE ? [`${all.length - MOST_TWICE} more moments are seen twice: cut0://repeats/${project}.`] : []));

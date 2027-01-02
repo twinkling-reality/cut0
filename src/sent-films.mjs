@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractorActor } from './refusal.mjs';
-import { filmFolder, readProjectFormat, readStoredProjectFormat, readFilmManifest, listSentFilms } from './work-folders/project-format.mjs';
+import { SENT_NOTE, filmFolder, readProjectFormat, readStoredProjectFormat, readFilmManifest, listSentFilms } from './work-folders/project-format.mjs';
 import { parseEditTableTsv } from './edit-table-parse.mjs';
 import { round6 } from './records.mjs';
 import { listKey } from './work-folders/version-file.mjs';
@@ -594,9 +594,10 @@ function lastSentFile(store, project, of) {
   return { file, dir };
 }
 const changedAt = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-// When a list of a film made outside cut0 was last handed over (cut0 kit used): nobody sent that film from here, and it is as new as one that was.
+// When a list of a film made outside cut0 was last handed over (cut0 kit used), as nobody sent that film from here and it is as new as one that was; or
+// what is written beside a cut, as what it replies to them can come later.
 function handedAt(dir) {
-  try { return Math.max(0, ...fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => changedAt(path.join(dir, e.name, USED_LIST)))); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+  try { return Math.max(0, ...fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => [USED_LIST, SENT_NOTE].map((f) => changedAt(path.join(dir, e.name, f))))); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
 }
 // Of one film, the part of it the log does not have: for what is kept by the state of the log and has replies in it. root: its folder, where it is known.
 export const sentMark = (store, project, root) => { const { file, dir } = lastSentFile(store, project, root); return Math.max(file ? changedAt(file) : 0, dir ? handedAt(dir) : 0); };

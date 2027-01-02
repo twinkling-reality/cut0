@@ -90,7 +90,7 @@ export const COMMANDS = {
       voices: takes({ values: 'data keys project since', flags: 'json', count: 1 }),
       preview: takes({ values: 'name declared told replies set-ups encoder data keys project', lists: 'why happens', flags: 'sent first-minute whole no-clock force json', count: 1 }),
       send: takes({ values: 'name declared told replies set-ups encoder data keys project', lists: 'why happens', flags: 'instead first-minute whole no-clock force json', count: 1 }),
-      used: takes({ values: 'name list songs file data keys project', flags: 'json', count: 1 }),
+      used: takes({ values: 'name list songs replies file data keys project', flags: 'json', count: 1 }),
       shown: takes({ values: 'try part idea answer after like chat data keys project', flags: 'json', count: 1 }),
       try: takes({ values: 'part name asked from list encoder data keys project', lists: 'why', flags: 'force json', count: 1 }),
       audition: takes({ values: 'part on from asked encoder data keys project', lists: 'with', flags: 'json', count: 1 }),

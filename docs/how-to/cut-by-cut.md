@@ -105,6 +105,8 @@ says so, with the nearest that can. With `--help` the command says the rest: ano
 - A cut you made with your own tools, sent as a finished file, has no list that cut0 could read, so nobody can say what of
   the footage it uses. Hand the pieces and the songs over: `cut0 kit used . --name lake-v2 --list used.tsv --songs songs.tsv`
   ([What a film made outside uses](../reference/list-of-shots.md#what-a-film-made-outside-uses)). The answer says at once what is heard and seen where one song gives way to another.
+  What became in it of each comment goes with it: `--replies replies.json`, as with `cut0 kit send` ([below](#their-comments-and-the-next-cut)), or later and without a
+  list: `cut0 kit used . --name lake-v2 --replies replies.json`.
 - `--set-ups` is what the film sets up and where that comes back: two places, the thing in a few words, and what becomes of
   it: `[{"at": "0:42", "back": "11:05", "text": "The hole in the boat", "how": "closed"}]`. The person reads "The hole in
   the boat, closed at 11:05." in Story, on one line: `text` has 60 letters at most, and `how` is a word or two, 24 letters

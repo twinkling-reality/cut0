@@ -6,7 +6,8 @@ import { Said } from '../cli-said.mjs';
 import { withQos } from '../media.mjs';
 import { openStore } from '../store.mjs';
 import { initFilmKit } from './init.mjs';
-import { REPLIES_ARE, buildKitPreview, inspectFilmKit } from './preview.mjs';
+import { buildKitPreview, inspectFilmKit } from './preview.mjs';
+import { REPLIES_ARE } from './replies.mjs';
 import { tryPart } from './try.mjs';
 import { layNext } from './next.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
@@ -99,11 +100,11 @@ function clipsIn(store, project, dir) {
   };
 }
 
-// What the agent replies to the comments, or what the cut sets up, as its file has it (checked in preview.mjs).
-function listIn(file, are) {
+// What the agent replies to the comments, or what the cut sets up, as its file has it (checked in replies.mjs and preview.mjs).
+function listIn(file, are, nothing = 'Nothing was sent.') {
   let text;
-  try { text = fs.readFileSync(path.resolve(file), 'utf8'); } catch { throw new Said(`${file} is not there, or cannot be read. Nothing was sent.`); }
-  try { return JSON.parse(text); } catch { throw new Said(`${file} is not JSON. ${are} Nothing was sent.`); }
+  try { text = fs.readFileSync(path.resolve(file), 'utf8'); } catch { throw new Said(`${file} is not there, or cannot be read. ${nothing}`); }
+  try { return JSON.parse(text); } catch { throw new Said(`${file} is not JSON. ${are} ${nothing}`); }
 }
 
 // A cut that was sent, with the line that opens it.
@@ -378,11 +379,11 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
 
     if (sub === 'used') {
       const { handOver } = await import('./used.mjs'); const dir = args[0] ?? '.'; const given = (k) => typeof a[k] === 'string';
-      if (!given('list') && !given('songs')) throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
+      if (!given('list') && !given('songs') && !given('replies')) throw new Said(`Say where the list is: --list used.tsv, or --list - for what is typed into it. ${USED_IS}`);
       if (a.list === '-' && a.songs === '-') throw new Said('Only one of the two lists can be typed in: give the other one as a file.');
       const textOf = (k) => { if (!given(k)) return null; try { return fs.readFileSync(a[k] === '-' ? 0 : path.resolve(a[k]), 'utf8'); } catch { throw new Said(`There is no list at ${a[k]}.`); } };
-      const out = await handOver(dir, { name: given('name') ? a.name : null, text: textOf('list'), songs: textOf('songs'), movie: given('file') ? a.file : null, store, project });
-      const id = out.in_cut0 ? await versionInCut0(store, project, out.list) : null; const { songs_line: songs, ...rest } = out;
+      const out = await handOver(dir, { name: given('name') ? a.name : null, text: textOf('list'), songs: textOf('songs'), movie: given('file') ? a.file : null, replies: given('replies') ? listIn(a.replies, REPLIES_ARE, 'Nothing was kept.') : null, store, project });
+      const id = out.in_cut0 && out.list ? await versionInCut0(store, project, out.list) : null; const { songs_line: songs, ...rest } = out;
       emit(a, { ...rest, ...(id ? { version: id } : {}), line: [out.line, id && `In cut0 it is ${id}.`, songs && `\n${songs}`].filter(Boolean).join('\n') });
       return 0;
     }

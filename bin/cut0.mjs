@@ -151,7 +151,7 @@ const USAGE = `usage: cut0 <command> [options]
              | room [<dir>] [--project <id>]   (how full this Mac is, how fast that goes, and which folders of the film take the room)
              | taste [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
              | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
-             | used <dir> --name <ver> --list <file> [--songs <file>] [--file <movie>] [--project <id>]   (the pieces and songs a film built elsewhere is made of)
+             | used <dir> --name <ver> --list <file> [--songs <file>] [--replies <file>] [--file <movie>] [--project <id>]   (the pieces and songs a film built elsewhere is made of, and what became in it of what you said)
              | shown [<dir>] [--part <part>] [--idea <name>] [--answer liked|yes|partly|no] [--after <n>] [--like <id>] [--try <n>] [--chat <id>] [--project <id>]   (the movies you sent in this chat, with what they typed next)
              | voices <dir> [--since <cut>] [--project <id>]
              | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]

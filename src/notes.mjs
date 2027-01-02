@@ -443,7 +443,7 @@ export function notesOfProject(store, project, { scene = null, status = 'all', r
     },
     parts,
     notes: filtered,
-    line: `${scoped.length} owner note${scoped.length === 1 ? '' : 's'} in ${project}${targetSceneId ? ` (${targetSceneId})` : ''} (${openCount} open, ${answeredCount} answered).`,
+    line: `${scoped.length} owner note${scoped.length === 1 ? '' : 's'} in ${project}${targetSceneId ? ` (${targetSceneId})` : ''} (${openCount} open, ${answeredCount} answered).${openCount && !isOwner ? ' What became of one is said with the cut that answers it: --replies of cut0 kit send, or of cut0 kit used for a film made outside cut0.' : ''}`,
   };
 }
 

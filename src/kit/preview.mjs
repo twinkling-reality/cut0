@@ -31,9 +31,6 @@ import { keepOutLine, keptOutInFilm } from '../keep-out.mjs';
 import { answered, stopAt, stretchLine, stretchesOf, withoutPrivate } from '../stretches.mjs';
 import { AGENT, notYetLine, stopAtUndone, undoneIn } from '../undone.mjs';
 import { listKey } from '../work-folders/version-file.mjs';
-import { notesOfProject } from '../notes.mjs';
-import { parseTimecode } from '../timecode.mjs';
-import { singleLine } from '../refusal.mjs';
 import { formatClock } from '../clock.mjs';
 import { halfMade, sweepHalfMade } from './half-made.mjs';
 import { frameOf, parseKitRate, partFileName, partSlug, sizeWithin } from './init.mjs';
@@ -45,6 +42,7 @@ import { PHONE_MAX_BYTES, computePhoneBitrate, encodePhoneMp4 } from './phone.mj
 import { heldAgainstLast } from './as-before.mjs';
 import { keepAsBefore } from '../as-before-told.mjs';
 import { putAway, sameMoments, wasSent, whyNot } from './instead.mjs';
+import { repliesOf, withReplies, withoutReply, withoutReplyLine } from './replies.mjs';
 import { laughsInLists, partsHeard } from './cut-sounds.mjs';
 import { cutsFrom } from './film-here.mjs';
 import { happensIn } from './happens.mjs';
@@ -235,22 +233,6 @@ const samePieces = (text, dir) => { const kept = path.join(dir, 'PIECES.tsv'); r
 const textsOf = (dir, pieces) => new Map([...partLists(dir).map((fn) => path.join(dir, fn)), ...(fs.existsSync(pieces) ? [pieces] : [])].map((f) => [f, fs.readFileSync(f, 'utf8')]));
 const changedIn = (was, now) => [...new Set([...was.keys(), ...now.keys()])].find((f) => !was.has(f) || !now.has(f) || !sameRows(was.get(f), now.get(f))) ?? null;
 
-// What the agent replies to the owner's comments: [{ note, at?, text }], as [{ note, text, at_s }]. at_s: where it is in this
-// cut, null where that is not said.
-export const REPLIES_ARE = 'Replies are a list like [{"note":"t397","at":"0:31","text":"The lake with the big rocks is there instead."}].';
-const isComment = (p, project) => p?.project === project && ['owner', 'relayed'].includes(p.voice) && p.kind !== 'reversal';
-function repliesOf(raw, { store, project }) {
-  if (!Array.isArray(raw)) throw new Error(`${REPLIES_ARE} Nothing was sent.`);
-  return raw.map((r) => {
-    const note = singleLine(r?.note);
-    if (!note) throw new Error(`Each reply names the comment it is to. ${REPLIES_ARE} Nothing was sent.`);
-    if (store && !isComment(store.getPrecedent(note), project)) throw new Error(`${note} is no comment of this film. Nothing was sent.`);
-    const text = singleLine(r.text);
-    if (!text) throw new Error(`The reply to ${note} has no words. Nothing was sent.`);
-    try { return { note, text, at_s: r.at === undefined || r.at === null ? null : parseTimecode(r.at).s }; } catch { throw new Error(`The reply to ${note} gives ${JSON.stringify(r.at)} as its time. Write it like "0:31". Nothing was sent.`); }
-  });
-}
-
 export async function buildKitPreview(rootDir, given = {}) {
   // What is made beside the movie of a cut that this one takes the place of: gone at the end, whichever way it ends.
   const aside = [];
@@ -400,7 +382,7 @@ async function previewIn(rootDir, {
 
   // A cut sent again keeps what was replied with it.
   const given = repliesOf(replies ?? [], { store, project });
-  let replied = [...new Map([...(other ? [] : had?.note.replies ?? []), ...given].map((r) => [r.note, r])).values()];
+  let replied = withReplies(other ? [] : had?.note.replies, given);
   const before = other && store && project ? readSentFilmTimeline(store, project, { name: cutName, root: absRoot }) : null;
   // The cut they saw last may have changed it already in this very way, with such a reply: they are not told it twice.
   const saw = sent && stays.some((x) => x.state === 'touched') ? sentList.films.filter((f) => f.name !== cutName && f.note?.replies?.length).at(-1) : null;
@@ -469,7 +451,7 @@ async function previewIn(rootDir, {
     stay();
     if (before) {
       const moved = sameMoments(before, { ...readSentFilmTimeline(store, project, { working: true, root: absRoot, format: fmt }), name: cutName }, had.note);
-      replied = [...new Map([...moved.replies, ...replied].map((r) => [r.note, r])).values()];
+      replied = withReplies(moved.replies, replied);
       if (setUps === null) setsUp = moved.set_ups;
     }
   }
@@ -603,7 +585,7 @@ async function previewIn(rootDir, {
     sentSnapshot.asks = unsaidLine(unsaid);
     // The comments on the cut before that nothing was replied to: said, never a reason to stop. A private one without its words.
     const saw = had ? had.parent : diff?.prev;
-    if (store && project && saw) sentSnapshot.without_reply = notesOfProject(store, project, { status: 'open' }).notes.filter((n) => n.written_on?.cut === saw).map((n) => ({ note: n.id, cut: saw, at: n.written_on.at, text: n.class === 'P' ? null : n.text }));
+    if (store && project && saw) sentSnapshot.without_reply = withoutReply(store, project, saw);
     if (away) sentSnapshot.instead_of = path.relative(absRoot, away).split(path.sep).join('/');
   }
 
@@ -670,7 +652,7 @@ async function previewIn(rootDir, {
       against.length ? ` It goes out all the same, with ${against.length === 1 ? 'your reply' : 'your replies'} under what they said (${against.map((x) => x.id).join(', ')}): tell the person that too, theirs is the last word.` : '',
       kept?.lost.length ? ` It loses ${kept.lost.length === 1 ? 'a shot' : `${kept.lost.length} shots`} the owner keeps. ${kept.lost.map((x) => x.line).join(' ')} Put ${kept.lost.length === 1 ? 'it' : 'them'} back, or tell the owner: only they let a shot go.` : '',
       kept?.not_yet.length ? ` ${kept.not_yet.map((x) => x.line).join(' ')} They want ${kept.not_yet.length === 1 ? 'it' : 'them'} in a coming cut.` : '',
-      open.length ? ` ${open.length} ${open.length === 1 ? 'comment' : 'comments'} on ${open[0].cut} ${open.length === 1 ? 'has' : 'have'} no reply: ${open.map((n) => n.note).join(', ')}. Send it again with --replies to say what became of ${open.length === 1 ? 'it' : 'them'}.` : '',
+      open.length ? ` ${withoutReplyLine(open, 'Send it again with --replies')}` : '',
       (moments ? momentLines(moments, (clip) => `${path.basename(store.assetPaths(clip, project)[0]?.path ?? clip)} (${clip})`) : []).map((x) => `\n${x}`).join(''),
       others.map((x) => `\n${x.says}`).join(''),
       words ? `\n${words}: look at that yourself.` : '',
