@@ -492,15 +492,16 @@ export function createFilmCut({ store, followed = null }) {
     return part ? whyAt(project, madeIn(project).playing(part), part.shots.findIndex((s) => s.index === index)) : null;
   }
 
-  // A cut by its name, or the newest, with the versions that play what each of its parts plays, for what is wrong with it
+  // A cut by its name, or the newest, with the versions that play what each of its parts plays and when the cut before it was sent, for what is wrong with it
   // (problems-cut.mjs) and for who is given it to watch (agent-loop/hand-over.mjs); null where the film was not sent as that.
   function playing(project, named = null) {
     const { films, current } = reader(project);
     const film = films.find((f) => f.name === (named ?? current));
     if (!film) return null;
     const { name } = film;
-    const { from, parts } = laid(project, name);
-    return { name, parent: film.parent && film.parent !== name ? film.parent : null, root: from.root, parts: parts.map(({ now, own }) => ({ name: now.name, from_s: now.from_s, to_s: now.to_s, made: own.made })) };
+    const { from, parts } = laid(project, name); const parent = film.parent && film.parent !== name ? film.parent : null;
+    const before = films.find((f) => f.name === parent) ?? films.filter((f) => f.date && f.date < film.date).sort((a, b) => b.date.localeCompare(a.date))[0];
+    return { name, parent, before_at: before?.date ?? null, root: from.root, parts: parts.map(({ now, own }) => ({ name: now.name, from_s: now.from_s, to_s: now.to_s, made: own.made })) };
   }
 
   // The cuts that play each of these versions as one of their parts: Map(id -> [{ cut, sure }]). sure: they sound alike too, by both lists.

@@ -2,8 +2,8 @@
 // (problems.mjs): what its parts' versions are found to have, at the time it has in the film; what only the whole cut shows
 // (footage that is seen again in another part, a shot they keep or a stretch they said not to touch that is not in it as it
 // was, a moment they said no to that it plays or one they said yes to that no cut had, something they asked for that the cut
-// before had and this one has not, a song, parts or a story other than they agreed to); and what they said of the film and
-// nobody answered. Beside it stands what was measured and is no fault.
+// before had and this one has not, a song, parts or a story other than they agreed to); and what they said of it, or since the cut
+// before it was sent, and nobody answered. Beside it stands what was measured and is no fault, and how much they said before that.
 // checked says of each source whether it ran, and in which part it did not.
 import { Refusal } from './refusal.mjs';
 import { formatClock } from './clock.mjs';
@@ -86,7 +86,7 @@ export async function songChangesOf(store, project, name, { reader, songs, loud 
   return { song_changes: changesTold(at), checked: at.checked };
 }
 
-// cut: { name, parent, root, parts: [{ name, from_s, to_s, made }] } (film-cut.mjs playing), made being the versions that
+// cut: { name, parent, before_at, root, parts: [{ name, from_s, to_s, made }] } (film-cut.mjs playing), made being the versions that
 // play what that part of the cut plays. shape: gives its shape as an agent reads it (film-shape-read.mjs), or null; loud: how loud it is
 // along its length, { loud } or { why }.
 export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null, songs = null, loud = null } = {}) {
@@ -161,9 +161,11 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     add({ blocking: !back.back, source: 'owner note', check: 'asked_for_and_undone', at_s: x.at_s, part: x.part, says: x.line, clips: x.clip ? [x.clip.asset] : [], id: x.id });
   }
 
-  // What they said and nobody answered yet, at its time where it was said of this cut.
-  const open = notesOfProject(store, project, { status: 'open', reader }).notes;
-  for (const n of open.slice(0, MOST_NOTES)) {
+  // What they said and nobody answered yet, at its time where it was said of this cut, the newest first. What they said before the cut
+  // before it was sent was of what has been cut again since, and would hide the rest: it is counted below, with where it is read.
+  const open = [...notesOfProject(store, project, { status: 'open', reader }).notes].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const from = Date.parse(cut.before_at ?? ''); const lately = open.filter((n) => n.written_on?.cut === name || !(Date.parse(n.at) <= from)).slice(0, MOST_NOTES); const older = open.length - lately.length;
+  for (const n of lately) {
     const on = n.written_on ?? null;
     const here = on?.cut === name && Number.isFinite(on.t_s) ? on.t_s : null;
     add({ source: 'owner note', check: 'unanswered_owner_note', at_s: here, part: here === null ? null : partAt(parts, here)?.name ?? null, says: `The owner said${on?.cut && here === null ? ` of ${on.cut}${on.at ? `, at ${on.at}` : ''}` : ''}, and nobody answered yet: "${n.text.length > 160 ? `${n.text.slice(0, 157).trimEnd()}...` : n.text}"`, id: n.id });
@@ -186,6 +188,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
 
   // What was measured and nobody asked to be otherwise.
   const measured = [];
+  if (older) measured.push(`${plural(older, 'older sentence')} of theirs ${older === 1 ? 'has' : 'have'} no answer either: cut0://notes/${project}?status=open.`);
   const all = together(again.measurements.overlaps);
   if (all.length && !again.rule_count) measured.push(...all.slice(0, MOST_TWICE).map(twiceSaid), ...(all.length > MOST_TWICE ? [`${all.length - MOST_TWICE} more moments are seen twice: cut0://repeats/${project}.`] : []));
   if (shape) {

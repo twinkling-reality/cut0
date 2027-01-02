@@ -1,6 +1,6 @@
 // What is wrong with a cut the person was sent is asked at one address, by the name of the cut, and the answer of
 // `cut0 kit send` ends with that address: each part's findings at their time in the film, footage seen again in another
-// part, a shot they keep that the cut lost, and what they said of it and nobody answered.
+// part, a shot they keep that the cut lost, and what they said of it or since the cut before, and nobody answered.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -27,6 +27,8 @@ test('one address says everything that is wrong with a cut that was sent, and th
   await waitFor(() => d.store.listAssets(P).length >= 7);
   await ownerPost(d, 'work_folder', { project: P, folder: film, on: true });
 
+  const say = async (text, at = null) => assert.equal((await ownerPost(d, 'precedent', { project: P, kind: 'note', scope: 'item', text, ...(at ? { origin: `watch:${at}` } : {}) })).status, 201, text);
+  await say('begin with the sea');
   const said = await send('cut-1', 'Colours over one song.');
   assert.ok(said.includes(at('cut-1')), said);
   // With no rule of theirs nothing is judged: what plays twice is told as measured.
@@ -39,15 +41,15 @@ test('one address says everything that is wrong with a cut that was sent, and th
 
   // With a rule of theirs each is a problem, told once, where it is seen again, with the part it is in.
   assert.equal((await ownerPost(d, 'check', { project: P, measure: 'footage.repeat', text: 'No moment twice' })).status, 201);
-  assert.equal((await ownerPost(d, 'precedent', { project: P, kind: 'note', scope: 'item', text: 'this gray is too long', origin: 'watch:cut-1:8.50' })).status, 201);
+  await say('this gray is too long', 'cut-1:8.50');
   assert.equal((await ownerPost(d, 'keep', { project: P, version: parts[1].made[0], shot: 1, text: 'this one stays' })).status, 201);
   const ruled = await read(at('cut-1'));
   const twice = ruled.problems.filter((x) => x.check === 'duplicate_footage');
   assert.deepEqual(twice.map((x) => [x.part, x.at_s, x.blocking]), [['Opening', 4, true], ['Ending', 8, true], ['Ending', 10, true]], JSON.stringify(ruled.problems));
   assert.match(twice[1].says, /Opening.*0:02.*Ending.*0:08/);
   const note = ruled.problems.filter((x) => x.source === 'owner note');
-  assert.deepEqual(note.map((x) => [x.at_s, x.part]), [[8.5, 'Ending']]);
-  assert.match(note[0].says, /this gray is too long/);
+  assert.deepEqual(note.map((x) => [x.at_s, x.part]), [[8.5, 'Ending'], [undefined, undefined]], 'of the first cut, all they said before it too');
+  assert.match(note[0].says, /this gray is too long/); assert.match(note[1].says, /begin with the sea/);
   assert.deepEqual(ruled.problems.map((x) => x.blocking), [...ruled.problems.map((x) => x.blocking)].sort((a, b) => Number(b) - Number(a)), 'what blocks comes first');
   assert.equal(ruled.problems.some((x) => x.source === 'kept shot'), false, 'a shot they keep that is in it is no problem');
 
@@ -72,6 +74,12 @@ test('one address says everything that is wrong with a cut that was sent, and th
 
   // A version of one part is asked for as before, and a name that is neither says what the address takes.
   assert.equal((await read(at(parts[0].made[0]))).version, parts[0].made[0]);
+  // What they said since the cut before it was sent, the newest first: what is older, or more than is listed, is counted, with where it is read.
+  const open = async () => { const r = await read(at('cut-2')); return [r.problems.filter((x) => x.check === 'unanswered_owner_note').map((x) => /"(.*)"/.exec(x.says)[1]), r.measured.find((x) => /no answer either/.test(x))]; };
+  assert.deepEqual(await open(), [['this gray is too long'], `1 older sentence of theirs has no answer either: cut0://notes/${P}?status=open.`]);
+  for (let i = 1; i <= 26; i++) await say(`more ${i}`, i === 26 ? 'cut-2:1.50' : null);
+  const [listed, older] = await open(); assert.deepEqual([listed.length, listed[0], listed.includes('more 2'), listed.includes('more 1')], [25, 'more 26', true, false]); assert.match(older, /^3 older sentences of theirs have no answer either/);
+
   assert.match(JSON.stringify(await read(at('cut-9'), 404)), /cut-9.*is no cut that was sent \(the newest: cut-1, cut-2\), and no version of a part/);
   assert.equal((await read(`${at('cut-1')}?limit=1`)).problems.length, 1);
 });
