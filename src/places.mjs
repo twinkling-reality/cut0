@@ -31,6 +31,9 @@ import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
 import { wording } from './whose-words.mjs';
 
 const FIELDS = ['name', 'cut', 'file', 'from', 'to', 'said', 'where', 'liked', 'steps', 'made', 'after', 'like', 'idea'];
+// What an agent writes is looked through for file names before anything is made of it. The one name a place needs, that of its movie in the folder
+// of the film, is left out there and looked at by its place alone (checkPlace).
+export const besideItsFile = (x) => (x?.place && typeof x.place === 'object' && !Array.isArray(x.place) && typeof x.place.file === 'string' ? { ...x, place: { ...x.place, file: undefined } } : x);
 const MOVIE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
 const MOST = Object.freeze({ said: 20, steps: 10, name: 5, idea: 6, long_s: 900 });
 const LETTERS = Object.freeze({ name: 40, idea: 48, step: 90, with: 60 });

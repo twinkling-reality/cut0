@@ -20,6 +20,7 @@ import { namedLine } from '../named-clips.mjs';
 import { queryRangeFacts } from '../range-facts.mjs';
 import { validateStoryPlanInput, storyPlanAdvisory } from '../story-plan.mjs';
 import { isRangeFactInput } from '../range-facts-store.mjs';
+import { besideItsFile } from '../places.mjs';
 import { offered, offeredLine } from './stories.mjs';
 import { short, plural, rulesIn, tookBack, stillOpen, measuredReply, doneOf, againstVersions } from './views.mjs';
 
@@ -440,7 +441,7 @@ export function createProposeTools({
       checkShape(a.story_plan, 'story_plan');
       cleanStoryPlan = validateStoryPlanInput(a.story_plan, { store, project: a.project });
     }
-    for (const k of lists) checkShape(a[k], k);
+    for (const k of lists) checkShape(k === 'references' ? a[k].map(besideItsFile) : a[k], k);
     const explicitModel = checkModel(a.model);
     const answerModel = resolveModel(ctx, explicitModel);
     const who = env({ ...ctx, model: explicitModel ?? ctx.model });

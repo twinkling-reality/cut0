@@ -9,6 +9,7 @@ import { Refusal } from '../src/refusal.mjs';
 import { agentActor } from '../src/store.mjs';
 import { placeClock, placesOf } from '../src/places.mjs';
 import { listFilm } from './list-film.mjs';
+import { mint, startTestDaemon, tool } from './helpers.mjs';
 
 const AGENT = agentActor('harbour-edit');
 const WORKS = 'The radio plays before anything is seen, so the picture answers a question';
@@ -91,6 +92,27 @@ test('a movie in the folder of the film is a place too, and a try names the one 
   f.wrong({ name: 'No', file: 'renders/ending-9.mp4', from: 0, to: 2, said: [one] }, 'place.file', /not there/);
   f.wrong({ name: 'No', file: '../other/ending.mp4', from: 0, to: 2, said: [one] }, 'place.file', /inside that folder/);
   f.wrong({ name: 'No', file: 'renders/ending-1.mp4', from: 0, to: 2, said: [one], after: 'z999' }, 'place.after', /id of the try/);
+});
+
+test('through its door cut0 takes the movie of a place by its file, and no other file name, and tells it to no other film', { timeout: 120000 }, async (t) => {
+  const d = await startTestDaemon('places-door', { workFolders: false, claudeCode: false, fcpWatch: false });
+  t.after(() => d.stop());
+  const film = listFilm(t, { name: 'places-door', project: 'harbour', title: 'The harbour', store: d.store });
+  listFilm(t, { name: 'places-door-two', project: 'island', title: 'The island', store: d.store }).send('cut-1', CUT);
+  film.send('cut-1', CUT);
+  fs.writeFileSync(path.join(film.root, 'renders/old-pier.mp4'), 'made up');
+  const word = film.relay({ verdict: 'yes', text: 'this is the ending, everybody is there', topics: ['ending'] }).items[0].id;
+  const agent = await mint(d, 'harbour-edit', ['read', 'propose']);
+  const place = { name: 'All on the Pier', file: 'renders/old-pier.mp4', from: 0, to: 12, said: [word], where: 'ending' };
+  const write = (more, reason = 'Everybody stands where the film began') => tool(d, agent, 'propose', { project: 'harbour', references: [{ level: 'work', reason, ai_made: false, place: { ...place, ...more } }] });
+  for (const [r, field] of [[await write({}, 'It ends like renders/old-pier.mp4'), 'references[0].reason'], [await write({ name: 'old-pier.mp4' }), 'references[0].place.name'], [await write({ file: '/Users/somebody/old-pier.mp4' }), 'place.file']]) {
+    assert.equal(r.status, 422, field); assert.ok(r.json.problems.some((p) => p.field.endsWith(field)), r.text);
+  }
+  const r = await write({}); assert.ok(r.status < 300, r.text);
+  assert.deepEqual(placesOf(d.store, 'harbour').map((p) => [p.name, p.file]), [['All on the Pier', 'renders/old-pier.mp4']]);
+  const other = await tool(d, agent, 'taste', { project: 'island', idea: 'everybody stands on the pier at the end', where: 'ending', film: 'The harbour' });
+  assert.ok(other.status < 300, other.text); assert.match(other.text, /Everybody stands where the film began/); assert.doesNotMatch(other.text, /old-pier/);
+  assert.deepEqual(['at', 'from', 'film'].map((k) => other.json.in_that_film[k]), ['0:00 to 0:12', 'The harbour', 'The harbour']);
 });
 
 test('without a movie it is what several of their words have in common, and no rule', (t) => {

@@ -27,6 +27,7 @@ import { plural, rulesIn, stillOpen } from './views.mjs';
 import { BY_AGENT } from '../moments-read.mjs';
 import { smallFirstOfMovie } from '../first-minute.mjs';
 import { postAt } from '../links.mjs';
+import { besideItsFile } from '../places.mjs';
 
 // Why a post does not take a file, the same for every one it does not take: where it would be taken,
 // what the owner does for it, and the way that needs no post.
@@ -366,7 +367,7 @@ export function createBoardLaneTools({
         return { event: r.event, line: `Recorded how the step went (event ${r.event}, author relayed).` };
       }
       const lv = graph.relayKey(a);
-      if (lv) { checkShape(a[lv], lv); return graph.relayLevel(voice, lv, a[lv]); }
+      if (lv) { checkShape(lv === 'reference' ? besideItsFile(a[lv]) : a[lv], lv); return graph.relayLevel(voice, lv, a[lv]); }
       if (typeof a.text === 'string') a = { ...a, text: theirWords(a.text, 'text', clipsOfFilm(store, a.post === undefined ? a.project : store.getPost(a.post)?.project)) };
       checkShape({ context: a.context }, 'relay');
       if (a.post !== undefined) {

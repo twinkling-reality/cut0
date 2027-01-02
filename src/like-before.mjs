@@ -287,12 +287,13 @@ function keptItem(store, r) {
 const measured = (store, project, p) => { const m = p ? measuredIn(placeCopy(store, project, p), MOST.measured) : []; return m.length ? { measured: m } : {}; };
 // The last of them, in the order they were said.
 const newest = (said) => { const { own, put } = bothOf(said); return (own.length ? own : put).slice(-MOST.quotes); };
-function tellLiked(x, more = {}) {
-  const p = x.place;
+// of: the title of another film it is in, where that one was asked about. The movies in its folder are not named here, and it plays all the same.
+function tellLiked(x, more = {}, of = null) {
+  const p = x.place; const movie = p?.cut ?? (of ? null : p?.file);
   return {
     id: x.id, ...(x.name ? { name: x.name } : {}), where: x.wheres[0] ?? null, ...(x.warm ? {} : { only_a_yes: true }), ...(x.why ? { what_makes_it_work: x.why, ...whose(x.theirs) } : {}), ...saidIn(newest(x.said), (w) => cut(w.text)),
-    ...(p ? { at: `${placeClock(p)} of ${p.cut ?? p.file}`, ...(p.steps ? { steps: p.steps.map((s) => ({ after_s: Math.max(0, Math.round((s.t - p.from_s) * 10) / 10), what: s.what })) } : {}), ...more, ...(p.made?.with ? { made_with: p.made.with } : {}), watch: `cut0 kit taste ${x.id}` } : { at: 'not known: find it, and write it down with propose, references, place' }),
-    from: 'this film',
+    ...(p ? { at: `${placeClock(p)}${movie ? ` of ${movie}` : ''}`, ...(p.steps ? { steps: p.steps.map((s) => ({ after_s: Math.max(0, Math.round((s.t - p.from_s) * 10) / 10), what: s.what })) } : {}), ...more, ...(p.made?.with ? { made_with: p.made.with } : {}), watch: `cut0 kit taste ${x.id}` } : { at: 'not known: find it, and write it down with propose, references, place' }),
+    from: of ?? 'this film',
   };
 }
 // Those turned down, the ones an agent read one reason in together, else each by itself, the nearest first.
@@ -333,7 +334,7 @@ function ofFilm(store, project, name, { idea, at, cuts }) {
   const pass = `Pass on what they said of it with relay, and cut0 finds the place and keeps it for all their films: {"film": ${JSON.stringify(name)}, "verdict": "yes", "text": "<their words>"${at && at !== 'moment' ? `, "topics": ["${at === 'change' ? 'transition' : at}"]` : ''}}.`;
   if (heard() || !other) return { found: false, line: `Nothing they keep for all their films is ${at ? `${WHERE_WORDS[at]} ` : ''}of a film called ${JSON.stringify(name)}. ${pass}` };
   const p = placeThere(store, other, { text: idea, topics: at ? [at === 'change' ? 'transition' : at] : [], name });
-  return p ? { film: other.film.title, ...(p.id ? tellLiked({ id: p.id, name: p.name, wheres: [p.where], why: p.why ?? null, theirs: p.theirs ?? null, said: p.said, place: p }, measured(store, other.film.id, p)) : { where: p.where, at: `${placeClock(p)} of ${p.cut}`, line: 'They said nothing of it yet that says why it works. Watch it, then ask them.' }) } : { found: false, line: `Which place of ${other.film.title} they mean is not in your sentence. Ask them, or say where. ${pass}` };
+  return p ? { film: other.film.title, ...(p.id ? tellLiked({ id: p.id, name: p.name, wheres: [p.where], why: p.why ?? null, theirs: p.theirs ?? null, said: p.said, place: p }, measured(store, other.film.id, p), other.film.title) : { where: p.where, at: `${placeClock(p)} of ${p.cut}`, line: 'They said nothing of it yet that says why it works. Watch it, then ask them.' }) } : { found: false, line: `Which place of ${other.film.title} they mean is not in your sentence. Ask them, or say where. ${pass}` };
 }
 
 // ---------- in words ----------
