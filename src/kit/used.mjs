@@ -97,7 +97,9 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   const inCut0 = store && project ? cutsFrom(store, project, root) : { in_cut0: null };
   const played = read.songs.length && clipOf ? await songsOf(store, project, { root, cut, at, file }) : null;
   const wide = placed && clipOf && file ? await widthsOf(store, project, { root, cut, at, file, called, until: Math.max(began + WIDTHS_S * 1000, performance.now() + LEAST_WIDTHS_S * 1000) }) : null;
-  const longest = [...into].sort((a, b) => b.s - a.s)[0]; const filesOf = (l) => [...new Set(l.map((s) => path.basename(s.file)))]; const songFiles = filesOf(read.songs); const noSongs = filesOf(read.sounds);
+  const longest = [...into].sort((a, b) => b.s - a.s)[0]; const filesOf = (l) => [...new Set(l.map((s) => path.basename(s.file)))]; const noSongs = filesOf(read.sounds);
+  // Of how many songs the list names, without those it does not.
+  const songFiles = filesOf(read.songs.filter((s) => !there?.more.some((m) => m.at === s.at && m.file === s.file)));
   return {
     cut, list: to, pieces: read.rows.length, clips: clips.size, placed, ...(into.length ? { cross_fades: into } : {}), ...(over ? { over_others: over } : {}), unknown: names, ...(near.length ? { near: Object.fromEntries(near) } : {}), more_than_one: twice, ...(out.length ? { keep_out: out } : {}), unreadable: read.wrong, past_the_end: past,
     songs: listed, ...(noSongs.length ? { sounds: read.sounds.map((r) => ({ at_s: r.at, to_s: r.till, sound: path.basename(r.file) })) } : {}), ...(there?.other.length ? { songs_elsewhere: there.other.map(({ row, plays }) => ({ ...songRow(row), plays: plays.map(songRow) })) } : {}), ...(there?.more.length ? { songs_not_in_list: there.more.map(songRow) } : {}), ...(there?.not_heard.length ? { songs_not_heard: there.not_heard.map(songRow) } : {}), ...(played ? { unknown_songs: played.unknown, song_changes: played.changes, songs_checked: played.checked } : {}), ...(wide ? { widths: wide.found } : {}), ...(given?.wrong.length ? { unreadable_songs: given.wrong } : {}), later, ...inCut0,
