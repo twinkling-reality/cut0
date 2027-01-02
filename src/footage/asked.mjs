@@ -452,11 +452,13 @@ const LOOK = {
   },
 };
 // The name of a place may be a word of anything: a kitchen, a dock. A clip that nobody named is found by what is seen in it or written of it then, as it is
-// where no place has that name, and stands after those that were named. Of a name of several words all have to be there at one time.
+// where no place has that name, and counts for less than those that were named. Of a name of several words all have to be there at one time, and one
+// with a word in it that says nothing by itself ("the back room", "pier 39") is that place alone.
 const UNNAMED = 0.8;
 function byItsWords(p, c, k) {
-  const typed = String(p.said || p.value).replace(/^place: (?:not )?/, '');
-  const found = contentOf(` ${typed} `).map((value) => LOOK.words({ is: 'words', value, said: value }, c, k));
+  const typed = String(p.said || p.value).trim().replace(/^(?:place: )?(?:not )?(?:(?:at|in|of|near|by|inside|outside) )?(?:the )?/i, ''); const words = contentOf(` ${typed} `);
+  if (words.join(' ').split(/\s+/).length < typed.split(/\s+/).length) return null;
+  const found = words.map((value) => LOOK.words({ is: 'words', value, said: value }, c, k));
   if (!found.length || !found.every((f) => f.is === 'yes' || (f.is === 'perhaps' && found.length === 1))) return null;
   const [one, ...more] = found; const s = UNNAMED * Math.min(...found.map((f) => f.s));
   if (!more.length) return { ...one, s };

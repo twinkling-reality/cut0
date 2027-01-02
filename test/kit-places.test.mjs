@@ -98,4 +98,8 @@ test('a name that is a word of anything as well hides no clip where such a thing
   assert.deepEqual(hits(await find('a boat at the dock')).map(([a]) => a), [of('jetty')]);
   assert.deepEqual(hits(await find('the boat dock')).map(([a]) => a), [of('loose'), of('jetty')], 'all the words of a name have to be there');
   const not = hits(await find('one person, not in the kitchen')).map(([a]) => a); assert.ok(!not.includes(of('talk')) && !not.includes(of('bang')), String(not));
+  // With a word in it that says nothing by itself it is that place alone, and no other kitchen and no other dock.
+  await good(f.dir, list('plain.tsv', HEAD, ['The Back Kitchen', 'bang', '', '', ''], ['Dock 9', 'loose', '', '', '']));
+  for (const [q, only] of [['in the back kitchen', 'bang'], ['at dock 9', 'loose']]) assert.deepEqual(hits(await find(q)).map(([a]) => a), [of(only)], q);
+  assert.ok(hits(await find('one person, not in the back kitchen')).map(([a]) => a).includes(of('talk')));
 });
