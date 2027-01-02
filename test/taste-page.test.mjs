@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CHROME, launchChrome } from './cdp.mjs';
-import { ownerPost, startTestDaemon, waitFor } from './helpers.mjs';
-import { listFilm } from './list-film.mjs';
+import { boardGet, ownerPost, startTestDaemon, waitFor } from './helpers.mjs';
+import { clipId, listFilm } from './list-film.mjs';
 import { openPage, pause } from './next-page.mjs';
 import { keptForAll } from '../src/loved.mjs';
 import { allWays } from '../src/place-pages.mjs';
@@ -32,6 +32,23 @@ const SHOWN = `const text = (e) => e?.textContent.replace(/\\s+/g, ' ').trim() ?
     title: text(document.querySelector('.ts-title')), film: text(document.querySelector('.ts-film')), why: text(document.querySelector('.ts-why')), said: all('.ts-said'), steps: all('.ts-step'), facts: all('.ts-facts dt'), on: all('.ts-opt.on'), acts: all('.ts-detail .ts-act'),
     cmds: all('.taste-page .frame-command'), line: text(document.querySelector('.taste-page .pg-said')), views: all('.taste-page .frame-view'), here: text(document.querySelector('.taste-page .frame-view[aria-current], .taste-page .frame-view.here')) };`;
 
+// The page in a browser, and what a person does on it: open() goes to Taste from the film.
+async function pageOf(t, d) {
+  const chrome = await launchChrome();
+  t.after(() => chrome.close());
+  const p = await openPage(chrome, d.bootstrap.replace('/#', '/?project=harbour#'), { width: 1440, height: 900, hash: '', pictures: false, shots: process.env.CUT0_TASTE_PAGE_SHOTS ?? null });
+  const shown = () => p.ev(SHOWN);
+  const until = async (what, f, ms = 20000) => { const from = Date.now(); for (;;) { const s = await shown().catch(() => null); if (s && f(s)) return s; if (Date.now() - from > ms) { await p.shot('failed'); assert.fail(`${what}: ${JSON.stringify(s)} ${p.errors.join(' | ')}`); } await pause(60); } };
+  const press = (what, settle = 150) => p.pressOn(`[...document.querySelectorAll('.taste-page .taste button')].find((b) => b.offsetParent && (b.textContent.trim() === ${JSON.stringify(what)} || b.getAttribute('aria-label') === ${JSON.stringify(what)}))`, settle);
+  const film = "[...document.querySelectorAll('.tab-all .tab-go')].filter((e) => e.offsetParent).at(-1)";
+  await p.wait("return document.querySelector('.tab-all .tab-go')");
+  const open = async () => {
+    await p.pressOn(film, 300);
+    await p.pressOn("[...document.querySelectorAll('.frame-view')].filter((e) => e.offsetParent).find((e) => /taste/i.test(e.textContent))", 0);
+  };
+  return { p, shown, until, press, open };
+}
+
 test('what they like and what they turned down over all their films, and what they can do with each', { timeout: 400000, skip }, async (t) => {
   const d = await startTestDaemon('taste-page', { workFolders: false, claudeCode: false, fcpWatch: false, placesMs: 50 });
   t.after(() => d.stop());
@@ -54,19 +71,11 @@ test('what they like and what they turned down over all their films, and what th
   say(one, { verdict: 'no', text: 'that ending is about nobody', topics: ['ending'] });
   await waitFor(() => allWays(d.store).liked[0].places.every((p) => p.copy), { timeoutMs: 120000 });
 
-  const chrome = await launchChrome();
-  t.after(() => chrome.close());
-  const p = await openPage(chrome, d.bootstrap.replace('/#', '/?project=harbour#'), { width: 1440, height: 900, hash: '', pictures: false, shots: process.env.CUT0_TASTE_PAGE_SHOTS ?? null });
-  const shown = () => p.ev(SHOWN);
-  const until = async (what, f, ms = 20000) => { const from = Date.now(); for (;;) { const s = await shown().catch(() => null); if (s && f(s)) return s; if (Date.now() - from > ms) { await p.shot('failed'); assert.fail(`${what}: ${JSON.stringify(s)} ${p.errors.join(' | ')}`); } await pause(60); } };
-  const press = (what, settle = 150) => p.pressOn(`[...document.querySelectorAll('.taste-page .taste button')].find((b) => b.offsetParent && (b.textContent.trim() === ${JSON.stringify(what)} || b.getAttribute('aria-label') === ${JSON.stringify(what)}))`, settle);
+  const { p, shown, until, press, open } = await pageOf(t, d);
   const way = () => allWays(d.store).liked[0];
-  const film = "[...document.querySelectorAll('.tab-all .tab-go')].filter((e) => e.offsetParent).at(-1)";
-  await p.wait("return document.querySelector('.tab-all .tab-go')");
 
   await t.test('each way of telling a story stands once, with what makes it work and every place of it, and the first is in hand', async () => {
-    await p.pressOn(film, 300);
-    await p.pressOn("[...document.querySelectorAll('.frame-view')].filter((e) => e.offsetParent).find((e) => /taste/i.test(e.textContent))", 0);
+    await open();
     const s = await until('the places', (x) => x.places.length === 2);
     await p.wait("return document.querySelectorAll('.ts-pic img').length === 2");
     assert.deepEqual([s.views, s.here], [['Films', 'Taste'], 'Taste']);
@@ -189,5 +198,42 @@ test('what they like and what they turned down over all their films, and what th
     await p.press('.taste-page .pg-at', 400);
     await p.wait("return document.querySelector('.taste-page .ts-place')?.offsetParent");
   });
+  assert.deepEqual(p.errors, []);
+});
+
+test('a shot they keep for all their films without a word, and a reason read in words that are of no place', { timeout: 200000, skip }, async (t) => {
+  const d = await startTestDaemon('taste-page-bare', { workFolders: false, claudeCode: false, fcpWatch: false, placesMs: 50 });
+  t.after(() => d.stop());
+  const one = listFilm(t, { name: 'taste-page-bare', project: 'harbour', title: 'The Harbour', store: d.store });
+  one.send('cut-1', CUT);
+  await ownerPost(d, 'keep', { project: 'harbour', asset: clipId('d'), in: 0, out: 10 });
+  const [shot] = (await boardGet(d, '/api/board/film-cut?project=harbour')).json.cut.kept;
+  await ownerPost(d, 'keep_for_all', { project: 'harbour', kept: shot.id });
+  const said = ['I love when things match the beat', 'I like that the steps match the beat'].map((text) => one.relay({ verdict: 'yes', text, topics: ['opening'] }).items[0].id);
+  const BEAT = 'What is seen moves on the beat';
+  d.store.addLevel(AGENT, 'reference', { project: 'harbour', level: 'work', reason: BEAT, ai_made: false, place: { said } });
+  const { p, until, press, open } = await pageOf(t, d);
+  await open();
+  let s = await until('both', (x) => x.rows.includes('liked:all 2') && x.title);
+  assert.deepEqual([s.works, s.places], [[BEAT], ['Moment, The Harbour']], 'the shot has no heading: nothing was said of it');
+  assert.deepEqual([s.title, s.film, s.why, s.said.length, s.facts], ['Opening', 'The Harbour', `${BEAT}Read by an agentCorrect`, 2, []]);
+  await p.shot('bare');
+  await press('Correct');
+  await p.ev('document.activeElement.select()');
+  await p.type('It is fun when the picture dances');
+  await p.key('Return');
+  s = await until('their words', (x) => x.why?.includes('Your words'));
+  assert.equal(s.why, 'It is fun when the picture dancesYour wordsCorrect');
+  await press('Moment, The Harbour');
+  s = await until('the shot', (x) => x.title === 'Moment');
+  assert.deepEqual([s.why, s.said, s.on], ['Add Reason', [], ['All Films']]);
+  await press('Remove');
+  await until('away', (x) => !x.places.length && x.line === 'Removed Moment.');
+  await p.key('u');
+  await until('there again, and in hand', (x) => x.places.length === 1 && x.title === 'Moment');
+  await press('Only The Harbour');
+  // Of this film alone it is a shot they keep there, and nothing they said: it stands with the film, and here no more.
+  await until('for this film alone', (x) => !x.places.length && x.title === 'Opening');
+  assert.deepEqual([keptForAll(d.store).length, (await boardGet(d, '/api/board/film-cut?project=harbour')).json.cut.kept.map((x) => x.id)], [0, [shot.id]]);
   assert.deepEqual(p.errors, []);
 });

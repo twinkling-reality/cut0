@@ -182,7 +182,7 @@ function waysRoom(page, { api, film: goFilm }) {
     const by = new Map();
     for (const w of p.said) by.set(w.film ?? p.film, [...(by.get(w.film ?? p.film) ?? []), w.id]);
     const ops = [...notForAll(p), ...(p.id === p.kept ? [] : [...by].map(([project, ids]) => ({ op: 'precedent', project, kind: 'reversal', scope: 'item', supersedes: ids, text: p.liked ? 'Not liked any more.' : 'Not turned down any more.' })))];
-    R.gone = { id: p.id, name: p.name ?? ONE[p.where], ops, timer: setTimeout(() => sent(), UNDO_MS) };
+    R.gone = { id: p.id, way: R.way, name: p.name ?? ONE[p.where], ops, timer: setTimeout(() => sent(), UNDO_MS) };
     Object.assign(R, { place: null, edit: null });
     player.stop();
     page.draw();
@@ -199,13 +199,12 @@ function waysRoom(page, { api, film: goFilm }) {
   function undo(back = true) {
     if (!back) { sent(); return; }
     clearTimeout(R.gone?.timer);
-    R.place = R.gone?.id ?? R.place;
-    R.gone = null;
+    if (R.gone) Object.assign(R, { way: R.gone.way, place: R.gone.id, gone: null });
     page.draw();
   }
   // The sentence beside a place: what makes it work, or why it did not. Of what several tries were turned down for it is that reason, and not the
   // one of the try in hand.
-  const sentence = ({ w, p }) => (w.rule || !p ? { id: w.id, film: w.rule.film, liked: false, text: w.works?.text ?? null, theirs: w.works?.theirs ?? null }
+  const sentence = ({ w, p }) => (w.rule || !p ? { id: w.id, film: w.rule?.film ?? w.words[0]?.film, liked: !w.rule, text: w.works?.text ?? null, theirs: w.works?.theirs ?? null }
     : { id: p.id, film: p.film, liked: p.liked, text: p.why ?? w.works?.text ?? null, theirs: p.theirs ?? (p.why ? null : w.works?.theirs ?? null), own: p.theirs });
   function edit(s) {
     R.edit = { of: s.id };
@@ -239,8 +238,11 @@ function waysRoom(page, { api, film: goFilm }) {
     const on = R.way === w.id;
     const n = times(w);
     const words = w.places.length ? [] : w.words.slice(0, 2);
+    // A shot they kept without a word has no heading: its picture and its name are all there is of it.
+    const said = w.places[0]?.said[0] ?? w.words[0];
+    const heading = w.works?.text ?? (said ? headOf(said) : null);
     return h('section', { class: `ts-way${on ? ' on' : ''}`, 'data-way': w.id, ...(w.places.length ? {} : { onclick: () => take({ w, p: null }, true) }) },
-      h('h3', { class: 'ts-works' }, w.works?.text ?? headOf(w.places[0]?.said[0] ?? w.words[0]), R.side === 'turned_down' && n > 1 ? h('span', { class: 'ts-times', text: `${n} times` }) : null),
+      heading ? h('h3', { class: 'ts-works' }, heading, R.side === 'turned_down' && n > 1 ? h('span', { class: 'ts-times', text: `${n} times` }) : null) : null,
       w.places.length ? h('div', { class: 'ts-pics' }, ...w.places.map((p) => placeEl(w, p))) : null, ...words.map((x) => h('p', { class: 'ts-quote', 'data-word': x.id }, ...asSaid(x))));
   }
   function looseEl() {
