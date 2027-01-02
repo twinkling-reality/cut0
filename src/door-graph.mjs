@@ -929,7 +929,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     // A no whose reason stands with what they liked and turned down by its place in the film is told there, and not one by one in front of the rules.
     const judged = none || outOfScope ? null : forBrief(store, project, { reader: briefReader });
     const rules = judged ? every.filter((r) => !(r.kind === 'rejection' && r.scope === 'item' && judged.by_reason.has(r.id))) : every;
-    const byReason = every.length - rules.length;
+    const alone = new Set(rules.map((r) => r.id)); const byReason = judged ? [...judged.by_reason].filter((id) => !alone.has(id)).length : 0;
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
     const reportedScene = !scene && laneNow ? (() => {

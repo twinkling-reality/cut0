@@ -21,13 +21,13 @@ import { OWNER_READER } from './continuity/context.mjs';
 import { stem } from './footage/common.mjs';
 import { STOP } from './graph/schema.mjs';
 import { keptForAll, lovedTold } from './loved.mjs';
-import { parseMoment, parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
+import { ofCut, parseMoment, parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
 import { heard } from './own-film.mjs';
 import { measuredIn, placeCopy } from './place-copies.mjs';
 import { filmMeant, placeThere } from './place-said.mjs';
 import { cutsOf, placeClock, placesOf } from './places.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
-import { inferProjectRoot } from './sent-films.mjs';
+import { inferProjectRoot, repliesByNote } from './sent-films.mjs';
 import { readTries, saidHere, triesWritten, whereOfTry } from './tries.mjs';
 import { themes } from './turned-down.mjs';
 import { WHERE, WHERE_WORDS, likeWord, whereAsked, whereSaid } from './where-in-film.mjs';
@@ -394,15 +394,16 @@ export const shortLines = (short, { quoted = inQuotes, letters = 130, most = 2, 
   return `- ${NAMED[x.where]}: ${countedLine(x)}.${works ? ` Liked ${works}` : ''}${not ? ` Turned down for the same reason: ${not}.` : again ? ` In their noes comes back ${again}.` : ''}`;
 });
 export const ASK_FIRST = (project) => `Before you make an opening, a change from one part to the next, an ending or a whole cut, ask taste {"project": "${project}", "idea": "<one sentence of it>"}: what they liked that it can be built like, and what they turned down that it comes near.`;
-// The same for a brief, with the noes whose reason stands in it: those are not told one by one beside it. What they said of the newest cut is not among
-// them: whoever goes on has to do it, at its second and in their words. null where they judged no place yet.
-// telling: only the places of which more is known than how often.
+// The same for a brief, with the noes whose reason stands in it: those are not told one by one beside it. What waits to be done is not among them, for
+// whoever goes on has to know its second and their words: a no to the newest cut, and one to a second of an earlier cut that no cut since answers.
+// null where they judged no place yet. telling: only the places of which more is known than how often.
 export function forBrief(store, project, { reader = OWNER_READER, cuts = cutsOf(store, project), telling: more = false } = {}) {
   const places = inShort(store, project, { reader, cuts }).filter((x) => !more || x.works.length || x.not.length || x.comes_back.length);
   if (!places.length) return null;
-  const newest = cuts()?.name ?? null;
-  const ofNewest = (id) => { const o = store.getPrecedent(id)?.origin ?? ''; return newest !== null && (parseNoteOrigin(o)?.film === newest || o === `cut:${newest}`); };
-  return { places, by_reason: new Set(places.flatMap((x) => x.not.flatMap((n) => n.of)).filter((id) => !ofNewest(id))) };
+  const ids = [...new Set(places.flatMap((x) => x.not.flatMap((n) => n.of)))];
+  const newest = ids.length ? cuts()?.name : null; const replies = ids.length ? repliesByNote(store, project) : null;
+  const waits = (id) => { const o = store.getPrecedent(id)?.origin; return !replies.has(id) && (parseNoteOrigin(o) !== null || (!!newest && o === ofCut(newest))); };
+  return { places, by_reason: new Set(ids.filter((id) => !waits(id))) };
 }
 
 // What of it fits beside another answer, in at most four lines: what an agent wrote down of those nearest. besideOf: the same for an idea; what

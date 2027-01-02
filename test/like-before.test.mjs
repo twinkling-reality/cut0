@@ -315,10 +315,12 @@ test('a whole film in short: for each place how often, what makes the ones they 
   assert.equal(lines.length, 3);
   assert.ok(lines[0].includes('Opening: cut0 has none they turned down and 1 they liked.') && lines[0].includes(WORKS), lines[0]);
   assert.ok(lines[1].includes('cut0 has 3 they turned down and none they liked.') && lines[1].includes(NOWHERE) && lines[1].includes('3 times'), lines[1]);
-  // The first of them is of a second of the cut they have: that waits to be done, and is told by itself as well until the next cut is there.
+  // The first of them is of a second of a cut: that waits to be done, and is told by itself as well, until a cut is sent that answers it.
   const by = () => [...forBrief(f.store, 'harbour').by_reason].sort();
   assert.deepEqual(by(), [...f.noes.slice(1), ...f.ends].sort());
   f.send('cut-2', CUT);
+  assert.deepEqual(by(), [...f.noes.slice(1), ...f.ends].sort());
+  f.send('cut-3', CUT, null, { replies: [{ note: f.noes[0], text: 'The evening comes first now.', at_s: 100 }] });
   assert.deepEqual(by(), [...f.noes, ...f.ends].sort());
 });
 
