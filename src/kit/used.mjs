@@ -28,7 +28,7 @@ import { mediaOf, onThisMac } from './close.mjs';
 import { cutsFrom } from './film-here.mjs';
 import { probeMedia } from './render-part.mjs';
 
-const MOST_NAMED = 20;
+const MOST_NAMED = 20; const NO_FILM = 'cut0 finds no finished film of it';
 const some = (list) => `${list.slice(0, MOST_NAMED).join(', ')}${list.length > MOST_NAMED ? ` and ${list.length - MOST_NAMED} more` : ''}`;
 const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`; const num = (k) => k.toLocaleString('en-US');
 const were = (k) => (k === 1 ? 'was' : 'were');
@@ -77,7 +77,7 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   // What is never to be used in this film, or only once the person was asked (keep-out.mjs).
   const out = shots.length ? keptOutInFilm(store, project, { shots }) : []; const outLine = keepOutLine(out, { name: (x) => called.get(x.ids.find((id) => called.has(id))) ?? x.clip });
   // Whether the film plays its songs from where the list says. Where it does not, what is heard is kept, and said.
-  const listed = read.songs.length; const there = listed && clipOf && file ? await placesOf(store, project, { root, at, file, songs: read.songs }) : null; if (there) read.songs = there.rows;
+  const listed = read.songs.length; const there = !listed || !clipOf ? null : file ? await placesOf(store, project, { root, at, file, songs: read.songs }) : { rows: read.songs, other: [], not_heard: [], why: NO_FILM }; if (there) read.songs = there.rows;
   const { text: table, placed, runs_into: into, over } = usedTable(read);
   fs.mkdirSync(at, { recursive: true }); there?.keep?.();
   if (!known) {
@@ -156,7 +156,7 @@ async function widthsOf(store, project, { root, cut, at, file, called, until }) 
 async function songsOf(store, project, { root, cut, at, file }) {
   const reader = createGraphDoor({ store }).reader(); const ears = createSongEars({ store }); const tl = readSentFilmTimeline(store, project, { name: cut, root, lists: true });
   const loud = async () => {
-    if (!file) return { why: 'cut0 finds no finished film of it' }; const own = path.join(at, SOUND_FILE); let heard = readSound(own, file);
+    if (!file) return { why: NO_FILM }; const own = path.join(at, SOUND_FILE); let heard = readSound(own, file);
     if (heard === undefined) { try { heard = await loudOf(file); } catch { return { why: 'the film could not be listened to' }; } writeSound(own, file, heard); } return heard ? { loud: heard, begins: (spans) => beginsOf(file, spans).catch(() => null) } : { why: 'the film has no sound' };
   };
   const heard = await songsOfCut(tl, reader, { project, ears, loud, name: cut, wait: true }); const all = songChanges(store, project, tl, reader, heard);
