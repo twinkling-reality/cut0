@@ -59,6 +59,8 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
         s = await open(BAKERY);
         assert.deepEqual([s.tabs, s.states, s.where], [['All Films', COAST, HARBOUR, BAKERY], ['', '2 working', 'asks you', ''], '?project=f3']);
         await p.shot('three');
+        // Their corners are the same on every page: the picture's, and a key cap's for what is pressed.
+        assert.deepEqual(await p.ev("return ['.tab-pic', '.tab-star', '.tab-close', '.tab-new'].map((x) => getComputedStyle(document.querySelector(x)).borderTopLeftRadius)"), ['4px', '5px', '5px', '5px']);
         const was = s.boxes;
         await press(COAST);
         s = await until('the first again', (x) => x.on === COAST);

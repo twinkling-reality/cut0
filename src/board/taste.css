@@ -49,7 +49,7 @@
 /* What happens in it: a small picture for each step, in the order it plays. */
 .taste .ts-steps { display: grid; align-items: start; grid-template-columns: repeat(var(--across, 5), minmax(0, 1fr)); gap: 12px 10px; margin-bottom: 20px; }
 .taste .ts-step { display: block; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
-.taste .ts-frame { display: block; width: 100%; border-radius: 6px; background-color: var(--chapter-empty); background-repeat: no-repeat; box-shadow: 0 0 0 0 var(--here); }
+.taste .ts-frame { display: block; width: 100%; border-radius: 6px; background-color: var(--chapter-empty); background-repeat: no-repeat; }
 .taste .ts-step.now > .ts-frame { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--here); }
 .taste .ts-at, .taste .ts-what { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
 .taste .ts-at { margin-top: 6px; font-variant-numeric: tabular-nums; }
