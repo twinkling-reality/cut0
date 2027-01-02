@@ -389,3 +389,14 @@ test('a version begun and a question put to them carry what they liked and turne
   const other = await tryPart(film.root, { part: 'Town', name: 'rain', why: 'Rain on the roofs, so that it smells of water.', store: d.store, project: 'pier' });
   assert.equal(other.taste, undefined);
 });
+
+test('a chat that starts hears each no: by its reason where that stands there, and else by itself', async () => {
+  // A second reason for the same place, which a start only counts.
+  const sister = ['no, my sister is crying there', 'again the sister in tears, no'].map((text) => now.say({ verdict: 'no', text, topics: ['transition'] }));
+  now.ref('Nobody of them wants to be seen when they cry', { said: sister });
+  const key = /Bearer (\S+?)"/.exec((await ownerPost(d, 'connect', { project: 'pier' })).json.connect.line)[1];
+  const { text } = (await tool(d, key, 'session_brief', { session: 'starts-after-it' })).json;
+  assert.match(text, /- Change from one part to the next: .*"Nothing before the cut leads to what comes after it" \(said 3 times\), and 1 more reason\./);
+  for (const words of ['the night comes out of nowhere', 'suddenly there is a boat', 'no reason at all to go to the market here']) assert.ok(!text.includes(words), `"${words}" is told by its reason:\n${text}`);
+  for (const words of ['my sister is crying there', 'the sister in tears']) assert.ok(text.includes(words), `"${words}" is told by nothing else:\n${text}`);
+});

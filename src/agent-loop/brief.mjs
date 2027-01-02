@@ -41,6 +41,8 @@ const SHARE = { rules: 112, leans: 50, stays: 60, moments: 45, asks: 45, news: 6
 const withLiked = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
 // The same with what they liked and turned down by its place in the film: whoever builds an ending has to have it, a helper too.
 const withPlaces = (s) => ({ ...s, places: 78, rules: s.rules - 24, leans: s.leans - 10, stays: s.stays - 8, asks: Math.max(0, s.asks - 10), news: Math.max(0, s.news - 14) });
+// Of those places so many are always there, each with so many of the reasons for which they turned it down.
+const SURE = Object.freeze({ places: 3, reasons: 1 });
 const HELPER = { rules: 84, leans: 50, stays: 45, moments: 30, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
 const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, moments: 35, asks: 35, news: 30 };
@@ -245,8 +247,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const block = (key, head, lines, more, least = 1) => { if (lines.length) blocks.push({ key, head, lines, more, least, n: page ? 0 : Math.max(least, within(lines, share[key]).length) }); };
 
     const parts = page ? stands.sections(film, reader, lane) : [];
-    // A no that is told by the reason it has in common with others (places, below) is not told again by itself.
-    const single = (lines) => (judged ? lines.filter((l) => !judged.by_reason.has(l.id)) : lines);
+    // A no whose reason stands here in any case (places, below) is not told again by itself. One whose reason is only counted there is.
+    const byReason = new Set((judged?.places ?? []).slice(0, SURE.places).flatMap((x) => x.not.slice(0, SURE.reasons).flatMap((n) => n.of)));
+    const single = (lines) => lines.filter((l) => !byReason.has(l.id));
     const put = (...keys) => { for (const x of parts) if (keys.includes(x.key)) { const lines = single(x.lines); if (lines.length) block(x.key, x.head, lines, (n) => `${n} more: ${x.more}`); else if (!x.lines.length) out.push(x.head); } };
     put('last', 'left', 'older');
 
@@ -261,7 +264,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const under = on && on !== FILM ? new Set([...store.scenesUnder(project, on), ...store.scenesAround(project, on)].flatMap((id) => [id, store.sceneRow(project, id)?.name ?? id].map(listKey))) : null;
     const leans = aside(project, 'What they ask for again and again', () => toldBefore(store, project, reader, { plain, quoted, short: page, parts: under && ((name) => under.has(listKey(name))) }));
     if (leans) block('leans', leans.head, leans.lines, (n) => `${n} more: cut0://learning/${project}.`);
-    if (judged) block('places', 'What they liked and turned down, by its place in the film. Before you make one, ask taste:', shortLines(judged.places, { quoted, letters: 76, most: 1, ids: false }).map((text) => ({ text })), (n) => `${n} more: taste.`, Math.min(3, judged.places.length));
+    if (judged) block('places', 'What they liked and turned down, by its place in the film. Before you make one, ask taste:', shortLines(judged.places, { quoted, letters: 76, most: SURE.reasons, ids: false }).map((text) => ({ text })), (n) => `${n} more: taste.`, Math.min(SURE.places, judged.places.length));
     block('loved', 'Liked before, in another film of theirs. Where it fits this one offer what makes it work as one way, and do not copy it:', loved, (n) => `${n} more: find "what they liked before".`);
     if (page) put('wants'); else block('wants', film ? WANTS : 'What they asked for of the film, of which no cut was sent yet:', wants, (n) => `${n} more: cut0://so-far/${project}/decided`);
     told.push(...r.older?.map((id) => ({ ref: id, event: Number(id.slice(1)) })) ?? []);
