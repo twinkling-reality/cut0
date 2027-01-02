@@ -7,7 +7,7 @@ import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { LAY_SHOTS_TOOL } from './door-tools/lay-shots.mjs';
 import { LOOK_TOOL } from './door-tools/look.mjs';
-import { LOVED_TOOL } from './like-before.mjs';
+import { TASTE_TOOL } from './like-before.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { MOST_MEDIA_ITEMS } from './limits.mjs';
 import { MOST_ABOUT } from './question-fields.mjs';
@@ -83,21 +83,22 @@ const appRefSchema = {
   required: ['name'],
   additionalProperties: false,
 };
-// A place of a film that the person loved or turned down (places.mjs).
+// A place of a film that the person liked or turned down (places.mjs).
 const clockSchema = { type: ['number', 'string'], description: 'seconds, or the clock as they read it: "1:51"' };
 const placeSchema = {
   type: 'object',
-  description: 'a place of this film that the person loved or turned down, as you understood it: reason says in one sentence what makes it work, or why it does not. Without cut and file: what several of their words have in common',
+  description: 'a place of this film that the person liked or turned down, as you understood it: reason says in one sentence what makes it work, or why it does not. Without cut and file: what several of their words have in common',
   properties: {
     name: { type: 'string', maxLength: 40, description: 'what they call it, in 1 to 5 words' },
     cut: { type: 'string', description: 'the cut they were sent that it is in' }, file: { type: 'string', description: 'or the movie it is in, as a path inside the folder of the film' },
     from: clockSchema, to: clockSchema,
     said: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string' }, description: 'ids of what they said of it' },
     where: { type: 'string', enum: ['opening', 'change', 'ending', 'moment'], description: 'which place of a film it is; left out, cut0 tells it by their words and its time' },
-    loved: { type: 'boolean', description: 'only where none of their words is a yes or a no: how you read them' },
+    liked: { type: 'boolean', description: 'only where none of their words is a yes or a no: how you read them' },
     steps: { type: 'array', maxItems: 10, items: { type: 'object', properties: { t: clockSchema, what: { type: 'string', maxLength: 90 } }, required: ['t', 'what'], additionalProperties: false }, description: 'what happens in it, by the clock of the film' },
     made: { type: 'object', properties: { with: { type: 'string', maxLength: 60 }, file: { type: 'string' }, guide: { type: 'string' } }, additionalProperties: false, description: 'how it was made: the program, the working file inside the folder of the film, the guide that says it step by step' },
     after: { type: 'string', description: 'the try before it that it came out of' },
+    like: { type: 'string', description: 'the place they liked that it was built like, by its id: one of this film, or one that taste gave you' },
     idea: { type: 'string', maxLength: 48, description: 'what it is one try of, in 1 to 6 words; tries of one idea have the same' },
   },
   additionalProperties: false,
@@ -282,7 +283,7 @@ export const FULL_TOOLS = [
       + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges [{asset or file, in, out}] or version_file, song, option: {decision, option}}; '
       + 'version_states {branch, state?, built_s?, row?, held?, why?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state; why gives the reason of a version saved without one); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
-      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}], made: {clips, file, ai_made, principle}} (made: the clips that came out of it, the tries before too, and the working file, or the folder with all that made it, by its place in the film\'s folder, so that what they love of it is told with how it was made; principle: what makes it work, in one sentence that says nothing of its look, as far as their words show it, else left out); actions {run, seq, time, source, tool, summary, result}; '
+      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}], made: {clips, file, ai_made, principle}} (made: the clips that came out of it, the tries before too, and the working file, or the folder with all that made it, by its place in the film\'s folder, so that what they like of it is told with how it was made; principle: what makes it work, in one sentence that says nothing of its look, as far as their words show it, else left out); actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works | asked, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred, or their own words asking for it); '
       + 'check_proposals {measure, its numbers and words, quote, said, acts, precedent, why} (suggest a check to the owner: it rests on his own words, quote, and where he said them, said; or on what he did, acts: at least three ids from cut0://acts/<project> that point the same way; or on both; a shot length outside the shots it cites needs a why that says where the number comes from; it changes nothing until he accepts it, and one he declined is not offered again, from the same words or the same acts); '
@@ -890,7 +891,7 @@ export const FULL_TOOLS = [
   FRAMES_TOOL,
   PREVIEW_TOOL,
   LAY_SHOTS_TOOL,
-  LOVED_TOOL,
+  TASTE_TOOL,
   LOOK_TOOL,
   LISTEN_TOOL,
   DELIVER_TOOL,
@@ -1078,8 +1079,8 @@ export const FULL_TOOLS = [
       + 'Fast batch mode: pass verdicts ([{text, verdict: yes | lock | no | unsure | note | rule | correction | reversal, t?, clip?, in?, out?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
       + 'Where they name a time in the film ("3:12 too long") or a stretch ("0:20 to 0:27"), give it as t, one verdict for each: cut0 finds the shots and answers say_back; tell them in your own words what is kept and noted, by the time and what is seen there, never by a shot\'s number. A yes keeps a shot, wherever it goes; lock is for "don\'t touch it": that stretch stays whole, as it is. '
       + 'What they answer to a single clip you showed them is {verdict: yes | no | unsure, clip, in, out, text: their words, with the reason they gave}, also before there is any cut, and one for each where they answer several at once: a yes is kept for the film, a no left out of it, unsure asked again. '
-      + 'Pass on what they love as much as what they turn down, at its time. Where they name another film of theirs ("start it like The harbour"), give {film: its title, verdict: yes, text, topics}: cut0 finds the place there, tells you what made it work and keeps it for all their films. Words of a place that has an id take place instead of t. '
-      + 'When cut0 gave you a question to ask them, their answer is {verdict: rule | no, suggestion: its id, text: what they said}, or of a place they love {place, for: all_films | this_film, text}. '
+      + 'Pass on what they like as much as what they turn down, at its time. Where they name another film of theirs ("start it like The harbour"), give {film: its title, verdict: yes, text, topics}: cut0 finds the place there, tells you what made it work and keeps it for all their films. Words of a place that has an id take place instead of t. '
+      + 'When cut0 gave you a question to ask them, their answer is {verdict: rule | no, suggestion: its id, text: what they said}, or of a place they like {place, for: all_films | this_film, text}. '
       + 'With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
       + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, scene, source: [{file, quote}], said_at}}): '
       + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went (state "explained" for the owner explaining a technique in his words). '
@@ -1106,9 +1107,9 @@ export const FULL_TOOLS = [
               out: { type: ['number', 'string'], description: 'and where it ends' },
               verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'unsure', 'note', 'rule', 'correction', 'reversal'] },
               lets_go: { type: 'string', enum: ['sound', 'all'], description: 'with a reversal at t of a stretch they said not to touch: "sound" where they want it to sound otherwise there and the pictures as they are; left out, it is taken from their words.' },
-              place: { type: 'string', maxLength: 20, description: 'in place of version and t: the id of a place they loved or turned down, of words of theirs on it, or of what they keep for all their films' },
+              place: { type: 'string', maxLength: 20, description: 'in place of version and t: the id of a place they liked or turned down, of words of theirs on it, or of what they keep for all their films' },
               film: { type: 'string', maxLength: 200, description: 'another film of theirs that they name, by its title, when they want something as it was there. With verdict yes. Which place of it: in topics ("opening", "transition", "ending"), or as t by the clock of that film.' },
-              for: { type: 'string', enum: ['all_films', 'this_film'], description: 'how far a place they love goes, as they said it: in all their films, or in this one alone. With place, it is their answer to what cut0 told you to ask them, and needs no verdict.' },
+              for: { type: 'string', enum: ['all_films', 'this_film'], description: 'how far a place they like goes, as they said it: in all their films, or in this one alone. With place, it is their answer to what cut0 told you to ask them, and needs no verdict.' },
               suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes or how far it holds ("every film") as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
               version: { type: 'string' },
               scene: { type: 'string' },

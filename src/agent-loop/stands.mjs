@@ -29,7 +29,7 @@ import { leaningsOf, pullOf } from '../leaning.mjs';
 import { keptShots, momentsTurnedDown, momentsUnsure } from '../kept-in-film.mjs';
 import { mixAgainst, mixOf } from '../list-differs.mjs';
 import { notesOfProject } from '../notes.mjs';
-import { momentWords, parseMoment, parseNoteOrigin } from '../note-origin.mjs';
+import { momentWords, parseMoment, parseNoteOrigin, parseOfPlace } from '../note-origin.mjs';
 import { followedFor } from '../kit/film-here.mjs';
 import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
 import { realFolder } from '../ingest/place.mjs';
@@ -141,11 +141,11 @@ export function createStands({ store, graph, carries, aside, cutsWith = () => ne
   // All they said of a film that this reader may have, the oldest first, each with where it was said of, whether it stands, and the
   // question it answers. asked: what the chat had asked where they spoke of a place in a cut, or of a moment of a clip: that is said of the
   // place, whatever was asked. moment: the seconds of a clip that an answer or a note is of; the newest answer to one stands (kept-in-film.mjs).
+  // What they answered about a place they like, for all their films or what makes it work, is told with the place and is none of them.
   function rowsOf(project, reader) {
     let holding = null;
     const newest = (id) => (holding ??= new Set([...keptShots(store, project), ...momentsTurnedDown(store, project), ...momentsUnsure(store, project)].flatMap((c) => c.said ?? []))).has(id);
-    return q.said.all(project).filter((r) => reader.seen(project, r.class)).map((r) => {
-      const d = JSON.parse(r.data);
+    return q.said.all(project).filter((r) => reader.seen(project, r.class)).map((r) => [r, JSON.parse(r.data)]).filter(([, d]) => !parseOfPlace(d.origin)).map(([r, d]) => {
       const on = parseNoteOrigin(d.origin);
       const context = contextOf(d);
       const decision = r.decided ? JSON.parse(r.decided) : null;

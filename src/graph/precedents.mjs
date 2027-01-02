@@ -227,7 +227,7 @@ export function createPrecedentStore(ctx, h) {
     // It stays, but for its sound at the place this note names.
     const frees = c.oneOf(input.frees, 'frees', ['sound']);
     if (frees && (kind !== 'note' || !parseNoteOrigin(origin))) c.fail('frees', 'frees goes with a note at a time or a stretch of a cut that was sent.');
-    // How far a place they love goes: for all their films, or for this one alone (place-said.mjs).
+    // How far a place they like goes: for all their films, or for this one alone (place-said.mjs).
     const forFilms = c.oneOf(input.for_films, 'for_films', ['all', 'this']);
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
@@ -380,7 +380,8 @@ export function createPrecedentStore(ctx, h) {
   // Nothing is cut here: an answer that lists fewer says how many it leaves out (door-graph.mjs, told).
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
-  // Whether a place they love is for all their films (place-said.mjs) is nothing to do in this one, and is not among them.
+  // Whether a place they like is for all their films (place-said.mjs) is nothing to do in this one, and what makes it work is told with
+  // the place (places.mjs): neither is among them.
   function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
     const near = !otherOnly && scene ? ctx.scenesAround(project, scene) : null;
     // The threads that span the scene, or the one thread worked on (threads.mjs).
@@ -392,7 +393,7 @@ export function createPrecedentStore(ctx, h) {
           ORDER BY p.event DESC`, project)
       : all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
           FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
-          WHERE p.project = ? AND p.status IN ('standing', 'open') AND coalesce(json_extract(p.data, '$.origin'), '') NOT LIKE 'films:%'
+          WHERE p.project = ? AND p.status IN ('standing', 'open') AND coalesce(json_extract(p.data, '$.origin'), '') NOT LIKE 'films:%' AND coalesce(json_extract(p.data, '$.origin'), '') NOT LIKE 'works:%'
           UNION ALL
           SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
           FROM precedent_levels l JOIN precedents p ON p.id = l.precedent

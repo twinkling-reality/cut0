@@ -345,6 +345,32 @@ test('state: calls in flight with their lane\'s role and mark, the jobs and the 
   } finally { close(); }
 });
 
+test('what they liked and turned down is a mark, sent when it moves: at a word of theirs, and when its source says a copy is there', async () => {
+  let copies = 0;
+  const { store, s, close } = hub({ places: () => ({ mark: `${store?.head().id ?? 0}-${copies}` }) });
+  const none = hub();
+  try {
+    const out = sink(), plain = sink();
+    s.attach(out);
+    none.s.attach(plain);
+    assert.equal(lastOf(plain.messages(), 'places'), undefined, 'nothing of it where no source is given');
+    const marks = () => out.messages().filter((m) => m.event === 'places').map((m) => m.json.mark);
+    const [first] = marks();
+    assert.equal(lastOf(out.messages(), 'places').id, undefined);
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    await until(() => marks().length === 2);
+    assert.notEqual(marks()[1], first);
+    // A call in an agent's lane says nothing of it, and a copy that is there does.
+    row(store);
+    await settle();
+    await settle();
+    assert.equal(marks().length, 2);
+    copies = 1;
+    s.wake(['places']);
+    await until(() => marks().length === 3);
+  } finally { close(); none.close(); }
+});
+
 test('the roster is made again on a slow timer, for a role going from active to idle', async () => {
   const { store, s, close } = hub({ rosterMs: 5 });
   try {

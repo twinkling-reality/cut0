@@ -227,7 +227,7 @@ export function createBoardRoutes({
       return true;
     }
 
-    // A place they loved or turned down, as it was kept: its movie, its pictures on one sheet, or the one that shows it best (place-copies.mjs).
+    // A place they liked or turned down, as it was kept: its movie, its pictures on one sheet, or the one that shows it best (place-copies.mjs).
     if (p === '/api/board/place') {
       const what = url.searchParams.get('what') ?? 'movie';
       const file = placesKept?.fileOf(url.searchParams.get('key'), what);

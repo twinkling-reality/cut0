@@ -491,7 +491,7 @@ test('version date, verdict (authority & privacy), and export (Class N file neve
     assert.equal(b3Agent.json.branch.verdict.verified, false);
     assert.equal(b3Agent.json.branch.export.id, expId);
 
-    // 5. MCP tools/list exposes date, verdict, export on film_parts and propose (21 lane tools, 23 lead tools including read_many, propose_many, deliver, lay_shots, loved_and_refused & look_at_happenings).
+    // 5. MCP tools/list exposes date, verdict, export on film_parts and propose (21 lane tools, 23 lead tools including read_many, propose_many, deliver, lay_shots, taste & look_at_happenings).
     const mcpLaneList = await mcp(d, lane, 'tools/list', {});
     assert.equal(mcpLaneList.json.result.tools.length, 21, 'lane MCP tool count stays 21');
     const mcpList = await mcp(d, d.leadToken, 'tools/list', {});

@@ -1,12 +1,11 @@
-// What the person keeps for all their films: a shot they loved in one of them, or a place of it (places.mjs), with what makes it work,
+// What the person keeps for all their films: a shot they liked in one of them, or a place of it (places.mjs), with what makes it work,
 // what they said of it and of the tries before it, how it was made and the file it was made in. It is a reference of theirs (levels.mjs,
 // of the level person). One press of theirs writes it, or their answer in a chat to the one question whether it is for all their films
 // (place-said.mjs). Without either nothing of it is told in another film. To a shot they pressed an agent adds nothing. Of a place the
 // words are theirs, and what an agent makes of it (what makes it work, what happens in it, how it was made) is told as an agent reads it
-// by now, unless they said it themselves.
+// by now. What they said of that themselves, in cut0, stands in its place.
 //
 //   POST /api/owner/begin  {"op": "keep_for_all", "project", "kept": "<id of the shot they like>"}     or "place": "<id of the place>",
-//                                                                  with "works", what makes it work, where they say that themselves
 //   POST /api/owner/begin  {"op": "reference", "retire": "z12"}    takes it back
 //   GET  /api/board/loved                                          what is kept, the newest first, for their own page
 //
@@ -17,7 +16,7 @@
 // A chat of another film is told what makes it work first, then their words, and after that how it was made and the place of the file in
 // its film's folder, and never which film that is, which clip or which seconds of it: it is to offer the same kind of thing, made of what
 // its own film has. What happens in it is told by its own seconds, from where it begins. Where file and clip lie on this Mac is said by a
-// command there alone (cut0 kit loved).
+// command there alone (cut0 kit taste).
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatClock } from './clock.mjs';
@@ -26,9 +25,9 @@ import { keepsOf } from './keeps.mjs';
 import { keptShots } from './kept-in-film.mjs';
 import { heard, hears } from './own-film.mjs';
 import { measuredIn, placeCopy } from './place-copies.mjs';
-import { cutsOf, movieOf, placeNow, placesOf, rowsOf, samePlace } from './places.mjs';
+import { cutsOf, movieOf, placeNow, placesOf, reasonFor, reasonsOf, rowsOf, samePlace } from './places.mjs';
 import { insideFolder, round6 } from './records.mjs';
-import { Refusal, checkProjectId, isStr, requestMeta, unknownFields } from './refusal.mjs';
+import { Refusal, checkProjectId, requestMeta, unknownFields } from './refusal.mjs';
 import { inferProjectRoot, readSentFilmTimeline, shotAt } from './sent-films.mjs';
 import { WHERE_WORDS } from './where-in-film.mjs';
 
@@ -41,7 +40,7 @@ const ENDS_S = 10;
 const NO_WORDS = 'They liked it, and said nothing of it.';
 const AT = { start: 'at the start of the film', end: 'at the end of the film' };
 const NOT_THEIRS = 'an agent, not confirmed by them';
-const USE = (id, works) => `They loved this in another film. ${works ? 'Offer what makes it work first, by the means of this film, where that fits it: one way among others, and say that they loved it before. How it was made and its file come second, as a help.' : 'Where the same kind of thing fits this one, offer it as one way among others, and say that they loved it before.'} Do not copy it: make it of what this film has. Name ${id} in the question you ask (decisions or board_post, in its context or in the note of the option), and the next chat of this film does not offer it again. Where its file and its clip lie on this Mac: cut0 kit loved ${id}`;
+const USE = (id, works) => `They liked this in another film. ${works ? 'Offer what makes it work first, by the means of this film, where that fits it: one way among others, and say that they liked it before. How it was made and its file come second, as a help.' : 'Where the same kind of thing fits this one, offer it as one way among others, and say that they liked it before.'} Do not copy it: make it of what this film has. Name ${id} in the question you ask (decisions or board_post, in its context or in the note of the option), and the next chat of this film does not offer it again. Where its file and its clip lie on this Mac: cut0 kit loved ${id}`;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const cut = (t, most = MOST_LETTERS) => (t.length > most ? `${t.slice(0, most - 3).trimEnd()}...` : t);
 // What an agent wrote for its own film, without what names a record or a clip there.
@@ -63,7 +62,7 @@ function guideFor(store, project, asset, guides = guidesOf(store, project)) {
   const canon = keepsOf(store).canonOf(project);
   return guides.find((g) => g.made.clips.some((c) => canon(c) === canon(asset))) ?? null;
 }
-const howTo = (store, id) => {
+export const howItWasMade = (store, id) => {
   const g = id ? parse(store.db.prepare('SELECT data FROM guides WHERE id = ?').get(id)?.data) : null;
   return g && {
     title: bare(g.title), goal: bare(g.goal), why: bare(g.why), app: g.app ? [g.app.name, g.app.version].filter(Boolean).join(' ') : null,
@@ -117,17 +116,25 @@ function placeOf(store, project, kept, read) {
 const ROWS = "SELECT * FROM level_records WHERE kind = 'reference' AND level = 'person' AND json_extract(data, '$.loved') IS NOT NULL";
 const outOf = (store, row, written) => asReadNow(store, { id: row.id, time: row.time, status: row.status, project: row.project, ...parse(row.data) }, written);
 const lovedById = (store, id) => { const row = store.db.prepare(`${ROWS} AND id = ?`).get(id); return row ? outOf(store, row) : null; };
-export const keptForAll = (store) => { const had = new Map(); const written = (p) => { if (!had.has(p)) had.set(p, rowsOf(store, p)); return had.get(p); }; return store.db.prepare(`${ROWS} AND status = 'standing' ORDER BY event DESC`).all().map((r) => outOf(store, r, written)); };
+export const keptForAll = (store) => { const had = new Map(); const written = (p) => { if (!had.has(p)) had.set(p, writtenOf(store, p)); return had.get(p); }; return store.db.prepare(`${ROWS} AND status = 'standing' ORDER BY event DESC`).all().map((r) => outOf(store, r, written)); };
 export const keptPlace = (store, id) => { const r = typeof id === 'string' ? lovedById(store, id) : null; return r?.status === 'standing' ? r : null; };
-// What an agent of its film wrote down of such a place by now (places.mjs) stands in it in place of what was there as it was kept.
-function asReadNow(store, r, written = (p) => rowsOf(store, p)) {
-  const { place, of } = r.loved;
-  if (!place || !r.project) return r;
+// What an agent of its film wrote down of such a place by now (places.mjs) stands in it in place of what was there as it was kept, and what they
+// said themselves makes it work in place of both.
+const writtenOf = (store, project) => ({ rows: rowsOf(store, project).filter((x) => !x.place.common && x.place.liked), reasons: reasonsOf(store, project).filter((r) => r.class === 'D') });
+function asReadNow(store, kept, written = (p) => writtenOf(store, p)) {
+  const { place, of } = kept.loved;
+  if (!kept.project) return kept;
   const now = placeNow(store, of);
-  const w = written(r.project).find((x) => !x.place.common && x.place.loved && (x.id === now || samePlace(x.place, place)));
+  const { rows, reasons } = written(kept.project);
+  const w = !place ? null : rows.find((x) => x.id === now || samePlace(x.place, place)) ?? rows.find((x) => x.place.said.some((id) => kept.loved.said.some((s) => s.id === id)));
+  const theirs = reasonFor(reasons, [kept.id, now, w?.id, ...kept.loved.said.map((s) => s.id), ...(w?.place.said ?? [])]);
+  const r = theirs ? { ...kept, loved: { ...kept.loved, principle: theirs.text, theirs: theirs.id } } : kept;
   if (!w) return r;
+  // Where cut0 took the whole opening or ending for it, as they named no time, the stretch is the one the agent gives.
+  const { name, where, cut: c, file: f, from_s, until_s, steps } = w.place;
+  const at = of ? place : { where, name: name ?? null, ...(c ? { cut: c } : { file: f }), from_s, until_s };
   const { with: app, file, guide } = w.place.made ?? {};
-  return { ...r, ai_made: w.ai_made ?? r.ai_made, loved: { ...r.loved, ...(r.loved.theirs ? {} : { principle: bare(w.reason) }), ...(app ? { with: app } : {}), ...(file ? { file } : {}), ...(guide ? { guide } : {}), place: { ...place, name: place.name ?? w.place.name ?? null, ...(w.place.steps ? { steps: w.place.steps } : {}) } } };
+  return { ...r, ai_made: w.ai_made ?? r.ai_made, loved: { ...r.loved, ...(r.loved.theirs ? {} : { principle: bare(w.reason) }), ...(app ? { with: app } : {}), ...(file ? { file } : {}), ...(guide ? { guide } : {}), place: { ...at, name: at.name ?? name ?? null, ...(steps ? { steps } : {}) } } };
 }
 const sameShot = (store, project) => { const canon = keepsOf(store).canonOf(project); return (r, k) => r.project === project && canon(r.asset) === canon(k.asset) && Math.min(r.range.out, k.out_s) - Math.max(r.range.in, k.in_s) > 0.04; };
 
@@ -142,19 +149,19 @@ export function forAll(store, project, kept, { read = reading(store, project) } 
     if (!k) return x;
     const had = have.find((r) => same(r, k)) ?? null;
     const guide = guideFor(store, project, k.asset, guides);
-    const what = had ? { words: had.loved.said.length, how: howTo(store, had.loved.guide)?.title ?? null, file: !!had.loved.file }
+    const what = had ? { words: had.loved.said.length, how: howItWasMade(store, had.loved.guide)?.title ?? null, file: !!had.loved.file }
       : { words: saidOf(store, project, k, { read, notes }).length, how: guide ? bare(guide.title) : null, file: !!guide?.made.file };
     return { ...x, for_all: { id: had?.id ?? null, ...what, ...(had && guide && guide.id !== had.loved.guide ? { more: true } : {}) } };
   });
 }
 
-// A place of a film they loved, as it is kept for all of them: { had, payload }. had: what is kept of it already; payload: null where that
+// A place of a film they liked, as it is kept for all of them: { had, payload }. had: what is kept of it already; payload: null where that
 // has every word of theirs. of: the id of the place or of words of theirs on it, or a place as placesOf gives it. more: words of theirs on
-// it from another film. works: what makes it work, in their own words.
-export function placeForAll(store, project, of, { cuts = cutsOf(store, project), more = [], works = null } = {}) {
+// it from another film.
+export function placeForAll(store, project, of, { cuts = cutsOf(store, project), more = [] } = {}) {
   const all = placesOf(store, project, { cuts });
-  const p = typeof of === 'string' ? all.find((x) => x.id === placeNow(store, of)) ?? all.find((x) => x.loved && !x.common && x.said.some((w) => w.id === of)) : of;
-  if (!p || p.common || !p.loved) throw new Refusal({ field: 'place', fix: `${JSON.stringify(of?.id ?? of)} is no place of ${project} that they loved.` }, 404);
+  const p = typeof of === 'string' ? all.find((x) => x.id === placeNow(store, of)) ?? all.find((x) => x.liked && !x.common && x.said.some((w) => w.id === of)) : of;
+  if (!p || p.common || !p.liked) throw new Refusal({ field: 'place', fix: `${JSON.stringify(of?.id ?? of)} is no place of ${project} that they liked.` }, 404);
   const tries = [];
   for (let q = all.find((x) => x.id === p.after); q; q = all.find((x) => x.id === q.after)) tries.unshift(...q.said.filter((w) => w.kind !== 'pick'));
   const tl = p.cut ? cuts(p.cut) : null;
@@ -164,16 +171,14 @@ export function placeForAll(store, project, of, { cuts = cutsOf(store, project),
   const said = told([...more, ...p.said.filter((w) => w.kind === 'pick'), ...p.said.filter((w) => w.kind !== 'pick')]);
   const place = { where: p.where, name: p.name ?? null, ...(p.cut ? { cut: p.cut } : { file: p.file }), from_s: p.from_s, until_s: p.until_s, ...(p.steps ? { steps: p.steps } : {}) };
   const had = keptForAll(store).find((r) => r.project === project && r.loved.place && samePlace(r.loved.place, place)) ?? null;
-  if (had && !works && said.every((w) => had.loved.said.some((x) => x.id === w.id))) return { had: had.id, payload: null };
+  if (had && said.every((w) => had.loved.said.some((x) => x.id === w.id))) return { had: had.id, payload: null };
   const words = [...said, ...(had?.loved.said ?? [])].filter((w, i, l) => l.findIndex((x) => x.id === w.id) === i).slice(0, MOST_SAID);
-  const principle = works ?? (had?.loved.theirs ? had.loved.principle : p.why ? bare(p.why) : bare(guide?.made.principle));
   return {
     had: had?.id ?? null,
     payload: {
       level: 'person', reason: words[0]?.text ?? NO_WORDS, ai_made: p.ai_made ?? guide?.made.ai_made ?? null, ...(had ? { supersedes: had.id } : {}),
       loved: {
-        of: p.id, place, said: words, tries: told(tries).slice(-MOST_TRIES), at: { opening: 'start', ending: 'end' }[p.where] ?? null, guide: p.made?.guide ?? guide?.id ?? null, principle: principle ?? null,
-        ...(works || had?.loved.theirs ? { theirs: true } : {}), file: p.made?.file ?? guide?.made.file ?? null, ...(p.made?.with ? { with: p.made.with } : {}),
+        of: p.id, place, said: words, tries: told(tries).slice(-MOST_TRIES), at: { opening: 'start', ending: 'end' }[p.where] ?? null, guide: p.made?.guide ?? guide?.id ?? null, principle: (p.why ? bare(p.why) : bare(guide?.made.principle)) ?? null, file: p.made?.file ?? guide?.made.file ?? null, ...(p.made?.with ? { with: p.made.with } : {}),
       },
     },
   };
@@ -181,15 +186,14 @@ export function placeForAll(store, project, of, { cuts = cutsOf(store, project),
 
 export function watchLoved({ store }) {
   store.ownerOp('keep_for_all', (input, request) => {
-    const bad = unknownFields(input ?? {}, ['op', 'project', 'kept', 'place', 'works'], { what: 'keep_for_all' });
+    const bad = unknownFields(input ?? {}, ['op', 'project', 'kept', 'place'], { what: 'keep_for_all' });
     if (bad.length) throw new Refusal(bad);
-    const { project, kept: id, place, works = null } = input ?? {};
+    const { project, kept: id, place } = input ?? {};
     checkProjectId(project, 'project');
     store.needProject(project);
-    if (works !== null && (place === undefined || !isStr(works) || works.trim().length > MOST_LETTERS)) throw new Refusal({ field: 'works', fix: `works goes with place: what makes it work, in their own words, in at most ${MOST_LETTERS} letters.` });
     if (place !== undefined && place !== null) {
       if (id !== undefined) throw new Refusal({ field: 'place', fix: 'give kept, a shot they like, or place, not both.' });
-      const { had, payload } = placeForAll(store, project, place, { works: works?.trim() ?? null });
+      const { had, payload } = placeForAll(store, project, place);
       if (!payload) throw new Refusal({ field: 'place', fix: `${had} keeps this for all their films already, with all there is.` }, 409);
       return { kind: 'reference', project, ref_prefix: 'z', about: null, class: 'D', payload: { ...payload, request: requestMeta(request) } };
     }
@@ -221,11 +225,11 @@ export function lovedTold(store, r, { short = false } = {}) {
   const { loved: _l, supersedes: _s, request: _q, owner: _o, reason, ...rest } = r;
   const here = !!r.project && hears(r.project);
   if (!here && r.status !== 'standing') return null;
-  const [how, works] = [howTo(store, loved.guide), loved.principle ?? null];
+  const [how, works] = [howItWasMade(store, loved.guide), loved.principle ?? null];
   const place = loved.place;
   const measured = place ? measuredIn(placeCopy(store, row.project, place), MOST_MEASURED) : [];
   return {
-    ...rest, ...(place ? { name: place.name, where: place.where, long_s: round6(place.until_s - place.from_s), ...(place.steps ? { steps: stepsFrom(place) } : {}), ...(measured.length ? { measured } : {}), ...(loved.with ? { with: loved.with } : {}), ...(here ? { cut: place.cut, movie: place.file, from_s: place.from_s, until_s: place.until_s } : {}) } : {}), principle: works ? { text: works, by: NOT_THEIRS } : null, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), ...(loved.tries?.length ? { tries: loved.tries.map((x) => x.text) } : {}),
+    ...rest, ...(place ? { name: place.name, where: place.where, long_s: round6(place.until_s - place.from_s), ...(place.steps ? { steps: stepsFrom(place) } : {}), ...(measured.length ? { measured } : {}), ...(loved.with ? { with: loved.with } : {}), ...(here ? { cut: place.cut, movie: place.file, from_s: place.from_s, until_s: place.until_s } : {}) } : {}), principle: works ? { text: works, by: loved.theirs ? 'them' : NOT_THEIRS } : null, ...(loved.said.length ? {} : { reason }), said: loved.said.map((x) => x.text), ...(loved.tries?.length ? { tries: loved.tries.map((x) => x.text) } : {}),
     at: AT[loved.at] ?? null, how: short ? how?.title ?? null : how, file: loved.file, ...(here && loved.guide ? { guide: loved.guide } : {}), ...(short || (here && heard()) ? {} : { use: USE(r.id, works) }),
   };
 }
@@ -239,10 +243,11 @@ function offeredIn(store, project, id) {
   return !!store.db.prepare("SELECT 1 FROM level_records WHERE project = ? AND kind = 'reference' AND target = ? AND status = 'standing' LIMIT 1").get(project, id)
     || store.db.prepare("SELECT data FROM decisions WHERE project = ?1 AND instr(data, ?2) > 0 UNION ALL SELECT data FROM posts WHERE project = ?1 AND kind = 'decision' AND instr(data, ?2) > 0").all(project, id).some((r) => names.test(r.data));
 }
+const WHOSE = (theirs) => (theirs ? 'in their own words' : 'as an agent read it');
 const lineOf = (store, r, { quoted, plain }) => {
-  const [how, works] = [howTo(store, r.loved.guide)?.title ?? r.loved.with, r.loved.principle];
+  const [how, works] = [howItWasMade(store, r.loved.guide)?.title ?? r.loved.with, r.loved.principle];
   const said = r.loved.said[0]?.text;
-  const told = works ? `. What makes it work, as an agent read it: ${quoted(works)}. ${said ? `They said ${quoted(said)}${how ? ` of "${plain(how)}"` : ''}` : `They liked it, with no word to it${how ? `: "${plain(how)}"` : ''}`}` : `: ${said ? quoted(said) : 'liked, with no word to it'}${how ? `, made as "${plain(how)}"` : ''}`;
+  const told = works ? `. What makes it work, ${WHOSE(r.loved.theirs)}: ${quoted(works)}. ${said ? `They said ${quoted(said)}${how ? ` of "${plain(how)}"` : ''}` : `They liked it, with no word to it${how ? `: "${plain(how)}"` : ''}`}` : `: ${said ? quoted(said) : 'liked, with no word to it'}${how ? `, made as "${plain(how)}"` : ''}`;
   const { place } = r.loved;
   const which = place ? `${place.name ? ` "${plain(place.name)}"` : ''}, ${WHERE_WORDS[place.where]}` : r.loved.at ? `, ${AT[r.loved.at]}` : '';
   return `${r.id}${which}${told}. ${[how ? 'How it was made' : 'What there is of it', r.loved.file ? 'its file' : null].filter(Boolean).join(' and ')}: cut0://reference/${r.id}`;
@@ -268,7 +273,7 @@ const wordsOf = (t) => (String(t ?? '').toLowerCase().normalize('NFKC').match(/[
 // have one of the other words; asked for a thing, those that have every word of it.
 export function lovedFor(store, ways, { project = null } = {}) {
   const all = keptForAll(store).map((r) => {
-    const how = howTo(store, r.loved.guide);
+    const how = howItWasMade(store, r.loved.guide);
     const text = [r.reason, ...r.loved.said.map((x) => x.text), r.loved.place?.name, ...(r.loved.place?.steps ?? []).map((x) => x.what), r.loved.with, r.loved.principle, r.loved.file, how?.title, how?.goal, how?.why, how?.app, ...(how?.steps ?? []).flatMap((s) => [s.part, s.do])].join(' ');
     return { r, words: new Set(wordsOf(text).map(one)), at: r.loved.place?.where === 'change' ? 'change' : r.loved.at };
   });
@@ -287,13 +292,13 @@ export function lovedFor(store, ways, { project = null } = {}) {
 // ---------- on this Mac ----------
 
 const clockOf = (s) => formatClock(s, { hours: true, floor: true });
-// For the command there: what is kept, or where the file and the clip of one lie, and the same of a place of a film that they loved or
+// For the command there: what is kept, or where the file and the clip of one lie, and the same of a place of a film that they liked or
 // turned down: { id?, file?, clip?, movie?, copy?, items?, line }.
 export function lovedOnMac(store, id = null) {
   const all = keptForAll(store);
   if (id === null) {
     const items = all.map((r) => ({ id: r.id, line: lineOf(store, r, asItIs) }));
-    return { items, line: items.length ? [...items.map((x) => x.line), 'Where the file and the clip of one lie: cut0 kit loved <id>'].join('\n') : 'They keep nothing for all their films yet. One press does it, on a shot they like on the Film page: Keep for All Films.' };
+    return { items, line: items.length ? [...items.map((x) => x.line), 'Where the file and the clip of one lie: cut0 kit taste <id>'].join('\n') : 'They keep nothing for all their films yet. One press does it, on a shot they like on the Film page: Keep for All Films.' };
   }
   const r = all.find((x) => x.id === id);
   if (!r) return placeOnMac(store, id);
@@ -334,9 +339,9 @@ function watched(store, project, place) {
     ].filter(Boolean),
   };
 }
-// A place of a film by its id, or by that of a word of theirs on it: loved, or turned down. What they keep to themselves is none.
+// A place of a film by its id, or by that of a word of theirs on it: liked, or turned down. What they keep to themselves is none.
 function placeOnMac(store, id) {
-  const no = () => new Refusal({ field: 'id', fix: `${id} is no place of a film that they loved or turned down, and nothing they keep for all their films: cut0 kit loved lists what is kept.` }, 404);
+  const no = () => new Refusal({ field: 'id', fix: `${id} is no place of a film that they liked or turned down, and nothing they keep for all their films: cut0 kit taste lists what is kept.` }, 404);
   const project = typeof id !== 'string' ? null : /^t\d+$/.test(id) ? store.getPrecedent(id)?.project : /^z\d+$/.test(id) ? store.getLevelRecord('reference', id)?.project : null;
   const now = placeNow(store, id);
   const p = project ? placesOf(store, project, { reader: { owner: false, seen: (_, c) => c === 'D', shown: () => false } }).find((x) => !x.common && (x.id === now || x.said.some((w) => w.id === id))) : null;
@@ -346,10 +351,10 @@ function placeOnMac(store, id) {
   const { lines, ...at } = watched(store, project, p);
   const said = p.said.slice(0, MOST_SAID).map((w) => `"${cut(w.text, 200)}"`).join(' and ');
   return {
-    id: p.id, loved: p.loved, file, ...at,
+    id: p.id, liked: p.liked, file, ...at,
     line: [
-      `${p.id}${p.name ? ` "${p.name}"` : ''}, ${WHERE_WORDS[p.where]} they ${p.loved ? 'loved' : 'turned down'}. They said ${said}.`,
-      p.by ? `${p.loved ? 'What makes it work' : 'Why not'}, as an agent read it: ${p.why}` : null,
+      `${p.id}${p.name ? ` "${p.name}"` : ''}, ${WHERE_WORDS[p.where]} they ${p.liked ? 'liked' : 'turned down'}. They said ${said}.`,
+      p.why ? `${p.liked ? 'What makes it work' : 'Why not'}, ${WHOSE(p.theirs)}: ${p.why}` : null,
       ...lines, lies(`Its ${kindOf(file)}`, file), p.made?.with ? `Made with ${p.made.with}.` : null,
     ].filter(Boolean).join('\n'),
   };
@@ -365,7 +370,7 @@ export function createLovedViews({ store }) {
         items: keptForAll(store).map((r) => ({
           id: r.id, time: r.time, film: { id: r.project, title: store.getProject(r.project)?.title ?? r.project },
           ...(r.loved.place ? { place: { of: r.loved.of, ...r.loved.place }, clip: null, from_s: r.loved.place.from_s, to_s: r.loved.place.until_s } : { clip: r.asset, from_s: r.range.in, to_s: r.range.out }),
-          principle: r.loved.principle ?? null, said: r.loved.said.map((x) => x.text), tries: (r.loved.tries ?? []).map((x) => x.text), at: AT[r.loved.at] ?? null, how: howTo(store, r.loved.guide)?.title ?? null, file: r.loved.file,
+          principle: r.loved.principle ?? null, said: r.loved.said.map((x) => x.text), tries: (r.loved.tries ?? []).map((x) => x.text), at: AT[r.loved.at] ?? null, how: howItWasMade(store, r.loved.guide)?.title ?? null, file: r.loved.file,
         })),
       };
     },

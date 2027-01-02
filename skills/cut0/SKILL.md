@@ -35,7 +35,7 @@ More, when you come to it:
 - A change to a cut that exists: say it, `cut0 kit lay . --say "1:12: half as long" --name cut-2 --told "..."`. The rest stays, and the
   answer proves it, so write no program for either: [Change a cut](../../docs/reference/change-a-cut.md).
 - A film other chats worked on: `cut0://so-far/<project>` first, and go on from there.
-- Something you made that they love, such as a 3D opening: write down how, a guide with `made`. What they loved in another film is
+- Something you made that they like, such as a 3D opening: write down how, a guide with `made`. What they liked in another film is
   told as a chat starts: offer what makes it work, never copy it: [Levels](PARTS.md#levels).
 - More than a few dozen clips: look at them once with `cut0 kit look .` and write down what happens in each. Then `find` has the
   right clip by what happens in it, for you and every chat after you. `cut0://happenings/<project>` is the film told that way.

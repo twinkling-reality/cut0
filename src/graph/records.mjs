@@ -379,7 +379,7 @@ export function graphStore(ctx) {
       }
     }
     // What came out of it: the clips, the tries before too, the working file or the folder that holds all of it by its place in the film's
-    // folder, whether AI made them, and what makes it work, whatever it looks like. By it a thing they loved is told with how it was made
+    // folder, whether AI made them, and what makes it work, whatever it looks like. By it a thing they liked is told with how it was made
     // (loved.mjs), so it is said here and never guessed.
     if (input.made !== undefined) {
       const m = input.made;

@@ -141,7 +141,7 @@ function begin(film, part, name, { why, asked, from }) {
   const pieces = start.pieces.map((p) => `  ${p.file} stands in for ${clock(p.from / film.fps)} to ${clock(p.to / film.fps)}${p.what ? `: ${p.what}` : ''}. It is left out by itself once those shots change.`);
   return {
     step: 'change the list', part, name, why: oneLine(why), asked: asked ?? null, from: { name: start.name, kind: start.kind, version: start.branch, ...(start.shots_only ? { shots_only: true } : {}) },
-    list: film.rel(list), duration_s: round6(long), shots: picsOf(rows).length, kept: [...keeps.keys()], stays: stay, ...(nos.length ? { turned_down: nos } : {}), ...(like.length ? { loved_and_refused: like } : {}),
+    list: film.rel(list), duration_s: round6(long), shots: picsOf(rows).length, kept: [...keeps.keys()], stays: stay, ...(nos.length ? { turned_down: nos } : {}), ...(like.length ? { taste: like } : {}),
     line: [
       `${calledIn(part, start)} (${clock(long)}, ${picsOf(rows).length} ${picsOf(rows).length === 1 ? 'shot' : 'shots'}) is copied to ${film.rel(list)}. Change that file: rows are shots and sounds, src in seconds of the clip, rec in frames of the part.`,
       ...(asked ? [`Asked for: ${saying(oneLine(asked))}`] : []),

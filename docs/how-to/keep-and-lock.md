@@ -72,7 +72,7 @@ To let a shot change again, let it go:
 {"op": "keep", "project": "harbour", "let_go": "q12"}
 ```
 
-## Keep something you love for all your films
+## Keep something you like for all your films
 
 An opening that took many tries, and is what you wanted at last, is worth more than one film. On the Film page like its shot
 with the heart, stop there, and press Keep for All Films. What goes along:
@@ -85,7 +85,7 @@ with the heart, stop there, and press Keep for All Films. What goes along:
 - the principle: what makes it work, whatever it looks like, in one sentence of the guide. "Each thing gets a moment of its own" can
   carry another film, which a second table of 3D things cannot
 
-A chat of another film reads it as it starts: loved before, to offer where it fits and not to copy. The principle comes first, as an
+A chat of another film reads it as it starts: liked before, to offer where it fits and not to copy. The principle comes first, as an
 agent's reading that you did not confirm, then your words, then how it was made and its file. It never reads which film it is from,
 which clip it is or what else you said there. Once it has asked you about it in a film, the next chat of that film does not begin with
 it again. "The kind of opening I liked" finds it at any time.
@@ -103,14 +103,21 @@ turns into the next, the ending, or the seconds you name.
 it in your other films too, or is it only for this one? You are asked once for a place, and not for a plain "yes, take it". "I want this
 in all my films" answers it before it is asked. An answer that says neither keeps nothing for other films.
 
-Naming another film does it as well: "start it like The harbour". cut0 finds the opening there, tells your agent what you loved of it and
+Naming another film does it as well: "start it like The harbour". cut0 finds the opening there, tells your agent what you liked of it and
 what made it work, and keeps it for all your films. Where your words do not say which place you mean, you are asked.
 
-As an app or a script sends it, by the id of the shot you like, and to take it back:
+### On the page Taste
+
+All Films, then Taste, has every place you liked in any of your films, playing, and under Turned Down what you said no to, by its reason.
+Use In says how far one goes: All Films, or only its own. What makes it work is marked as read by an agent until you press Correct and
+say it yourself; your sentence then stands in place of it, in every film. Remove takes your yes or your no back.
+
+As an app or a script sends it, by the id of the shot you like, in your own words for what makes it work, and to take it back:
 
 ```json
 {"op": "keep_for_all", "project": "harbour", "kept": "q12"}
 {"op": "keep_for_all", "project": "harbour", "place": "t48"}
+{"op": "precedent", "project": "harbour", "kind": "note", "scope": "item", "text": "You hear it before you see it", "origin": "works:t48"}
 {"op": "reference", "retire": "z31"}
 ```
 

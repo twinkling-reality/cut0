@@ -1,8 +1,8 @@
-// Which places of the films have a copy of their own (place-copies.mjs), and when it is made: every one that they loved or turned down, and what
+// Which places of the films have a copy of their own (place-copies.mjs), and when it is made: every one that they liked or turned down, and what
 // they keep for all their films, a few seconds after the words are in the log, and once after the start.
 //
 // One is made at a time, behind the gate for heavy work and after all else that waits. What cannot be made now, as its movie is not there, is
-// looked for again at the next start and when something new is said. A loved place never goes by itself; of those turned down the oldest go
+// looked for again at the next start and when something new is said. A place they like never goes by itself; of those turned down the oldest go
 // where all of them take too much room.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,20 +29,20 @@ export function createPlaceCopies({ store, dataDir, heavy = openGate, log = () =
   let seen = null; let timer = null; let busy = null; let first = true;
   const newest = () => store.db.prepare("SELECT (SELECT coalesce(max(event), 0) FROM precedents) AS said, (SELECT coalesce(max(event), 0) FROM level_records WHERE kind = 'reference') AS written").get();
 
-  // Every place that is to have one, the loved ones first and the newest first: [{ key, project, place, loved }].
+  // Every place that is to have one, those they like first and the newest first: [{ key, project, place, liked }].
   async function wanted() {
     const by = new Map();
-    const take = (project, place, loved, event) => {
+    const take = (project, place, liked, event) => {
       if (!(place.cut || place.file) || !(place.until_s > place.from_s)) return;
       const key = placeKey(project, place); const had = by.get(key);
-      if (!had || (loved && !had.loved)) by.set(key, { key, project, place, loved, event });
+      if (!had || (liked && !had.liked)) by.set(key, { key, project, place, liked, event });
     };
     for (const r of keptForAll(store)) if (r.loved.place && r.project) take(r.project, r.loved.place, true, Infinity);
     for (const { id } of store.listProjects()) {
       await breathe();
-      for (const p of placesOf(store, id)) if (!p.common) take(id, p, p.loved, p.event);
+      for (const p of placesOf(store, id)) if (!p.common) take(id, p, p.liked, p.event);
     }
-    return [...by.values()].sort((a, b) => b.loved - a.loved || b.event - a.event);
+    return [...by.values()].sort((a, b) => b.liked - a.liked || b.event - a.event);
   }
   async function one({ key, project, place }) {
     const to = path.join(dir, key); const was = readCopy(to);
@@ -63,7 +63,7 @@ export function createPlaceCopies({ store, dataDir, heavy = openGate, log = () =
     try { all = fs.readdirSync(dir).filter((f) => KEY.test(f)).map((f) => ({ f, bytes: sizeOf(path.join(dir, f)), at: fs.statSync(path.join(dir, f)).mtimeMs })); } catch { return; }
     for (const x of all) if (list.length && !known.has(x.f) && now() - x.at > LEFT_MS) { fs.rmSync(path.join(dir, x.f), { recursive: true, force: true }); x.bytes = 0; x.gone = true; }
     let bytes = all.reduce((n, x) => n + x.bytes, 0);
-    for (const x of all.filter((y) => !y.gone && known.get(y.f)?.loved === false).sort((a, b) => a.at - b.at)) {
+    for (const x of all.filter((y) => !y.gone && known.get(y.f)?.liked === false).sort((a, b) => a.at - b.at)) {
       if (bytes <= keptBytes) break;
       fs.rmSync(path.join(dir, x.f), { recursive: true, force: true }); failed.set(x.f, Infinity); bytes -= x.bytes;
     }

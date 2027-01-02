@@ -219,7 +219,7 @@ const writes = (f) => {
     ['deliver', { project: MINE, action: 'status' }],
     ['frame_lookup', { project: MINE, image: 'data:image/jpeg;base64,AAAA', candidates: 3 }],
     ['look_at_frames', { project: MINE, asset: f.a, in: 0, out: 1, count: 1 }],
-    ['loved_and_refused', { project: MINE, idea: 'The film opens on the boats', where: 'opening', film: 'The kite' }],
+    ['taste', { project: MINE, idea: 'The film opens on the boats', where: 'opening', film: 'The kite' }],
   ];
   for (const t of TOOLS) if (!t.annotations?.readOnlyHint && !calls.some(([name]) => name === t.name)) left.add(t.name);
   return { calls, left: [...left] };

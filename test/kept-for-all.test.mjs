@@ -1,4 +1,4 @@
-// Something they loved in one film, kept for all their films with one press (src/loved.mjs): the clip, what they said of it, how
+// Something they liked in one film, kept for all their films with one press (src/loved.mjs): the clip, what they said of it, how
 // it was made and the file it was made in. A chat of a later film is told of it, to offer and not to copy, and finds it by the
 // words a person would use. Without the press nothing of it leaves its film, and no agent can press. Every film, clip and word
 // here is made up: the opening is a picture of things in 3D that took three tries.
@@ -95,12 +95,12 @@ test('one press keeps the clip, their words, how it was made and its file, and s
   assert.equal((await ownerPost(d, 'keep_for_all', { project: FIRST, kept: 't999' })).status, 404);
   // Its own film's chat hears of it, and is not told to offer it to them again.
   assert.match(await starts(first), new RegExp(`- ${loved}, .*the owner keeps this for all their films: 0 to 6 s of ${THREE}`));
-  assert.doesNotMatch(await starts(first, 'two'), /Loved before/);
+  assert.doesNotMatch(await starts(first, 'two'), /Liked before/);
 });
 
-test('a chat of a later film reads it as loved before, to offer and not to copy', async () => {
+test('a chat of a later film reads it as liked before, to offer and not to copy', async () => {
   const text = await starts(later);
-  assert.match(text, /^Loved before, in another film of theirs\. Where it fits this one offer what makes it work as one way, and do not copy it:$/m);
+  assert.match(text, /^Liked before, in another film of theirs\. Where it fits this one offer what makes it work as one way, and do not copy it:$/m);
   const line = text.split('\n').find((l) => l.startsWith(`- ${loved}`));
   // What makes it work comes first, and is said to be an agent's reading; then their words, then how it looks, and where the rest is.
   const at = [`as an agent read it: "${WORKS}"`, `"${LOVED}"`, 'Things of the trip in a 3D scene', `cut0://reference/${loved}`].map((x) => line.indexOf(x));
@@ -117,7 +117,7 @@ test('a chat of a later film reads it as loved before, to offer and not to copy'
   assert.deepEqual(r.how.pitfalls, ['All of them at once read as a screensaver']);
   assert.equal(r.file, FILE);
   assert.equal(r.ai_made, true);
-  assert.match(r.use, /^They loved this in another film\. Offer what makes it work first, .* How it was made and its file come second/);
+  assert.match(r.use, /^They liked this in another film\. Offer what makes it work first, .* How it was made and its file come second/);
   assert.match(r.use, /do not copy/i);
   // What is that film's own stays there: which film, which clip, where in it, whose notes.
   for (const said of [JSON.stringify(r), text, await everything(later, LATER)]) for (const word of [THREE, FIRST, 'lagoon', guide, film.root, 'Only for me']) assert.ok(!said.includes(word), `${word}: ${said}`);
@@ -129,15 +129,15 @@ test('a chat of a later film reads it as loved before, to offer and not to copy'
 test('it is found by the words a person would use, in the later film and in its own', async () => {
   for (const [token, project] of [[later, LATER], [first, FIRST]]) {
     for (const q of ['openings they liked', 'opening they loved', 'an intro in Blender', 'favourite opening', 'what they loved before', 'mangoes']) {
-      const { loved: hits } = await find(token, project, q);
+      const { liked: hits } = await find(token, project, q);
       assert.deepEqual(hits?.map((h) => [h.id, h.uri]), [[loved, `cut0://reference/${loved}`]], `${project}: ${q}`);
     }
-    for (const q of ['endings they liked', 'a dog on the beach']) assert.equal((await find(token, project, q)).loved, undefined, `${project}: ${q}`);
+    for (const q of ['endings they liked', 'a dog on the beach']) assert.equal((await find(token, project, q)).liked, undefined, `${project}: ${q}`);
   }
 });
 
 test('its file and its clip are found on this Mac by a command there, and by no answer to an agent', async () => {
-  const run = (...args) => execFileSync(process.execPath, [path.join(import.meta.dirname, '../bin/cut0.mjs'), 'kit', 'loved', ...args, '--data', d.dataDir, '--keys', d.keyDir], { encoding: 'utf8', cwd: tmpDir('kept-for-all-later') });
+  const run = (...args) => execFileSync(process.execPath, [path.join(import.meta.dirname, '../bin/cut0.mjs'), 'kit', 'taste', ...args, '--data', d.dataDir, '--keys', d.keyDir], { encoding: 'utf8', cwd: tmpDir('kept-for-all-later') });
   assert.match(run(), new RegExp(`^${loved}, at the start of the film\\. What makes it work, as an agent read it: "${WORKS}"\\. They said "${LOVED}"`, 'm'));
   const out = run(loved);
   assert.ok(out.includes(path.join(film.root, FILE)), out);
@@ -158,10 +158,10 @@ test('its file and its clip are found on this Mac by a command there, and by no 
 test('once it was offered in a film it is not offered there again', async () => {
   const ask = (choice, note) => tool(d, later, 'propose', { project: LATER, decisions: [{ choice, question: 'How does it begin?', options: [{ id: 'A', label: 'Things in 3D that drop into place', note }, { id: 'B', label: 'The boat at dawn' }] }] });
   ok(await ask('opening.other', `Not of ${loved}9, which is another one`), 201);
-  assert.match(await starts(later, 'three'), /Loved before/);
+  assert.match(await starts(later, 'three'), /Liked before/);
   ok(await ask('opening.kind', `They loved such a one before (${loved})`), 201);
-  assert.doesNotMatch(await starts(later, 'four'), /Loved before/);
-  assert.equal((await find(later, LATER, 'openings they liked')).loved[0].offered, true);
+  assert.doesNotMatch(await starts(later, 'four'), /Liked before/);
+  assert.equal((await find(later, LATER, 'openings they liked')).liked[0].offered, true);
   // A film that takes it up says so in a record of its own, which names no clip of the other one.
   const uses = ok(await tool(d, later, 'propose', { project: LATER, references: [{ level: 'work', project: LATER, uses: loved, reason: 'They want such an opening here too' }] }), 201).records.references[0];
   const { reference: r } = ok(await read(later, `cut0://reference/${uses}`));
@@ -191,7 +191,7 @@ test('what was written down later goes along only with another press', async () 
 test('taken back it is gone from every other film', async () => {
   for (const x of (await boardGet(d, '/api/board/loved')).json.items) await own('reference', { retire: x.id });
   const all = await everything(later, LATER);
-  assert.ok(!all.includes('paddle') && !all.includes('Loved before'), all);
+  assert.ok(!all.includes('paddle') && !all.includes('Liked before'), all);
   assert.equal((await read(later, `cut0://reference/${loved}`)).status, 404);
   assert.deepEqual((await boardGet(d, '/api/board/loved')).json.items, []);
   assert.equal((await kept()).find((x) => x.shot === 1).for_all.id, null, 'and is liked in its own film as before');

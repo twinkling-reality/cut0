@@ -330,7 +330,7 @@ where it is published, such as a YouTube channel.
 - References sit in the owner's swipe file, an identity's look book or a work's lookbook, each use
   with its own reason, and each says whether it was made by AI.
 
-## Places: what they loved and what they turned down
+## Places: what they liked and what they turned down
 
 A yes or a no with a time of a cut is a place of the film: its opening, a change from one part to the next, its ending, or any other
 moment. Which of these it is cut0 reads in their words, and where those do not say it, in the seconds. Praise typed under a shot is a yes,
@@ -338,20 +338,22 @@ unless it asks for something to be different.
 
 An agent adds what it understood, as a reference of the work with `place`: what they call it, in one sentence what makes it work or why it
 does not, what happens in it second by second, how it was made, and which try it came out of. It names the words it stands on, and whether
-they loved it is in those words. A try that was no cut is a movie in the folder of the film.
+they liked it is in those words. A try that was no cut is a movie in the folder of the film. What they said of this film while they worked on
+another one counts too, for a chat that hears of both. A place that was built like one they liked names that one (`like`), also where it is in another
+film. So one way of telling a story stands together over all their films, and begins with the place the others were built like.
 
 Without a cut or a movie it is what several of their words have in common. That is the agent's reading, and it is told as such. It becomes
 a rule only when they say so.
 
 ### Before something is made
 
-An agent asks `loved_and_refused` with one sentence of what it is about to make (`src/like-before.mjs`). The answer has the loved places it can be
+An agent asks `taste` with one sentence of what it is about to make (`src/like-before.mjs`). The answer has the places they liked that it can be
 built like, with what makes them work and what happens in them, and what it comes near of what they turned down. Noes an agent read one
 reason in stand there once, with that reason and how often it was said. Of the others the words that come back are told. How much stands
-behind it is said too: "Of endings in this film they turned down 16, said yes to 1, praised 2." Places are found by where they are in the film and by
+behind it is said too: "Of endings in this film they turned down 16, said yes to 1, liked 2." Places are found by where they are in the film and by
 their words. No model is asked, and nothing is held up by it.
 
-Of each place they loved or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
+Of each place they liked or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
 and the one they spoke of goes. In that copy it measures what happens (`src/place-shape.mjs`): where the camera comes closer and how near it is at the end, where one picture
 turns into another, where it is dark, where the sound comes in, grows, falls away or stops, and what of that falls together. The answer has it beside the
 steps an agent wrote, by the seconds of the place. What was not clear is left out, so a place with no marks says only that nothing was seen there for sure.
@@ -359,8 +361,15 @@ steps an agent wrote, by the seconds of the place. What was not clear is left ou
 The same is told without being asked for: in `brief` and on the page a chat starts with, when a version is begun or proposed, with a question on the
 board, and when a film is laid. There a no whose reason is told stands no more by itself, so the rules have their room.
 
-A place they love goes along into their other films when they say that it is for all of them, or name it in another film
+A place they like goes along into their other films when they say that it is for all of them, or name it in another film
 ([how](../how-to/keep-and-lock.md#by-saying-so)). What an agent writes of it later is told there too. Their words stay theirs.
+
+### Taste
+
+The page Taste, under All Films, shows the person the same over all their films (`src/place-pages.mjs`): each way of telling a story they like, with
+every place of it playing, and under Turned Down each reason with the tries it was said of. What makes a place work is marked as read by an agent until they
+put it in their own words. Of each place they say whether it goes along into all their films or stays in this one, and a reason becomes a rule only
+there, by their press. A plain yes lets a place pass and is nothing they said they like, so it is not on the page.
 
 ## Checks, counters and suggestions
 

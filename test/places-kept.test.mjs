@@ -1,4 +1,4 @@
-// The copy of each place that the person loved or turned down (src/place-copies.mjs), when it is made and what stays (src/places-kept.mjs),
+// The copy of each place that the person liked or turned down (src/place-copies.mjs), when it is made and what stays (src/places-kept.mjs),
 // and what an agent and the command on this Mac are told of it. The film, its movie and the words are made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ function made(t, o = {}) {
   return { ...film, dataDir, say, press, place: (id) => placesOf(film.store, 'harbour').find((p) => p.said.some((w) => w.id === id)) };
 }
 
-test('a place they loved is kept with its movie, its pictures and what was measured, and is told when its film is gone', { timeout: 600000 }, async (t) => {
+test('a place they liked is kept with its movie, its pictures and what was measured, and is told when its film is gone', { timeout: 600000 }, async (t) => {
   const f = made(t);
   const love = f.say({ t: '0:06 to 0:11', verdict: 'yes', text: 'the change into the town, so good' });
   const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir });
@@ -53,8 +53,8 @@ test('a place they loved is kept with its movie, its pictures and what was measu
   // The film goes, as it does when it is rendered anew.
   fs.rmSync(path.join(f.root, 'renders/cut-1.mp4'));
   const on = lovedOnMac(f.store, love);
-  assert.ok(on.loved && on.copy.path === copy.movie && !on.movie?.there, JSON.stringify(on));
-  assert.match(on.line, /^t\d+, a change from one part to the next they loved\. They said "the change into the town, so good"\.\n/);
+  assert.ok(on.liked && on.copy.path === copy.movie && !on.movie?.there, JSON.stringify(on));
+  assert.match(on.line, /^t\d+, a change from one part to the next they liked\. They said "the change into the town, so good"\.\n/);
   assert.match(on.line, /is not on this Mac any more\. It was at 0:06 to 0:11 there\.\nThe place alone: .+place\.mp4, 5 s, and its pictures on one sheet, one each 0\.5 s: /);
   assert.match(on.line, /Measured in it by cut0, by the same clock:\n {2}0:08 Cut, and the sound comes in with it\n {2}0:08 to 0:1\d The camera comes closer, half again as near at the end$/);
   const [like] = likeBefore(f.store, 'harbour', { idea: 'From the boat into the town', where: 'change' }).build_it_like;
@@ -74,7 +74,7 @@ test('kept for all their films it is told to another film by its own seconds, an
   assert.deepEqual([like.id, like.measured.map((m) => m.what), like.measured[0].after_s], [kept, MARKS, 2]);
   assert.match(lovedOnMac(f.store, kept).line, /\nThe place alone: /);
   assert.match(lovedOnMac(f.store, no).line, /^t\d+, .+ they turned down\. They said "the white is ugly"\.\nWatch it: /);
-  for (const id of ['t9999', 'z77', 'nothing', f.say({ t: 2, verdict: 'note', text: 'who is that' })]) assert.throws(() => lovedOnMac(f.store, id), /is no place of a film that they loved or turned down/, id);
+  for (const id of ['t9999', 'z77', 'nothing', f.say({ t: 2, verdict: 'note', text: 'who is that' })]) assert.throws(() => lovedOnMac(f.store, id), /is no place of a film that they liked or turned down/, id);
   const own = f.relay({ version: 'cut-1', t: 18, verdict: 'no', text: 'my own thought', class: 'P' }).items[0].id;
   assert.throws(() => lovedOnMac(f.store, own), /is no place/, 'what they keep to themselves is not told');
 });
@@ -95,7 +95,7 @@ test('what cannot be made is said once and tried again later, an older one is me
   clock += 2 * 3600000;
   await keeper.again();
   assert.equal(calls.length, 2);
-  // Two turned down and one loved: more than there is room for, so the older no goes, and is not made again and again.
+  // Two turned down and one liked: more than there is room for, so the older no goes, and is not made again and again.
   const first = f.say({ t: '0:05 to 0:07', verdict: 'no', text: 'this is ugly' });
   await keeper.go();
   fs.utimesSync(path.join(keeper.dir, placeKey('harbour', f.place(first))), 1, 1);

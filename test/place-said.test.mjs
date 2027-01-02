@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { listFilm } from './list-film.mjs';
 import { filmMeant, praises } from '../src/place-said.mjs';
-import { createLovedViews, lovedBefore, lovedOnMac, lovedTold, watchLoved } from '../src/loved.mjs';
+import { createLovedViews, keptPlace, lovedBefore, lovedOnMac, lovedTold, watchLoved } from '../src/loved.mjs';
 import { placesOf } from '../src/places.mjs';
 import { within } from '../src/own-film.mjs';
 
@@ -23,13 +23,13 @@ function films(t) {
 const LOVE = { version: 'cut-1', t: '0:02 to 0:12', verdict: 'yes', text: 'I love how the radio opens it' };
 const wrong = (film, v, field, re) => assert.throws(() => film.relay(v), (e) => { assert.deepEqual(e.problems?.map((p) => p.field), [field], e.stack); assert.match(e.problems[0].fix, re); return true; });
 
-test('they are asked once whether what they love is for all their films, and not for a mere yes', (t) => {
+test('they are asked once whether what they like is for all their films, and not for a mere yes', (t) => {
   const { one, later } = films(t);
   assert.ok(praises('this is amazing') && !praises('yes, take it') && !praises('the boat at noon'));
   assert.equal(one.relay({ version: 'cut-1', t: '0:30', verdict: 'yes', text: 'yes' }).ask, undefined);
   const r = one.relay(LOVE);
   const id = r.items[0].id;
-  assert.match(r.ask, /^Ask them once, as you next write to them: .*I love how the radio opens it.*in your other films too, or is it only for this one\?/);
+  assert.match(r.ask, /^Ask them once, as you next write to them: .*I love how the radio opens it.*in your other films too, or only in this one\?/);
   assert.ok(r.ask.includes(`{"place": "${id}", "for": "all_films"`), r.ask);
   assert.ok(r.line.includes(`"said": ["${id}"]`) && /what makes it work/.test(r.line), r.line);
   assert.deepEqual(later(), [], 'nothing goes into another film before they say so');
@@ -101,6 +101,32 @@ test('another film they name is looked up, and the place they mean goes along in
   wrong(two, { film: 'The Harbour', verdict: 'yes', text: 'like in there' }, 'verdicts[0].film', /do not say which place/);
 });
 
+test('what makes a place of another film work is written down there, on what they said of it while they worked on this one', (t) => {
+  const { one, two, store } = films(t);
+  fs.writeFileSync(path.join(one.root, 'renders/whole.mp4'), 'made up');
+  const r = two.relay({ film: 'harbour', verdict: 'yes', text: 'start it like the opening of the harbour' });
+  const [{ id }] = r.items;
+  assert.ok(r.line.includes('propose {"project": "harbour"') && r.line.includes(`"said": ["${id}"]`), r.line);
+  const write = (said, more = {}) => store.addLevel(AGENT, 'reference', { project: 'harbour', level: 'work', reason: 'A sound nobody can place makes you wait for the picture', ai_made: false, place: { name: 'The Radio', file: 'renders/whole.mp4', from: 3, to: 9, said, steps: [{ t: 5, what: 'All of it, at once' }], ...more } }).id;
+  // A chat that hears this film alone is told nothing of the other, and its words are none there.
+  const here = within(['island'], () => two.relay({ film: 'harbour', verdict: 'yes', text: 'again, start it like the harbour', topics: ['opening'] }));
+  assert.ok(!/propose|"harbour"/.test(here.line), here.line);
+  within(['harbour'], () => assert.throws(() => write([id]), (e) => /is nothing the person said of harbour/.test(e.problems[0].fix)));
+  // Of no film they named it is no word of this one.
+  const other = two.relay({ version: 'cut-1', t: '0:30', verdict: 'yes', text: 'I love the ferry' }).items[0].id;
+  assert.throws(() => write([other]), (e) => /is nothing the person said of harbour/.test(e.problems[0].fix));
+  const place = write([id]);
+  assert.deepEqual(placesOf(store, 'harbour').map((p) => [p.id, p.liked, p.where, p.said.map((w) => w.id)]), [[place, true, 'opening', [id]]]);
+  // cut0 had taken the whole first part for it, as they named no time: what is kept for all their films is now what the agent found.
+  const { loved } = keptPlace(store, here.items[0].kept);
+  assert.deepEqual([loved.principle, loved.place.name, loved.place.file, loved.place.from_s, loved.place.until_s], ['A sound nobody can place makes you wait for the picture', 'The Radio', 'renders/whole.mp4', 3, 9]);
+  // Praised again while they work on the other film, it is one more word on it, and a no is of what they work on.
+  const more = two.relay({ film: 'harbour', verdict: 'yes', text: 'the radio in the opening of the harbour is still the best' }).items[0].id;
+  two.relay({ film: 'harbour', verdict: 'no', text: 'not like the opening of the harbour' });
+  assert.deepEqual(placesOf(store, 'harbour').map((p) => p.said.map((w) => w.id)), [[id, more]]);
+  assert.deepEqual(within(['harbour'], () => placesOf(store, 'harbour')), [], 'a chat of that film alone is told nothing that was said in another');
+});
+
 test('of a film they said nothing about, its opening and its ending are found in its cut, or the time they give', (t) => {
   const { one, two, store } = films(t);
   const at = (r) => { const { place } = store.getLevelRecord('reference', r.items[0].kept).loved; return [place.where, place.cut, place.from_s, place.until_s]; };
@@ -130,7 +156,7 @@ test('praise of no place is to be found and written down by the agent, without a
   const { one } = films(t);
   const r = one.relay({ verdict: 'yes', text: 'the thing with the radio is genius', context: 'said of the whole film' });
   assert.equal(r.ask, undefined);
-  assert.match(r.line, new RegExp(`They said in ${r.items[0].id} what they love, and not where it is\\.`));
+  assert.match(r.line, new RegExp(`They said in ${r.items[0].id} what they like, and not where it is\\.`));
 });
 
 test('where it is to be watched is said on this Mac alone, and to no chat of another film', (t) => {
@@ -147,14 +173,32 @@ test('where it is to be watched is said on this Mac alone, and to no chat of ano
   for (const own of [one.root, 'cut-1', 'harbour']) assert.ok(!told.toLowerCase().includes(own.toLowerCase()), own);
 });
 
-test('their own press does it too, in their own words for what makes it work, which no agent changes', (t) => {
+test('their own press keeps it for all their films too, and what makes it work is told in their own words wherever they wrote those', (t) => {
   const { one, store } = films(t);
   const love = one.relay(LOVE).items[0].id;
   watchLoved({ store });
-  const press = (input) => { const { challenge, events } = store.ownerBegin([{ op: 'keep_for_all', project: 'harbour', ...input }], null); return store.ownerFinish({ challenge, events })[0].ref; };
-  const id = press({ place: love, works: 'You hear it before you see it' });
-  store.addLevel(AGENT, 'reference', { project: 'harbour', level: 'work', reason: 'The radio is old', ai_made: false, place: { name: 'The Radio', cut: 'cut-1', from: 2, to: 12, said: [love] } });
-  const kept = store.getLevelRecord('reference', id).loved;
-  assert.deepEqual([kept.principle, kept.theirs], ['You hear it before you see it', true]);
-  assert.equal(within(['island'], () => lovedTold(store, store.levelHeard(store.getLevelRecord('reference', id)))).principle.text, 'You hear it before you see it');
+  const press = (op) => { const { challenge, events } = store.ownerBegin([{ project: 'harbour', ...op }], null); return store.ownerFinish({ challenge, events })[0].ref; };
+  const note = (of, text, more = {}) => press({ op: 'precedent', kind: 'note', scope: 'item', text, question: 'What makes it work?', origin: `works:${of}`, ...more });
+  const place = () => placesOf(store, 'harbour').find((p) => p.said.some((w) => w.id === love));
+  const first = note(love, 'You hear it before you see it');
+  assert.deepEqual([place().why, place().theirs, place().said.length, place().by], ['You hear it before you see it', first, 1, undefined], 'nobody wrote anything of it yet, and it is no word on the place');
+  const id = press({ op: 'keep_for_all', place: love });
+  const written = store.addLevel(AGENT, 'reference', { project: 'harbour', level: 'work', reason: 'The radio is old', ai_made: false, place: { name: 'The Radio', cut: 'cut-1', from: 2, to: 12, said: [love] } }).id;
+  const kept = () => keptPlace(store, id).loved;
+  const other = () => within(['island'], () => lovedTold(store, store.levelHeard(store.getLevelRecord('reference', id)))).principle;
+  assert.deepEqual([place().id, place().why, place().read, kept().principle, kept().theirs, other()], [written, 'You hear it before you see it', 'The radio is old', 'You hear it before you see it', first, { text: 'You hear it before you see it', by: 'them' }]);
+  assert.match(lovedOnMac(store, id).line, /What makes it work, in their own words: "You hear it before you see it"/);
+  // Said otherwise, by the id it has now, and then not at all: it is as the agent read it, in both films.
+  const second = note(written, 'You look for where it comes from', { supersedes: [first] });
+  assert.deepEqual([place().theirs, kept().principle, other().by], [second, 'You look for where it comes from', 'them']);
+  press({ op: 'precedent', kind: 'reversal', scope: 'item', supersedes: [second], text: 'Not said any more.' });
+  assert.deepEqual([place().why, place().theirs, kept().principle, other()], ['The radio is old', undefined, 'The radio is old', { text: 'The radio is old', by: 'an agent, not confirmed by them' }]);
+  // What they keep to themselves is told to nobody, and an agent cannot say it for them.
+  note(written, 'It is the one of my grandmother', { class: 'P' });
+  assert.deepEqual([place().why, kept().principle, other().text], ['It is the one of my grandmother', 'The radio is old', 'The radio is old']);
+  assert.equal(placesOf(store, 'harbour', { reader: { owner: false, seen: (_, c) => c === 'D' } }).find((p) => p.id === written).why, 'The radio is old');
+  store.addPrecedent({ actor: 'relayed', type: 'agent', relayed_by: 'lead' }, 'harbour', { kind: 'note', scope: 'item', text: 'It is loud', words_kind: 'verbatim', origin: `works:${written}` });
+  assert.equal(place().why, 'It is the one of my grandmother');
+  // None of it is a task for whoever works on the film.
+  assert.ok(!store.standingFor({ project: 'harbour', scene: null }).some((p) => String(p.origin).startsWith('works:')));
 });

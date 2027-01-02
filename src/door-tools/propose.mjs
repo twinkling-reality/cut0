@@ -205,8 +205,8 @@ export function createProposeTools({
   function find(ctx, a = {}) {
     const r = findRaw(ctx, a);
     // What they kept for all their films (loved.mjs) stands beside what was found, where the words ask for such a thing.
-    const loved = a.type && [].concat(a.type).every((t) => FOOTAGE_TYPES.has(t)) ? [] : graph.loved([a.text, ...(Array.isArray(a.phrasings) ? a.phrasings : [])].filter(isStr), a.project ?? null);
-    const say = (x) => ({ ...askedFirst(a.project, numbersBeside(store, a.project, 'find', x)), ...(loved.length ? { loved } : {}) });
+    const liked = a.type && [].concat(a.type).every((t) => FOOTAGE_TYPES.has(t)) ? [] : graph.loved([a.text, ...(Array.isArray(a.phrasings) ? a.phrasings : [])].filter(isStr), a.project ?? null);
+    const say = (x) => ({ ...askedFirst(a.project, numbersBeside(store, a.project, 'find', x)), ...(liked.length ? { liked } : {}) });
     return typeof r?.then === 'function' ? r.then(say) : say(r);
   }
 

@@ -1,5 +1,5 @@
-// The places of a film the person loved or turned down (src/places.mjs): each yes and no of theirs with a time is one, and an agent adds
-// what it understood of it, what makes it work, what happens in it and how it was made. Whether they loved it is in their words, and no
+// The places of a film the person liked or turned down (src/places.mjs): each yes and no of theirs with a time is one, and an agent adds
+// what it understood of it, what makes it work, what happens in it and how it was made. Whether they liked it is in their words, and no
 // agent says so against them. The film, the clips and the words are made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,16 +29,16 @@ test('a yes or a no with a time is a place by itself, with the words and what ki
   const love = f.say({ version: 'cut-2', t: '0:02 to 0:12', verdict: 'yes', text: 'the radio on the wall, I love that' });
   const no = f.say({ version: 'cut-2', t: 101, verdict: 'no', text: 'this comes out of nowhere' });
   const note = f.say({ version: 'cut-2', t: 130, verdict: 'note', text: 'who is that' });
-  const [turned, loved, ...rest] = f.places();
+  const [turned, liked, ...rest] = f.places();
   assert.equal(rest.length, 0, `a note is neither: ${note}`);
-  assert.deepEqual([loved.id, loved.loved, loved.where, placeClock(loved), loved.said.map((x) => x.text)], [love, true, 'opening', '0:02 to 0:12', ['the radio on the wall, I love that']]);
+  assert.deepEqual([liked.id, liked.liked, liked.where, placeClock(liked), liked.said.map((x) => x.text)], [love, true, 'opening', '0:02 to 0:12', ['the radio on the wall, I love that']]);
   // At one time alone: the shot that plays there, with the two seconds before it.
-  assert.deepEqual([turned.id, turned.loved, turned.where, turned.from_s, turned.until_s], [no, false, 'change', 99, 130]);
+  assert.deepEqual([turned.id, turned.liked, turned.where, turned.from_s, turned.until_s], [no, false, 'change', 99, 130]);
   // Said of the same place again it is the same place, and the newest of them; of another cut it is another.
   f.say({ version: 'cut-2', t: '0:03 to 0:11', verdict: 'yes', text: 'still the best opening' });
   assert.deepEqual(f.places().map((p) => [p.id, p.said.length]), [[love, 2], [no, 1]]);
   f.say({ version: 'cut-1', t: '0:03 to 0:11', verdict: 'yes', text: 'and here too' });
-  assert.deepEqual(f.places().map((p) => [p.cut, p.loved]), [['cut-1', true], ['cut-2', true], ['cut-2', false]]);
+  assert.deepEqual(f.places().map((p) => [p.cut, p.liked]), [['cut-1', true], ['cut-2', true], ['cut-2', false]]);
 });
 
 test('an agent adds what makes it work, step by step, and how it was made', (t) => {
@@ -49,7 +49,7 @@ test('an agent adds what makes it work, step by step, and how it was made', (t) 
   const id = f.ref({ name: 'The Radio', cut: 'cut-2', from: '0:02', to: 12, said: [love], steps, made: { with: 'Blender', file: '3d/radio.blend' }, idea: 'A sound first' });
   const [p, ...rest] = f.places();
   assert.equal(rest.length, 0, 'their yes is in it and stands nowhere beside it');
-  assert.deepEqual([p.id, p.name, p.loved, p.where, p.cut, p.from_s, p.until_s, p.why, p.by], [id, 'The Radio', true, 'opening', 'cut-2', 2, 12, WORKS, 'harbour-edit']);
+  assert.deepEqual([p.id, p.name, p.liked, p.where, p.cut, p.from_s, p.until_s, p.why, p.by], [id, 'The Radio', true, 'opening', 'cut-2', 2, 12, WORKS, 'harbour-edit']);
   assert.deepEqual([p.steps, p.made, p.idea], [[{ t: 2, what: 'Only the radio is heard' }, { t: 6, what: 'The camera comes closer' }], { with: 'Blender', file: '3d/radio.blend' }, 'A sound first']);
   // What they say there later is of the same place. Written down a second time it has to take the place of the first.
   const more = f.say({ version: 'cut-2', t: '0:02 to 0:10', verdict: 'yes', text: 'do that again' });
@@ -59,22 +59,22 @@ test('an agent adds what makes it work, step by step, and how it was made', (t) 
   assert.deepEqual(f.places().map((x) => [x.id, x.name]), [[again, 'The Wall']]);
 });
 
-test('whether they loved it is in their words: an agent says it only where none of them is a yes or a no', (t) => {
+test('whether they liked it is in their words: an agent says it only where none of them is a yes or a no', (t) => {
   const f = made(t);
   const at = { name: 'Lanterns', cut: 'cut-2', from: 100, to: 110 };
   const no = f.say({ version: 'cut-2', t: '1:40 to 1:50', verdict: 'no', text: 'so random' });
-  f.wrong({ ...at, said: [no], loved: true }, 'place.loved', /is a no of theirs to it/);
+  f.wrong({ ...at, said: [no], liked: true }, 'place.liked', /is a no of theirs to it/);
   const note = f.say({ verdict: 'note', text: 'the way the lanterns were' });
-  f.wrong({ ...at, said: [note] }, 'place.loved', /none of these words is a yes or a no/);
-  const read = f.ref({ ...at, said: [note], loved: true });
-  assert.deepEqual(f.places().filter((p) => p.id === read).map((p) => [p.loved, p.read]), [[true, true]], 'and it is told as its reading');
+  f.wrong({ ...at, said: [note] }, 'place.liked', /none of these words is a yes or a no/);
+  const read = f.ref({ ...at, said: [note], liked: true });
+  assert.deepEqual(f.places().filter((p) => p.id === read).map((p) => [p.liked, p.read]), [[true, true]], 'and it is told as its reading');
   // Praise they typed is a yes, whatever it was passed on as; with something to change in it it is a note to work on.
-  const typed = (text) => { const id = f.say({ verdict: 'note', version: 'cut-2', t: '0:30', text }); return f.places().find((p) => p.said.some((w) => w.id === id))?.loved; };
+  const typed = (text) => { const id = f.say({ verdict: 'note', version: 'cut-2', t: '0:30', text }); return f.places().find((p) => p.said.some((w) => w.id === id))?.liked; };
   assert.deepEqual([typed('I love this so much'), typed('I love this but it is too long')], [true, undefined]);
-  // Loved after all: the newest of their answers holds.
+  // Liked after all: the newest of their answers holds.
   const yes = f.say({ version: 'cut-2', t: '1:40 to 1:50', verdict: 'yes', text: 'now it works' });
   const both = f.ref({ ...at, said: [no, yes] }, { supersedes: read });
-  assert.equal(f.places().find((p) => p.id === both).loved, true);
+  assert.equal(f.places().find((p) => p.id === both).liked, true);
 });
 
 test('a movie in the folder of the film is a place too, and a try names the one it came out of', (t) => {
@@ -98,7 +98,7 @@ test('without a movie it is what several of their words have in common, and no r
   const [a, b] = ['it comes out of nowhere', 'the market and then suddenly the boat'].map((text) => f.say({ verdict: 'no', text, topics: ['transition'] }));
   const id = f.store.addLevel(AGENT, 'reference', { project: 'harbour', level: 'work', reason: 'Nothing before the cut leads to what comes after it', place: { said: [a, b] } }).id;
   const [p] = f.places();
-  assert.deepEqual([p.id, p.common, p.where, p.loved, p.why, p.said.map((x) => x.id)], [id, true, 'change', false, 'Nothing before the cut leads to what comes after it', [a, b]]);
+  assert.deepEqual([p.id, p.common, p.where, p.liked, p.why, p.said.map((x) => x.id)], [id, true, 'change', false, 'Nothing before the cut leads to what comes after it', [a, b]]);
   assert.equal(f.store.listPrecedents({ project: 'harbour', kind: 'rule' }).length, 0);
   f.wrong({ said: [a] }, 'place.said', /at least two/);
   f.wrong({ said: [a, b], from: 2 }, 'place.from', /goes with cut or file/);

@@ -31,8 +31,10 @@
 //            and how many files cannot be used, the newest of each by id, and a mark that changes
 //            with anything in them, so the board reads the story and the work folders again (only
 //            when the daemon gives a source of them; made again when that source says so)
+//   places   a mark that moves with what they liked and turned down, and as the small copy of such a place is there (place-pages.mjs; only
+//            when the daemon gives a source of it)
 // running and followed are made again when the activity log's watchers are told (a row, a link, a
-// call in flight starting or ending); agents and waiting also after each event, and agents on a slow timer, for a
+// call in flight starting or ending); agents, waiting and places also after each event, and agents on a slow timer, for a
 // role going from active to idle; jobs each second.
 // show, without an id and kept nowhere: a chat was told to use cut0 for a film ({ project }), and the page
 // opened last shows it.
@@ -100,9 +102,10 @@ const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : '
 // listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
 // followed now (claude-code/connector.mjs), or null for none; workFolders(): the work folders
 // followed now (work-folders/follower.mjs), or null for none.
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, page = null, full = () => false, log = () => {}, ...options } = {}) {
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, places = null, page = null, full = () => false, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
-  const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : [])];
+  const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : []), ...(places ? ['places'] : [])];
+  const onEvent = places ? [...ON_EVENT, 'places'] : ON_EVENT;
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
   const db = store.db;
   const sentMarks = createSentMarks(store);
@@ -261,6 +264,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     },
     followed: () => ({ sessions: followed() }),
     work_folders: () => workFolders(),
+    places: () => places(),
   };
   // A state is filtered again only when its source gives another value or the head moved (a path
   // the filter must catch may have come in). A source that fails keeps its last state.
@@ -354,7 +358,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     for (const c of [...clients]) safely(c, () => { if (!c.more) pump(c); sendState(c); });
   }
   // Something was committed: read what is new, and make again the states it can change.
-  function wake(kinds = ON_EVENT) {
+  function wake(kinds = onEvent) {
     made.clear();
     if (stopped || !clients.size) return;
     for (const k of kinds) dirty.add(k);

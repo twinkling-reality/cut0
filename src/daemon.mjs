@@ -47,6 +47,7 @@ import { createStream } from './stream.mjs';
 import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createPlaceCopies } from './places-kept.mjs';
+import { createPlacePages } from './place-pages.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { startLine } from './agent-loop/lines.mjs';
@@ -574,7 +575,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // itself; it trades the link's one-time code for the session and reads the board with it.
   const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
+  const placePages = createPlacePages({ store });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => ({ mark: placePages.mark(copiesMade) }), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   // Every film as a card, from the same reads its own page has.
@@ -609,7 +611,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const filmShape = createFilmShape({ store, filmCut, dataDir: realData, heavy, log });
   const madeWork = opts.madePieces === false ? null : createMadeWork({ store, extractor, dataDir: realData, sourceOf: ingest.sourceOf, heavy, log });
   const clockWork = opts.clocks === false ? null : createClockWork({ store, heavy, log });
-  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, heavy, log, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
+  let copiesMade = 0;
+  placesKept = opts.placesMs === null ? null : createPlaceCopies({ store, dataDir: realData, heavy, log, made: () => { copiesMade++; stream?.wake(['places']); }, ...(opts.placesMs === undefined ? {} : { afterMs: opts.placesMs }) });
   const sentViews = {
     route(p, q) {
       if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
@@ -738,7 +741,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     followedRoute: (p, q) => workFolders.route(p, q) ?? every.route(p, q) ?? profiles.route(p, q) ?? chats.route(p, q) ?? agentWork.route(p, q) ?? chatView.route(p, q) ?? links.route(p, q) ?? offers.route(p, q) ?? frames.route(p, q),
     rulesRoute: (p, q) => ownerRules.route(p, q) ?? acts.route(p, q) ?? ruleHistoryOf(store).route(p, q) ?? overTimeOf(store).route(p, q),
     whileMeasured,
-    viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? loved.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? clipQuestions.route(p, q) ?? clocks.route(p, q) ?? linkViews.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
+    viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? loved.route(p, q) ?? placePages.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? fusionViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? clipQuestions.route(p, q) ?? clocks.route(p, q) ?? linkViews.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
   });
   const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
   const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log, opens });

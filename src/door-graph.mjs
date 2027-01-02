@@ -512,7 +512,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // ---------- levels ----------
 
   const rangeShown = (r) => seen(r.project, r.class) && shown({ asset: r.asset, in_s: r.in_s, out_s: r.out_s });
-  // One they loved in another film is told with what they said of it and how it was made (loved.mjs).
+  // One they liked in another film is told with what they said of it and how it was made (loved.mjs).
   const refShown = (r, short = false) => { const t = lovedTold(store, r, { short }); return t?.asset && heldOf(t.asset) ? { ...t, asset: undefined, range: undefined, withheld: HELD.withheld } : t; };
   const checkRow = (id) => store.db.prepare('SELECT * FROM checks WHERE id = ?').get(id);
   // What rests on something the owner keeps private (private-source.mjs) is told without its words: the
@@ -921,7 +921,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
-    // A no whose reason stands with what they loved and turned down by its place in the film is told there, and not one by one in front of the rules.
+    // A no whose reason stands with what they liked and turned down by its place in the film is told there, and not one by one in front of the rules.
     const judged = none || outOfScope ? null : forBrief(store, project, { reader: briefReader });
     const rules = judged ? every.filter((r) => !(r.kind === 'rejection' && r.scope === 'item' && judged.by_reason.has(r.id))) : every;
     const byReason = every.length - rules.length;
@@ -946,7 +946,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), ...withAskedOut(store, project, briefReader, {}, { always: true }), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: replies.size ? rules.map(answered) : rules,
       ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
-      ...(judged ? { loved_and_turned_down: { ask_first: ASK_FIRST(project), ...(byReason ? { line: `${byReason} of their noes ${byReason === 1 ? 'is' : 'are'} told here by the reason they have in common, and not again in standing: cut0://precedent/<id>.` } : {}), places: judged.places } } : {}),
+      ...(judged ? { taste: { ask_first: ASK_FIRST(project), ...(byReason ? { line: `${byReason} of their noes ${byReason === 1 ? 'is' : 'are'} told here by the reason they have in common, and not again in standing: cut0://precedent/<id>.` } : {}), places: judged.places } } : {}),
       kept_shots: kept.kept_shots,
       locked_parts: kept.locked_parts,
       ...(whole.length ? { not_to_touch: whole } : {}),

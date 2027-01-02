@@ -35,9 +35,9 @@ import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mj
 // holds for whatever it makes.
 export const MOST_BRIEF = 320;
 const SHARE = { rules: 112, leans: 50, stays: 60, moments: 45, asks: 45, news: 60 };
-// With something they loved in another film each gives some of its room to that.
-const withLoved = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
-// The same with what they loved and turned down by its place in the film: whoever builds an ending has to have it, a helper too.
+// With something they liked in another film each gives some of its room to that.
+const withLiked = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
+// The same with what they liked and turned down by its place in the film: whoever builds an ending has to have it, a helper too.
 const withPlaces = (s) => ({ ...s, places: 78, rules: s.rules - 24, leans: s.leans - 10, stays: s.stays - 8, asks: Math.max(0, s.asks - 10), news: Math.max(0, s.news - 14) });
 const HELPER = { rules: 84, leans: 50, stays: 45, moments: 30, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
@@ -223,11 +223,11 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const film = aside(project, 'Where the film stands', () => stands.gather(project, reader));
     const page = !!film && !helper;
     const wants = page ? [] : stands.wantsOf(project, film, reader);
-    const loved = helper ? [] : aside(project, 'What they loved in another film', () => lovedBefore(store, project, { plain, quoted: (t) => quoted(t, RULING) })) ?? [];
+    const loved = helper ? [] : aside(project, 'What they liked in another film', () => lovedBefore(store, project, { plain, quoted: (t) => quoted(t, RULING) })) ?? [];
     const usual = wants.length ? { ...WITH_WANTS, ...(helper ? { asks: 0, news: 0 } : {}) } : helper ? HELPER : SHARE;
     // How often they said no alone tells nobody what to do otherwise: of such a place the foot of the page names the way to ask.
-    const judged = aside(project, 'What they loved and turned down by its place', () => forBrief(store, project, { reader, telling: true }));
-    const roomy = loved.length ? withLoved(usual) : usual;
+    const judged = aside(project, 'What they liked and turned down by its place', () => forBrief(store, project, { reader, telling: true }));
+    const roomy = loved.length ? withLiked(usual) : usual;
     const share = judged ? withPlaces(roomy) : roomy;
     const told = [];
     let left = []; // of what was decided since, what has no room here
@@ -259,8 +259,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const under = on && on !== FILM ? new Set([...store.scenesUnder(project, on), ...store.scenesAround(project, on)].flatMap((id) => [id, store.sceneRow(project, id)?.name ?? id].map(listKey))) : null;
     const leans = aside(project, 'What they ask for again and again', () => toldBefore(store, project, reader, { plain, quoted, short: page, parts: under && ((name) => under.has(listKey(name))) }));
     if (leans) block('leans', leans.head, leans.lines, (n) => `${n} more: cut0://learning/${project}.`);
-    if (judged) block('places', 'What they loved and turned down, by its place in the film. Before you make one, ask loved_and_refused:', shortLines(judged.places, { quoted, letters: 76, most: 1, ids: false }).map((text) => ({ text })), (n) => `${n} more: loved_and_refused.`, Math.min(3, judged.places.length));
-    block('loved', 'Loved before, in another film of theirs. Where it fits this one offer what makes it work as one way, and do not copy it:', loved, (n) => `${n} more: find "what they loved before".`);
+    if (judged) block('places', 'What they liked and turned down, by its place in the film. Before you make one, ask taste:', shortLines(judged.places, { quoted, letters: 76, most: 1, ids: false }).map((text) => ({ text })), (n) => `${n} more: taste.`, Math.min(3, judged.places.length));
+    block('loved', 'Liked before, in another film of theirs. Where it fits this one offer what makes it work as one way, and do not copy it:', loved, (n) => `${n} more: find "what they liked before".`);
     if (page) put('wants'); else block('wants', film ? WANTS : 'What they asked for of the film, of which no cut was sent yet:', wants, (n) => `${n} more: cut0://so-far/${project}/decided`);
     told.push(...r.older?.map((id) => ({ ref: id, event: Number(id.slice(1)) })) ?? []);
     const s = stays(project, on, say, reader, film);
@@ -299,7 +299,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
       ...(!page && own.length ? [`Your own questions the owner has not answered: ${own.slice(0, 5).join(', ')}${own.length > 5 ? ' and more' : ''}.`] : []),
       ...(last?.next ? [`This chat's own last note, ${clock(last.time)}: next, ${quoted(typeof last.next === 'string' ? last.next : JSON.stringify(last.next), 120)}`] : []),
       ...(page ? [stands.nextLine(film, asks.length)] : []),
-      `${follows?.follows?.(project) ? 'cut0 reads each version file saved in a folder it follows' : 'cut0 follows no folder of this film: a version reaches it through the propose tool'}. Pass each wish of theirs on with relay first: the next chat knows only that. Parts and versions: cut0://story/${project}. ${page ? `One ask each: ${judged ? '' : 'what they loved and turned down like an idea, before you make it: loved_and_refused; '}what they want of a shot, before you change it: cut0://so-far/${project}/shots; what they answered, before you ask them: cut0://so-far/${project}/decided; what was tried: cut0://so-far/${project}/tried; all they said: cut0://so-far/${project}/said.` : `All of this in full: ${everything}.`}`,
+      `${follows?.follows?.(project) ? 'cut0 reads each version file saved in a folder it follows' : 'cut0 follows no folder of this film: a version reaches it through the propose tool'}. Pass each wish of theirs on with relay first: the next chat knows only that. Parts and versions: cut0://story/${project}. ${page ? `One ask each: ${judged ? '' : 'what they liked and turned down like an idea, before you make it: taste; '}what they want of a shot, before you change it: cut0://so-far/${project}/shots; what they answered, before you ask them: cut0://so-far/${project}/decided; what was tried: cut0://so-far/${project}/tried; all they said: cut0://so-far/${project}/said.` : `All of this in full: ${everything}.`}`,
     ];
 
     // What was decided since the chat last heard, and not said above, then the picks before that.

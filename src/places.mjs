@@ -1,12 +1,12 @@
-// The places of a film that the person loved or turned down: its opening, a change from one part to the next, its ending, or any other
+// The places of a film that the person liked or turned down: its opening, a change from one part to the next, its ending, or any other
 // moment of it (where-in-film.mjs). What they said is in the log as it always was: a yes or a no with a time of a cut they were sent. An
 // agent adds what it understood of it: what they call the place, what makes it work or why it does not, what happens in it second by
-// second, how it was made, and which try it came out of. That is a reference of the film (levels.mjs) with `place`, and it names the
-// words it stands on. Whether they loved it is in those words: where none of them is a yes or a no by itself, the agent says how it read
+// second, how it was made, which try it came out of, and which place they liked it was built like. That is a reference of the film (levels.mjs) with `place`, and it names the
+// words it stands on. Whether they liked it is in those words: where none of them is a yes or a no by itself, the agent says how it read
 // them, and that is told as its reading.
 //
 //   propose {"project", "references": [{"level": "work", "reason": "<what makes it work, or why it does not>", "ai_made": false,
-//     "place": {"name", "cut" | "file", "from", "to", "said": ["t12"], "where"?, "loved"?, "steps"?, "made"?, "after"?, "idea"?}}]}
+//     "place": {"name", "cut" | "file", "from", "to", "said": ["t12"], "where"?, "liked"?, "steps"?, "made"?, "after"?, "like"?, "idea"?}}]}
 //
 // With neither cut nor file it is what several of their words have in common: the reason behind them, as an agent reads it. It stands
 // beside those words and is a rule only where they say so.
@@ -14,19 +14,22 @@
 //   placesOf(store, project, { reader })   all of them, the newest first: what an agent wrote down, and each yes or no of theirs with a
 //                                          time that none of those names
 //   placeNow(store, id)                    the id a place has by now, where it was written anew since
+//   reasonsOf(store, project)              what makes them work, where they said that themselves, in cut0: it stands in place of what an
+//                                          agent read (note-origin.mjs, `works:<id>`)
 import fs from 'node:fs';
 import path from 'node:path';
 import { onlyPraises } from './board/praise.js';
 import { formatClock } from './clock.mjs';
 import { OWNER_READER } from './continuity/context.mjs';
-import { parseNoteOrigin } from './note-origin.mjs';
+import { parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
+import { hears } from './own-film.mjs';
 import { insideFolder, round6 } from './records.mjs';
 import { Refusal, isObj, isStr, singleLine, unknownFields } from './refusal.mjs';
 import { parseTimecode } from './resolve.mjs';
 import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
 import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
 
-const FIELDS = ['name', 'cut', 'file', 'from', 'to', 'said', 'where', 'loved', 'steps', 'made', 'after', 'idea'];
+const FIELDS = ['name', 'cut', 'file', 'from', 'to', 'said', 'where', 'liked', 'steps', 'made', 'after', 'like', 'idea'];
 const MOVIE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
 const MOST = Object.freeze({ said: 20, steps: 10, name: 5, idea: 6, long_s: 900 });
 const LETTERS = Object.freeze({ name: 40, idea: 48, step: 90, with: 60 });
@@ -40,6 +43,11 @@ const YES_NO = ['pick', 'rejection'];
 // "I love this" under a shot has said it, and presses nothing for it.
 const meant = (p) => (YES_NO.includes(p.kind) ? p.kind : p.kind === 'note' && !p.question && onlyPraises(p.words?.text) ? 'pick' : null);
 const OF_PLACE = /^place:z\d+$/;
+// What they say of this film while they work on another one ("start it like the opening of The harbour", place-said.mjs) is in the log of that
+// other one, with this film in its origin, and the id of the place where that was known.
+const ofFilm = (origin, project) => (typeof origin === 'string' && (origin === `film:${project}` || origin.startsWith(`film:${project}:`)) ? { place: origin.slice(6 + project.length) || null } : null);
+const saidElsewhere = (store, project) => store.db.prepare("SELECT id, project FROM precedents WHERE project <> ?1 AND status = 'standing' AND (json_extract(data, '$.origin') = 'film:' || ?1 OR instr(json_extract(data, '$.origin'), 'film:' || ?1 || ':') = 1) ORDER BY event").all(project)
+  .filter((r) => hears(r.project)).map((r) => store.getPrecedent(r.id));
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const clock = (s) => formatClock(s, { hours: true, floor: true });
 export const placeClock = (p) => (p.from_s === null || p.from_s === undefined ? null : `${clock(p.from_s)} to ${clock(Math.ceil(p.until_s))}`);
@@ -85,14 +93,15 @@ export function checkPlace(store, project, given, fail) {
   if (!ids.length || ids.length > MOST.said) wrong('said', `said is a list of 1 to ${MOST.said} ids of what the person said of it, such as ["t12"]. Where that is not in cut0 yet, pass it on first with relay.`);
   const said = ids.map((id, i) => {
     const p = typeof id === 'string' ? store.getPrecedent(id) : null;
-    if (!p || p.project !== project || !['owner', 'relayed'].includes(p.voice) || !p.words?.text) return wrong(`said[${i}]`, `${JSON.stringify(id)} is nothing the person said of ${project}.`);
+    const of_it = p && (p.project === project || (!!ofFilm(p.origin, project) && hears(p.project)));
+    if (!of_it || !['owner', 'relayed'].includes(p.voice) || !p.words?.text) return wrong(`said[${i}]`, `${JSON.stringify(id)} is nothing the person said of ${project}.`);
     return p.status === 'standing' ? p : wrong(`said[${i}]`, `${id} does not hold any more: they said something else since${p.superseded_by ? `, ${p.superseded_by}` : ''}.`);
   }).filter(Boolean);
   const verdict = said.filter(meant).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1))).at(-1) ?? null;
-  const loved = verdict ? meant(verdict) === 'pick' : given.loved;
-  if (has('loved') && typeof given.loved !== 'boolean') wrong('loved', 'loved is true where they loved it, or false where they turned it down.');
-  else if (verdict && has('loved') && given.loved !== loved) wrong('loved', `${verdict.id} is a ${loved ? 'yes' : 'no'} of theirs to it: leave loved out. Where they think otherwise by now, pass on what they said first.`);
-  else if (said.length && said.length === ids.length && typeof loved !== 'boolean') wrong('loved', 'none of these words is a yes or a no by itself: say with loved how you read them, true or false.');
+  const liked = verdict ? meant(verdict) === 'pick' : given.liked;
+  if (has('liked') && typeof given.liked !== 'boolean') wrong('liked', 'liked is true where they liked it, or false where they turned it down.');
+  else if (verdict && has('liked') && given.liked !== liked) wrong('liked', `${verdict.id} is a ${liked ? 'yes' : 'no'} of theirs to it: leave liked out. Where they think otherwise by now, pass on what they said first.`);
+  else if (said.length && said.length === ids.length && typeof liked !== 'boolean') wrong('liked', 'none of these words is a yes or a no by itself: say with liked how you read them, true or false.');
 
   // Where it is.
   const where = has('where') ? (WHERE.includes(given.where) ? given.where : wrong('where', `where is one of ${WHERE.join(', ')}.`)) : null;
@@ -117,7 +126,7 @@ export function checkPlace(store, project, given, fail) {
     }
     if (!has('name')) wrong('name', `add name: what they call it, in 1 to ${MOST.name} words, such as "The Boat Turns".`);
   } else {
-    for (const k of ['from', 'to', 'steps', 'made', 'after']) if (has(k)) wrong(k, `${k} goes with cut or file, the movie it is in.`);
+    for (const k of ['from', 'to', 'steps', 'made', 'after', 'like']) if (has(k)) wrong(k, `${k} goes with cut or file, the movie it is in.`);
     if (said.length === ids.length && new Set(said.map((p) => p.words.text)).size < 2) wrong('said', 'without cut or file this is what several of their words have in common: give at least two of them. For one place, say where it is, with cut, from and to.');
   }
 
@@ -129,12 +138,18 @@ export function checkPlace(store, project, given, fail) {
     const r = typeof given.after === 'string' ? store.getLevelRecord('reference', given.after) : null;
     if (!r?.place || r.project !== project) wrong('after', `after is the id of the try this one came out of, a place of ${project} such as "z12".`);
   }
+  if (has('like') && placed && !likeThere(store, project, given.like)) wrong('like', `like is the id of a place they liked, which this one was built like: one of ${project}, or one they keep for all their films, such as "z12".`);
   const texts = [name, ...said.map((p) => [p.words.text, ...(p.topics ?? [])].join('. '))].filter(Boolean);
   return {
-    where: whereOf({ where, texts, tl, from_s: from_s ?? null, until_s: until_s ?? null }), loved, ...(verdict ? {} : { read: true }), ...(name ? { name } : {}),
+    where: whereOf({ where, texts, tl, from_s: from_s ?? null, until_s: until_s ?? null }), liked, ...(verdict ? {} : { read: true }), ...(name ? { name } : {}),
     ...(placed ? { ...(tl ? { cut: tl.name } : { file }), from_s: round6(from_s ?? 0), until_s: round6(Math.min(until_s ?? 0, tl?.duration_s ?? Infinity)) } : { common: true }),
-    said: ids, ...(steps.length ? { steps } : {}), ...(made ? { made } : {}), ...(has('after') ? { after: given.after } : {}), ...(idea ? { idea } : {}),
+    said: ids, ...(steps.length ? { steps } : {}), ...(made ? { made } : {}), ...(has('after') ? { after: given.after } : {}), ...(has('like') ? { like: given.like } : {}), ...(idea ? { idea } : {}),
   };
+}
+// A place they liked that another one can be built like: of this film, by its id or that of a word of theirs on it, or kept for all their films.
+function likeThere(store, project, id) {
+  const r = typeof id === 'string' && /^z\d+$/.test(id) ? store.getLevelRecord('reference', placeNow(store, id)) : null;
+  return (r?.status === 'standing' && r.level === 'person' && !!r.loved) || placesOf(store, project).some((p) => p.liked && !p.common && (p.id === r?.id || p.said.some((w) => w.id === id)));
 }
 // What happens in it, by the clock of the film it is in.
 function stepsOf(given, { from_s, until_s, wrong, time, text }) {
@@ -190,13 +205,21 @@ export function rowsOf(store, project) {
   });
 }
 
-// The places of a film as whoever asks may have them, the newest first. Each: { id, loved, where, name, cut | file, from_s, until_s, said:
-// [{ id, kind, text, time }], why, steps, made, after, idea, common, event, time, by }. why: what makes it work or why it does not, as the
-// agent `by` reads it. What they keep to themselves is not in it, and a place whose words were all taken back is none any more.
+// What makes a place work, or why it does not, where the person said that in cut0 in their own words, the newest first: [{ id, of, text }]. of: the
+// id of the place, of what is kept of it or of a word on it, as that is now. An agent passes on what they said of a place, and never that it is this.
+export const reasonsOf = (store, project) => store.db.prepare("SELECT id, json_extract(data, '$.origin') AS origin FROM precedents WHERE project = ? AND author = 'owner' AND status = 'standing' AND superseded_by IS NULL AND json_extract(data, '$.origin') LIKE 'works:%' ORDER BY event DESC").all(project)
+  .map((r) => ({ p: store.getPrecedent(r.id), of: parseOfPlace(r.origin)?.of })).filter((x) => x.of && x.p?.words?.text).map(({ p, of }) => ({ id: p.id, of: placeNow(store, of), text: p.words.text, class: p.class }));
+// The one that is about something with these ids.
+export const reasonFor = (reasons, ids) => reasons.find((r) => ids.includes(r.of)) ?? null;
+
+// The places of a film as whoever asks may have them, the newest first. Each: { id, liked, where, name, cut | file, from_s, until_s, said:
+// [{ id, kind, text, time }], why, theirs, steps, made, after, like, idea, common, event, time, by }. why: what makes it work or why it does not, as
+// the agent `by` reads it, or in their own words: then `theirs` is the id of those, and `read` what the agent had read. What they keep to
+// themselves is not in it, and a place whose words were all taken back is none any more.
 export function placesOf(store, project, { reader = OWNER_READER, cuts = cutsOf(store, project) } = {}) {
-  const words = new Map(store.listPrecedents({ project, status: 'standing' })
-    .filter((p) => ['owner', 'relayed'].includes(p.voice) && p.words?.text && !p.superseded_by && (reader.owner || reader.seen(project, p.class))).map((p) => [p.id, p]));
-  const told = (p) => ({ id: p.id, kind: p.kind, text: p.words.text, time: p.said_at ?? p.time, ...(p.class === 'D' ? {} : { private: true }) });
+  const words = new Map([...store.listPrecedents({ project, status: 'standing' }), ...saidElsewhere(store, project)]
+    .filter((p) => ['owner', 'relayed'].includes(p.voice) && p.words?.text && !p.superseded_by && (reader.owner || reader.seen(p.project, p.class))).map((p) => [p.id, p]));
+  const told = (p) => ({ id: p.id, kind: p.kind, text: p.words.text, time: p.said_at ?? p.time, ...(p.project === project ? {} : { film: p.project }), ...(p.class === 'D' ? {} : { private: true }) });
   const rows = rowsOf(store, project);
   const out = rows.flatMap((r) => {
     const { said: ids, ...at } = r.place;
@@ -208,6 +231,13 @@ export function placesOf(store, project, { reader = OWNER_READER, cuts = cutsOf(
   const named = new Set(rows.filter((r) => !r.place.common).flatMap((r) => r.place.said));
   for (const p of words.values()) {
     if (named.has(p.id)) continue;
+    // Said while they worked on another film it is praise of a place of this one, where it is known which. A no is of what they work on.
+    if (p.project !== project) {
+      const id = ofFilm(p.origin, project).place;
+      const it = id && meant(p) === 'pick' ? out.find((x) => x.liked && !x.common && (x.id === placeNow(store, id) || x.said.some((w) => w.id === id))) : null;
+      if (it) it.said.push(told(p));
+      continue;
+    }
     // Of a place by its id: one of a movie that was no cut.
     const of = OF_PLACE.test(p.origin ?? '') ? out.find((x) => x.id === placeNow(store, p.origin.slice(6)) && !x.common) : null;
     const is = meant(p);
@@ -216,15 +246,17 @@ export function placesOf(store, project, { reader = OWNER_READER, cuts = cutsOf(
     if (of && !is) { of.said.push(told(p)); continue; }
     const tl = o ? cuts(o.film) : null;
     const at = of ? { ...(of.cut ? { cut: of.cut } : { file: of.file }), from_s: of.from_s, until_s: of.until_s } : { cut: o.film, ...stretchOf(tl, o) };
-    const loved = is === 'pick';
-    const same = out.find((x) => x.loved === loved && !x.common && samePlace(x, at));
+    const liked = is === 'pick';
+    const same = out.find((x) => x.liked === liked && !x.common && samePlace(x, at));
     if (same) {
       same.said.push(told(p));
       if (!same.by) { same.event = Number(p.id.slice(1)); same.time = p.time; if (same.where === 'moment') same.where = whereOf({ texts: same.said.map((x) => x.text), tl, ...at }); }
       continue;
     }
-    out.push({ id: p.id, loved, where: whereOf({ texts: [[p.words.text, ...(p.topics ?? [])].join('. ')], tl, ...at }), ...at, said: [told(p)], event: Number(p.id.slice(1)), time: p.time });
+    out.push({ id: p.id, liked, where: whereOf({ texts: [[p.words.text, ...(p.topics ?? [])].join('. ')], tl, ...at }), ...at, said: [told(p)], event: Number(p.id.slice(1)), time: p.time });
   }
+  const reasons = reasonsOf(store, project).filter((r) => reader.owner || reader.seen(project, r.class));
+  if (reasons.length) for (const p of out) { const r = reasonFor(reasons, [p.id, ...(p.common ? [] : p.said.map((w) => w.id))]); if (r) Object.assign(p, { ...(p.why ? { read: p.why } : {}), why: r.text, theirs: r.id }); }
   return out.sort((a, b) => b.event - a.event);
 }
 // The seconds to show of what they said at a time: the stretch they named, else the shot there with a little around it.

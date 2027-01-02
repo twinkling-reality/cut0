@@ -1,12 +1,12 @@
-// What they loved and turned down before, asked for before something is made (src/like-before.mjs): one sentence goes in, and out come the
-// loved places it can be built like, what it comes near of what they turned down, and how much stands behind that. People, films and
+// What they liked and turned down before, asked for before something is made (src/like-before.mjs): one sentence goes in, and out come the
+// places they liked that it can be built like, what it comes near of what they turned down, and how much stands behind that. People, films and
 // words are made up, and no clip is opened.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { Refusal } from '../src/refusal.mjs';
 import { DAEMON, agentActor } from '../src/store.mjs';
-import { besideOf, comesBack, forBrief, inShort, likeBefore, lovedAndRefused, shortLines } from '../src/like-before.mjs';
+import { besideOf, comesBack, forBrief, inShort, likeBefore, tasteFor, shortLines } from '../src/like-before.mjs';
 import { watchLoved } from '../src/loved.mjs';
 import { within } from '../src/own-film.mjs';
 import { tryPart } from '../src/kit/try.mjs';
@@ -20,7 +20,7 @@ const WORKS = 'The radio is heard before anything is seen, so the picture answer
 const NOWHERE = 'Nothing before the cut leads to what comes after it';
 const FLAT = 'The last picture shows one person, and the day was of all of them';
 
-// What they said of this film: an opening they love, three changes that come out of nowhere, two endings, and a yes that says nothing more.
+// What they said of this film: an opening they like, three changes that come out of nowhere, two endings, and a yes that says nothing more.
 function said(film) {
   const say = (v) => film.relay(v).items[0].id;
   const ref = (reason, place) => film.store.addLevel(AGENT, 'reference', { project: film.project, level: 'work', reason, ai_made: false, place }).id;
@@ -45,7 +45,7 @@ function made(t) {
 }
 const ids = (list) => list.map((x) => x.id);
 
-test('an idea for an opening gets the one they loved, with what makes it work, step by step, and no other place of the film', (t) => {
+test('an idea for an opening gets the one they liked, with what makes it work, step by step, and no other place of the film', (t) => {
   const f = made(t);
   const out = f.like('The film opens on a window, and a radio plays inside.');
   assert.equal(out.where, 'opening', 'told by the sentence');
@@ -54,11 +54,11 @@ test('an idea for an opening gets the one they loved, with what makes it work, s
   assert.deepEqual([one.id, one.name, one.where, one.what_makes_it_work, one.they_said, one.at, one.made_with], [f.radio, 'The Radio', 'opening', WORKS, ['I love how the radio opens it'], '0:02 to 0:12 of cut-1', 'Blender']);
   assert.deepEqual(one.steps, [{ after_s: 0, what: 'Only the radio is heard' }, { after_s: 4, what: 'The camera comes closer to the window' }], 'by its own seconds');
   assert.match(one.read_by, /not confirmed by them/);
-  assert.match(one.watch, new RegExp(`^cut0 kit loved ${f.radio}$`));
+  assert.match(one.watch, new RegExp(`^cut0 kit taste ${f.radio}$`));
   assert.ok(one.shares.includes('radio') && one.shares.includes('window'), String(one.shares));
   assert.deepEqual(out.not_like, [], 'no opening was turned down');
-  assert.match(out.how_sure, /^Of openings in this film they turned down 0, praised 1\. Some share words with your idea: /);
-  assert.match(out.line, /Closest to what they loved: "The Radio"\. What makes it work: /);
+  assert.match(out.how_sure, /^Of openings in this film they turned down 0, liked 1\. Some share words with your idea: /);
+  assert.match(out.line, /Closest to what they liked: "The Radio"\. What makes it work: /);
 });
 
 test('what they turned down stands together by its reason, once, with the words that come back', (t) => {
@@ -73,16 +73,16 @@ test('what they turned down stands together by its reason, once, with the words 
   assert.deepEqual(out.comes_back.map((x) => [x.words, x.times]), [['comes out of nowhere', 2]]);
   assert.match(out.line, /What comes back in their noes: "comes out of nowhere" twice\./);
   assert.match(out.line, /do it otherwise, or say when you show it what is different now/);
-  // They praised none, and that is said, with no loved place of another kind put in its room.
+  // They liked none, and that is said, with no place of another kind put in its room.
   assert.deepEqual(out.build_it_like, []);
-  assert.match(out.line, /Nothing of this kind was loved yet/);
+  assert.match(out.line, /They liked nothing of this kind yet/);
 });
 
 test('a yes that says nothing more is no praise, and is told as what it is', (t) => {
   const f = made(t);
   const out = f.like('The ending: all of them wave from the boat.');
   assert.deepEqual(out.build_it_like.map((x) => [x.id, x.only_a_yes]), [[f.yes, true]]);
-  assert.match(out.how_sure, /they turned down 2, said yes to 1, praised none\./);
+  assert.match(out.how_sure, /they turned down 2, said yes to 1, liked none\./);
   assert.equal(out.not_like[0].because, FLAT);
 });
 
@@ -93,7 +93,7 @@ test('an idea that names no place is held against all of them, by its words alon
   assert.deepEqual(ids(near.build_it_like), [f.radio]);
   const far = f.like('Snow falls over a bridge.');
   assert.deepEqual([far.build_it_like, far.not_like], [[], []]);
-  assert.match(far.line, /Nothing of this kind was loved yet/);
+  assert.match(far.line, /They liked nothing of this kind yet/);
   // Said to be of a place, it gets what they judged there though no word is shared, and is told so.
   const end = f.like('Snow falls over a bridge.', { where: 'ending' });
   assert.equal(end.not_like.length, 1);
@@ -154,7 +154,7 @@ test('what they keep to themselves is in no answer to an agent', (t) => {
 
 test('the tool takes one sentence, a place it knows and nothing else', (t) => {
   const f = made(t);
-  const ask = (a) => lovedAndRefused({ project: 'harbour', ...a }, { store: f.store });
+  const ask = (a) => tasteFor({ project: 'harbour', ...a }, { store: f.store });
   const wrong = (a, field, says) => assert.throws(() => ask(a), (e) => e instanceof Refusal && e.problems.some((p) => p.field === field && says.test(p.fix)), field);
   wrong({}, 'idea', /in one sentence/);
   wrong({ idea: 'x'.repeat(601) }, 'idea', /in one sentence/);
@@ -180,14 +180,14 @@ test('words come back where several of their sentences have them, also mistyped,
 
 // ---------- a whole film in short ----------
 
-test('a whole film in short: for each place how often, what makes the loved ones work and what the noes have in common', (t) => {
+test('a whole film in short: for each place how often, what makes the ones they liked work and what the noes have in common', (t) => {
   const f = made(t);
   const short = inShort(f.store, 'harbour');
-  assert.deepEqual(short.map((x) => [x.where, x.turned_down, x.yes, x.loved, ids(x.works), ids(x.not)]), [['opening', 0, 0, 1, [f.radio], []], ['change', 3, 0, 0, [], [f.why]], ['ending', 2, 1, 0, [], [f.flat]]]);
+  assert.deepEqual(short.map((x) => [x.where, x.turned_down, x.yes, x.liked, ids(x.works), ids(x.not)]), [['opening', 0, 0, 1, [f.radio], []], ['change', 3, 0, 0, [], [f.why]], ['ending', 2, 1, 0, [], [f.flat]]]);
   const lines = shortLines(short);
   assert.equal(lines.length, 3);
-  assert.ok(lines[0].includes('Opening: turned down 0, praised 1.') && lines[0].includes(WORKS), lines[0]);
-  assert.ok(lines[1].includes('turned down 3, praised none.') && lines[1].includes(NOWHERE) && lines[1].includes('3 times'), lines[1]);
+  assert.ok(lines[0].includes('Opening: turned down 0, liked 1.') && lines[0].includes(WORKS), lines[0]);
+  assert.ok(lines[1].includes('turned down 3, liked none.') && lines[1].includes(NOWHERE) && lines[1].includes('3 times'), lines[1]);
   assert.deepEqual([...forBrief(f.store, 'harbour').by_reason].sort(), [...f.noes, ...f.ends].sort());
 });
 
@@ -220,9 +220,9 @@ after(async () => { await d.stop(); for (const f of ends) await f(); });
 const ask = async (what, args) => { const r = await tool(d, token, what, { project: 'pier', ...args }); assert.ok(r.status < 300, r.text); return r.json; };
 
 test('a chat asks it as a tool, and every chat is told to', async () => {
-  const out = await ask('loved_and_refused', { idea: 'The film opens with a radio in a window.' });
+  const out = await ask('taste', { idea: 'The film opens with a radio in a window.' });
   assert.deepEqual([out.project, out.where, ids(out.build_it_like)], ['pier', 'opening', [now.radio]]);
-  const r = await tool(d, token, 'loved_and_refused', { project: 'pier' });
+  const r = await tool(d, token, 'taste', { project: 'pier' });
   assert.equal(r.status, 422);
   assert.equal(r.json.problems[0].field, 'idea');
 });
@@ -231,8 +231,8 @@ test('the brief tells a no by the reason it has in common with others, and not a
   const rule = (await ask('relay', { verdicts: [{ text: 'never put a clock on the screen', verdict: 'rule' }] })).items[0].id;
   const alone = (await ask('relay', { verdicts: [{ text: 'no balloons', verdict: 'no' }] })).items[0].id;
   const b = await ask('brief', {});
-  const told = b.loved_and_turned_down;
-  assert.match(told.ask_first, /ask loved_and_refused \{"project": "pier"/);
+  const told = b.taste;
+  assert.match(told.ask_first, /ask taste \{"project": "pier"/);
   assert.deepEqual(told.places.map((x) => x.where), ['opening', 'change', 'ending']);
   const standing = ids(b.standing);
   assert.ok(standing.includes(rule) && standing.includes(alone), 'a rule, and a no that stands alone, are told as ever');
@@ -242,14 +242,14 @@ test('the brief tells a no by the reason it has in common with others, and not a
   assert.deepEqual(told.places.flatMap((x) => x.not.flatMap((n) => n.of)).sort(), [...now.noes, ...now.ends].sort());
 });
 
-test('a version begun and a question put to them carry what they loved and turned down that is like it', async () => {
+test('a version begun and a question put to them carry what they liked and turned down that is like it', async () => {
   const out = await tryPart(film.root, { part: 'Start', name: 'window', why: 'The film opens with a radio behind a window.', store: d.store, project: 'pier' });
-  assert.deepEqual(out.loved_and_refused, [`They loved ${now.radio} "The Radio", an opening. What makes it work: "${WORKS}"`]);
-  assert.ok(out.line.includes(out.loved_and_refused[0]), out.line);
+  assert.deepEqual(out.taste, [`They liked ${now.radio} "The Radio", an opening. What makes it work: "${WORKS}"`]);
+  assert.ok(out.line.includes(out.taste[0]), out.line);
   const q = 'Which ending shall it be?';
   const post = await ask('board_post', { kind: 'decision', title: q, key: q, made: { how: 'written', basis: 'judged' }, detail: { type: 'logistics', question: q, options: [{ id: 'a', label: 'One face in the last light', blurb: 'her alone' }, { id: 'b', label: 'The empty pier', blurb: 'nobody' }] } });
-  assert.deepEqual(post.loved_and_refused, [`They turned down 2 like it: "${FLAT}"`]);
+  assert.deepEqual(post.taste, [`They turned down 2 like it: "${FLAT}"`]);
   // Of an idea that is near nothing they judged no word is said.
   const other = await tryPart(film.root, { part: 'Town', name: 'rain', why: 'Rain on the roofs, so that it smells of water.', store: d.store, project: 'pier' });
-  assert.equal(other.loved_and_refused, undefined);
+  assert.equal(other.taste, undefined);
 });

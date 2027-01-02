@@ -1,4 +1,4 @@
-// A copy of each place of a film that they loved or turned down (places.mjs), and of what they keep for all their films (loved.mjs): a small
+// A copy of each place of a film that they liked or turned down (places.mjs), and of what they keep for all their films (loved.mjs): a small
 // movie of it with its sound, its pictures on one sheet, and what was measured in it (place-shape.mjs). It is made as soon as the words are
 // there, since a film is rendered anew and the one they spoke of goes: so the place still plays, and can still be built from, when its film
 // is gone. Each lies in a folder of its own in cut0's data, named by its film, its movie and its seconds, so a place that is written down anew

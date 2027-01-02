@@ -500,7 +500,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck,
         if (!identityRow(identity)) c.fail('identity', 'a look book reference names its identity, or a placed work ("project").');
       }
       const given = ['asset', 'url', 'uses', 'place'].filter((k) => a[k] !== undefined);
-      if (given.length !== 1) c.fail('asset', 'a reference is one of: "asset" (an asset id), "url" (where it is online), "uses" (a reference from the swipe file or look book) or "place" (a place of this film that the person loved or turned down).');
+      if (given.length !== 1) c.fail('asset', 'a reference is one of: "asset" (an asset id), "url" (where it is online), "uses" (a reference from the swipe file or look book) or "place" (a place of this film that the person liked or turned down).');
       let used = null;
       if (a.asset !== undefined && !(typeof a.asset === 'string' && get('SELECT id FROM assets WHERE id = ?', a.asset))) c.fail('asset', `asset ${JSON.stringify(a.asset)} is not known to cut0.`);
       if (a.url !== undefined && !(typeof a.url === 'string' && URL_RE.test(a.url))) c.fail('url', 'url is an http or https address.');
@@ -709,7 +709,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck,
     return {
       person: records('reference', "AND level = 'person' AND status = 'standing'"),
       identity: identity ? records('reference', "AND level = 'identity' AND identity = ? AND status = 'standing'", identity) : [],
-      // A place of the film itself is told where what they love and turn down is (like-before.mjs).
+      // A place of the film itself is told where what they like and turn down is (like-before.mjs).
       work: records('reference', "AND level = 'work' AND project = ? AND status = 'standing' AND json_extract(data, '$.place') IS NULL", project),
     };
   }
