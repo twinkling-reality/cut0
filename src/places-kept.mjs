@@ -2,8 +2,9 @@
 // they keep for all their films, and each movie they were sent (tries.mjs), a few seconds after the words are in the log, and once after the start.
 //
 // One is made at a time, behind the gate for heavy work and after all else that waits. What cannot be made now, as its movie is not there, is
-// looked for again at the next start and when something new is said; one that was stopped for somebody who waits, and what comes after it, a
-// minute later. A place they like never goes by itself; of those turned down the oldest go where all of them take too much room.
+// looked for again at the next start and when something new is said. One that was stopped for somebody who waits comes again a minute later, after
+// the others; where that happens each time it is one of those that cannot be made now. A place they like never goes by itself; of those turned
+// down the oldest go where all of them take too much room.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
@@ -21,6 +22,7 @@ const LEFT_MS = 30 * 24 * 3600 * 1000;
 const WAIT_MS = 60000;
 // Why the gate stopped a job (heavy/gate.mjs) that is no fault of the job: it made room, or the Mac was short of memory.
 const NOT_ITS_OWN = new Set(['turn', 'mac']);
+const STOPS = 3;
 const KEY = /^[0-9a-f]{24}$/;
 
 const sizeOf = (dir) => { let n = 0; try { for (const f of fs.readdirSync(dir)) n += fs.statSync(path.join(dir, f)).size; } catch { /* gone meanwhile */ } return n; };
@@ -30,6 +32,7 @@ const sizeOf = (dir) => { let n = 0; try { for (const f of fs.readdirSync(dir)) 
 export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGate, log = () => {}, made = () => {}, make = makePlaceCopy, now = () => Date.now(), keptBytes = KEPT_BYTES, afterMs = AFTER_MS, waitMs = WAIT_MS }) {
   const dir = path.join(dataDir, 'places');
   const failed = new Map(); // key -> when, in this run
+  const stopped = new Map(); // key -> how often it had to make room, in this run
   const stop = new AbortController();
   const faults = new Map(); // project -> what was said of it last, where its places could not be read
   let seen = null; let timer = null; let busy = null; let first = true; let begun = false;
@@ -97,14 +100,17 @@ export function createPlaceCopies({ store, dataDir, tries = null, heavy = openGa
   async function all() {
     const list = await wanted();
     let n = 0;
-    for (const x of list) {
+    const stops = (x) => stopped.get(x.key) ?? 0;
+    for (const x of list.toSorted((a, b) => stops(a) - stops(b))) {
       if (stop.signal.aborted) return n;
       if (now() - (failed.get(x.key) ?? -Infinity) < AGAIN_MS) continue;
       await breathe();
       try { if (await one(x)) { n++; made(x); } } catch (e) {
         if (stop.signal.aborted) return n;
         // Stopped, and not by what it took itself: its turn comes again with the next look, which is a whole one.
-        if (e?.over ? NOT_ITS_OWN.has(e.over.why) : e?.name === 'AbortError') { seen = null; soon(waitMs); return n; }
+        const made_room = e?.over ? NOT_ITS_OWN.has(e.over.why) : e?.name === 'AbortError';
+        if (made_room) stopped.set(x.key, stops(x) + 1);
+        if (made_room && stops(x) < STOPS) { seen = null; soon(waitMs); return n; }
         failed.set(x.key, now());
         log(`a place of ${x.project} could not be kept: ${short(e)}`);
       }

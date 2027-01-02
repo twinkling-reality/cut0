@@ -144,7 +144,21 @@ test('what was stopped for somebody who waits is made a little later with all th
   assert.equal(asked.length, 0, 'not before cut0 has its start behind it');
   keeper.begin(5);
   await waitFor(() => copies.length === 4, { timeoutMs: 10000 });
-  assert.deepEqual([copies, said], [[5, 4, 2, 1].map((n) => `tries/try-${n}.mp4`), ['a place of harbour could not be kept: stopped: memory']]);
+  assert.deepEqual([copies, said], [[5, 3, 1, 4].map((n) => `tries/try-${n}.mp4`), ['a place of harbour could not be kept: stopped: memory']]);
+});
+
+test('one that has to make room each time comes after the others, and is left after a few times', async (t) => {
+  for (const why of ['mac', 'turn']) {
+    const f = made(t); const tries = sentToo(f, 4); const said = []; const begun = [];
+    // The newest of them comes first, and never gets through.
+    const make = async (movie, to, o) => { begun.push(o.more.in_file); if (o.more.in_file === 'tries/try-4.mp4') throw Object.assign(new Error(`stopped: ${why}`), { over: { why } }); return bare(movie, to, o); };
+    const keeper = createPlaceCopies({ store: f.store, dataDir: f.dataDir, tries, make, log: (l) => said.push(l), afterMs: 5, waitMs: 5 });
+    t.after(() => keeper.close());
+    keeper.begin(5);
+    await waitFor(() => said.length === 1, { timeoutMs: 10000 });
+    await new Promise((r) => { setTimeout(r, 60); });
+    assert.deepEqual([begun, said], [[4, 3, 2, 1, 4, 4].map((n) => `tries/try-${n}.mp4`), [`a place of harbour could not be kept: stopped: ${why}`]]);
+  }
 });
 
 test('a film whose folder is away keeps its copies, however long it is, and what was taken back goes once its movie is there', async (t) => {
