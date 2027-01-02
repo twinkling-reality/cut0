@@ -23,7 +23,7 @@ import { wroteOfClip } from './happenings.mjs';
 import { spokenIn } from './known.mjs';
 import { NO_SONGS, STRANGE } from './problems-songs.mjs';
 import { madeOutside, rowsOfPart } from './sent-films.mjs';
-import { levelIn } from './song-cutter.mjs';
+import { hushedAt, levelIn } from './song-cutter.mjs';
 
 const GAP_S = 0.3; // a shorter one is not heard as one, and a song that goes on so soon from another second of it only jumps
 const HIT_S = 0.15; // so near to a full hit a song comes in on it
@@ -60,10 +60,11 @@ function lastSound(x, song) {
   for (let i = Math.round(b / h.step) - 1; i * h.step > a; i--) { const s = i * h.step; const l = levelIn(h, s, s + h.step); if (l === null || l >= NO_NOTE) return all - s - h.step < h.step ? x.heard_to_s : x.heard_from_s + (s + h.step - a) / x.speed; }
   return x.heard_to_s;
 }
-// Every place where another song begins, or the same one after a while: { run, t: its first note, row_s: where its row begins, before: what played last, left: its last sound }.
+// Every place where another song begins, or the same one after a while. A file cut0 has no song of that begins and ends while a song plays on is laid over that one, and takes
+// nothing's place. { run, t: its first note, row_s: where its row begins, before: what played last, left: its last sound }.
 function turnsOf(runs, known) {
   return runs.flatMap((run) => {
-    const row_s = run[0].heard_from_s; const before = runs.filter((r) => r !== run && r[0].heard_from_s < row_s).map(byEnd).sort((a, b) => b.heard_to_s - a.heard_to_s)[0]; if (!before) return [];
+    const row_s = run[0].heard_from_s; const before = runs.filter((r) => r !== run && r[0].heard_from_s < row_s).map(byEnd).sort((a, b) => b.heard_to_s - a.heard_to_s)[0]; if (!before || (run[0].asset.startsWith(STRANGE) && byEnd(run).heard_to_s <= before.heard_to_s)) return [];
     return [{ run, t: firstNote(run[0], known.get(run[0].asset)), row_s, before, left: lastSound(before, known.get(before.asset)) }];
   });
 }
@@ -88,6 +89,7 @@ function endOf(song, t) {
   if (!song?.cutter) return { how: 'not known' }; const { from_s, seconds, can_stop: stops, singing: { known, lines } } = song.cutter; const own = stops.find((x) => x.why === 'its own end');
   if (t >= from_s + seconds - END_S || (own && t >= Math.min(own.at_s - END_S, (own.last_struck_s ?? own.at_s) - STOP_S))) return { how: 'end', ...(own?.last_struck_s && t < own.at_s - END_S ? { struck_s: r1(Math.max(0, t - own.last_struck_s)) } : {}) };
   const stop = stops.filter((x) => x !== own && Math.abs(x.at_s - t) <= STOP_S).sort((a, b) => Math.abs(a.at_s - t) - Math.abs(b.at_s - t))[0]; if (stop) return { how: 'stop', why: stop.why, sure: stop.sure };
+  const hush = song.heard ? hushedAt(song.heard, t) : null; if (hush) return { how: 'stop', why: `it falls silent by itself ${hush.by_s} s before` };
   if (!known) return { how: 'not known' }; const line = lines.find((l) => t > l.from_s + IN_LINE_S && t < l.to_s - IN_LINE_S); if (line) return { how: 'in a line', from_s: line.from_s, to_s: line.to_s, sure: line.sure, ...(line.to_s - line.from_s > LONG_LINE_S ? { long: true } : {}) };
   const last = lines.findLast((l) => l.to_s <= t + IN_LINE_S); return last && t - last.to_s <= LINE_S ? { how: 'line over', by_s: r1(Math.max(0, t - last.to_s)), sure: last.end ?? last.sure } : { how: 'nowhere', ...(last ? { by_s: r1(t - last.to_s) } : {}) };
 }

@@ -43,6 +43,9 @@ test('how a song was left: at its own end, where it can stop, between lines, whe
   assert.equal(left(26.5), 'The old song was left between two lines (26.5 s of it): the last one was over 0.5 s before.');
   assert.equal(left(53), 'The old song did not end by itself: it was left at 53 s of it, where nothing of it ends and nobody has sung for 5 s.');
   assert.equal(left(40), 'The old song did not end by itself: it was left while somebody sings (40 s of it, and no pause was heard from 30 to 48 s).');
+  // Its map knows no stop at 52 s, but the whole band stops there and a last chord rings: it gets 20 dB quieter within a second, and comes back at 54.
+  const rings = song(); rings.heard.mix = rings.heard.mix.map((v, i) => (i * 0.05 < 52 || i * 0.05 >= 54 ? v : Math.max(-50, v - 20 * (i * 0.05 - 51.9)))); const at = (s) => all({ played: [plays('boats', 0, 10, s - 10), plays('street', 10, 30, 20)], known: new Map([...known, ['boats', rings]]) })[0].split('\n').find((l) => l.startsWith('The old song'));
+  assert.match(at(53.9), /^The old song ended by itself, at a place where it can stop \(53\.9 s of it\): it falls silent by itself 1\.[345] s before\.$/); assert.match(at(51.8), /^The old song did not end by itself: it was left at 51\.8 s of it, where nothing of it ends/); assert.match(at(55), /^The old song did not end by itself/, 'it has come back');
   // What its list does not say is not taken for a cut, and a fade that was heard is said.
   assert.match(left(40, { fades_known: false }), /\. Whether it is faded there is not in the list\.$/); assert.match(left(40, { fades_known: false, fade_measured: true }), /\. No fade is heard there\.$/);
   assert.match(left(53, { fades_known: false, fade_measured: true, fades_out: true }), /for 5 s, and the film goes down there, so it is faded out\.$/); assert.match(left(53, { fades_out: true }), /for 5 s, and it is faded out\.$/);
@@ -54,6 +57,8 @@ test('no gap, both at once, one picture over the change, and a song that comes b
   assert.deepEqual([one[1], one[2], one[3], one.at(-1)], ['No gap: it begins as the old song ends.', 'It comes in about as loud as the second before it: -20 to -20.4 LUFS.', 'It comes in on a full hit.', 'One picture stands over it: lamp.mov at 20.02 s. The nearest cut is 0.6 s after its first note.']);
   assert.equal(all({ played: [plays('boats', 0, 20, 30), plays('street', 18, 40, 30)], known, shots })[0].split('\n')[1], 'Both songs are heard for 2 s, 0:18.0 to 0:20.0.');
   const back = changesIn({ played: [plays('boats', 0, 20, 0), plays('boats', 25, 40, 30)], known }).changes; assert.equal(changeWords(back[0], names).head, '0:25.0, Paper Boats comes back'); assert.equal(back[0].gap_s, 5);
+  // A file cut0 has no song of that lies over a song for some seconds takes nothing's place. One that goes on when the song is over does.
+  const over = (to) => changesIn({ played: [plays('boats', 0, 20, 0), plays('unknown:less-singer.wav', 5, to, 0)], known }).changes.map((c) => c.song); assert.deepEqual(over(8), []); assert.deepEqual(over(24), ['unknown:less-singer.wav']);
   // From one second of it to another without a gap is no change. That the film gets much louder there is said.
   const jump = { played: [plays('boats', 0, 20, 0), plays('boats', 20, 40, 30)], known, loud: film([0, -30], [20, -18]) }; assert.deepEqual(changesIn(jump), { changes: [], inside: [{ at_s: 20, step_db: 12, jumps: true }] });
   assert.equal(changesTold(changesIn(jump))[0].says, '0:20.0: inside one song, where it jumps to another second of it, the film gets 12 dB louder.'); assert.deepEqual(changesIn({ ...jump, loud: film([0, -20], [20, -18]) }).inside, []);

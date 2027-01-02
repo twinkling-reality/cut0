@@ -6,6 +6,7 @@
 //                                a line of singing has end: 'likely' or 'perhaps' where its end is less sure than that somebody sings
 //   laterBy(map, d)              the same with every second later by d
 //   atSecond(map, t)             what comes after a second of it, and how soon
+//   hushedAt(heard, t)           whether it has fallen silent by itself by then
 //
 // Levels are RMS in dB, every 0.05 s, of the whole sound and of the voice taken out of it (AUSoundIsolation). Where this Mac
 // took no voice out, singing is only guessed at from what SoundAnalysis takes each second for, and says so. No word that is sung is
@@ -186,6 +187,13 @@ export function laterBy(map, d) {
 // How loud all of it is from a to b, in dB; null where that is not known.
 const levels = new WeakMap();
 export function levelIn(heard, a, b) { if (!levels.has(heard)) levels.set(heard, levelsOf(heard.mix, heard.step)); const l = levels.get(heard)(Math.max(0, a), b); return l === null ? null : r1(l); }
+// Whether by second t it has fallen silent by itself, as where the whole band stops and lets its last chord ring: { at_s, by_s }, where that began and how long before t,
+// or null. It is so much quieter than the loudest of the seconds before, and has been on its way there for a while.
+const HUSH = Object.freeze({ back_s: 4, down: 20, left: 12, least_s: 0.6 });
+export function hushedAt(heard, t) {
+  let loud = -Infinity; for (let s = Math.max(0, t - HUSH.back_s); s < t - 0.4; s += 0.2) loud = Math.max(loud, levelIn(heard, s, s + 0.4) ?? -Infinity); const is = levelIn(heard, t - 0.3, t); if (is === null || is > loud - HUSH.down) return null;
+  let s = t; while (s > t - HUSH.back_s && (levelIn(heard, s - 0.1, s) ?? loud) < loud - HUSH.left) s -= 0.1; return t - s >= HUSH.least_s ? { at_s: r1(s), by_s: r1(t - s) } : null;
+}
 
 export function atSecond(map, t) {
   const { singing: { lines, known }, full_hits: full, holes, can_stop: stops } = map; const next = (list, of) => { const x = list.find((y) => of(y) > t + 1e-6); return x ? { at_s: of(x), in_s: r2(of(x) - t), sure: x.sure } : null; };

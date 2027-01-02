@@ -15,7 +15,7 @@ import { isMusicRow } from './edit-table.mjs';
 import { loudIn } from './film-sound.mjs';
 import { markAt, marksOf } from './loudness-marks.mjs';
 import { madeOutside, rowsOfPart } from './sent-films.mjs';
-import { clearNear, levelIn } from './song-cutter.mjs';
+import { clearNear, hushedAt, levelIn } from './song-cutter.mjs';
 
 const HEARD_DB = -30; // a song this far down is under everything else, and nobody hears where it is cut
 const FADES_S = 1.2; // over so long, or a bar, a song is faded and not cut
@@ -80,7 +80,7 @@ export function songProblems(tl, { songs, played, known, waits }) {
       const n = known.get(follows.asset); const t = follows.heard_from_s; const [was, is] = [levelIn(s.heard, sb - 3, sb), n && levelIn(n.heard, follows.src(t), follows.src(t) + 4)];
       if (was !== null && is !== null && n) { const down = was + x.gain(b - 1) - (is + follows.gain(t + 1)); if (down >= DOWN_DB) { const full = nearest(n.cutter.full_hits, follows.src(t), (h) => h.at_s); say('song_enters_quiet', t, `${jumps ? 'The song goes on' : 'The next song comes in'} ${r1(down)} dB quieter than what was heard right before it.${full === undefined ? ' It has no second at which the full band is known to come in.' : ` Its full band is in from ${r2(full)} s of the song, and this begins at ${r2(follows.src(t))} s.`}`, [...new Set([x.asset, follows.asset])]); } }
     }
-    if (x.fades_known && !x.fades_out && !out && !jumps && !follows) { const stop = nearest(s.cutter.can_stop, sb, (y) => (Math.abs((y.last_struck_s ?? y.at_s) - sb) < Math.abs(y.at_s - sb) ? y.last_struck_s : y.at_s)); const ended = sb >= s.cutter.from_s + s.cutter.seconds - ENDS_S; if (!ended && (stop === undefined || Math.abs(stop - sb) > ENDS_S)) say('song_stops_anywhere', b, `The song stops at ${r2(sb)} s of it, where nothing of it ends, and it is not faded.${stop === undefined ? '' : ` The nearest place it can stop is ${inCut(x, stop, b)}.`}`, [x.asset]); }
+    if (x.fades_known && !x.fades_out && !out && !jumps && !follows) { const stop = nearest(s.cutter.can_stop, sb, (y) => (Math.abs((y.last_struck_s ?? y.at_s) - sb) < Math.abs(y.at_s - sb) ? y.last_struck_s : y.at_s)); const ended = sb >= s.cutter.from_s + s.cutter.seconds - ENDS_S; if (!ended && (stop === undefined || Math.abs(stop - sb) > ENDS_S) && !hushedAt(s.heard, sb)) say('song_stops_anywhere', b, `The song stops at ${r2(sb)} s of it, where nothing of it ends, and it is not faded.${stop === undefined ? '' : ` The nearest place it can stop is ${inCut(x, stop, b)}.`}`, [x.asset]); }
   });
   found.sort((p, q) => p.at_s - q.at_s);
   const gone = [...waits].filter((id) => id.startsWith('new:') || songs.some((s) => s.ref === id)).length; const vague = [...known.values()].filter((s) => !s.cutter.singing.known).length; const strange = [...waits].filter((id) => id.startsWith(STRANGE)).length; const why = [strange ? `cut0 has no file of ${strange} of its songs, so nothing is known of ${strange === 1 ? 'it' : 'them'}` : null, gone ? `${gone} of its songs ${gone === 1 ? 'was' : 'were'} not listened to yet: ask again in half a minute` : null, vague ? `whether somebody sings in ${vague} of its songs is not known` : null].filter(Boolean);
