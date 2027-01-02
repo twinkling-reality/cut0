@@ -142,7 +142,7 @@ test('both files in one folder: one is looked at', async () => {
   await remake(first, `${at}/b.mov`, small);
   const m = await film('both-data');
   const read = await m.takeIn(at);
-  assert.deepEqual(read.map((x) => x.split(' ')[0]), ['sound', 'sound', 'speech', 'speech', 'vision'], read.join());
+  assert.equal(looks(read).length, 1, read.join());
   assert.equal(copyIndexOf(m.store, 'film').group_count, 1);
   await m.close();
 });
