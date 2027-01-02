@@ -8,7 +8,7 @@ import { pullsOf } from '../pulls.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { answerOf } from '../asks-out.mjs';
-import { answerTo } from '../moments-said.mjs';
+import { answerTo, unsureIn } from '../moments-said.mjs';
 import { askLine, outgrown, plainYes, suggestionsIn, takenBySaying } from '../learned.mjs';
 import { OWNER_READER } from '../continuity/context.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
@@ -54,15 +54,18 @@ const outOf = (at) => ({ film: at.film, clock: at.clock, part: at.part, shot: at
 // A note with a time (t) is placed on its shot, and said back so that the person can put it right. What they said
 // counts at once: a yes keeps the shot, a lock the stretch as it is, a reversal lets it go.
 const pressed = (c) => !c.said?.includes(c.id);
-function saidBack(at, kind, held, { lock = null, let_go = null, sound = null } = {}) {
+const thingAt = (at) => `${at.name} at ${at.clock} in ${at.film}`;
+const orElse = (at) => (at.or ? ` (or ${at.or.name}: a cut falls in that second)` : '');
+function saidBack(at, kind, held, { lock = null, let_go = null, sound = null, settled = false } = {}) {
   const name = at.edge ? `at the edge of ${at.edge}` : at.name;
   const then = sound ? `, the sound of it may be another from ${sound}, and all else they said not to touch stays: its pictures, and the rest of its sound`
     : lock ? (lock.cannot ? `, noted, but cut0 cannot watch over it: ${lock.cannot}` : ', not to be touched: it stays whole, as it is there')
     : kind === 'pick' ? (at.range ? ', kept' : `, noted, but cut0 cannot watch over that shot: ${at.why}`)
     : let_go?.length ? `, may be changed again${let_go.some((p) => parseNoteOrigin(p.origin)?.until !== undefined) ? ', with the rest of the stretch they said not to touch' : ''}${held.some(pressed) ? ', and still kept: they pressed Keep in cut0' : ''}`
+    : kind === 'reversal' && settled && !held.length ? ', and nothing is settled of it any more'
     : kind === 'reversal' ? `, not kept any more${held.some((c) => c.of > 1) ? ', with the rest of the stretch they kept it in' : ''}`
       : held.length ? ', noted, and still kept' : ', noted';
-  return `${at.clock}: ${name}${at.or ? ` (or ${at.or.name}: a cut falls in that second)` : ''}${then}`;
+  return `${at.clock}: ${name}${orElse(at)}${then}`;
 }
 
 // What a verdict says of a place by its id, or of a place of another film by that film's name (place-said.mjs): { v, p, kept, answer, film,
@@ -124,7 +127,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     const unsure = String(v.verdict ?? '').toLowerCase() === 'unsure';
     if (v.clip === undefined) {
       if (moment) throw new Refusal({ field: `verdicts[${i}].${moment}`, fix: 'in and out go with clip, the clip they are seconds of. A time in a cut they were sent is t.' });
-      if (unsure) throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'unsure is what they say of a single moment you showed them: give its clip, in and out. Of anything else, pass their words on as a note.' });
+      if (unsure && !given('t')) throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'unsure is what they say of a single moment: give t, its time in a cut they were sent, or the clip you showed them with in and out. Of anything else, pass their words on as a note.' });
       return null;
     }
     const also = ['t', 'origin'].find(given);
@@ -137,6 +140,18 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   // Every time is placed before anything is written: one that points past the end refuses them all.
   const places = verdicts.map((v, i) => (v && typeof v === 'object' && v.t !== undefined && v.t !== null
     ? placeNote(store, project, { film: v.version ?? defaultVersion ?? null, t: v.t, field: `verdicts[${i}].t` }) : null));
+  // Not being sure about a time of a cut is of the clip as it plays there, so that they are asked again wherever a later cut has it
+  // (moments-said.mjs). Of a stretch over several shots, and of a place that plays no clip, their words are a note.
+  const wordOf = (i) => String(verdicts[i]?.verdict ?? '').toLowerCase();
+  places.forEach((at, i) => {
+    const range = at?.shots?.length > 1 ? null : at?.range;
+    if (!range || wordOf(i) !== 'unsure' || store.getAsset(range.asset)?.type === 'image') return;
+    const x = answerTo(store, project, { verdict: 'unsure', clip: range.asset, in: range.in_s, out: range.out_s }, 'note', { called: `${thingAt(at)}${orElse(at)}` });
+    if (x.fix) throw new Refusal({ field: `verdicts[${i}].t`, fix: x.fix });
+    clips[i] = x;
+  });
+  // And what they were not sure about there, which a yes, a no or a reversal at its place settles.
+  const open = places.map((at, i) => (at && ['pick', 'rejection', 'reversal'].includes(KIND_MAP[wordOf(i)]) ? [...new Set((at.shots ?? [at]).flatMap((x) => (x.range ? unsureIn(store, project, x.range) : [])))] : []));
   // The kept shots a note is about. Letting go takes back what was said in the chat, never what they pressed.
   const all = places.some((at) => at?.range || at?.shots) ? keptShots(store, project) : [];
   const held = places.map((at) => [...new Set((at?.shots ?? [at]).flatMap((x) => (x?.range ? keptOver(store, project, x.range, { all }) : [])))]);
@@ -150,7 +165,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const all_kept = () => (all.length ? all : keptShots(store, project));
   verdicts.forEach((v, i) => {
     const at = places[i];
-    if (String(v?.verdict ?? '').toLowerCase() !== 'reversal' || !at || free[i].length || held[i].length) return;
+    if (String(v?.verdict ?? '').toLowerCase() !== 'reversal' || !at || free[i].length || held[i].length || open[i].length) return;
     const near = besidePlace(store, project, at, EDGE_S).map((x) => ({ x, free: stretchesOf(store).over(project, x.origin), held: x.range ? keptOver(store, project, x.range, { all: all_kept() }) : [] })).filter((n) => n.free.length || n.held.length);
     const which = (n) => (n.free.length ? stretchesOf(store).clockIn(project, n.free[0].id, at.film) ?? n.x.name : n.x.name);
     const other = near.find((n) => which(n) !== which(near[0]) && n.x.by_s - near[0].x.by_s <= 1.001);
@@ -173,7 +188,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const lets = verdicts.map((v, i) => {
     if (!v || typeof v !== 'object' || String(v.verdict).toLowerCase() !== 'reversal' || !places[i] || sounds[i]) return null;
     const theirs = held[i].some(pressed);
-    if (free[i].length || (held[i].length && !theirs)) return [...new Set([...free[i].map((p) => p.id), ...held[i].flatMap((c) => c.said ?? [])])];
+    if (free[i].length || open[i].length || (held[i].length && !theirs)) return [...new Set([...free[i].map((p) => p.id), ...held[i].flatMap((c) => c.said ?? []), ...open[i]])];
     throw new Refusal({ field: `verdicts[${i}].t`, fix: theirs ? `they kept ${places[i].name} in cut0 itself, so only they can stop keeping it, there, on the Film page.` : `nothing is kept at ${places[i].clock} in ${places[i].film}, or within ${EDGE_S} s of it. Ask which moment they mean.` });
   });
   // Said already: the same words, with the same answer, at the same time.
@@ -238,11 +253,11 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     const ver = at?.film ?? v.version ?? defaultVersion ?? null;
     const of = clips[i];
     const there = meant[i].there ?? null;
-    const thing = at ? `${at.name} at ${at.clock} in ${at.film}` : of?.thing ?? (meant[i].p || meant[i].kept ? calledPlace(meant[i]) : there ? `${calledPlace({ p: there })}, of another film of theirs` : null);
+    const thing = at ? thingAt(at) : of?.thing ?? (meant[i].p || meant[i].kept ? calledPlace(meant[i]) : there ? `${calledPlace({ p: there })}, of another film of theirs` : null);
     if (at) {
       if (v.origin) throw new Refusal({ field: `verdicts[${i}].origin`, fix: 'leave origin out where t is given: cut0 writes it.' });
       // What is kept now is let go, however often they said so before.
-      const before = isStr(v.text) && !lets[i] && !sounds[i] ? said.get(project, kind, at.origin, v.text, locks[i] ? 1 : 0) : null;
+      const before = isStr(v.text) && !of && !lets[i] && !sounds[i] ? said.get(project, kind, at.origin, v.text, locks[i] ? 1 : 0) : null;
       if (before && (own || before.words === 'paraphrase')) {
         duplicates++;
         items.push({ id: before.id, kind: before.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, at: outOf(at), said_back: saidBack(at, before.kind, held[i], { lock: locks[i] }) });
@@ -251,7 +266,10 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     }
     const again = of && isStr(v.text) && kind !== 'reversal' ? said.get(project, kind, of.origin, v.text, 0) : null;
     // Said again after they had changed their mind, it is a new word.
-    if (again && (own || again.words === 'paraphrase') && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
+    if (again && (own || again.words === 'paraphrase') && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, ...(at ? { at: outOf(at) } : {}), said_back: of.said_back }); continue; }
+    // The same words, passed on as a note of that place before they could be this.
+    const noted = at && of && isStr(v.text) ? said.get(project, 'note', at.origin, v.text, 0) : null;
+    const ends = [...new Set([...of?.supersedes ?? [], ...lets[i] ?? instead, ...(sounds[i] ? [] : open[i]), ...(noted && store.getPrecedent(noted.id).voice === 'relayed' ? [noted.id] : [])])];
     // Said of a cut as a whole, it is about what they say, and not a choice of that cut.
     const what = thing || (sent.has(ver) && isStr(v.text) ? v.text : ver);
     const scene = v.scene ?? v.part ?? (v.scope === 'work' ? 'film' : undefined);
@@ -270,9 +288,9 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       ...(kind === 'rejection' ? { rejected: [{ option: String(what || v.kind_of || 'named item').slice(0, 280), reason: String(v.text || '').slice(0, 1500) }] } : {}),
       text: v.text,
       words_kind: wordsKind,
-      ...(of?.supersedes.length ? { supersedes: of.supersedes } : lets[i] ? { supersedes: lets[i] } : instead.length ? { supersedes: instead } : {}),
+      ...(ends.length ? { supersedes: ends } : {}),
       ...(Array.isArray(v.source) && v.source.length ? { source: v.source } : {}),
-      ...(at || of ? { origin: (at ?? of).origin } : v.origin ? { origin: v.origin } : sent.has(ver) ? { origin: ofCut(ver) } : {}),
+      ...(at || of ? { origin: (of ?? at).origin } : v.origin ? { origin: v.origin } : sent.has(ver) ? { origin: ofCut(ver) } : {}),
       ...(locks[i] ? { as_is: true } : {}),
       ...(sounds[i] ? { frees: 'sound' } : {}),
       ...(far ? { for_films: far } : {}),
@@ -288,7 +306,7 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     // What they like in another film and name here, and what they say is for all of them, goes along into every film.
     const kept = there && kind === 'pick' ? keepPlace(store, voice, meant[i].film, there, { more: [{ id: r.id, text: v.text, ...wording(v), ...(v.class && v.class !== 'D' ? { private: true } : {}) }] })
       : far === 'all' ? keepPlace(store, voice, project, placeMeant(store, project, r.id, { cuts }).p.id, { cuts }) : null;
-    items.push({ id: r.id, kind, scope, class: v.class ?? 'D', duplicate: r.duplicate, ...(kept ? { kept: kept.id, line: there ? `They mean ${calledPlace({ p: there })}: cut0://reference/${kept.id} has what makes it work and how it was made, as far as anybody wrote it down. Show it to them, so that it is the one they mean.${unwritten(store, meant[i].film, kept.id, r.id)}` : `It goes along into all their films as ${kept.id}. They take it back under Taste.` } : {}), ...(of ? { clip: of.clip, said_back: of.said_back } : {}), ...(at ? { at: outOf(at), said_back: saidBack(at, kind, held[i], { lock: locks[i], let_go: free[i], sound: sounds[i] ? stretchesOf(store).clockIn(project, free[i][0].id, at.film, { origin: at.origin }) : null }) } : {}), ...(sounds[i] ? { frees: 'sound' } : {}) });
+    items.push({ id: r.id, kind, scope, class: v.class ?? 'D', duplicate: r.duplicate, ...(kept ? { kept: kept.id, line: there ? `They mean ${calledPlace({ p: there })}: cut0://reference/${kept.id} has what makes it work and how it was made, as far as anybody wrote it down. Show it to them, so that it is the one they mean.${unwritten(store, meant[i].film, kept.id, r.id)}` : `It goes along into all their films as ${kept.id}. They take it back under Taste.` } : {}), ...(of ? { clip: of.clip, said_back: of.said_back } : {}), ...(at ? { at: outOf(at), said_back: of?.said_back ?? saidBack(at, kind, held[i], { lock: locks[i], let_go: free[i], settled: open[i].length > 0, sound: sounds[i] ? stretchesOf(store).clockIn(project, free[i][0].id, at.film, { origin: at.origin }) : null }) } : {}), ...(sounds[i] ? { frees: 'sound' } : {}) });
   }
   // What of this goes against what they said before: for the agent alone.
   const pulls = items.flatMap((x, i) => {

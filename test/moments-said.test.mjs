@@ -16,7 +16,7 @@ import { withQos } from '../src/media.mjs';
 import { answersOf, momentLines, momentsIn, notesOn } from '../src/moments-said.mjs';
 import { ofMoment, ofUnsure } from '../src/note-origin.mjs';
 import { notesOfProject } from '../src/notes.mjs';
-import { DAEMON } from '../src/refusal.mjs';
+import { DAEMON, extractorActor } from '../src/refusal.mjs';
 import { readSentFilmTimeline } from '../src/sent-films.mjs';
 import { goesAgainst, keptAndTurnedDown } from '../src/stories-theirs.mjs';
 import { wishesOf } from '../src/undone.mjs';
@@ -60,10 +60,43 @@ test('what is no moment is said to be none, by its field', (t) => {
   assert.match(fix(f, of('b', 3, 14, 'no'), 'out'), /10 s long/);
   assert.match(fix(f, { ...of('a', 3, 9, 'yes'), clip: 'a00000000000000ff' }, 'clip'), /no clip of this film/);
   for (const verdict of ['correction', 'rule', 'lock']) assert.match(fix(f, of('a', 3, 9, verdict, 'words'), 'verdict'), /"yes".*"no".*"unsure".*"note"/);
-  assert.match(fix(f, { verdict: 'unsure', text: 'not sure about it' }, 'verdict'), /clip, in and out/);
+  assert.match(fix(f, { verdict: 'unsure', text: 'not sure about it' }, 'verdict'), /give t, .*in and out/);
   assert.match(fix(f, of('a', 3, 9, 'yes', 'yes', { t: '0:04' }), 't'), /leave t out/);
   assert.match(fix(f, of('a', 3, 9, 'reversal', 'forget that one'), 'verdict'), /said nothing/);
   assert.deepEqual([f.yes(), f.no()], [[], []]);
+});
+
+test('not being sure about a time of a cut is of the clip that plays there, wherever a later cut has it', (t) => {
+  const f = film(t); const at = (time, verdict, text, more = {}) => ({ t: time, verdict, text, ...more }); const SAID = 'I am not sure about this one';
+  const day = (...shots) => ({ Day: { shots }, Night: { shots: [['c', 0, 4]] } });
+  f.send('cut-1', day(['a', 3, 9], ['b', 1, 5]));
+  const r = f.relay(at('0:07', 'unsure', SAID));
+  assert.deepEqual(f.unsure(), [[B, 1, 5]]); assert.deepEqual(r.say_back, ['shot 2 in Day at 0:07 in cut-1: they are not sure, so ask again before a cut plays it']);
+  assert.deepEqual([r.items[0].clip, r.items[0].at.clock, r.items[0].at.shot, f.store.getPrecedent(r.items[0].id).context], [B, '0:07', 2, 'About shot 2 in Day at 0:07 in cut-1']);
+  assert.equal(notesOfProject(f.store, P).notes.length, 0, 'an answer, and nothing that waits for one');
+  assert.equal(f.relay(at('0:08', 'unsure', SAID)).duplicates, 1, 'of the same shot, a second later');
+  // A later cut that has most of it is told to ask, and one without it is not.
+  f.send('cut-2', day(['b', 2, 5], ['a', 3, 9])); assert.deepEqual(momentsIn(f.store, P, f.cut()).unsure.map((x) => [x.clip, x.shot, x.text]), [[B, 1, SAID]]);
+  // A yes, a no or a word taken back at its place, in whichever cut, settles it.
+  f.relay(at('0:01', 'yes', 'yes, it can stay')); assert.deepEqual([f.yes(), f.unsure()], [[[B, 2, 5]], []]);
+  f.relay(at('0:01', 'unsure', 'or can it')); assert.deepEqual([f.yes(), f.unsure()], [[], [[B, 2, 5]]]);
+  f.relay(at('0:02', 'no', 'no, take it out')); assert.deepEqual(f.unsure(), []);
+  f.relay(at('0:05', 'unsure', 'hm')); assert.deepEqual(f.unsure(), [[A, 3, 9]]);
+  assert.deepEqual(f.relay(at('0:05', 'reversal', 'forget that')).say_back, ['0:05: shot 2 in Day, and nothing is settled of it any more']); assert.deepEqual(f.unsure(), []);
+  f.send('cut-3', day(['a', 3, 9])); assert.deepEqual(momentsIn(f.store, P, f.cut()).unsure, []);
+});
+
+test('the same words as a note of that time give way to it, and where no one clip is meant they stay a note', (t) => {
+  const f = film(t); const notes = () => notesOfProject(f.store, P).notes.map((n) => n.text);
+  f.store.recordAsset(extractorActor('probe', P, 'test'), P, { id: clipId('p'), path: '/made/clip-p.jpg', type: 'image', probe: { width: 320, height: 180 } });
+  f.send('cut-1', { Day: { shots: [['a', 3, 9], ['b', 1, 5], ['p', 0, 3, { media: 'clip-p.jpg', file: '/made/clip-p.jpg' }]] } });
+  f.relay({ t: '0:02', verdict: 'note', text: 'not sure about this' }); assert.deepEqual([notes(), f.unsure()], [['not sure about this'], []]);
+  f.relay({ t: '0:02', verdict: 'unsure', text: 'not sure about this' }); assert.deepEqual([notes(), f.unsure()], [[], [[A, 3, 9]]]);
+  // Two shots, a photo: no clip whose seconds could be asked about.
+  const r = f.relay({ t: '0:01 to 0:09', verdict: 'unsure', text: 'not sure about these two' }, { t: '0:11', verdict: 'unsure', text: 'nor about the photo' });
+  assert.deepEqual(r.say_back, ['0:01 to 0:09: shots 1 to 2 in Day, noted', '0:11: shot 3 in Day, noted']); assert.deepEqual([notes(), f.unsure()], [['not sure about these two', 'nor about the photo'], [[A, 3, 9]]]);
+  // What they pressed themselves no agent takes back.
+  f.press({ op: 'keep', asset: B, in: 1, out: 5, moment: true }); assert.match(fix(f, { t: '0:07', verdict: 'unsure', text: 'hm' }, 't'), /so only they/);
 });
 
 test('the newest word on a moment holds, and one on a bit of it leaves the rest', (t) => {

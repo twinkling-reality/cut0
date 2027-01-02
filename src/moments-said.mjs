@@ -63,7 +63,8 @@ export function notesOn(store, project, reader = null) {
 const secondsOf = (x) => { try { return round6(seconds(x).toNumber()); } catch { return null; } };
 // As relay is given it (door-tools/relay-verdicts.mjs), like an answer for a whole clip (asks-out.mjs answerOf): what it is of and what it
 // takes the place of, or { field, fix }. holds: the ids of the same answer that stand, so that the same words again are no second one.
-export function answerTo(store, project, v, kind) {
+// called: what the moment is said back as, where they named it by its time in a cut.
+export function answerTo(store, project, v, kind, { called = null } = {}) {
   const bad = (field, fix) => ({ field, fix });
   const { clip } = v;
   if (!ASSET_ID.test(String(clip)) || !store.inProject(project, clip)) return bad('clip', 'that is no clip of this film: give its id, as show_footage and find give it, with in and out in seconds of it.');
@@ -77,7 +78,7 @@ export function answerTo(store, project, v, kind) {
   const length = store.getAsset(clip).duration;
   if (length > 0 && out_s > length + 0.1) return bad('out', `${clip} is ${round6(length)} s long: out is at most that.`);
 
-  const range = { asset: clip, in_s, out_s }; const words = of(range);
+  const range = { asset: clip, in_s, out_s }; const words = called ?? of(range);
   // Words that are no answer stand beside whatever they answered.
   if (says === 'note') return { clip, origin: ofMoment(clip, in_s, out_s), thing: words, supersedes: [], said_back: `${words}: noted` };
   const { canon, yes, no, unsure } = wordsOn(store, project, range);
@@ -98,6 +99,13 @@ export function answerTo(store, project, v, kind) {
     holds: idsOf({ yes, no, unsure }[says] ?? []),
     said_back: says === 'reversal' ? `nothing is settled of ${words} any more${ended.some((c) => c.of) ? ', nor of the rest of the stretch they said yes to with it' : ''}` : `${words}: ${{ yes: 'yes, kept for the film', no: 'no, left out of it', unsure: 'they are not sure, so ask again before a cut plays it' }[says]}${before}`,
   };
+}
+
+// The ids of what they said in the chat they are not sure about in a range of a clip, for a word of theirs on the place where a cut plays it.
+export function unsureIn(store, project, range) {
+  const said = momentsUnsure(store, project).filter((c) => !c.pressed); if (!said.length) return [];
+  const canon = keepsOf(store).canonOf(project);
+  return said.filter((c) => mostlyIn(canon, c, range)).flatMap((c) => c.said);
 }
 
 // ---------- what a cut does to them ----------

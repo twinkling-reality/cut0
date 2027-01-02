@@ -62,6 +62,10 @@ verdict `"reversal"` with its time. "You can change 0:22" ends a lock the same w
 [at that place](#when-a-cut-changes-what-you-said-not-to-touch). An agent can take back what you said in the chat, never a shot you kept by
 liking it on the Film page.
 
+"I am not sure about 3:20" is an answer of its own, `"unsure"` with that time. It belongs to the clip that plays there, so you are asked
+again when a later cut still has it, wherever that is. Your yes or no at its place settles it. Said of a stretch over several shots, or
+where no clip plays, it is a note.
+
 ## Yes or no to single moments, before there is a cut
 
 A whole cut is much to judge at once. Ask for a few moments first, "show me what you would open with", and answer each:
