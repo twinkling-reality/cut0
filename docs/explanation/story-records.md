@@ -351,8 +351,13 @@ a rule only when they say so.
 An agent asks `taste` with one sentence of what it is about to make (`src/like-before.mjs`). The answer has the places they liked that it can be
 built like, with what makes them work and what happens in them, and what it comes near of what they turned down. Noes an agent read one
 reason in stand there once, with that reason and how often it was said. Of the others the words that come back are told. How much stands
-behind it is said too: "Of endings in this film they turned down 16, said yes to 1, liked 2." Places are found by where they are in the film and by
-their words. No model is asked, and nothing is held up by it.
+behind it is said too: "Of endings in this film cut0 has 16 they turned down, 1 they said yes to and 2 they liked." It counts what was put into cut0. A yes
+that nobody passed on is not there, so it never says that they liked nothing. Places are found by where they are in the film and by their words. No
+model is asked, and nothing is held up by it.
+
+What they said without a yes or a no is in it under `also_said`. A no that says only how bad it was comes after all that say why, and a sentence written
+down twice is told and counted once. Praise of another film of theirs is no yes to this one. Where the film keeps its tries (`cut0.tries.json`), `tried` has how many were made
+for that place and how they took them, the last one they liked, to hold the next one against, and the nearest of the others. A no then says of which try it was.
 
 Of each place they liked or turned down cut0 keeps a small copy, a few seconds after the words are in the log (`src/places-kept.mjs`), for a film is rendered anew
 and the one they spoke of goes. In that copy it measures what happens (`src/place-shape.mjs`): where the camera comes closer and how near it is at the end, where one picture

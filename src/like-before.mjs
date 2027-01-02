@@ -3,7 +3,9 @@
 // to be built like again, by what makes it work. What they turned down stands together where it is about the same thing, with the reason
 // where somebody understood it, and with the words that come back. It is found by the place in the film and by the words, with no model. It
 // decides nothing: how much stands behind it is said with it, and a reason an agent read out of their words is told as that, as is a
-// sentence an agent put for them (whose-words.mjs).
+// sentence an agent put for them (whose-words.mjs). What cut0 does not have, it says it does not have: a yes that nobody put in is none
+// here, and not one they never said. Where the film keeps its tries (tries.mjs), they are in it: how many were made for that place, the last
+// one they liked, to hold the next one against, and of which one a sentence was said.
 //
 //   likeBefore(store, project, { idea, where, film }, { reader, cuts, quoted })    the answer of the tool (TASTE_TOOL below)
 //   inShort(store, project, { reader })                                            the same of a whole film, by its places, for a brief
@@ -24,6 +26,8 @@ import { measuredIn, placeCopy } from './place-copies.mjs';
 import { filmMeant, placeThere } from './place-said.mjs';
 import { cutsOf, placeClock, placesOf } from './places.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
+import { inferProjectRoot } from './sent-films.mjs';
+import { readTries, saidHere, triesWritten, whereOfTry } from './tries.mjs';
 import { themes } from './turned-down.mjs';
 import { WHERE, WHERE_WORDS, likeWord, whereAsked, whereSaid } from './where-in-film.mjs';
 import { bothOf, theirs, wording } from './whose-words.mjs';
@@ -31,7 +35,7 @@ import { bothOf, theirs, wording } from './whose-words.mjs';
 export const TASTE_TOOL = {
   name: 'taste', title: 'What they liked and turned down that is like it',
   description: 'Ask before you make something: an opening, a title, the change from one part to the next, an ending, a scene of your own, a whole cut. idea is one sentence of what you are about to make. '
-    + 'You get what this person liked that it can be built like, with what makes it work and what happens in it; what they turned down that it comes close to, with their reason and the words that come back; and how much stands behind it. '
+    + 'You get what this person liked that it can be built like, with what makes it work and what happens in it; what they turned down that it comes close to, with their reason and the words that come back; what was made for that place before and how they took it, where the film keeps its tries; and how much stands behind it. '
     + 'Where they name another film as the measure ("like in The harbour"), give that as film.',
   inputSchema: {
     type: 'object', required: ['project', 'idea'], additionalProperties: false,
@@ -44,7 +48,7 @@ export const TASTE_TOOL = {
   annotations: { readOnlyHint: true },
 };
 
-const MOST = Object.freeze({ like: 3, not: 4, quotes: 2, again: 3, rules: 3, letters: 220, measured: 6 });
+const MOST = Object.freeze({ like: 3, not: 4, quotes: 2, again: 3, rules: 3, also: 3, near: 2, newest: 2, letters: 220, measured: 6 });
 const MANY = Object.freeze({ opening: 'openings', change: 'changes from one part to the next', ending: 'endings', moment: 'single moments' });
 const cut = (t, most = MOST.letters) => (t.length > most ? `${t.slice(0, most - 3).trimEnd()}...` : t);
 const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -62,14 +66,19 @@ function judged(store, project, { reader, cuts }) {
   const text = (x) => [x.name, x.why, ...(x.steps ?? []).map((s) => s.what), ...x.said.map((w) => w.text)].filter(Boolean).join('. ');
   const items = places.filter((p) => !p.common).map((p) => ({ id: p.id, liked: p.liked, warm: p.liked && (!!p.why || p.said.some((w) => theirs(w) && praises(w.text))), wheres: [p.where], name: p.name ?? null, said: p.said, why: p.why ?? null, theirs: p.theirs ?? null, place: p, text: text(p), event: p.event, time: p.time }));
   const [rules, wishes] = [[], []];
+  const others = store.listProjects().filter((f) => f.id !== project).flatMap((f) => [f.title, f.id.replace(/-/g, ' ')]).map((t) => String(t ?? '').toLowerCase().trim()).filter((t) => t.length > 4);
+  const ofAnother = (t) => { const text = ` ${wordsOf(t).join(' ')} `; return others.some((o) => text.includes(` ${o} `)); };
+  const twice = (list, one) => list.some((x) => !x.place && x.said[0] && sameSaid(x.said[0].text, one.said[0].text));
   for (const p of store.listPrecedents({ project, status: 'standing' })) {
     if (had.has(p.id) || !ours(p) || parseOfPlace(p.origin) || !(reader.owner || reader.seen(project, p.class)) || parseMoment(p.origin) || /^clip:/.test(p.origin ?? '')) continue;
     const of = [p.words.text, ...(p.topics ?? []), p.kind_of, p.question, p.context].filter(Boolean).join('. ');
-    const one = { id: p.id, wheres: whereSaid(of), name: null, said: [{ id: p.id, kind: p.kind, text: p.words.text, ...wording(p), time: p.said_at ?? p.time }], why: null, place: null, text: of, event: Number(p.id.slice(1)), time: p.time };
+    const one = { id: p.id, wheres: whereSaid(of), name: null, said: [{ id: p.id, kind: p.kind, text: p.words.text, ...wording(p), time: p.said_at ?? p.time }], why: null, place: null, about: p.context ?? null, text: of, event: Number(p.id.slice(1)), time: p.time };
     if (['rule', 'correction'].includes(p.kind)) rules.push(one);
-    else if (p.kind === 'rejection') items.push({ ...one, liked: false });
-    else if (p.kind === 'pick' || (p.kind === 'note' && !p.question && theirs(one.said[0]) && onlyPraises(p.words.text))) items.push({ ...one, liked: true, warm: theirs(one.said[0]) && praises(p.words.text) });
-    else if (p.kind === 'note' && !p.question) wishes.push(one);
+    else if (p.kind === 'rejection') { if (!twice(items, one)) items.push({ ...one, liked: false }); }
+    // What they say of another film of theirs is no yes to this one.
+    else if (['pick', 'note'].includes(p.kind) && ofAnother(p.words.text) && !p.origin) wishes.push(one);
+    else if (p.kind === 'pick' || (p.kind === 'note' && !p.question && theirs(one.said[0]) && onlyPraises(p.words.text))) { if (!twice(items, one)) items.push({ ...one, liked: true, warm: theirs(one.said[0]) && praises(p.words.text) }); }
+    else if (['note', 'ask'].includes(p.kind) && !p.question && !twice(wishes, one)) wishes.push(one);
   }
   return { items, rules, wishes, readings: places.filter((p) => p.common) };
 }
@@ -83,16 +92,33 @@ const saidIn = (said, tell, most = MOST.quotes) => { const { own, put } = bothOf
 const ENDS = new Set('a an the and or but of to in on at for with as is are was were be been it its it\'s this that these those i you we they he she my your our so very really just like there here then also still even down done what why how when where who anything something nothing'.split(' '));
 // Words that say no and not why, and the names of the places themselves.
 const BARE = new Set('no not never none nope dont doesnt didnt isnt arent wasnt cant wont don\'t doesn\'t didn\'t isn\'t can\'t won\'t bad worse worst terrible awful horrible hate hated sucks trash garbage wrong shit shitty bullshit dogshit crap fuck fucking damn wtf idk good better best great love loved nice okay fine understand know think mean said say ask again idea turned answer'.split(' '));
+// And those that stand in any sentence about a film.
+const EMPTY = new Set('know knew understand get got sense make makes making made type kind sort way thing things stuff look looks looking see saw seen watch watched watching mean means say said says saying think want wanted need needs work works working worked doing done going goes went even again always literally actually honestly seriously please film films video videos movie clip clips part whole time new'.split(' '));
 const wordsOf = (t) => (String(t ?? '').toLowerCase().normalize('NFKC').replace(/[\u2018\u2019]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) ?? []);
 const rootOf = (w) => stem(w.length > 6 ? w.replace(/ly$/, '') : w);
+// Whether a sentence says anything of what it is about. "What is this? Terrible" does not, and a question put to the agent is none about the film.
+const ASKS_YOU = /^\s*(?:do|did|are|were|have|can|could|would|will) (?:you|u)\b/i;
+const TO_YOU = /\b(?:do|did|dont|don't|didnt|didn't|are|were|have|can|could|would|will|why|what|how)\b[^.!?]*\b(?:you|u|we)\b[^.!]*$/i;
+export function tells(text) {
+  const said = String(text ?? '').replace(/\(about [^)]*\)/gi, ' ').split(/(?<=[.!?\n])\s*/).filter((x) => !ASKS_YOU.test(x) && !(/\?\s*$/.test(x) && TO_YOU.test(x))).join(' ');
+  return wordsOf(said).some((w) => w.length > 2 && !/^\d+$/.test(w) && !STOP.has(w) && !ENDS.has(w) && !BARE.has(w) && !EMPTY.has(w) && !whereSaid(w).length);
+}
+// Whether two sentences are one that was written down twice, the second time with its typing put right or its end cut off.
+export function sameSaid(a, b) {
+  const [x, y] = [a, b].map((t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  if (x === y || (short.length > 11 && long.includes(short))) return true;
+  const [p, q] = [new Set(x.split(' ')), new Set(y.split(' '))].sort((m, n) => m.size - n.size);
+  return p.size > 5 && [...p].filter((w) => q.has(w)).length >= 0.7 * p.size;
+}
 const MOST_WORDS = 4;
 // How much more often they have to stand in these than in the rest of what the person says, for a word of every day comes back in all of it.
 const MORE = 2;
 // The words that stand in two and more of their sentences, the longest run of them, also where one is mistyped: [{ words, times, ids }],
 // what came back most first. items: [{ id, text }]; against: what else they said, which is no such sentence. A single word counts where
-// three of them have it. What they said twice letter for letter counts once.
+// three of them have it. What was written down twice counts once.
 export function comesBack(items, { most = MOST.again, against = [] } = {}) {
-  const once = (list) => [...new Map(list.map((x) => [x.text.toLowerCase().replace(/\s+/g, ' ').trim(), x])).values()];
+  const once = (list) => list.filter((x, i) => !list.slice(0, i).some((y) => sameSaid(x.text, y.text)));
   const parts = (text) => text.split(/[.!?;,:\n]+/).map(wordsOf).filter((w) => w.length);
   const lists = once(items).map((x) => ({ id: x.id, event: x.event ?? 0, parts: parts(x.text) }));
   const count = new Map();
@@ -124,8 +150,8 @@ export function comesBack(items, { most = MOST.again, against = [] } = {}) {
   for (const [k, r] of whole.sort(([, x], [, y]) => y.ids.size * (1 + y.n / 2) - x.ids.size * (1 + x.n / 2) || y.event - x.event)) {
     if (out.length === most) break;
     if (out.some((o) => o.key.split(' ').some((w) => k.split(' ').includes(w)))) continue;
-    // As most of them have it, and of those the shortest.
-    const [words] = [...r.as].sort((x, y) => y[1] - x[1] || x[0].length - y[0].length)[0];
+    // As most of them have it, and of those the longest: the shorter one may be a word that was not typed to its end.
+    const [words] = [...r.as].sort((x, y) => y[1] - x[1] || y[0].length - x[0].length)[0];
     out.push({ key: k, words, times: r.ids.size, ids: [...r.ids] });
   }
   return out.map(({ key: _, ...x }) => x);
@@ -143,7 +169,7 @@ function nearness(idea, items) {
 // The words of the idea that one has too, as the idea has them.
 const sharedWords = (idea, both) => [...new Set(wordsOf(idea).filter((w) => both.includes(themes(w)[0])))];
 
-export function likeBefore(store, project, { idea = '', where = null, film = null } = {}, { reader = OWNER_READER, cuts = cutsOf(store, project), quoted = (t) => `"${t}"` } = {}) {
+export function likeBefore(store, project, { idea = '', where = null, film = null } = {}, { reader = OWNER_READER, cuts = cutsOf(store, project), quoted = (t) => `"${t}"`, tries = undefined } = {}) {
   const at = where ?? whereAsked(idea);
   const { items, rules, readings, wishes } = judged(store, project, { reader, cuts });
   const kept = keptForAll(store).filter((r) => r.project !== project).map((r) => keptItem(store, r));
@@ -152,7 +178,9 @@ export function likeBefore(store, project, { idea = '', where = null, film = nul
   const fit = (x) => { const { both, n } = near(x); return { x, both, same: at ? x.wheres.includes(at) : false, n }; };
   // Of another place in the film one counts where it has more than one rare word of the idea.
   const fits = (f) => f.same || (at ? f.both.length > 1 : f.both.length > 0);
-  const score = (f) => (f.same ? 2 : 0) + Math.min(3, f.n) + (f.x.warm ? 2 : 0) + (f.x.why ? 0.5 : 0) + (f.x.place || f.x.told ? 0.5 : 0);
+  const made = triesHere(store, project, { reader, tries });
+  // One of which they said no more than that it is bad comes after all that say why.
+  const score = (f) => (f.x.liked || f.x.why || f.x.place || f.x.said.some((w) => tells(w.text)) ? 0 : -9) + (f.same ? 2 : 0) + Math.min(3, f.n) + (f.x.warm ? 2 : 0) + (f.x.why ? 0.5 : 0) + (f.x.place || f.x.told ? 0.5 : 0);
   const best = (list) => {
     const all = list.map(fit).filter(fits);
     // Of those only their words bring near, the ones that have nearly as much of it as the nearest.
@@ -163,22 +191,65 @@ export function likeBefore(store, project, { idea = '', where = null, film = nul
   const yes = best([...items.filter((x) => x.liked), ...kept]);
   const like = (yes.some((f) => f.x.warm) ? yes.filter((f) => f.x.warm) : yes).slice(0, MOST.like);
   const no = best(items.filter((x) => !x.liked));
-  const groups = together(no, readings, { at, idea });
+  const groups = together(no, readings, { at, idea, made });
+  const tried = triedBefore(made, { idea, at, told: new Set(groups.map((g) => g.try).filter(Boolean)) });
   const noes = items.filter((x) => !x.liked && of(x));
   const again = comesBack(words(noes), { against: words(items.filter((x) => x.liked), wishes) });
   // A rule that stands among what such a reading rests on is told with it.
   const inReading = new Set(readings.flatMap((r) => r.said.map((w) => w.id)));
   const holds = best(rules.filter((x) => !inReading.has(x.id))).filter((f) => f.same || f.both.length > 1).slice(0, MOST.rules);
+  const told = (t) => groups.some((g) => [...(g.they_said ?? []), ...(g.an_agent_put_it ?? [])].some((x) => sameSaid(x, t)));
+  // What they kept as a note, what they asked after what they told.
+  const also = best(wishes).filter((f) => (f.same || f.both.length > 1) && tells(f.x.said[0].text) && !told(f.x.said[0].text)).sort((a, b) => Number(/\?\s*$/.test(a.x.said[0].text)) - Number(/\?\s*$/.test(b.x.said[0].text))).slice(0, MOST.also);
   const there = film === null ? null : ofFilm(store, project, film, { idea, at, cuts });
   const out = {
     where: at, ...(there ? { in_that_film: there } : {}),
     build_it_like: like.map(({ x, both, same }) => ({ ...(x.told ?? tellLiked(x, measured(store, project, x.place))), ...(idea && both.length ? { shares: sharedWords(idea, both) } : {}), ...(same || !at ? {} : { of_another_place: true }) })),
     not_like: groups,
+    ...(tried ? { tried } : {}),
+    ...(also.length ? { also_said: also.map(({ x }) => ({ id: x.id, ...pieceOf(x, made), ...saidIn(x.said, (w) => `${cut(w.text)} (${day(w.time)})`) })) } : {}),
     comes_back: again.map(({ words, times: n, ids }) => ({ words, times: n, ids })),
     holds: holds.map(({ x }) => ({ id: x.id, rule: cut(x.said[0].text) })),
-    how_sure: howSure({ at, ...counted(items.filter(of)), like, no, idea }),
+    how_sure: howSure({ at, ...counted(items.filter(of)), like, no, idea, tried }),
   };
   return { ...out, line: lineOf(out, { quoted }) };
+}
+
+// ---------- what was made there before ----------
+
+// The movies they were sent of this film, as the list in its folder has them (tries.mjs), each with all they said of it and how they took it. An
+// answer that stands beside another one goes without: false.
+const TOOK = Object.freeze({ liked: 'liked', yes: 'let pass', partly: 'liked in part', no: 'turned down' });
+function triesHere(store, project, { reader, tries }) {
+  if (tries === false || !(reader.owner || reader.seen(project, 'D'))) return [];
+  let all = tries;
+  if (!all) { const root = inferProjectRoot(store, project); try { all = root && triesWritten(root) ? readTries(root).tries : []; } catch { all = []; } }
+  const here = all.length ? saidHere(store, project, { may: (cls) => reader.owner || reader.seen(project, cls) }) : null;
+  return all.map((t) => { const h = here.get(t.n); const said = [...t.said, ...(h?.said ?? [])]; return { t, where: whereOfTry(t), state: h?.took ?? t.answer ?? null, said, text: [t.idea, t.part, t.told, ...said.map((w) => w.text)].filter(Boolean).join('. ') }; });
+}
+const movieOf = (t) => { const f = t.files[0]; return `${f.file}${f.from_s ? `, from ${Math.floor(f.from_s / 60)}:${String(Math.floor(f.from_s % 60)).padStart(2, '0')}` : ''}`; };
+// Of which movie a sentence was, where the list has it among what they said of one; else as it was told with the sentence.
+function pieceOf(x, made) {
+  const of = x.place ? null : made.find((m) => m.said.some((w) => x.said.some((y) => sameSaid(w.text, y.text))));
+  return of ? { try: of.t.n, ...(of.t.idea ? { of: of.t.idea } : {}), movie: movieOf(of.t) } : x.about ? { of: cut(x.about, 120) } : {};
+}
+// The last one they liked there, to hold the next one against, and of the others those nearest the idea, then the newest.
+function triedBefore(made, { idea, at, told }) {
+  const its = made.filter((m) => !at || m.where === at);
+  if (!its.length) return null;
+  const tell = (m) => ({
+    try: m.t.n, ...(m.t.idea ? { of: m.t.idea } : {}), answer: TOOK[m.state] ?? 'not answered yet',
+    ...(m.said.length ? { they_said: telling(m.said.map((w) => ({ text: w.text, time: w.at ?? w.time })), idea).slice(0, MOST.quotes).map((w) => cut(w.text)) } : {}), movie: movieOf(m.t),
+  });
+  const liked = its.findLast((m) => m.state === 'liked') ?? its.findLast((m) => m.state === 'yes') ?? null;
+  const rest = its.filter((m) => m !== liked && !told.has(m.t.n));
+  const near = nearness(idea, its);
+  const close = rest.map((m) => ({ m, ...near(m) })).filter((x) => x.both.length > 1).sort((a, b) => b.n - a.n).slice(0, MOST.near).map((x) => x.m);
+  const count = (s) => its.filter((m) => m.state === s).length;
+  return {
+    how_many: its.length, liked: count('liked'), let_pass: count('yes'), liked_in_part: count('partly'), turned_down: count('no'),
+    ...(liked ? { last_liked: tell(liked) } : {}), before: [...close, ...rest.filter((m) => !close.includes(m)).slice(-MOST.newest)].map(tell),
+  };
 }
 
 // Whose words a reason is in.
@@ -209,7 +280,7 @@ function tellLiked(x, more = {}) {
   };
 }
 // Those turned down, the ones an agent read one reason in together, else each by itself, the nearest first.
-function together(fits, readings, { at, idea }) {
+function together(fits, readings, { at, idea, made }) {
   const out = [];
   const used = new Set();
   for (const f of fits) {
@@ -219,10 +290,10 @@ function together(fits, readings, { at, idea }) {
     const why = readings.find((r) => !r.liked && r.said.some((w) => ids.has(w.id)));
     const with_it = why ? fits.filter((o) => o.x.said.some((w) => why.said.some((y) => y.id === w.id))) : [f];
     for (const o of with_it) used.add(o.x.id);
-    const said = with_it.flatMap((o) => o.x.said).filter((w, i, l) => l.findIndex((y) => y.text.trim().toLowerCase() === w.text.trim().toLowerCase()) === i);
+    const said = with_it.flatMap((o) => o.x.said).filter((w, i, l) => l.findIndex((y) => sameSaid(y.text, w.text)) === i);
     const told = why || said.length > MOST.quotes ? telling(said, `${why?.why ?? ''}. ${idea}`) : said;
     out.push({
-      ids: with_it.map((o) => o.x.id), ...(f.x.name && !why ? { name: f.x.name } : {}), where: at && f.same ? at : f.x.wheres[0] ?? null, ...(f.both.length ? { shares: sharedWords(idea, f.both) } : {}), ...(why ? { because: why.why, ...whose(why.theirs), times: why.said.length } : f.x.why ? { because: f.x.why, read_by: 'an agent, not confirmed by them' } : {}),
+      ids: with_it.map((o) => o.x.id), ...(f.x.name && !why ? { name: f.x.name } : {}), ...(why ? {} : pieceOf(f.x, made)), where: at && f.same ? at : f.x.wheres[0] ?? null, ...(f.both.length ? { shares: sharedWords(idea, f.both) } : {}), ...(why ? { because: why.why, ...whose(why.theirs), times: why.said.length } : f.x.why ? { because: f.x.why, read_by: 'an agent, not confirmed by them' } : {}),
       ...saidIn(told, (w) => `${cut(w.text)} (${day(w.time)})`), ...(f.x.place ? { watch: `cut0 kit taste ${f.x.id}` } : {}),
     });
   }
@@ -250,23 +321,30 @@ function ofFilm(store, project, name, { idea, at, cuts }) {
 // ---------- in words ----------
 
 const counted = (list) => ({ turned_down: list.filter((x) => !x.liked).length, liked: list.filter((x) => x.warm).length, yes: list.filter((x) => x.liked && !x.warm).length });
-const countedLine = (n) => [`turned down ${n.turned_down}`, n.yes ? `said yes to ${n.yes}` : null, `liked ${n.liked || 'none'}`].filter(Boolean).join(', ');
-function howSure({ at, turned_down, liked, yes, like, no, idea }) {
-  const of = at ? MANY[at] : 'what was made';
-  const first = !liked && !yes && !turned_down ? `They judged no ${at ? MANY[at] : 'idea'} of this film yet.` : `Of ${of} in this film they ${countedLine({ turned_down, liked, yes })}.`;
+// Only what cut0 has: what they said of a piece and nobody put in, it does not know, so nothing here says that they liked nothing.
+const countedLine = (n) => { const all = [`${n.turned_down || 'none'} they turned down`, n.yes ? `${n.yes} they said yes to` : null, `${n.liked || 'none'} they liked`].filter(Boolean); return `cut0 has ${all.slice(0, -1).join(', ')} and ${all.at(-1)}`; };
+function howSure({ at, turned_down, liked, yes, like, no, idea, tried }) {
+  const open = tried ? tried.how_many - tried.liked - tried.let_pass - tried.liked_in_part - tried.turned_down : 0;
+  const first = tried ? `${tried.how_many === 1 ? 'One was' : `${tried.how_many} were`} made for ${at ? WHERE_WORDS[at] : 'this film'} before: ${[['liked', 'liked'], ['let_pass', 'let pass'], ['liked_in_part', 'liked in part'], ['turned_down', 'turned down']].filter(([k]) => tried[k]).map(([k, t]) => `${tried[k]} ${t}`).join(', ') || 'none answered yet'}${open && open < tried.how_many ? `, ${open} not answered` : ''}.`
+    : !liked && !yes && !turned_down ? `cut0 has no answer of theirs to ${at ? MANY[at] : 'an idea'} of this film yet.` : `Of ${at ? MANY[at] : 'what was made'} in this film ${countedLine({ turned_down, liked, yes })}.`;
   const by = [...new Set([...like, ...no].flatMap((f) => sharedWords(idea, f.both)))];
   const words = by.length ? `Some share words with your idea: ${by.slice(0, 6).join(', ')}.` : like.length || no.length ? 'None shares a word with your idea: they are only of the same place in a film.' : '';
   return [first, words].filter(Boolean).join(' ');
 }
 // The first of what they said to it: in quotation marks where it is theirs.
 const first = (x, quoted) => (x.they_said?.[0] ? quoted(x.they_said[0]) : x.an_agent_put_it?.[0] ?? null);
+const reasonIn = (x) => !!x.because || [...(x.they_said ?? []), ...(x.an_agent_put_it ?? [])].some((w) => tells(w.replace(/ \([^()]*\)$/, '')));
 function lineOf(out, { quoted }) {
-  const like = out.build_it_like[0]; const not = out.not_like[0];
+  const like = out.build_it_like[0]; const not = out.not_like.find(reasonIn); const last = out.tried?.last_liked;
   return [
     out.how_sure,
-    like ? `Closest to what they liked: ${like.name ? quoted(like.name) : first(like, quoted) ?? 'a shot they kept'}${like.what_makes_it_work ? `. What makes it work: ${quoted(like.what_makes_it_work)}` : ''}. Build on what makes it work, not on how it looked.` : 'They liked nothing of this kind yet: show them something small before you finish it.',
-    not ? `Closest to what they turned down: ${not.because ? quoted(not.because) : first(not, quoted)}. Where yours comes near it, do it otherwise, or say when you show it what is different now.` : null,
+    last ? `The last one they ${last.answer === 'liked' ? 'liked' : 'let pass'} there is try ${last.try}${last.of ? `, ${quoted(last.of)}` : ''}: hold yours against it.` : null,
+    like ? `Closest to what they liked: ${like.name ? quoted(like.name) : first(like, quoted) ?? 'a shot they kept'}${like.what_makes_it_work ? `. What makes it work: ${quoted(like.what_makes_it_work)}` : ''}. Build on what makes it work, not on how it looked.`
+      : last ? null : 'cut0 has nothing of this kind that they liked: show them something small before you finish it.',
+    not ? `Closest to what they turned down: ${not.because ? quoted(not.because) : first(not, quoted)}${not.of && !not.because ? `, said of ${quoted(not.of)}` : ''}. Where yours comes near it, do it otherwise, or say when you show it what is different now.`
+      : out.not_like.length ? 'They turned some down there, and why is not in cut0.' : null,
     out.comes_back.length ? `What comes back in their noes: ${out.comes_back.map((x) => `${quoted(x.words)} ${times(x.times)}`).join(', ')}.` : null,
+    out.holds.length ? `A rule of theirs near it: ${quoted(out.holds[0].rule)}${out.holds.length > 1 ? `, and ${out.holds.length - 1} more in holds` : ''}.` : null,
   ].filter(Boolean).join(' ');
 }
 
@@ -308,7 +386,7 @@ export function forBrief(store, project, { reader = OWNER_READER, cuts, telling:
 const ANY_AGENT = Object.freeze({ owner: false, seen: (_, cls) => cls === 'D' });
 export function besideOf(store, project, idea, { reader = ANY_AGENT, ...how } = {}) {
   if (!store || !project || !String(idea ?? '').trim()) return [];
-  try { return linesOf(likeBefore(store, project, { idea }, { reader }), how); } catch { return []; }
+  try { return linesOf(likeBefore(store, project, { idea }, { reader, tries: false }), how); } catch { return []; }
 }
 export function linesOf(out, { quoted = inQuotes, letters = 200 } = {}) {
   const like = out.build_it_like.filter((x) => x.what_makes_it_work && (x.shares || !x.of_another_place)).slice(0, 2).map((x) => `They liked ${x.id}${x.name ? ` ${quoted(x.name, 40)}` : ''}${x.where ? `, ${WHERE_WORDS[x.where]}` : ''}. What makes it work: ${quoted(x.what_makes_it_work, letters)}`);
