@@ -111,7 +111,8 @@ function ofClause(text, question, likedSo = false) {
   if (!NOT.test(s) && (m = new RegExp(`\\b(?:keep|make) (${thing}) (${ADJ})(?: (?:please|here|throughout|everywhere))? $`).exec(s))) return onto(...turned(m[2], 1), m[1], '', when);
   // "Keep it a bit dark", "cut it a bit short": so it is to be, and not that it is too much so.
   if (!NOT.test(s) && (m = new RegExp(`\\b(?:(?:keep|leave|cut) (${thing})|let (${thing}) (?:be|stay)) (?:a (?:bit|little|touch|tad)|rather|slightly|kind of|kinda) (${ADJ})(?: (?:please|here|throughout|everywhere))* $`).exec(s))) return onto(...turned(m[3], 1), m[1] ?? m[2], '', when);
-  if ((m = new RegExp(`\\b(?:don'?t|do not) (?:really )?need (${thing})`).exec(s))) return io(-1, m[1]);
+  // "You do not need to cut it" and "we do not need more clips" take nothing out.
+  if ((m = new RegExp(`\\b(?:don'?t|do not) (?:really )?need (?!(?:to|more|extra|another)\\b)(${thing})`).exec(s))) return io(-1, m[1]);
   if ((m = new RegExp(`^ (?:(?:better|maybe|and|just|try it) )*without (${it})(?: (?:please|here|now))? $`).exec(s))) return io(-1, m[1]);
   if ((m = new RegExp(`\\b(?:put|bring|want|need|get) (${thing}?) back\\b(?! to)`).exec(s)) || (m = new RegExp(`\\b(?:put|bring) back (${thing})`).exec(s)) || (m = new RegExp(`\\bi miss (${thing})`).exec(s))) return NOT.test(s) ? null : io(1, m[1]);
   if ((m = new RegExp(`\\brestore (${thing})`).exec(s))) return NOT.test(s) ? null : io(1, m[1]);

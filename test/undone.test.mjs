@@ -415,6 +415,31 @@ test('a no in words that do not say so takes no shot out, and what is said besid
   assert.match(of(f).line, /"too much sky, and a bit longer please" .* was 5 s then, is 5 s in cut-1 and 4 s in these lists/);
 });
 
+test('a no to a second a clock shows is to the one of its two shots that went since, and is told when that clip is back with other seconds', (t) => {
+  const f = listFilm(t, { name: 'undone-second' });
+  const day = (...shots) => ({ Day: { shots, sounds: song(-6) } });
+  // The dog begins half way through second five.
+  f.send('cut-1', day(['a', 0, 5.5], B, C));
+  const [dog] = f.relay({ text: 'We dont need the part with the dog around 0:05, the race is on there and faster shots fit it', verdict: 'no', t: '0:05' }).items.map((x) => x.id);
+  f.send('cut-2', day(['a', 0, 5.5], C));
+  assert.deepEqual(ids(of(f)), []);
+  f.write(day(['a', 0, 5.5], C, ['b', 1, 3]));
+  assert.deepEqual(ids(of(f)), [dog]);
+  assert.ok(of(f).line.includes(`and it was taken out. It is back in these lists: shot 3 in Day, ${clipId('b')}, 1 to 3 s.`), of(f).line);
+});
+
+test('a no that speaks of the song alone is to no shot, and one that says what need not be done takes nothing out', (t) => {
+  for (const text of ['the second song is simply there all at once', 'you dont need to cut it', 'we do not need more of these']) {
+    const f = listFilm(t, { name: 'undone-heard' });
+    const day = (...shots) => ({ Day: { shots, sounds: song(-6) } });
+    f.send('cut-1', day(A, B, C));
+    f.relay({ text, verdict: text.includes('song') ? 'no' : 'note', t: '0:08' });
+    f.send('cut-2', day(A, C));
+    f.write(day(A, B, C));
+    assert.deepEqual(ids(of(f)), [], text);
+  }
+});
+
 test('how long several shots are together is said of all of them', (t) => {
   const f = listFilm(t, { name: 'undone-together' });
   const day = (...shots) => ({ Day: { shots, sounds: song(-6) } });

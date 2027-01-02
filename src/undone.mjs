@@ -52,6 +52,9 @@ const DID = {
   loud: /\b(?:louder|quieter|softer|lower(?:ed)?|raised|(?:turned|brought|music|song|sound|voice)\b.{0,20}\b(?:up|down))\b|\d ?dB\b/i,
   in: /\b(?:gone|out|removed|dropped|away|replaced|no longer|instead)\b/i,
 };
+// A no that speaks of what is heard alone ("the second song is simply there") is to no shot.
+const HEARD = /\b(?:song|music|sound|volume|audio|beat|tune|track|loud|quiet)s?\b/i;
+const SEEN = /\b(?:clip|shot|picture|photo|pic|image|video|scene|selfie|face|view)s?\b/i;
 // What can be too much in a shot, or be taken out of it, without the shot being meant: what is heard in it, stands over it or was
 // done to it.
 const NOT_THE_SHOT = new Set(['song', 'sound', 'voice', 'film', 'part', 'noise', 'wind', 'echo', 'hiss', 'hum', 'crackle', 'click', 'beep', 'breath', 'pause', 'silence', 'gap', 'title', 'text', 'caption', 'subtitle', 'credit', 'word', 'name', 'logo',
@@ -173,6 +176,14 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
   const replies = repliesByNote(store, project);
   const canonical = copyIndexOf(store, project).canonicalOf;
   const canon = (a) => canonical.get(a) ?? a;
+  // The shot they want gone at a second of a cut. A second read off a clock is a whole one: where another shot begins in it, it is the one of them
+  // that the next cut has no more.
+  const goneAt = (y, t) => {
+    const first = shotAt(y.tl.shots, t) ?? null; const next = Number.isInteger(t) ? cut(names[nth.get(y.tl.name) + 1] ?? '') : null;
+    const there = next ? y.tl.shots.filter((s) => s.film_in_s < t + 1 - 1e-6 && s.film_out_s > t + 1e-6 && rangeOf(s, canon)) : [];
+    const gone = there.length > 1 ? there.filter((s) => { const of = rangeOf(s, canon); return !next.tl.shots.some((x) => { const p = rangeOf(x, canon); return p?.asset === of.asset && overlap(p, of) >= PLAYS_S; }); }) : [];
+    return gone.length === 1 ? gone[0] : first;
+  };
   const out = [];
   const rows = store.db.prepare(`SELECT id, time, kind, class, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') AND kind IN ('note', 'correction', 'pick', 'rejection')
     AND superseded_by IS NULL AND status IN ('standing', 'open') AND json_extract(data, '$.origin') IS NOT NULL ORDER BY event`).all(project);
@@ -183,7 +194,13 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
     const whole = !on && d.origin.startsWith('cut:');
     const was = on || whole ? cut(on?.film ?? d.origin.slice(4)) : null;
     if (!was) continue;
-    const mine = !on ? [] : on.until === undefined ? [shotAt(was.tl.shots, on.t)].filter(Boolean) : shotsOver(was.tl, on.t, on.until);
+    // A shot that ends later is longer.
+    const leans = d.as_is ? [] : leaningsOf(text).filter((x) => !x.when).map((x) => (x.axis === 'late end' && x.of === 'here' ? { ...x, axis: 'long' } : x));
+    // "The part of the dog" said of one second is what stands there, and no part of the film by its name.
+    const inOrOut = leans.filter((x) => x.axis === 'in' || (x.axis === 'some' && (!NOT_THE_SHOT.has(x.of) || (on && x.of === 'part'))));
+    const goes = inOrOut.find((x) => x.dir < 0);
+    const isOut = goes || (r.kind === 'rejection' && !leans.length && !(HEARD.test(text) && !SEEN.test(text)));
+    const mine = !on ? [] : on.until === undefined ? [isOut ? goneAt(was, on.t) : shotAt(was.tl.shots, on.t)].filter(Boolean) : shotsOver(was.tl, on.t, on.until);
     const part = mine[0]?.part ?? null;
     // The shots it is of in another reading.
     const seen = new Map();
@@ -193,8 +210,6 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
       return seen.get(x);
     };
     const wish = (x) => out.push({ id: r.id, time: r.time, text, ...wording(d), private: r.class === 'P', cut: was.tl.name, t: on?.t ?? null, at: on ? clock(on.t) : null, part, clip: null, plainly: true, shots: there, ...x });
-    // A shot that ends later is longer.
-    const leans = d.as_is ? [] : leaningsOf(text).filter((x) => !x.when).map((x) => (x.axis === 'late end' && x.of === 'here' ? { ...x, axis: 'long' } : x));
     // What is only known by what was done for it holds nobody back while they said something there of the newest cut that this
     // cannot read either, and that nobody answered yet: it may be against it.
     const near = (w) => (w.axis === 'in' ? Math.abs((momentIn(cut(w.cut).tl, was.tl, w.t)?.at_s ?? -NEAR_S) - on.t) <= NEAR_S : mine.some((s) => w.shots(was).includes(s)));
@@ -205,8 +220,6 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
     // A moment that plays or does not: by the clip and the range of it, whichever file of the clip it is.
     const clip = mine.length === 1 ? rangeOf(mine[0], canon) : null;
     const playing = (of) => (x) => x.tl.shots.filter((s) => { const p = rangeOf(s, canon); return p?.asset === of.asset && overlap(p, of) >= PLAYS_S && !of.seen?.some((o) => overlap(p, o) >= PLAYS_S); });
-    const inOrOut = leans.filter((x) => x.axis === 'in' || (x.axis === 'some' && !NOT_THE_SHOT.has(x.of)));
-    const goes = inOrOut.find((x) => x.dir < 0);
     const outs = (find) => out.findLast((w) => w.axis === 'in' && w.dir < 0 && !w.off && find(w));
     // In the lists after the newest cut, only what that cut has not: they saw the rest and left it.
     const fresh = (of) => (x, via = null) => playing(of)(x).filter((s) => !via || via === was || !(x === via || momentIn(x.tl, via.tl, middle(s))?.shot));
@@ -226,7 +239,7 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
       return then && { then, now: (y) => { const s = one(y, at(y)); return (own ? s : s?.name === then.name ? s : inPart(y))?.db ?? null; } };
     };
     const thisLoud = (dir, own, l, more) => wish({ axis: 'loud', dir, of: own ? 'voice' : 'song', then: l.then.db, now: l.now, key: () => `loud ${own ? `voice ${clip?.asset} ${clip?.in_s}` : `${listKey(part)} ${l.then.name}`}`, ...more });
-    if (clip && (goes || (r.kind === 'rejection' && !leans.length))) {
+    if (clip && isOut) {
       takenOut();
       // Where a thing in it is to go, what else they said of the shot is asked for as well.
       if (goes?.axis !== 'some') continue;
@@ -348,7 +361,9 @@ function lineOf(x, w, { plain, quoted, done, before, these, shown }) {
   const shot = x.shots[0];
   const where = shot ? `${stretchWords(x) ?? `shot ${shot.index}`} in ${plain(shot.part)}` : null;
   if (x.axis === 'in') {
-    const clip = id ? `${id}, ${round2(x.clip.in_s)} to ${round2(x.clip.out_s)} s` : 'a clip they hold back from agents';
+    // What is back can be other seconds of the clip than it was.
+    const now = w.dir < 0 && shot?.src_out_s > shot?.src_in_s ? { asset: x.clip?.asset, in_s: shot.src_in_s, out_s: shot.src_out_s } : x.clip;
+    const clip = id && shown(now) ? `${id}, ${round2(now.in_s)} to ${round2(now.out_s)} s` : 'a clip they hold back from agents';
     return w.dir < 0 ? `${says}${at}${done ? ', and it was taken out. It is back in' : '. It is still in'} ${these}: ${where}, ${clip}.` : `${says}${at}, and it was put back. It is gone again from ${these}: ${clip}${x.part ? `, in ${plain(x.part)}` : ''}.`;
   }
   const what = x.of === 'film' ? 'The film' : x.of === 'part' ? `${plain(x.part)}` : x.axis === 'loud' ? `${x.of === 'voice' ? 'The sound of the shot' : 'The song'}${where ? ` under ${where}` : ''} in ${plain(x.part)}` : `${where[0].toUpperCase()}${where.slice(1)}${id ? ` (${id})` : ''}`;
