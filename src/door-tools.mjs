@@ -15,6 +15,7 @@ import { createUriReader } from './door-tools/read-uri.mjs';
 import { createProposeTools } from './door-tools/propose.mjs';
 import { SPLIT_EDIT_LINE, createExportTool } from './door-tools/export-fcpxml.mjs';
 import { NO_POST_FILE, createBoardLaneTools } from './door-tools/board-lane.mjs';
+import { jobTold } from './own-film.mjs';
 
 export { NO_POST_FILE, SPLIT_EDIT_LINE, short };
 
@@ -68,6 +69,7 @@ export function createDoorTools({
     ...proposeTools,
     ...exportTool,
     ...boardLaneTools,
+    ingest: async (ctx, a) => jobTold(await boardLaneTools.ingest(ctx, a)),
     read_many,
 
     brief(ctx, a = {}) {

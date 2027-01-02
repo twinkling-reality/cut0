@@ -20,6 +20,8 @@ test('the chats of a film may look for moments once the owner turned it on there
     const none = await look(mine, { assets: [OPEN[0]] }); assert.equal(none.status, 409, none.text); assert.match(none.text, /model/, 'only the model is missing now');
     const models = path.join(d.dataDir ?? path.dirname(store.db.location()), 'models', 'qwen3-vl-8b'); fs.mkdirSync(models, { recursive: true }); for (const x of ['Qwen3-VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-F16.gguf']) fs.writeFileSync(path.join(models, x), '');
     const r = await look(mine, { assets: [OPEN[0]] }); assert.deepEqual([r.status, r.json?.queued, jobs()], [200, 1, 1], r.text);
+    // Jobs are numbered over all films: the number would tell this chat that there are others, and the lead hears of them all.
+    assert.equal(r.json.jobs, undefined); assert.ok((await look(await mint(d, 'helper-2', ['read', 'ingest']), { assets: [OPEN[1]] })).json.jobs.length, 'who hears of every film is told it');
     assert.equal((await look(mine, { stop: true })).status, 200);
     assert.ok([403, 404].includes((await look(other)).status), 'a chat of another film may not'); assert.equal((await look(lane)).status, 403, 'nor an agent that is no connected chat');
     for (const more of [{ layer: 'faces' }, { layer: 'speech' }, { layer: 'vlm', backend: 'local' }]) assert.equal((await look(mine, more)).status, 403, JSON.stringify(more));

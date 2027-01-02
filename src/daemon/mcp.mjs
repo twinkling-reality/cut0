@@ -175,7 +175,7 @@ export function createAgentRoutes({
       const { ok, events } = store.verifyChain({ incremental: true });
       sendJson(res, 200, door.guard({
         lane: ctx.lane, scopes: ctx.scopes, chain: { ok, ...(films && !bound ? {} : { events }), ...(ok ? {} : { line: store.logTrouble()?.line }) },
-        jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
+        jobs: { ...jobs, running: running.map((j) => ({ ...(films ? {} : { id: j.id }), kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
         progress: { jobs: jobs.progress, batches: batchProgress },
         paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !films || films.includes(id)),
       }));

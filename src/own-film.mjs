@@ -12,6 +12,7 @@
 //   hearsOfWork(film), hearsMaker(db, lane)   the same of what an agent did, and of what it made of no film
 //   heardKey()     what a saved answer depends on beside its reader's classes: two readers who hear of
 //                  other films never share one
+//   jobTold(x)     an answer without the numbers of the jobs in it, for a call that does not hear of every film
 //   hiding         an id of a film that is not heard of, read as the id of nothing (below)
 //
 // What a call may name is checked in bound.mjs (the gate), before anything is looked up; what an answer
@@ -27,6 +28,8 @@ export function hears(film) {
   const films = heard();
   return !films || film === null || film === undefined || films.includes(film);
 }
+// Jobs are numbered over all films, so the number of one tells how much was done in the others. No call takes one.
+export function jobTold(x) { if (!heard() || !x || typeof x !== 'object') return x; const { job, jobs, ...rest } = x; return rest; }
 export const heardKey = () => (heard() ? `${heard().join('\0')}${hearing.getStore().run ? '\0run' : ''}` : '');
 // What an agent did, of which the film is known or not: one that hears of some films alone is told of what
 // was done in those, and of nothing else.

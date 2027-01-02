@@ -17,6 +17,7 @@ import { listed } from '../agent-loop/words.mjs';
 import { smallFirstOf } from '../first-minute.mjs';
 import { beforeLaid, shotsOfVersion, toldTo } from '../before-laid.mjs';
 import { besideOf } from '../like-before.mjs';
+import { heard, jobTold } from '../own-film.mjs';
 import { SPEECH_WITHHELD } from '../speech-switch.mjs';
 import { nextUseOf } from '../next-use.mjs';
 import { postAt } from '../links.mjs';
@@ -292,9 +293,9 @@ export function createDoorViews({ store, ingest, origin, graph, workFolders, log
 
   function projectView(uri, p) {
     const all = store.jobSummary(p.id);
-    const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') && heldOf(j.ref) !== true ? { ref: j.ref } : {}) })) };
+    const jobs = { ...all, running: all.running.map((j) => ({ ...(heard() ? {} : { id: j.id }), kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') && heldOf(j.ref) !== true ? { ref: j.ref } : {}) })) };
     // A folder whose scan failed, found nothing or could not read something, with why.
-    const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
+    const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => jobTold({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
     // The steps that failed, by cause: how many, why, and what fixes it. Files are not named here, and
     // neither is a tool's own answer: the owner reads both on the clip's record.
     const failed = (ingest?.problems?.(p.id, { scans: false }) ?? []).map(({ why, ready, steps, files: clips, line: l, fix }) => ({
