@@ -58,7 +58,8 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
     });
   }
 
-  // Compare against project reference videos (neutral measurements unless the owner sets a reference rule).
+  // Compare against project reference videos: measurements, and findings only by a reference rule the owner set himself. That another film is
+  // cut otherwise is never offered as a rule for this one: what it measures says nothing of whether it would be right here.
   let refComparisons = [];
   const hasRefs = reference || !!store.db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND reference = 1 LIMIT 1').get(project);
   if (hasRefs) {
@@ -86,8 +87,6 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
               pin: defaultPin,
               summary,
             });
-          } else if (!pacingRule && (ratio >= 2.5 || ratio <= 0.4)) {
-            suggestions.push({ kind: 'reference_pacing', measure: 'reference.pacing', count: 1, prompt: 'Make this a rule for this film?', summary });
           }
         }
         if (cmp.beat_cut_share_delta !== null && cmp.beat_cut_share_delta <= -0.35) {
@@ -105,8 +104,6 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
               pin: defaultPin,
               summary,
             });
-          } else if (!beatRule) {
-            suggestions.push({ kind: 'reference_beat_sync', measure: 'reference.beat_sync', count: 1, prompt: 'Make this a rule for this film?', summary });
           }
         }
         if (cmp.song_change_match === false && r.song_change_summary?.dominant_style === 'hard_cut' && refOut.version?.song_change_summary?.dominant_style === 'dip_fade') {
@@ -123,8 +120,6 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
               pin: defaultPin,
               summary,
             });
-          } else {
-            suggestions.push({ kind: 'reference_song_change', measure: 'reference.song_change', count: 1, prompt: 'Make this a rule for this film?', summary });
           }
         }
       }
