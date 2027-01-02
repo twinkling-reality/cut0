@@ -137,7 +137,7 @@ test('a no that says only that it is bad comes last, and where there is no other
 });
 
 test('whether a sentence says what it is about, and whether two are one that was written down twice', () => {
-  for (const t of ['Is that an ending? That is awful.', 'NO!! terrible', 'do you understand what we are making', 'not like this', '10/10 awful']) assert.equal(tells(t), false, t);
+  for (const t of ['Is that an ending? That is awful.', 'NO!! terrible', 'do you understand what we are making', 'not like this', '10/10 awful', 'Still bad. What kind of thing is that....a 0/5....what the hcek is hapenning!??!']) assert.equal(tells(t), false, t);
   for (const t of ['the boat is too dark', 'no. nobody wants strangers in it', 'why is the music so late']) assert.equal(tells(t), true, t);
   assert.ok(sameSaid('You cant pick any clip, where is the story in it?', 'YOU CANT PICK ANY CLIP WHERE IS THE STORY IN IT?? answer me'));
   assert.ok(sameSaid('the boat is too dark', 'The boat is too dark!'));

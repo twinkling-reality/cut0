@@ -98,9 +98,11 @@ const wordsOf = (t) => (String(t ?? '').toLowerCase().normalize('NFKC').replace(
 const rootOf = (w) => stem(w.length > 6 ? w.replace(/ly$/, '') : w);
 // Whether a sentence says anything of what it is about. "What is this? Terrible" does not, and a question put to the agent is none about the film.
 const ASKS_YOU = /^\s*(?:do|did|are|were|have|can|could|would|will) (?:you|u)\b/i;
+// "What the ... !" is no more than a shout, however it is typed.
+const SHOUT = /^\s*what the\b[^.]*[!?]/i;
 const TO_YOU = /\b(?:do|did|dont|don't|didnt|didn't|are|were|have|can|could|would|will|why|what|how)\b[^.!?]*\b(?:you|u|we)\b[^.!]*$/i;
 export function tells(text) {
-  const said = String(text ?? '').replace(/\(about [^)]*\)/gi, ' ').split(/(?<=[.!?\n])\s*/).filter((x) => !ASKS_YOU.test(x) && !(/\?\s*$/.test(x) && TO_YOU.test(x))).join(' ');
+  const said = String(text ?? '').replace(/\(about [^)]*\)/gi, ' ').split(/(?<=[.!?\n])\s*/).filter((x) => !ASKS_YOU.test(x) && !SHOUT.test(x) && !(/\?\s*$/.test(x) && TO_YOU.test(x))).join(' ');
   return wordsOf(said).some((w) => w.length > 2 && !/^\d+$/.test(w) && !STOP.has(w) && !ENDS.has(w) && !BARE.has(w) && !EMPTY.has(w) && !whereSaid(w).length);
 }
 // Whether two sentences are one that was written down twice, the second time with its typing put right or its end cut off.
@@ -239,7 +241,7 @@ function triedBefore(made, { idea, at, told }) {
   if (!its.length) return null;
   const tell = (m) => ({
     try: m.t.n, ...(m.t.idea ? { of: m.t.idea } : {}), answer: TOOK[m.state] ?? 'not answered yet',
-    ...(m.said.length ? { they_said: telling(m.said.map((w) => ({ text: w.text, time: w.at ?? w.time })), idea).slice(0, MOST.quotes).map((w) => cut(w.text)) } : {}), movie: movieOf(m.t),
+    ...(m.said.length ? { they_said: (['liked', 'yes'].includes(m.state) ? [...m.said].sort((a, b) => Number(praises(b.text)) - Number(praises(a.text))) : telling(m.said.map((w) => ({ text: w.text, time: w.at ?? w.time })), idea)).slice(0, MOST.quotes).map((w) => cut(w.text)) } : {}), movie: movieOf(m.t),
   });
   const liked = its.findLast((m) => m.state === 'liked') ?? its.findLast((m) => m.state === 'yes') ?? null;
   const rest = its.filter((m) => m !== liked && !told.has(m.t.n));
