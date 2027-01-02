@@ -37,7 +37,8 @@ const read = () => {
 };
 
 // `list()`: their films as last read (films.js), `still(film)` the address of its picture, null while there is none. `here()`: what is
-// in front, { id, title, all, fresh }: the film that is open, whether All Films is in front of it, whether a new film is.
+// in front, { id, title, all, fresh, coming }: the film that is open, whether All Films is in front of it, whether a new film is. coming: it is
+// on its way, and what is drawn meanwhile is still the one before it.
 // What a press does: `go(id)`, null for the new film that was begun, `all()`, `begin()` a new film, `leave()` the one begun.
 // `soon(id)`: the pointer is on a tab, so its film is likely next. `name(title)`: the film's name as it stands in the tab in front.
 export function createTabs({ list, still, here, go, all, begin, leave, name: nameOf, soon = () => {} }) {
@@ -104,7 +105,7 @@ export function createTabs({ list, still, here, go, all, begin, leave, name: nam
   }
 
   // For a top line: the tabs, `name` being that of the film in front; on a phone that name alone.
-  const draw = (name) => (hasTabs() ? fill(h('nav', { class: 'tabs', 'aria-label': 'Open Films' }), kids(name)) : name);
+  const draw = (name) => { const me = here(); return hasTabs() ? fill(h('nav', { class: 'tabs', 'aria-label': 'Open Films' }), kids(me.coming ? nameOf(me.title) : name, me)) : name; };
   // Something is known anew of a film: every top line on the page has it. What the page put beside the name stays, and the keys on it. A page
   // that waits behind All Films (app.js) has its film in front still.
   function refresh() {

@@ -170,6 +170,28 @@ test('the films that are open stand as tabs in the top line', { skip, timeout: 6
       });
     });
 
+    await t.test('one that was being read ahead when they went to another opens like any other, with its own name in its tab', async () => {
+      await onTabs(chrome, { n: 3, slow: { f3: 1500 } }, async ({ p, d, until, press, seen }) => {
+        await p.ev("localStorage.setItem('cut0.tabs', JSON.stringify([1, 2, 3].map((i) => ({ id: 'f' + i })))); location.reload();").catch(() => {});
+        await until('the first', (x) => x.tabs.length === 4 && x.on === COAST && x.views.length === 4);
+        await pause(900);
+        // The pointer on its tab has it read, and before that is there they press the one beside it.
+        const [x, y] = await p.ev(`const r = ${TAB(BAKERY)}.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2];`);
+        await p.tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await pause(200);
+        await press(HARBOUR);
+        await until('the second', (s) => s.on === HARBOUR && !s.opening);
+        await press(BAKERY);
+        // The one before is drawn anew meanwhile, as it is when something in it changes.
+        d.say('waiting', { listens: [] });
+        await pause(200);
+        let s = await seen();
+        assert.deepEqual([s.on, s.opening, s.tabs], [BAKERY, `Opening ${BAKERY}`, ['All Films', COAST, HARBOUR, BAKERY]]);
+        s = await until('the third', (is) => is.on === BAKERY && !is.opening);
+        assert.equal(s.where, '?project=f3');
+      });
+    });
+
     for (const [w, h] of [[1440, 900], [1180, 760], [1024, 700], [800, 700]]) {
       await t.test(`with seven films open at ${w} the names give way, and nothing lies on anything else`, async () => {
         await onTabs(chrome, { n: 7 }, async ({ p, until, seen }) => {

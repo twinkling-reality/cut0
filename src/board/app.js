@@ -308,7 +308,7 @@ on.films = films;
 // left, and in another one on the page they left that on.
 const tabs = on.tabs = createTabs({
   list: () => films.known() ?? st.projects ?? [], still: (f) => films.still(f),
-  here: () => (st.coming ? { id: st.coming, title: st.projects.find((p) => p.id === st.coming)?.title ?? '' } : { id: st.project, title: st.title, all: st.chap.about === 'films' || VIEWS.taste.isOpen(), fresh: !!st.from }),
+  here: () => (st.coming ? { id: st.coming, title: st.projects.find((p) => p.id === st.coming)?.title ?? '', coming: true } : { id: st.project, title: st.title, all: st.chap.about === 'films' || VIEWS.taste.isOpen(), fresh: !!st.from }),
   go(id) { if (id === (st.project ?? null) && VIEWS.taste.isOpen()) { liveSync.stays(); goView(tabs.page(id) ?? 'film'); } else liveSync.goFilm(id, { page: tabs.page(id) }); },
   soon: (id) => liveSync.soonFilm(id),
   all() { liveSync.stays(); if (st.chap.about || !st.project) on.about('films'); else goView('films'); }, begin: () => liveSync.newFilm(), leave: () => liveSync.leaveNew(), name: (title) => (st.coming ? h('p', { class: 'frame-title', text: title }) : filmName({ title, chap: {} }, [], on)),

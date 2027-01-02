@@ -124,6 +124,8 @@ export function createLiveSync({
   }
   const soonFilm = (id) => { if (id !== st.project && !had.has(id)) readFilm(id).catch(() => {}); };
   // The others that are open are read once, one after another, when the one in front has had its time.
+  let others = null;
+  const othersSoon = () => { clearTimeout(others); others = setTimeout(readOthers, OTHERS_MS); };
   async function readOthers() {
     for (const id of on.tabs.ids()) {
       if (had.has(id) || id === st.project || st.gone || document.hidden) continue;
@@ -251,7 +253,10 @@ export function createLiveSync({
     closeBefore();
     playback.reset();
     seenNow();
+    // What was asked until now is answered to nobody (app.js), so a film that was being read ahead is read anew.
     bumpOpened();
+    onItsWay.clear();
+    othersSoon();
     letGo();
     for (const t of [soon, clipsSoon, opening]) clearTimeout(t);
     clipsSoon = 0;
@@ -504,7 +509,7 @@ export function createLiveSync({
     live();
     api.status().then(keepStarted, () => {});
     setTimeout(() => films.load(), FILMS_MS);
-    setTimeout(readOthers, OTHERS_MS);
+    othersSoon();
     for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'clip-questions', 'story-page', 'taste']) sheet(name);
     drawPhoneDock();
     const next = later;
