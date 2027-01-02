@@ -24,6 +24,7 @@ const ALIKE = 0.85; const LEAST = 0.6; // as alike as this no other width is loo
 const SURE = 0.95; const SAME = 1.03; // one moment that is so alike at a width so near is proof enough that it is as it was filmed
 const NEAR = 1.125; const AGREE = 1.12; // how far off is still as it was filmed, and how far apart the moments of one piece may lie
 const MOMENTS = 3; const WITHIN_S = 1.5; const INNER = 0.6; const AT_ONCE = 3; // of a piece three moments in its inner part
+const TURN = 2.5; const TURNS = [1, 2, 3, 4, 5, 6].flatMap((n) => [n * TURN, -n * TURN]); // degrees, as far as a horizon is levelled
 const WIDTHS = (() => { const l = []; for (let k = STEP; k <= MOST; k *= STEP) l.push(k, 1 / k); return l; })();
 const MOVES = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [0, 0, 1, 1], [0, 0, 1, -1]]; // to the side, down, wider, higher, larger, and wider and lower at once
 
@@ -41,19 +42,38 @@ function settled(made, { p, w, h }, at) {
   }
   return best;
 }
-// One moment: { times, alike }, or null where the two are not alike at any width.
+const off = (k, by) => Math.abs(Math.log(k)) > Math.log(by);
+// A picture turned round its middle by so many degrees, as large as it was. Where it has nothing then it is as at its edge.
+export function turned({ p, w, h }, deg) {
+  const [c, s] = [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]; const out = new Float32Array(w * h); const [mx, my] = [(w - 1) / 2, (h - 1) / 2];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = Math.min(w - 1, Math.max(0, mx + c * (x - mx) + s * (y - my))); const v = Math.min(h - 1, Math.max(0, my - s * (x - mx) + c * (y - my))); const [i, j] = [Math.min(w - 2, Math.floor(u)), Math.min(h - 2, Math.floor(v))]; const [f, g] = [u - i, v - j]; const at = j * w + i;
+    out[y * w + x] = (p[at] * (1 - f) + p[at + 1] * f) * (1 - g) + (p[at + w] * (1 - f) + p[at + w + 1] * f) * g;
+  }
+  return { p: out, w, h };
+}
+// One moment: { times, alike }, or null where the two are not alike at any width. A picture that was turned, so that its horizon lies level, is
+// like none of them, or like one that is pulled wide, only less. So where it is not as it was filmed, the clip is turned to both sides too. What is
+// most alike counts, and of a turned one only what is clearly alike: so many are tried that one fits by chance.
 function momentOf({ film, clip }) {
+  const flat = flatMoment({ film, clip }); if (flat && !off(flat.times, NEAR)) return flat; let best = flat;
+  const take = (list) => { for (const deg of list) { const x = flatMoment({ film, clip: turned(clip, deg) }, true); if (x && x.alike > (best?.alike ?? 0)) best = { ...x, deg }; } };
+  take(TURNS); if (best?.deg) for (const d of [TURN / 2, TURN / 4]) take([best.deg - d, best.deg + d]);
+  return best?.deg ? (best.alike >= ALIKE ? { times: best.times, alike: best.alike } : flat) : best;
+}
+// asFilmed: no other width is looked for.
+function flatMoment({ film, clip }, asFilmed = false) {
   const low = lowOf(clip.p, clip.w, clip.h); const box = film.box ?? [0, 0, film.w, film.h]; const shape = (box[2] - box[0]) / (box[3] - box[1]); if (!low.edges) return null; const own = clip.w / clip.h; const made = layer(film.p, film.w, film.h, box);
   const H = Math.max(12, Math.round(Math.sqrt(POINTS / shape))); const W = Math.max(12, Math.round(H * shape)); const close = edged(resized(film.p, film.w, film.h, W, H, box), W, H); if (!close.edges) return null;
   const rough = (k) => { const r = placed(made, shape / k, low); return r && r.fw * r.fh >= SMALLEST ? r : null; }; const settle = (r) => { const x = settled(close, clip, r); return { times: shape / ((x.fw / x.fh) * own), alike: x.alike }; };
-  const first = rough(1); let best = first && settle(first); if (best?.alike >= ALIKE) return best;
+  const first = rough(1); let best = first && settle(first); if (best?.alike >= ALIKE || asFilmed) return best?.alike >= LEAST ? best : null;
   for (const r of WIDTHS.map(rough).filter(Boolean).sort((a, b) => b.alike - a.alike).slice(0, 2)) { const x = settle(r); if (!best || x.alike > best.alike) best = x; }
   return best?.alike >= LEAST ? best : null;
 }
 // moments: [{ film: { p, w, h, box }, clip: { p, w, h } }], the same second of both. { times, each }: how many times as wide for its height as it was filmed it is, 1 where it is as it was filmed, and
 // what came out at each moment that was looked at; or null where it is not known.
 export function widthOf(moments) {
-  const off = (k, by) => Math.abs(Math.log(k)) > Math.log(by); const each = []; const mid = Math.floor((moments.length - 1) / 2);
+  const each = []; const mid = Math.floor((moments.length - 1) / 2);
   for (const m of [moments[mid], ...moments.filter((_, i) => i !== mid)].filter(Boolean)) { const x = momentOf(m); if (!x) continue; each.push(x); if (x.alike >= SURE && !off(x.times, SAME)) return { times: 1, each }; }
   each.sort((a, b) => a.times - b.times); if (each.length < Math.min(2, moments.length) || !each.length) return null; if (each.some((x) => off(x.times, NEAR)) && each.at(-1).times / each[0].times > AGREE) return null;
   const { times } = each[Math.floor((each.length - 1) / 2)]; return { times: off(times, NEAR) ? times : 1, each };
@@ -102,12 +122,14 @@ function summed(pieces) {
 export function keepWidths(dir, film, found) {
   const movie = markOf(film); const list = sumOf(dir); if (!movie || !list) return null; const to = path.join(dir, WIDTHS_FILE); const tmp = `${to}.${process.pid}.tmp`;
   const pieces = found.map(({ at_s, to_s, asset, in_s, out_s, times, why }) => ({ at_s, to_s, asset, in_s, out_s, ...(times ? { times: Math.round(times * 100) / 100 } : { why }) }));
-  try { fs.writeFileSync(tmp, `${JSON.stringify({ film: path.relative(dir, film), movie, list, pieces })}\n`); fs.renameSync(tmp, to); } catch { fs.rmSync(tmp, { force: true }); } return summed(pieces);
+  try { fs.writeFileSync(tmp, `${JSON.stringify({ film: path.relative(dir, film), movie, list, turned: true, pieces })}\n`); fs.renameSync(tmp, to); } catch { fs.rmSync(tmp, { force: true }); } return summed(pieces);
 }
 // The same as it was kept, or null where nobody looked, or where the film or its list is another one since. film: only that of this file counts.
 export function widthsKept(dir, film = null) {
   let v; try { v = JSON.parse(fs.readFileSync(path.join(dir, WIDTHS_FILE), 'utf8')); } catch { return null; } if (!Array.isArray(v?.pieces) || typeof v.film !== 'string' || (film && path.resolve(dir, v.film) !== path.resolve(film))) return null;
-  const of = markOf(path.resolve(dir, v.film)); return of && v.movie?.bytes === of.bytes && v.movie?.time === of.time && v.list === sumOf(dir) ? summed(v.pieces) : null;
+  // turned: a clip that was turned to lie level was told from one that is pulled wide. Where nobody looked for that yet, another width is looked at again.
+  const pieces = v.turned ? v.pieces : v.pieces.map(({ times, ...x }) => (times && times !== 1 ? { ...x, why: LATER } : { ...x, ...(times ? { times } : {}) }));
+  const of = markOf(path.resolve(dir, v.film)); return of && v.movie?.bytes === of.bytes && v.movie?.time === of.time && v.list === sumOf(dir) ? summed(pieces) : null;
 }
 
 // ---------- in words ----------

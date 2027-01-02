@@ -36,6 +36,15 @@ test('each piece of a film is held against its clip: pulled wide and pressed tog
   assert.equal(widthWords(3.16), 'pulled wide: about 3.2 times as wide for its height as it was filmed'); assert.equal(widthWords(1.33), 'pulled wide: about 1.35 times as wide for its height as it was filmed'); assert.equal(widthWords(0.5), 'pressed together: about 2 times as high for its width as it was filmed');
 });
 
+test('a clip that was turned so that its horizon lies level is as wide as it was filmed, and one that is pulled wide is not taken for it', async (t) => {
+  // Turned by so many degrees, and made larger until the frame is full again.
+  const level = (deg) => { const a = Math.abs(deg) * Math.PI / 180; const k = Math.cos(a) + (16 / 9) * Math.sin(a) + 0.01; return `rotate=${deg}*PI/180,crop=iw/${k}:ih/${k},scale=640:360`; };
+  const how = [['wide', level(8), 1], ['wide', level(-13), 1], ['old', 'scale=640:360', 1.33]]; const made = path.join(dir, 'level.mp4');
+  ff(...how.flatMap(([name]) => ['-ss', '1', '-t', String(LONG), '-i', file(name)]), '-filter_complex', `${how.map(([, f], i) => `[${i}:v]${f},setsar=1,fps=24[v${i}]`).join(';')};${how.map((_, i) => `[v${i}]`).join('')}concat=n=${how.length}[v]`, '-map', '[v]', ...CODE, made);
+  const found = await widthsIn(made, how.map(([name], i) => ({ at_s: i * LONG, to_s: (i + 1) * LONG, asset: name, in_s: 1, out_s: 1 + LONG })), { open: (name) => ({ input: file(name), hold: null, still: false }) });
+  t.diagnostic(JSON.stringify(found.map((x) => [x.times ?? x.why, x.each]))); assert.deepEqual(found.slice(0, 2).map((x) => x.times), [1, 1]); assert.ok(Math.abs(found[2].times - 1.33) < 0.1, String(found[2].times));
+});
+
 test('whoever hands over the list of a finished film is told at once, and whoever asks later what is wrong with it as well', async () => {
   const root = path.join(dir, 'film'); const data = path.join(dir, 'data'); fs.mkdirSync(data); initFilmKit(root, { title: 'Made up', project: 'made', fps: '24', parts: ['Opening'] }); const store = openStore(path.join(data, 'cut0.db')); const id = Object.fromEntries([...Object.keys(CLIPS), 'photo'].map((n, i) => [n, `a${String(i + 1).padStart(16, '0')}`]));
   try {
@@ -47,6 +56,8 @@ test('whoever hands over the list of a finished film is told at once, and whoeve
     assert.deepEqual(wide.map((x) => [x.at_s, x.clips, x.blocking]), [[0, [id.tall], false], [3, [id.old], false], [6, [id.wide], false], [10.5, [id.photo], false]]); assert.match(wide[0].says, /^The picture of a0{15}1 is pulled wide: about 3\.\d times as wide for its height as it was filmed\.$/); assert.ok(!/\.mp4/.test(JSON.stringify(wide)), 'no file is named'); assert.equal(asked.checked['picture widths'], 'in part: 1 piece could not be held against its clip');
     const kept = path.join(at, 'WIDTHS.json'); const was = fs.statSync(kept).mtimeMs; assert.match(kit('used', root, '--name', 'lake-v1', '--file', whole, '--list', list), /^4 pieces are not as wide/m); assert.equal(fs.statSync(kept).mtimeMs, was, 'the same film with the same list is not looked at again');
     const songs = path.join(dir, 'songs.tsv'); fs.writeFileSync(songs, 'film_from\tfilm_to\tsong\tsong_from\n0\t6\tsongs/paper-boats.m4a\t10\n'); assert.match(kit('used', root, '--name', 'lake-v1', '--file', whole, '--songs', songs), /^4 pieces are not as wide/m); assert.equal(fs.statSync(kept).mtimeMs, was, 'its songs change nothing of its pictures');
+    // Kept before a turned clip was told from one that is pulled wide: those of another width are looked at again, and the rest stands.
+    const before = JSON.parse(fs.readFileSync(kept, 'utf8')); const now = fs.readFileSync(kept); fs.writeFileSync(kept, JSON.stringify({ ...before, turned: undefined })); assert.equal(widthsKept(at, whole).left, 4); assert.equal(widthsKept(at, whole).other.length, 0); fs.writeFileSync(kept, now);
     const { pieces } = widthsKept(at, whole); keepWidths(at, whole, pieces.map((x, i) => (i < 2 ? { ...x, times: undefined, why: LATER } : x))); assert.equal(widthsKept(at, whole).left, 2); assert.equal(widthsKept(at, film), null, 'of another film it says nothing');
     assert.match(kit('used', root, '--name', 'lake-v1', '--file', whole, '--list', list), /^4 pieces are not as wide/m, 'what was left is looked at, and only that'); assert.deepEqual(widthsKept(at, whole).pieces.map((x) => x.times ?? x.why), pieces.map((x) => x.times ?? x.why));
   } finally { store.close(); }

@@ -1028,7 +1028,7 @@ Two things that whoever works on a film for long no longer sees, and that a meas
 that stands on end and fills a wide picture. When the list of such a film is handed over
 ([`cut0 kit used`](../reference/list-of-shots.md)), up to three moments of each piece are held against the same seconds of its clip (`src/picture-width.mjs`): where the crop lies is looked for, and its four
 sides are moved until the two are most alike, so the width is measured. It is told where the moments agree on another width, with the time in the film and about how many
-times. A crop, a punch in, a grade, another speed and bars at the sides are no such thing. A piece that is less than an eighth too wide or too narrow is not told. Where the picture is too dark, covered or changed
+times. A crop, a punch in, a grade, another speed and bars at the sides are no such thing, and neither is a clip that was turned by up to 15 degrees so that its horizon lies level. A piece that is less than an eighth too wide or too narrow is not told. Where the picture is too dark, covered or changed
 too much to hold it against the clip, nothing is claimed, and the answer says how many pieces that are. What was found stays beside the list of the cut, and `cut0://problems/<film>/<cut>` has it as
 `picture_width`. Cuts that cut0 makes itself keep the shape of every clip.
 
