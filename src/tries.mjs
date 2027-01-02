@@ -68,10 +68,13 @@ function read(t, i, wrong) {
   return { n: t.n, at: t.at, files, told: text('told'), said, part: text('part'), idea: text('idea'), answer, after, like: text('like') };
 }
 // { tries, chats, wrong, there }: the first that was sent first. What cannot be read as a try is in wrong, and the rest is there. A file that
-// is no JSON throws: whoever would write into it must not write over it.
+// is no JSON, or that may not be read now, throws: whoever would write into it must not write over it.
 export function readTries(root) {
   let text = null;
-  try { text = fs.readFileSync(path.join(root, TRIES_FILE), 'utf8'); } catch { return { tries: [], chats: {}, wrong: [], there: false }; }
+  try { text = fs.readFileSync(path.join(root, TRIES_FILE), 'utf8'); } catch (e) {
+    if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`${TRIES_FILE} cannot be read: ${e.code ?? e.message}.`);
+    return { tries: [], chats: {}, wrong: [], there: false };
+  }
   let given;
   try { given = JSON.parse(text); } catch (e) { throw new Error(`${TRIES_FILE} is no JSON any more: ${e.message}. Put it right first.`); }
   const wrong = []; const list = Array.isArray(given?.tries) ? given.tries : [];
@@ -89,15 +92,16 @@ export function writeTries(root, { tries, chats }) {
   fs.renameSync(half, to);
   return to;
 }
-// When it was last written, for whoever shows it: 0 where there is none.
-export const triesWritten = (root) => (root ? Math.round(fs.statSync(path.join(root, TRIES_FILE), { throwIfNoEntry: false })?.mtimeMs ?? 0) : 0);
+// When it was last written, for whoever shows it: 0 where there is none, null where the folder may not be looked into now.
+export const triesWritten = (root) => { try { return root ? Math.round(fs.statSync(path.join(root, TRIES_FILE), { throwIfNoEntry: false })?.mtimeMs ?? 0) : 0; } catch { return null; } };
 
 // ---------- for cut0, which reads them ----------
 
 // { of(project), films(), written() }: the tries of a film, read anew when its file was written since; the films that have some; and a number that
-// moves as such a file is written. A file that cannot be read is told once, and the tries stay as they were.
+// moves as such a file is written. A file that cannot be read is told once, and the tries stay as they were, as they do while the folder of the
+// film may not be looked into.
 export function createTries({ rootOf, projects, log = () => {}, noneMs = NONE_MS }) {
-  const roots = new Map(); const read = new Map(); // project -> { root, at }, project -> { at, tries }
+  const roots = new Map(); const read = new Map(); // project -> { root, at }, project -> { at, tries, fault }
   const where = (project) => {
     const had = roots.get(project);
     if (had && Date.now() - had.at < (had.root ? ROOT_MS : noneMs)) return had.root;
@@ -106,13 +110,13 @@ export function createTries({ rootOf, projects, log = () => {}, noneMs = NONE_MS
   };
   const of = (project) => {
     const root = where(project); const at = triesWritten(root); const had = read.get(project);
-    if (had?.at === at) return had.tries;
-    let tries = had?.tries ?? [];
-    try { tries = at ? readTries(root).tries : []; } catch (e) { log(`the tries of ${project} could not be read: ${e.message}`); }
-    read.set(project, { at, tries });
+    if (at === null || (had?.at === at && !had.fault)) return had?.tries ?? [];
+    let tries = had?.tries ?? []; let fault = null;
+    try { tries = at ? readTries(root).tries : []; } catch (e) { fault = e.message; if (had?.fault !== fault) log(`the tries of ${project} could not be read: ${fault}`); }
+    read.set(project, { at, tries, fault });
     return tries;
   };
-  return { of, films: () => projects().filter((id) => of(id).length > 0), written: () => projects().reduce((n, id) => n + triesWritten(where(id)), 0) };
+  return { of, films: () => projects().filter((id) => of(id).length > 0), written: () => projects().reduce((n, id) => n + (triesWritten(where(id)) ?? read.get(id)?.at ?? 0), 0) };
 }
 
 // What they said of a try in cut0 itself, and how they took it, pressed by themselves: a try -> { said, took, took_by }. may: which of it

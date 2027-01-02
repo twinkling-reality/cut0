@@ -84,9 +84,38 @@ test('a file that is put right by hand is read as far as it can be, and never wr
   put([ok, { ...ok, n: 2, files: [{ file: '../other/x.mp4' }] }, { ...ok, n: 3, answer: 'meh', after: 8 }, { ...ok, n: 1 }]);
   const { tries, wrong } = readTries(f.film);
   assert.deepEqual([tries.map((t) => [t.n, t.answer, t.after]), wrong.map((w) => w.field)], [[[1, null, null], [1, null, null], [3, null, null]], ['tries[1].files', 'tries[2].answer', 'n', 'after']]);
+  // Written anew it would be without what could not be read, and that is gone for good: it is said, and the file stays.
+  const was = fs.readFileSync(path.join(f.film, TRIES_FILE), 'utf8');
+  f.say(...sent(5, [`${f.film}/renders/opening-1.mp4`], 'The boat.'), typed(6, 'better'));
+  await assert.rejects(f.shown(), (e) => /cannot be read in 4 places, so nothing was written into it/.test(e.message) && /\n  Try 2: files /.test(e.message));
+  assert.equal(fs.readFileSync(path.join(f.film, TRIES_FILE), 'utf8'), was);
+  put([ok]);
+  assert.deepEqual([(await f.shown()).added, f.tries().map((t) => words(t))], [[2], [[], ['better']]]);
   fs.writeFileSync(path.join(f.film, TRIES_FILE), '{ "tries": [');
   await assert.rejects(f.shown(), /no JSON any more/);
   assert.equal(fs.readFileSync(path.join(f.film, TRIES_FILE), 'utf8'), '{ "tries": [');
+});
+
+test('a folder that may not be looked into for a while keeps the tries it had, and nobody writes over them', { skip: process.getuid?.() === 0 && 'root may look into every folder' }, async (t) => {
+  const f = made((film) => [...sent(1, [`${film}/renders/opening-1.mp4`], 'The boat.'), typed(2, 'too slow')]);
+  await f.shown();
+  const said = []; const tries = createTries({ rootOf: () => f.film, projects: () => ['harbour'], log: (line) => said.push(line) });
+  const before = tries.written();
+  assert.deepEqual([tries.of('harbour').length, tries.films(), before > 0], [1, ['harbour'], true]);
+  const file = path.join(f.film, TRIES_FILE); t.after(() => { fs.chmodSync(f.film, 0o700); fs.chmodSync(file, 0o600); });
+  fs.chmodSync(f.film, 0o000);
+  assert.deepEqual([tries.of('harbour').length, tries.films(), tries.written()], [1, ['harbour'], before], 'what was read of it stays');
+  const other = createTries({ rootOf: () => f.film, projects: () => ['harbour'] });
+  assert.deepEqual([other.of('harbour'), other.films(), other.written()], [[], [], 0], 'and somebody who starts in that time goes on without');
+  fs.chmodSync(f.film, 0o700);
+  assert.deepEqual([other.films(), other.written()], [['harbour'], before], 'until it may be looked into again');
+  // The file alone: it is there and cannot be read, which is not the same as none.
+  fs.chmodSync(file, 0o000);
+  await assert.rejects(f.shown(), /cut0\.tries\.json cannot be read: EACCES\./);
+  const third = createTries({ rootOf: () => f.film, projects: () => ['harbour'], log: (line) => said.push(line) });
+  assert.deepEqual([third.films(), third.films(), said.length], [[], [], 1], 'it is told once');
+  fs.chmodSync(file, 0o600);
+  assert.deepEqual([third.films(), f.tries().length, said.length], [['harbour'], 1, 1], 'and read as soon as it may be, though nobody wrote it anew');
 });
 
 test('only its own chat is read, and another one where it is named', async () => {
