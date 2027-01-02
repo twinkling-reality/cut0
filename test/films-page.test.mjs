@@ -70,9 +70,10 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
       await onFilms(chrome, three, async ({ p, d, open, until }) => {
         await p.press('.card[data-key="part:p3"]', 400);
         await open();
-        const gap = await p.ev(`document.querySelector('[data-key="film:f2"]').click(); const name = () => document.querySelector('.film-name')?.textContent; const was = name(); let empty = 0; const t = performance.now();
-          while (performance.now() - t < 4000) { await new Promise(requestAnimationFrame); if (!document.querySelector('.card.part') || !name()) empty++; if (name() !== was) break; } return { empty, ms: performance.now() - t };`);
-        assert.equal(gap.empty, 0);
+        const gap = await p.ev(`const name = () => document.querySelector('.tab.on')?.textContent; const was = name(); document.querySelector('[data-key="film:f2"]').click(); let empty = 0; let after = 0; const t = performance.now();
+          while (performance.now() - t < 4000) { await new Promise(requestAnimationFrame); const coming = document.querySelector('.coming'); if (!(coming ?? document.querySelector('.card.part')) || !name()) empty++; if (name() === was) after++; else if (!coming) break; } return { empty, after };`);
+        // Its tab is in front with the press, and until the film is read the page says that it is opening.
+        assert.deepEqual(gap, { empty: 0, after: 0 });
         let s = await until('the second film', (x) => x.title === 'Harbour in winter');
         assert.ok(s.parts.every((id) => /^p1\d\d$/.test(id)) && s.parts.length === 5, s.parts.join(' '));
         assert.deepEqual([s.where, s.loads, s.films], ['/?project=f2', 1, []]);
@@ -120,15 +121,15 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
         await pause(2200);
         let s = await until('still the second', () => true);
         assert.deepEqual([s.title, s.parts.every((id) => /^p1\d\d$/.test(id))], ['Harbour in winter', true]);
-        // Of two he asks for, the last opens, and the first does not come after it.
-        slow.f1 = 1200;
+        // Of two he asks for, the last opens, and the first does not come after it: the one that is open is there by its tab at once.
+        slow.f3 = 1200;
         await open();
-        await p.press('[data-key="film:f1"]', 50);
-        await p.press('[data-key="film:f3"]', 0);
-        await until('the third film', (x) => x.title === 'Ten years of the bakery');
+        await p.press('[data-key="film:f3"]', 50);
+        await p.press('.tab[data-tab="f1"] .tab-go', 0);
+        await until('the first film', (x) => x.title === 'The north coast');
         await pause(1800);
-        s = await until('still the third', () => true);
-        assert.deepEqual([s.title, s.where, s.parts.every((id) => /^p2\d\d$/.test(id)), d.acts], ['Ten years of the bakery', '/?project=f3', true, []]);
+        s = await until('still the first', () => true);
+        assert.deepEqual([s.title, s.where, s.parts.every((id) => /^p\d{1,2}$/.test(id)), d.acts], ['The north coast', '/?project=f1', true, []]);
       });
     });
 
