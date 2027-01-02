@@ -10,7 +10,7 @@ import path from 'node:path';
 import { STAYS } from './clips-out.mjs';
 import { formatClock } from './clock.mjs';
 import { parseEditTableTsv } from './edit-table-parse.mjs';
-import { parseTimecode } from './resolve.mjs';
+import { parseTimecode } from './timecode.mjs';
 
 // They stand on one line of the page: "The hole in the boat, closed at 11:05."
 export const MOST_LETTERS = 60;

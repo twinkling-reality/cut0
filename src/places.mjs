@@ -25,8 +25,8 @@ import { parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
 import { hears } from './own-film.mjs';
 import { insideFolder, round6 } from './records.mjs';
 import { Refusal, isObj, isStr, singleLine, unknownFields } from './refusal.mjs';
-import { parseTimecode } from './resolve.mjs';
 import { inferProjectRoot, readSentFilmTimeline, resolveSentFilmMedia, shotAt } from './sent-films.mjs';
+import { parseTimecode } from './timecode.mjs';
 import { WHERE, whereAt, whereSaid } from './where-in-film.mjs';
 import { wording } from './whose-words.mjs';
 

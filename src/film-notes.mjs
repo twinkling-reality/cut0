@@ -10,7 +10,7 @@ import { Refusal, isStr } from './refusal.mjs';
 import { round6 } from './records.mjs';
 import { formatClock } from './clock.mjs';
 import { noteOrigin, parseNoteOrigin } from './note-origin.mjs';
-import { parseTimecode } from './resolve.mjs';
+import { parseTimecode } from './timecode.mjs';
 import { readSentFilmTimeline, shotAt } from './sent-films.mjs';
 import { matchShots } from './work-folders/changes.mjs';
 import { listKey } from './work-folders/version-file.mjs';

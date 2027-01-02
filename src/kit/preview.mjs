@@ -31,7 +31,7 @@ import { answered, stopAt, stretchLine, stretchesOf, withoutPrivate } from '../s
 import { AGENT, notYetLine, stopAtUndone, undoneIn } from '../undone.mjs';
 import { listKey } from '../work-folders/version-file.mjs';
 import { notesOfProject } from '../notes.mjs';
-import { parseTimecode } from '../resolve.mjs';
+import { parseTimecode } from '../timecode.mjs';
 import { singleLine } from '../refusal.mjs';
 import { formatClock } from '../clock.mjs';
 import { halfMade, sweepHalfMade } from './half-made.mjs';
