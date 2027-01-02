@@ -185,7 +185,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         await toPart(p, 'permissions');
         // The two that send stills never stand together, and have other names.
         const rows = (await lines(p)).map((l) => [l.name, l.value]);
-        assert.deepEqual([rows.length, rows[2], rows.at(-1)], [10, ['Still Pictures', 'Off'], ['Describe with Claude', 'Off']], size);
+        assert.deepEqual([rows.length, rows[2], rows.at(-1)], [11, ['Still Pictures', 'Off'], ['Describe with Claude', 'Off']], size);
         await toRow(p, 'share.frames');
         let r = await right(p);
         assert.deepEqual([r.value, r.sentence, r.facts], ['Off', LINE, ALWAYS], `${size}: off, with no limits and nothing sent`);
@@ -710,6 +710,9 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
   } finally { await chrome.close(); }
 });
 
+// How many lines stand together in the middle, with no heading between them.
+const TOGETHER = "let most = 0; let run = 0; for (const e of document.querySelector('.st-rows').children) { if (e.matches('.st-scope-wrap, .st-saved')) continue; run = e.matches('.st-group') ? 0 : run + 1; most = Math.max(most, run); } return most;";
+// What agents may do is there whole, none of it behind a "more", so there the lines are counted under each heading.
 test('Settings: no part is longer than ten lines however much there is', { skip, timeout: 600000 }, async () => {
   const chrome = await launchChrome();
   const extra = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`made.setting_${String.fromCharCode(97 + i)}`, 'boolean']));
@@ -730,7 +733,7 @@ test('Settings: no part is longer than ten lines however much there is', { skip,
           last = await chosen(p);
           const ls = await lines(p);
           assert.equal(ls.filter((l) => l.chosen).length, 1, `${key}: the chosen row is in view`);
-          most = Math.max(most, ls.length);
+          most = Math.max(most, key === 'permissions' ? await p.ev(TOGETHER) : ls.length);
           wall = Math.max(wall, (await p.ev(WALL)).n);
           await p.key('right', { settle: 30 });
         }

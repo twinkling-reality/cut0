@@ -860,13 +860,13 @@ function groupsOf() {
     ]),
     ...under('Agent Actions', [
       settingRow('agent.film_parts', agents, { ...permOpts, sentence: 'Agents can change the film\'s parts and versions.' }),
-      { ...settingRow('agent.songs', [['Pages', 'YouTube, Vimeo, SoundCloud, Bandcamp and five music libraries'], ['Kept', 'Numbers alone, no sound'], ['Still Asks', 'For any other page, and for your own browser']], permOpts), sentence: 'A chat can listen to a page for a song without asking you each time.' },
       { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
       { ...settingRow('chat.yes', [['Covers', SETTING['agent.moments'].label], ['Never', 'What costs money, leaves this Mac or deletes'], ...allowedFacts(permScope)], permOpts), sentence: 'A yes you type in a chat counts as your approval. cut0 reads it in the chat itself.' },
     ]),
     ...under('Analysis', [
       settingRow('vision.faces', [['Where', 'On this Mac alone']], { ...permOpts, sentence: 'Finds the faces in your footage and groups those of one person.' }),
       { ...settingRow('agent.moments', [['Who', permScope === 'all' ? 'The chats connected to each film' : 'The chats connected to this film'], ['Where', 'On this Mac alone']], permOpts), sentence: 'A chat can have this Mac watch clips for the moment in which something changes.' },
+      { ...settingRow('agent.songs', [['Pages', 'YouTube, Vimeo, SoundCloud, Bandcamp and five music libraries'], ['Kept', 'Numbers alone, no sound'], ['Still Asks', 'For any other page, and for your own browser']], permOpts), sentence: 'A chat can listen to a page for a song without asking you each time.' },
       stillsRow(permScope),
     ]),
   ];
