@@ -10,7 +10,7 @@
 // far it goes, all their films or this one alone, and what they drop is taken back from both; it goes a few seconds later, so that it can be
 // undone. Why something was turned down is a rule only where they press that it is one.
 //
-// Reads /api/board/places (place-pages.mjs) and the small copy of each place at /api/board/place. Their presses are `keep_for_all`,
+// Reads /api/board/film-places (place-pages.mjs) and the small copy of each place at /api/board/film-place. Their presses are `keep_for_all`,
 // `reference` with `retire`, `precedent` (a note at `works:<id>` is what makes a place work, in their words) and `rule`.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
@@ -43,7 +43,7 @@ const quoted = (t) => `\u201c${t.trim()}\u201d`;
 const asSaid = (x) => (x.by === 'agent' ? [x.text.trim(), h('span', { class: 'ts-by', text: 'Worded by an agent' })] : [quoted(x.text)]);
 const headOf = (x) => (x.by === 'agent' ? x.text.trim() : quoted(x.text));
 const quiet = (ev) => ev.preventDefault();
-export const placeFile = (copy, what) => `/api/board/place?${new URLSearchParams({ key: copy.key, what })}`;
+export const placeFile = (copy, what) => `/api/board/film-place?${new URLSearchParams({ key: copy.key, what })}`;
 // One of the small pictures of a place, by its second: where it stands on the sheet that has all of them.
 export function frameStyle(copy, t) {
   const { every_s, across, count } = copy.sheet;
@@ -102,7 +102,7 @@ function waysRoom(page, { api, film: goFilm }) {
 
   async function load(at = null) {
     try {
-      const r = await api.read('/api/board/places');
+      const r = await api.read('/api/board/film-places');
       if (R.ended) return;
       Object.assign(R, { read: r, wrong: null });
     } catch (e) { if (R.ended) return; R.wrong = e?.line ?? 'What you liked could not be read.'; }

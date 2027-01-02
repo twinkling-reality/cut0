@@ -27,6 +27,7 @@
 //   marks                       the moments he liked and turned down (none)
 //   loved                       what he keeps for all his films (nothing)
 //   clip-questions              what cut0 asks about his clips (nothing)
+//   film-places                 Taste: what they liked and turned down in their films (nothing)
 //   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
@@ -46,6 +47,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/faces': { clusters: [] },
   '/api/board/faces/precision-sample': { project: 'film', enabled: false, samples: [] },
   '/api/board/places': { places: [] },
+  '/api/board/film-places': { films: [], liked: [], turned_down: [], loose: [] },
   '/api/board/song-maps': { songs: [], joins: [] },
   '/api/board/ledger': { view: 'unused', summary: { unused_high_score_total: 0 }, unused_moments: [] },
   '/api/board/copies': { group_count: 0, groups: [] },

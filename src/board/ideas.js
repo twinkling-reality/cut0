@@ -7,7 +7,7 @@
 //   right    the one in hand, playing; all they said of it, how they took it, and one field for what they want to say of it now
 //
 // What belongs to which idea, and how an answer was meant, an agent wrote down (tries.mjs). How they took it they can say themselves here, and
-// that holds. Reads /api/board/places?project= (place-pages.mjs); writes `precedent` at `try:<n>`.
+// that holds. Reads /api/board/film-places?project= (place-pages.mjs); writes `precedent` at `try:<n>`.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { openPage } from './page.js';
@@ -119,7 +119,7 @@ function canvasRoom(page, { api, project, film: goFilm }) {
   async function load() {
     const first = !R.read;
     try {
-      const r = await api.read(`/api/board/places?${new URLSearchParams({ project })}`);
+      const r = await api.read(`/api/board/film-places?${new URLSearchParams({ project })}`);
       if (R.ended) return;
       Object.assign(R, { read: r, wrong: null });
     } catch (e) { if (R.ended) return; R.wrong = e?.line ?? 'The ideas of this film could not be read.'; }

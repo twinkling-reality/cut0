@@ -228,7 +228,7 @@ export function createBoardRoutes({
     }
 
     // A place they liked or turned down, as it was kept: its movie, its pictures on one sheet, or the one that shows it best (place-copies.mjs).
-    if (p === '/api/board/place') {
+    if (p === '/api/board/film-place') {
       const what = url.searchParams.get('what') ?? 'movie';
       const file = placesKept?.fileOf(url.searchParams.get('key'), what);
       if (file) await serveFile(req, res, file, what === 'movie' ? 'video/mp4' : 'image/jpeg', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });

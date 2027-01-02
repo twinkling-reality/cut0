@@ -3,8 +3,8 @@
 // spoke of them. Only their own page reads this. Nothing is decided here: what belongs together is what an agent wrote down so (places.mjs,
 // `like`, and the reason that several of their words have in common), and it is told as that.
 //
-//   GET /api/board/places                   { films: [{ id, title }], liked: [way], turned_down: [way], loose: [word] }
-//   GET /api/board/places?project=<film>    { film, tries: [try], liked: [place], reasons: [{ id, where, liked, text, of }], ideas: [{ id, where, text, by, time }] }
+//   GET /api/board/film-places                   { films: [{ id, title }], liked: [way], turned_down: [way], loose: [word] }
+//   GET /api/board/film-places?project=<film>    { film, tries: [try], liked: [place], reasons: [{ id, where, liked, text, of }], ideas: [{ id, where, text, by, time }] }
 //
 //   try      of a film whose folder has a list of what was sent (tries.mjs), each of those; else each place they spoke of. It is a place with part,
 //            idea, told (what the agent wrote beside it), movies: [{ file, from_s, until_s, copy }], where it has more than one, also: the ids of
@@ -21,7 +21,7 @@
 // why: what makes it work, or why it does not, by: "them" where they said that themselves, theirs the id of those words, or "agent".
 // kept: the id of what is kept of it for all their films. far: "all", "this", or null where nobody asked them yet, far_by the word of theirs
 // that said "this". said: a word of theirs has `film` where they said it while they worked on another one. copy: what was kept of it
-// (place-copies.mjs), its files are at /api/board/place?key=. clip: where there is no copy, the clip that stands there in its cut.
+// (place-copies.mjs), its files are at /api/board/film-place?key=. clip: where there is no copy, the clip that stands there in its cut.
 import { praises } from './board/praise.js';
 import { howItWasMade, keptForAll } from './loved.mjs';
 import { placeCopy, placeKey } from './place-copies.mjs';
@@ -203,9 +203,9 @@ export function createPlacePages({ store, tries = null }) {
     // was sent. ideas: the films that have tries; stories: those somebody told a story of. By these the page knows which of its pages a film has.
     state(copies = 0) { const { said, kept } = last.get(); return { mark: `${said ?? 0}-${kept ?? 0}-${copies}-${tries?.written() ?? 0}`, ideas: tries?.films() ?? [], stories: told.all().map((r) => r.project) }; },
     route(p, query) {
-      if (p !== '/api/board/places') return undefined;
+      if (p !== '/api/board/film-places') return undefined;
       const bad = [...query.keys()].find((k) => k !== 'project');
-      if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on places: it takes project.` });
+      if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on film-places: it takes project.` });
       const project = query.get('project');
       if (project === null) return allWays(store);
       checkProjectId(project, 'project');

@@ -142,16 +142,16 @@ test('the page reads both, an agent neither; what an agent asked about last is t
   film.send('cut-1', CUT);
   const token = /Bearer (\S+?)"/.exec((await ownerPost(d, 'connect', { project: 'harbour' })).json.connect.line)[1];
   film.relay({ version: 'cut-1', t: '0:02 to 0:12', verdict: 'yes', text: 'I love how the radio opens it' });
-  const read = async (q = '') => (await boardGet(d, `/api/board/places${q}`)).json;
+  const read = async (q = '') => (await boardGet(d, `/api/board/film-places${q}`)).json;
   assert.deepEqual((await read()).liked.map((w) => w.works), [null], 'nobody wrote down what makes it work');
   await tool(d, token, 'taste', { project: 'harbour', idea: 'The film ends on the radio, which plays on in an empty kitchen.' });
   const [idea, ...more] = (await read('?project=harbour')).ideas;
   assert.deepEqual([idea.where, idea.text, more.length], ['ending', 'The film ends on the radio, which plays on in an empty kitchen.', 0]);
   film.relay({ version: 'cut-1', t: '3:05 to 3:15', verdict: 'no', text: 'no, not in a kitchen' });
   assert.deepEqual((await read('?project=harbour')).ideas, [], 'they have seen it');
-  assert.equal((await boardGet(d, '/api/board/places?film=harbour')).status, 422);
-  assert.equal((await boardGet(d, '/api/board/places?project=nowhere')).status, 404);
-  assert.equal((await request(`http://127.0.0.1:${d.port}/api/board/places`, { headers: { authorization: `Bearer ${token}` } })).status, 403);
+  assert.equal((await boardGet(d, '/api/board/film-places?film=harbour')).status, 422);
+  assert.equal((await boardGet(d, '/api/board/film-places?project=nowhere')).status, 404);
+  assert.equal((await request(`http://127.0.0.1:${d.port}/api/board/film-places`, { headers: { authorization: `Bearer ${token}` } })).status, 403);
   // The mark the page hears moves with each word of theirs, and as a copy is there.
   const pages = createPlacePages({ store: d.store });
   const was = pages.state().mark;

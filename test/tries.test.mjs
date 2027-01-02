@@ -113,7 +113,7 @@ test('the page has each of them in the order they were sent, with how it was tak
   const film = listFilm(t, { name: 'tries-page', project: 'harbour', title: 'The Harbour' });
   const tries = createTries({ rootOf: () => film.root, projects: () => ['harbour'] });
   const pages = createPlacePages({ store: film.store, tries });
-  const read = () => pages.route('/api/board/places', new URLSearchParams({ project: 'harbour' }));
+  const read = () => pages.route('/api/board/film-places', new URLSearchParams({ project: 'harbour' }));
   const none = pages.state().mark;
   assert.deepEqual(read().tries, []);
   const one = { n: 1, at: at(1), files: [{ file: 'renders/opening-1.mp4', long_s: 12 }], told: 'The boat.', said: [{ at: at(2), text: 'too slow' }], idea: 'The Boat First', answer: 'no' };

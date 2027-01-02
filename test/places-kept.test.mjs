@@ -128,7 +128,7 @@ test('cut0 keeps it by itself soon after the words, and gives it to their page a
   const love = f.say({ t: '0:06 to 0:11', verdict: 'yes', text: 'the change into the town, so good' });
   await waitFor(() => placeCopy(d.store, 'harbour', f.place(love)), { timeoutMs: 90000 });
   const key = placeKey('harbour', f.place(love));
-  const get = (q, headers = board(d)) => request(`http://127.0.0.1:${d.port}/api/board/place?${q}`, { headers });
+  const get = (q, headers = board(d)) => request(`http://127.0.0.1:${d.port}/api/board/film-place?${q}`, { headers });
   for (const [what, type] of [['movie', 'video/mp4'], ['sheet', 'image/jpeg'], ['picture', 'image/jpeg']]) {
     const r = await get(`key=${key}&what=${what}`);
     assert.deepEqual([r.status, r.headers['content-type']], [200, type], what);
