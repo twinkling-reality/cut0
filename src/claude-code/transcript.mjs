@@ -155,12 +155,16 @@ export function answeredOf(o) {
   if (!o || typeof o !== 'object' || o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.agentId || (o.origin?.kind && o.origin.kind !== 'human')) return null;
   const { questions, answers, annotations } = o.toolUseResult ?? {};
   if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return null;
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const own = questions.flatMap((q) => {
-    const offered = (Array.isArray(q?.options) ? q.options : []).map((x) => x?.label).filter((l) => typeof l === 'string' && l).sort((x, y) => y.length - x.length);
-    return [answers[q?.question], annotations?.[q?.question]?.notes].flat().filter((t) => typeof t === 'string').map((t) => {
-      let rest = t;
-      for (let l; (l = offered.find((x) => rest === x || (q.multiSelect === true && rest.startsWith(`${x}, `)))) !== undefined;) rest = rest.slice(l.length + 2);
-      return rest.trim();
+    const labels = (Array.isArray(q?.options) ? q.options : []).map((x) => (typeof x === 'string' ? x : x?.label));
+    // Where it is not known what was offered, nobody can say that an answer is none of it.
+    if (!labels.length || labels.some((l) => typeof l !== 'string')) return [];
+    const offered = labels.map((l) => l.trim()).filter(Boolean).sort((x, y) => y.length - x.length);
+    return [answers[q.question], annotations?.[q.question]?.notes].flat().filter((t) => typeof t === 'string').map((t) => {
+      let rest = t.trim();
+      for (let l; (l = offered.find((x) => same(rest, x) || (q.multiSelect === true && same(rest.slice(0, x.length + 2), `${x}, `)))) !== undefined;) rest = rest.slice(l.length + 2).trim();
+      return rest;
     });
   });
   return own.filter(Boolean).join('\n') || null;

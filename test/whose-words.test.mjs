@@ -129,6 +129,7 @@ test('what they wrote on a card of questions is theirs, and an answer they chose
     card({ 'Which opening?': 'the radio one, it smells of summer', 'Which songs?': 'The slow one, The loud one, with the drums' }), card({ 'Which opening?': 'The radio, then the boat' }, { annotations: { 'Which opening?': { notes: 'but without the gulls' } } }),
     card({ 'Which opening?': 'The pier, at night', 'Which songs?': 'The slow one, but start with my mother' }), card({ 'Which songs?': ['The slow one', 'a third one, by the sea'] }),
     card({ 'Which opening?': 'the lamp is broken' }, {}, { origin: { kind: 'peer' } }), card({ 'Which opening?': 'the lamp is broken' }, {}, { isSidechain: true }), card({ 'Another question?': 'the lamp is broken' }),
+    card({ 'Which end?': 'the lamp is broken' }, { questions: [{ question: 'Which end?' }] }), card({ 'Which end?': 'the lamp is broken' }, { questions: [{ question: 'Which end?', options: [{ label: 'The Lamp is broken ' }] }] }),
     line({ type: 'user', toolUseResult: 'answers', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: '"answers": the lamp is broken' }] } }),
   ]) });
   const theirs = (...texts) => here(texts).map((x) => x.theirs);
