@@ -12,7 +12,7 @@
 // and frames are told apart by what the header says, by their shape, or by the one table's own numbers: the
 // rate of the film is worked out from seconds in the clip against frames in the film, never assumed.
 import { EDIT_TABLE_COLUMNS } from '../edit-table-parse.mjs';
-import { cellsOf, columnsOf, namesMedia, namesSound, timeOf } from './table-words.mjs';
+import { cellsOf, columnsOf, namesMedia, namesSound, reasonOver, timeOf } from './table-words.mjs';
 import { transitionOf } from './extras.mjs';
 import { isForm } from '../says-why.mjs';
 
@@ -339,7 +339,7 @@ export function readRows(rows, { named = {}, ctx = {}, fps = null, proof = false
   const titles = rows.filter((r) => r.kind === 'title' && r.a !== null && (r.text ?? r.what ?? r.name ?? r.names[0] ?? r.why)).slice(0, 500)
     .map((r) => ({ from_s: secs(r.a), to_s: secs(r.b), what: words(r.text ?? r.what ?? r.names[0] ?? r.why, 500) }));
   const one = (i) => { const all = new Set(table && i !== undefined ? table.rows.map((r) => r[i]).filter(Boolean) : []); return all.size === 1 ? [...all][0].slice(0, 120) : null; };
-  const line = table?.said.map((l) => /^(?:why|line|reason|what changed|changes?)\s*[:=]\s*(.+)$/i.exec(l)?.[1]).find(Boolean) ?? null;
+  const line = table ? reasonOver(table.said) : null;
   return {
     edit: {
       fps: set.fps, shots, line: words(line), part: one(cols?.other.part), version: one(cols?.other.version), left_out: [...left_out].sort(),

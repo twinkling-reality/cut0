@@ -11,6 +11,7 @@ import { EDIT_TABLE_COLUMNS } from '../src/edit-table.mjs';
 import { extractorActor } from '../src/store.mjs';
 import { readSentFilmTimeline } from '../src/sent-films.mjs';
 import { footageIn } from '../src/kit/footage.mjs';
+import { reasonOf } from '../src/says-why.mjs';
 import { readUsed, usedTable } from '../src/work-folders/used-list.mjs';
 
 let f; let agent;
@@ -18,6 +19,7 @@ const called = new Map(Object.entries(CLIPS).map(([k, v]) => [v, k]));
 const put = (rel, text, minutes = 0) => { const file = path.join(f.work, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); const t = Date.now() / 1000 - minutes * 60; fs.utimesSync(file, t, t); return file; };
 const table = (head, rows) => `${[head, ...rows].map((r) => r.join('\t')).join('\n')}\n`;
 const pieces = (...rows) => table(['file', 'from', 'to'], rows);
+const whyOf = (version) => reasonOf(f.d.store.getBranch(version));
 const placed = (...rows) => { let at = 0; return table(['n', 'film_from', 'film_to', 'clip', 'clip_from', 'clip_to', 'speed', 'why'], rows.map(([c, a, b], i) => { const r = [i + 1, at, at + b - a, c, a, b, 1, '']; at += b - a; return r; })); };
 const read = async (uri) => JSON.parse(JSON.stringify(await f.ask(agent, 'read', { uri })));
 const footage = async (more) => { const r = await read(`cut0://footage/${P}?${more}`); return { line: r.in_film_means?.line, all: r.matches.map((m) => [called.get(m.asset), m.from_s, m.to_s, m.in_film, m.film_has ?? null]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]) }; };
@@ -51,12 +53,14 @@ test('a film sent as a finished file alone: what is in the film is said of the c
 });
 
 test('its list handed over is what is in the film, by the second; names cut0 has not are said, and the rest is taken', async () => {
-  const list = put('used.txt', pieces(['boat.mov', 8, 10], ['rope.mov', '0:02.0', '0:05.5'], ['boat.mov', 14, 15], ['lost.mov', 1, 2], ['net.mov', 4, 3]));
+  const list = put('used.txt', `# why: The rope comes before the nets now.\n${pieces(['boat.mov', 8, 10], ['rope.mov', '0:02.0', '0:05.5'], ['boat.mov', 14, 15], ['lost.mov', 1, 2], ['net.mov', 4, 3])}`);
   const r = await handOver('--name', 'lake-v2', '--list', list);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^lake-v2 has its list: 4 pieces of 2 clips cut0 knows\.\ncut0 has no clip of this name in the film, so 1 piece was not counted: lost\.mov\.\n1 line was left out: line 5, it ends before it begins\./);
   const version = /In cut0 it is (b\d+)\./.exec(r.out)?.[1];
   assert.ok(version, r.out);
+  // What its first line says is why this cut is there, as over any other list.
+  assert.equal(whyOf(version), 'The rope comes before the nets now.');
   const used = await footage('in_film=true');
   assert.deepEqual(used.all, [['boat', 8, 10, true, [[8, 10], [14, 15]]], ['boat', 14, 15, true, [[8, 10], [14, 15]]], ['rope', 2, 5.5, true, [[2, 5.5]]]]);
   assert.match(used.line, new RegExp(`^Held against ${version}, the cut of .* made outside cut0, by the list of its pieces\\.$`));
@@ -92,6 +96,8 @@ test('a list for an older cut never takes the place of a newer one, and a newer 
   assert.deepEqual((await footage('in_film=true')).all.map((x) => x.slice(0, 3)), [['lamp', 5, 15]]);
   const r = await handOver('--name', 'lake-v2', '--list', put('used-2.txt', pieces(['gull.mov', 1, 2])));
   assert.match(r.out, /lake-v3 was sent after it, so what is in the film is said of that one\./);
+  // The list that came by hand gives no reason, and one handed over again without a reason keeps the one it had.
+  assert.deepEqual(['lake-v3', 'lake-v2'].map((n) => whyOf(f.d.workFolders.status().versions.find((v) => v.file.endsWith(`${n}/USED.tsv`)).branch)), ['Made outside cut0. Its list says which seconds of each clip it plays.', 'The rope comes before the nets now.']);
   const now = await footage('in_film=true');
   assert.deepEqual(now.all.map((x) => x.slice(0, 3)), [['lamp', 5, 15]]);
   assert.doesNotMatch(now.line, /and not/);
@@ -136,6 +142,7 @@ test('places in the film are kept where the list says them, and left out where o
   const again = readUsed(at.text);
   assert.deepEqual(again.rows.map((r) => [r.file, r.from, r.to, Math.round(r.at)]), [['a.mov', 1, 3, 0], ['b.mov', 0, 1, 2]]);
   assert.equal(usedTable(again).text, at.text, 'read again it is the same');
+  const said = usedTable(readUsed(`# why: Two boats\n${placed(['a.mov', 1, 3])}`)).text; assert.match(said, /^# why: Two boats\n# fps /); assert.equal(usedTable(readUsed(said)).text, said);
   assert.equal(usedTable(readUsed(table(['clip', 'clip_from', 'clip_to', 'film_from', 'film_to'], [['a.mov', 1, 3, 0, 2], ['b.mov', 0, 2, '', '']]))).placed, false);
 });
 

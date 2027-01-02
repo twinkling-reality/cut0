@@ -48,6 +48,7 @@ rope.mov	0:02	0:05.5
 `file` is the file's name, or its whole path where two clips have one name. A GoPro clip may go by either name the camera gives it: `GX010532.MP4`
 is taken for the small `GL010532.mp4` where cut0 has only that one. For a name cut0 does not know, the answer gives the files whose names come nearest.
  `from` and `to` are places in the clip, in seconds or as a clock.
+A first line over it, `# why: ...`, says why this cut is there, as over any other list.
 `film_from` and `film_to` may stand beside them, in seconds of the film, and then its shots stand where they play. Where one piece runs
 into the next, that is taken for a cross-fade, and each ends and begins in the middle of it. One inside the time of another lies over it.
 

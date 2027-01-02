@@ -222,7 +222,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const got = n.whole && !used?.rows.length ? (n.named.against ? { no: true } : { unsure: `it names no pieces of clips. ${USED_IS}` })
       : readEditTable(used ? usedTable(used).text : raw, n.named, { clip: clipIn(project), rate: rateOf(project) });
     const e = got.edit;
-    if (e && used) e.line = MADE_OUTSIDE;
+    if (e && used) e.line ??= MADE_OUTSIDE;
     if (e && !n.named.part && e.part && !ctx.whole.has(n.dir)) n.part = e.part;
     if (e && !n.version && e.version) [n.version, n.from] = [e.version, 'file'];
     const me = e ? {

@@ -14,10 +14,12 @@
 //
 // Of two pieces that are seen at once, where one runs into the next, each ends and begins in the middle of that time, as a dissolve
 // does in cut0's lists. A piece that lies inside the time of another one lies over it.
+//
+// A first line `# why: ...` says why this cut is there, as over any other list.
 import path from 'node:path';
 import { EDIT_TABLE_COLUMNS } from '../edit-table-parse.mjs';
 import { DEFAULT_FPS_RATE, parseRate } from '../frame-rate.mjs';
-import { cellsOf, columnsOf, namesSound, timeOf } from './table-words.mjs';
+import { cellsOf, columnsOf, namesSound, reasonOver, timeOf } from './table-words.mjs';
 
 export const USED_IS = 'A list has a line for each piece, with a tab or a comma between the columns: file, from, to, the last two in seconds of the clip. film_from and film_to say where in the film it plays, where you know it.';
 export const SONGS_ARE = 'A list of songs has a line for each stretch of one: film_from, film_to, song, song_from. The first two are seconds of the film, song is its file, and song_from is the second of the song that is heard first. fade_in and fade_out may say over how many seconds it comes up or goes down.';
@@ -40,8 +42,8 @@ function readerOf(table, cols, { rate, own = false }) {
 }
 
 // { rows: [{ file, from, to, at, till, why }], songs: [{ file, from, to, at, till, fade_in?, fade_out?, level_db?, keys? }], wrong: [{ line, why }],
-// rate }: at and till in seconds of the film, null where the list does not say them. Null for a text that is no such list. rate: the
-// film's, where the list does not say one.
+// rate, why }: at and till in seconds of the film, null where the list does not say them. why: the reason it gives for the cut, or null. Null for a text that is no
+// such list. rate: the film's, where the list does not say one.
 export function readUsed(text, { rate = null } = {}) {
   const table = cellsOf(text);
   if (!table) return null;
@@ -60,7 +62,7 @@ export function readUsed(text, { rate = null } = {}) {
     if (where.at === null) { wrong.push({ line: i + 1, why: 'it does not say where in the film the song plays' }); return; }
     songs.push({ file, from: round6(from), to: round6(to), ...where, why, ...fades(r), ...(own ? Object.fromEntries(['level_db', 'keys'].map((k) => [k, col(r, k)]).filter(([, v]) => v)) : {}) });
   });
-  return { rows, songs, wrong, rate: said };
+  return { rows, songs, wrong, rate: said, why: reasonOver(table.said) };
 }
 
 // The songs of a film from the list that has nothing else in it: { songs, wrong }, or null for a text that is none.
@@ -104,7 +106,7 @@ function laidOut(rows, frame) {
 
 // The list as cut0 keeps it: { text, placed, runs_into, over }. Where one piece has no place in the film none is given: a place that is
 // made up would send whoever looks there to another shot. runs_into: where one runs into the next, and over how many seconds.
-export function usedTable({ rows, songs = [], rate }) {
+export function usedTable({ rows, songs = [], rate, why = null }) {
   const { fps } = parseRate(rate); const frame = (t) => Math.round(t * fps);
   const placed = rows.every((r) => r.at !== null); const list = placed ? laidOut(rows, frame) : rows.map((r) => ({ ...r, lane: 0 }));
   const line = (row) => EDIT_TABLE_COLUMNS.map((c) => String(row[c] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t');
@@ -120,7 +122,7 @@ export function usedTable({ rows, songs = [], rate }) {
     return line({ kind: 'snd', row: `A${i + 1}`, ...named(r), lane: -1 - n, rec_in: a, rec_out: b, level_db: r.level_db, keys: r.keys, fade_in: r.fade_in, fade_out: r.fade_out, role: 'music' });
   });
   return {
-    text: `${[`# fps ${rate}`, EDIT_TABLE_COLUMNS.join('\t'), ...pieces, ...played].join('\n')}\n`, placed,
+    text: `${[...(why ? [`# why: ${why.replace(/\s+/g, ' ')}`] : []), `# fps ${rate}`, EDIT_TABLE_COLUMNS.join('\t'), ...pieces, ...played].join('\n')}\n`, placed,
     runs_into: list.filter((r) => r.trans).map((r) => ({ at_s: Math.round((r.b / fps) * 100) / 100, s: Math.round((Number(r.trans.split(':')[1]) / fps) * 100) / 100 })), over: placed ? list.filter((r) => r.lane).length : 0,
   };
 }

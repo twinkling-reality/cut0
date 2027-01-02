@@ -128,6 +128,9 @@ export function cellsOf(text) {
   return { header: header.map((h, i) => (i ? h : h.replace(/^#+\s*(?=\S)/, ''))), rows: out, said };
 }
 
+// What the lines over a list, or between its rows, say of why it is there: `# why: ...`, or null. said: as cellsOf gives them.
+export const reasonOver = (said) => said.map((l) => /^(?:why|line|reason|what changed|changes?)\s*[:=]\s*(.+)$/i.exec(l)?.[1]).find(Boolean) ?? null;
+
 // What each column is: { clip: [index, best first], src: { in, out, len }, rec: { in, out, len }, the others by
 // name, measured: [header], edit: [name] }. A time is { i, unit }. rows: to look where the header says nothing.
 export function columnsOf(header, rows = []) {

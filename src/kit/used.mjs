@@ -52,8 +52,8 @@ export async function handOver(dir, { name, text = null, songs: told = null, mov
   if (!read.rows.length) throw new Error(`No line of the list names a piece: ${read.wrong[0]?.why ?? 'it is empty'}. ${USED_IS}`);
   const given = told === null ? null : readSongs(told, { rate });
   if (told !== null && !given?.songs.length) throw new Error(`${given ? `No line of it names a song: ${given.wrong[0]?.why ?? 'it is empty'}` : 'This is no list of songs'}. ${SONGS_ARE}`);
-  // A list of pieces that says nothing of songs takes none away that were handed over before.
-  const before = !given && text !== null && !read.songs.length && had?.songs.length ? had.songs : null; read.songs = given?.songs ?? before ?? read.songs;
+  // A list of pieces that says nothing of songs takes none away that were handed over before, and so with the reason of the cut.
+  const before = !given && text !== null && !read.songs.length && had?.songs.length ? had.songs : null; read.songs = given?.songs ?? before ?? read.songs; read.why ??= had?.why ?? null;
   if (fs.existsSync(at) && fs.readdirSync(at).some((f) => f !== USED_LIST && isPartTableFile(f))) throw new Error(`${cut} was made from lists of shots, and cut0 has those. It needs no list of its pieces.`);
   const file = movie ? path.resolve(movie) : resolveSentFilmMediaInRoot(root, { name: cut, dir: at }, fmt)?.path ?? null;
   if (movie && !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`There is no film at ${file}.`);
