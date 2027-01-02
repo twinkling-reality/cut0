@@ -109,6 +109,17 @@ test('the docs name no option that its command refuses', () => {
   assert.ok(seen > 30);
 });
 
+test('what cut0 itself and its docs say to run is a command that is there', () => {
+  const texts = ['src', 'docs', 'mac', 'bin'].flatMap((d) => fs.readdirSync(path.join(ROOT, d), { recursive: true }).filter((f) => /\.(mjs|js|md|html|swift)$/.test(f)).map((f) => path.join(d, f)));
+  const gone = []; let found = 0;
+  for (const f of [...texts, 'README.md']) {
+    // One with something after it to put in, an option, a folder or the end of a code word: else it is a sentence about cut0 kit.
+    for (const [said, name] of fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/cut0 kit ([a-z][a-z-]*)(?: (?:\$\{|<|--|\.)|`)/g)) { found++; if (!Object.hasOwn(COMMANDS.kit.sub, name)) gone.push(`${f}: ${said}`); }
+  }
+  assert.ok(found > 200, `only ${found} found`);
+  assert.deepEqual(gone, []);
+});
+
 test('the folder after an = is the one used, by a daemon\'s own commands and by those without one', async (t) => {
   const at = (n) => path.join(dir, 'equals', n);
   const d = await startTestDaemon('equals', { dataDir: at('data'), keyDir: at('keys'), backupDir: at('backups'), claudeProjects: at('chats') });
