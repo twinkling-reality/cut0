@@ -21,7 +21,7 @@ import { OWNER_READER } from './continuity/context.mjs';
 import { stem } from './footage/common.mjs';
 import { STOP } from './graph/schema.mjs';
 import { keptForAll, lovedTold } from './loved.mjs';
-import { parseMoment, parseOfPlace } from './note-origin.mjs';
+import { parseMoment, parseNoteOrigin, parseOfPlace } from './note-origin.mjs';
 import { heard } from './own-film.mjs';
 import { measuredIn, placeCopy } from './place-copies.mjs';
 import { filmMeant, placeThere } from './place-said.mjs';
@@ -394,11 +394,15 @@ export const shortLines = (short, { quoted = inQuotes, letters = 130, most = 2, 
   return `- ${NAMED[x.where]}: ${countedLine(x)}.${works ? ` Liked ${works}` : ''}${not ? ` Turned down for the same reason: ${not}.` : again ? ` In their noes comes back ${again}.` : ''}`;
 });
 export const ASK_FIRST = (project) => `Before you make an opening, a change from one part to the next, an ending or a whole cut, ask taste {"project": "${project}", "idea": "<one sentence of it>"}: what they liked that it can be built like, and what they turned down that it comes near.`;
-// The same for a brief, with the noes whose reason stands in it: those are not told one by one beside it. null where they judged no place yet.
+// The same for a brief, with the noes whose reason stands in it: those are not told one by one beside it. What they said of the newest cut is not among
+// them: whoever goes on has to do it, at its second and in their words. null where they judged no place yet.
 // telling: only the places of which more is known than how often.
-export function forBrief(store, project, { reader = OWNER_READER, cuts, telling: more = false } = {}) {
-  const places = inShort(store, project, { reader, ...(cuts ? { cuts } : {}) }).filter((x) => !more || x.works.length || x.not.length || x.comes_back.length);
-  return places.length ? { places, by_reason: new Set(places.flatMap((x) => x.not.flatMap((n) => n.of))) } : null;
+export function forBrief(store, project, { reader = OWNER_READER, cuts = cutsOf(store, project), telling: more = false } = {}) {
+  const places = inShort(store, project, { reader, cuts }).filter((x) => !more || x.works.length || x.not.length || x.comes_back.length);
+  if (!places.length) return null;
+  const newest = cuts()?.name ?? null;
+  const ofNewest = (id) => { const o = store.getPrecedent(id)?.origin ?? ''; return newest !== null && (parseNoteOrigin(o)?.film === newest || o === `cut:${newest}`); };
+  return { places, by_reason: new Set(places.flatMap((x) => x.not.flatMap((n) => n.of)).filter((id) => !ofNewest(id))) };
 }
 
 // What of it fits beside another answer, in at most four lines: what an agent wrote down of those nearest. besideOf: the same for an idea; what

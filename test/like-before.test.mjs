@@ -315,7 +315,11 @@ test('a whole film in short: for each place how often, what makes the ones they 
   assert.equal(lines.length, 3);
   assert.ok(lines[0].includes('Opening: cut0 has none they turned down and 1 they liked.') && lines[0].includes(WORKS), lines[0]);
   assert.ok(lines[1].includes('cut0 has 3 they turned down and none they liked.') && lines[1].includes(NOWHERE) && lines[1].includes('3 times'), lines[1]);
-  assert.deepEqual([...forBrief(f.store, 'harbour').by_reason].sort(), [...f.noes, ...f.ends].sort());
+  // The first of them is of a second of the cut they have: that waits to be done, and is told by itself as well until the next cut is there.
+  const by = () => [...forBrief(f.store, 'harbour').by_reason].sort();
+  assert.deepEqual(by(), [...f.noes.slice(1), ...f.ends].sort());
+  f.send('cut-2', CUT);
+  assert.deepEqual(by(), [...f.noes, ...f.ends].sort());
 });
 
 test('before an agent wrote down a reason it is the words that come back, and a place with neither is no news for a page', (t) => {
@@ -372,8 +376,10 @@ test('the brief tells a no by the reason it has in common with others, and not a
   assert.deepEqual(told.places.map((x) => x.where), ['opening', 'change', 'ending']);
   const standing = ids(b.standing);
   assert.ok(standing.includes(rule) && standing.includes(alone), 'a rule, and a no that stands alone, are told as ever');
-  for (const id of [...now.noes, ...now.ends]) assert.ok(!standing.includes(id), `${id} is told by its reason`);
-  assert.match(told.line, /^5 of their noes are told here by the reason they have in common/);
+  const [waits, ...others] = [...now.noes, ...now.ends];
+  for (const id of others) assert.ok(!standing.includes(id), `${id} is told by its reason`);
+  assert.ok(standing.includes(waits), 'what they said of a second of the newest cut waits to be done, and is told at that second');
+  assert.match(told.line, /^4 of their noes are told here by the reason they have in common/);
   // None of them is lost: each is named with its reason.
   assert.deepEqual(told.places.flatMap((x) => x.not.flatMap((n) => n.of)).sort(), [...now.noes, ...now.ends].sort());
 });
@@ -397,6 +403,12 @@ test('a chat that starts hears each no: by its reason where that stands there, a
   const key = /Bearer (\S+?)"/.exec((await ownerPost(d, 'connect', { project: 'pier' })).json.connect.line)[1];
   const { text } = (await tool(d, key, 'session_brief', { session: 'starts-after-it' })).json;
   assert.match(text, /- Change from one part to the next: .*"Nothing before the cut leads to what comes after it" \(said 3 times\), and 1 more reason\./);
-  for (const words of ['the night comes out of nowhere', 'suddenly there is a boat', 'no reason at all to go to the market here']) assert.ok(!text.includes(words), `"${words}" is told by its reason:\n${text}`);
+  for (const words of ['suddenly there is a boat', 'no reason at all to go to the market here']) assert.ok(!text.includes(words), `"${words}" is told by its reason:\n${text}`);
+  // What waits to be done is told where it was said, whatever reason it stands under.
+  assert.match(text, /What they said of cut-1, sent .*:\n(?:- .*\n)*- t\d+ \(no, 1:41, .*the night comes out of nowhere/);
   for (const words of ['my sister is crying there', 'the sister in tears']) assert.ok(text.includes(words), `"${words}" is told by nothing else:\n${text}`);
+  // With another cut it is one of an earlier cut that nobody answered, and waits still.
+  film.send('cut-2', CUT);
+  const later = (await tool(d, key, 'session_brief', { session: 'starts-after-another-cut' })).json.text;
+  assert.match(later, /Said of earlier cuts, and nobody answered:\n(?:- .*\n)*- t\d+ .*the night comes out of nowhere/);
 });
