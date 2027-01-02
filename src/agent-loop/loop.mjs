@@ -73,7 +73,7 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, newestCut, cutsWith, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
+export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, newestCut, cutsWith, keyDir = null, carries = () => false, little = () => null, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
@@ -83,7 +83,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const faults = createFaults({ store, graph, follows, news, carries, aside });
   let offers = null;
   const stands = createStands({ store, graph, carries, aside, cutsWith });
-  const brief = createBrief({ store, graph, follows, news, carries, aside, stands });
+  const brief = createBrief({ store, graph, follows, news, carries, aside, stands, little });
   // Those of these versions that they turned down, and what is older (stands.mjs): a chat is told of none of them by itself.
   const downAmong = (project, ids) => aside(project, 'What they turned down', () => stands.turnedDownAmong(project, ids)) ?? new Map();
   const hands = createHandOver({ store, graph, follows, told, origin, newestCut, carries, downAmong });

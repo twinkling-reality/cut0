@@ -234,7 +234,8 @@ function stillsRead(m, who) {
 // kept in `acts`, every reanalyse in `reanalysed`, every folder tried again in `tried`, every answer of
 // 400 or more in `refused`.
 // What cut0 takes on this Mac, made up: 41 GB, 21 of them playback copies nobody played today.
-export const SPACE = { bytes: { copies: 22.3e9, backups: 6.3e9, record: 1.6e9, models: 8.3e9, old_records: 0, rest: 2.1e9 }, total: 40.6e9, free: 120e9, can_free: { copies: 960, bytes: 21.4e9 } };
+export const SPACE = { bytes: { copies: 22.3e9, backups: 6.3e9, record: 1.6e9, models: 8.3e9, old_records: 0, rest: 2.1e9 }, total: 40.6e9, free: 120e9, can_free: { copies: 960, bytes: 21.4e9 },
+  room: { free: 120e9, total: 1000e9, came_in: 12e9, full_in_h: null, little: false, read: true, time_machine: false, films: [{ id: 'film', title: 'A made-up film', footage: 60e9, movies: 20e9, working: 140e9, day: 12e9 }, { id: 'other', title: 'Another film', footage: 30e9, movies: 0, working: 2e8, day: 0 }] } };
 // looks: with the script that keeps Light and Dark, as the board's own first page has it (appearance.js).
 export async function serveSettings(m, { looks = false } = {}) {
   const acts = [];
@@ -286,7 +287,7 @@ export async function serveSettings(m, { looks = false } = {}) {
     }
     if (op.op === 'free_space') {
       const s = m.space ?? SPACE;
-      return () => { m.space = { ...s, bytes: { ...s.bytes, copies: s.bytes.copies - s.can_free.bytes }, total: s.total - s.can_free.bytes, free: s.free + s.can_free.bytes, can_free: { copies: 0, bytes: 0 } }; };
+      return () => { m.space = { ...s, bytes: { ...s.bytes, copies: s.bytes.copies - s.can_free.bytes }, total: s.total - s.can_free.bytes, free: s.free + s.can_free.bytes, can_free: { copies: 0, bytes: 0 }, room: { ...s.room, free: s.free + s.can_free.bytes } }; };
     }
     if (op.op === 'this_mac') {
       const { limit, value, first_place: film } = checkMacLimit(op, MAC, [PROJECT, 'other']);

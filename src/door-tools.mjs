@@ -5,6 +5,7 @@ import { attachPushedIds } from './media.mjs';
 import { createFolderIngest } from './ingest/folder.mjs';
 import { heardNew } from './claude-code/heard.mjs';
 import { createAgentLoop } from './agent-loop/loop.mjs';
+import { littleLine } from './room.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { layShots } from './door-tools/lay-shots.mjs';
 import { lookAtHappenings } from './door-tools/look.mjs';
@@ -22,7 +23,7 @@ export { NO_POST_FILE, SPLIT_EDIT_LINE, short };
 export function createDoorTools({
   store, ingest, saidYes = null, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
-  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, filmCut = null, loopTiming = {}, log = () => {},
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, little = () => null, markClean = (x) => x, redact = (e) => e, workFolders = null, filmCut = null, loopTiming = {}, log = () => {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
   const views = createDoorViews({ store, ingest, origin, graph, workFolders, log });
@@ -40,7 +41,7 @@ export function createDoorTools({
       ?? of(store.lastCheckpoint(ctx.lane)?.project) ?? of(lastPost.get(ctx.lane)?.project) ?? films?.[0] ?? onlyFilm();
   };
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
-  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, newestCut: (project) => filmCut?.playing(project) ?? null, cutsWith: (...x) => filmCut?.cutsWith(...x) ?? new Map(), keyDir, carries, log, timing: loopTiming });
+  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, newestCut: (project) => filmCut?.playing(project) ?? null, cutsWith: (...x) => filmCut?.cutsWith(...x) ?? new Map(), keyDir, carries, little, log, timing: loopTiming });
   // What a chat with no hooks gives the person of what it has just made (agent-loop/hand-over.mjs).
   const handed = (ctx, project, records) => (records.branches?.length || records.decisions?.length || records.version_states?.length ? loop.offer(ctx.lane, project) : {});
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
@@ -76,7 +77,8 @@ export function createDoorTools({
       need(ctx, 'read');
       const { res, prefixBuf, pushedIds, standingById } = graph.briefCached(a);
       const heard = heardOf(ctx, a.project);
-      const rolesPart = guard({ ...graph.roles(ctx.lane, boundOf(ctx), standingById, a.project), ...(heard ? { heard } : {}) });
+      const low = little();
+      const rolesPart = guard({ ...graph.roles(ctx.lane, boundOf(ctx), standingById, a.project), ...(heard ? { heard } : {}), ...(low ? { little_room: littleLine(low) } : {}) });
       const out = { ...res, standing: [...res.standing], ...rolesPart };
       const rolesJson = JSON.stringify(rolesPart);
       if (prefixBuf && rolesJson.length > 2 && rolesJson.startsWith('{')) {

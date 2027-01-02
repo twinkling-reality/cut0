@@ -474,15 +474,26 @@ function firstRow() {
 // What cut0 takes on this Mac, by kind, and the playback copies he can have put away now (space.mjs).
 const sizeWords = (n) => (n >= 1e10 ? `${Math.round(n / 1e9)} GB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
 const TAKES = [['copies', 'Playback copies'], ['backups', 'Backups'], ['models', 'Models'], ['record', 'Record of your films'], ['old_records', 'Older records'], ['rest', 'Everything else']];
+// How full it is at the pace of the last day, in the words of a whole hour. Said only while it is little.
+const fullIn = (h) => (h === null ? null : h < 1 ? 'Less than an hour' : h === 1 ? 'About 1 hour' : `About ${h} hours`);
 function spaceRow() {
   const s = S.d.space;
-  const row = { key: 'space', name: 'Storage Used' };
+  const row = { key: 'space', name: 'Storage' };
   if (!s?.bytes) return { ...row, value: unread('space') ?? '' };
   const free = s.can_free.bytes >= 1e6 ? sizeWords(s.can_free.bytes) : null;
+  // The films first: what is made on the way to them takes by far the most. Then cut0 itself.
+  const films = (s.room?.films ?? []).map((f) => [f, f.footage + f.movies + f.working]).filter(([, n]) => n >= 1e9).sort((a, b) => b[1] - a[1]);
+  const working = films.reduce((n, [f]) => n + f.working, 0); const little = s.room?.little === true;
   return {
-    ...row, value: sizeWords(s.total),
-    facts: [...TAKES.filter(([k]) => s.bytes[k] >= 1e6).sort(([a], [b]) => (a === 'rest') - (b === 'rest') || s.bytes[b] - s.bytes[a]).map(([k, name]) => [name, sizeWords(s.bytes[k])]), ['Free on this Mac', sizeWords(s.free)]],
-    sentence: 'Playback copies you have not played for 30 days go by themselves. Opening a clip makes its copy again.',
+    ...row, value: `${sizeWords(s.room?.free ?? s.free)} Free`, fault: little,
+    facts: [
+      ...(little && s.room.full_in_h !== null ? [['Full at this pace', fullIn(s.room.full_in_h)]] : []),
+      ...films.map(([f, n]) => [f.title ?? f.id, f.working >= 1e9 ? `${sizeWords(n)}, ${sizeWords(f.working)} of it working files` : sizeWords(n)]),
+      ['cut0', sizeWords(s.total)],
+      ...TAKES.filter(([k]) => s.bytes[k] >= 1e6).sort(([a], [b]) => (a === 'rest') - (b === 'rest') || s.bytes[b] - s.bytes[a]).map(([k, name]) => [name, sizeWords(s.bytes[k])]),
+      ...(s.room?.time_machine === false ? [['Time Machine', 'Not set up']] : []),
+    ],
+    sentence: [working >= 1e9 && 'Working files are what agents made on the way to a film. cut0 never deletes them: ask the chat that leads the film which it still needs.', 'Playback copies you have not played for 30 days go by themselves. Opening a clip makes its copy again.'].filter(Boolean).join(' '),
     ...(free ? { change: { kind: 'do', label: `Free ${free}`, run: (r) => send(r, { op: 'free_space' }, ['space']) } } : {}),
   };
 }
@@ -1034,12 +1045,14 @@ const STARTS = {
   analysed: { reads: ['analyzers', 'strangers'], row: () => 'strangers' },
   // On his newest chat, once they are in; with none yet, on Connect Chat.
   chats: { reads: ['state', 'chats'], row: (groups) => { const rows = groups.find((g) => g.key === 'chats')?.parts[0].rows ?? []; return rows.find((r) => r.key.startsWith('chat:'))?.key ?? 'chat-add'; } },
+  // From the top line, when this Mac is almost full.
+  storage: { group: 'this-mac', reads: ['mac', 'space'], row: () => 'space' },
 };
 function startAt(groups) {
   if (S.start === null) return;
   const one = String(S.start).startsWith('chat:') ? S.start : null;
   const at = one ? { reads: ['chats'], row: () => one } : Object.hasOwn(STARTS, S.start) ? STARTS[S.start] : { reads: ['state'], row: () => null };
-  S.open = groups.find((g) => g.key === (one ? 'chats' : S.start))?.parts[0].key ?? S.open;
+  S.open = groups.find((g) => g.key === (one ? 'chats' : at.group ?? S.start))?.parts[0].key ?? S.open;
   if (at.reads.some(waiting)) return;
   const key = at.row(groups);
   if (key) S.at[S.open] = { key, i: 0 };

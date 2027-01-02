@@ -161,7 +161,7 @@ async function sizeOf(p) {
 const KIND = (name) => (['proxies', 'small'].includes(name) ? 'copies' : name === 'models' ? 'models' : /^cut0\.db(-wal|-shm)?$/.test(name) ? 'record' : /\.db(-wal|-shm)?$|^cut0\.db\./.test(name) ? 'old_records' : 'rest');
 
 // Settings, This Mac: what cut0 takes, by kind, and what the owner can free now. Read again after a minute at the most.
-export function createSpace({ store, dataDir, backupDir, copies, now = () => Date.now(), onChange = () => {} }) {
+export function createSpace({ store, dataDir, backupDir, copies, room = null, now = () => Date.now(), onChange = () => {} }) {
   let kept = null;
   async function read() {
     const bytes = { copies: 0, backups: 0, record: 0, models: 0, old_records: 0, rest: 0 };
@@ -173,7 +173,7 @@ export function createSpace({ store, dataDir, backupDir, copies, now = () => Dat
   const view = async () => {
     if (!kept || now() - kept.at > 60000) kept = { at: now(), said: read().catch((e) => { kept = null; throw e; }) };
     const old = copies.old(DAY_MS);
-    return { ...await kept.said, can_free: { copies: old.length, bytes: old.reduce((n, x) => n + x.bytes, 0) } };
+    return { ...await kept.said, ...(room ? { room: await room.view() } : {}), can_free: { copies: old.length, bytes: old.reduce((n, x) => n + x.bytes, 0) } };
   };
   store.ownerOp('free_space', (input, request) => {
     const extra = unknownFields(input ?? {}, ['op'], { what: 'freeing space' });

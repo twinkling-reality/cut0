@@ -34,8 +34,8 @@ const fault = (text) => ({ text, fault: true });
 const K = { open: false, down: null, closed: false, other: false, log: null, asleep: false, page: null, way: null, notice: null, waits: null, says: null };
 // What a page that cut0 does not know any more says in its top line and of a refused ask.
 export const SIGNED_OUT = 'You are signed out.';
-// What the two buttons here do, given by the page (app.js): signing in from the top line, and why cut0
-// cannot save, in Settings.
+// What the buttons here do, given by the page (app.js): signing in from the top line, and, in Settings, why cut0
+// cannot save and what fills this Mac.
 let signs = () => {};
 export const signsIn = (f) => { signs = f; };
 let why = () => {};
@@ -57,7 +57,7 @@ function words() {
   if (K.closed) return (K.way ?? [SIGNED_OUT, { text: 'Sign In', run: () => signs(K.says) }]).filter(Boolean);
   if (K.other) return ['cut0 was updated.', 'Reload this page.'];
   if (K.asleep) return ['This Mac was asleep.', 'Catching up.'];
-  return K.notice ?? (K.waits && [K.waits]);
+  return K.notice ?? (K.waits ? [K.waits] : K.little ? [fault('This Mac is almost full.'), { text: 'Storage', run: () => why('storage') }] : undefined);
 }
 let said = null;
 let line = () => {};
@@ -185,11 +185,12 @@ export function told(msg) {
     if (typeof msg.data?.page === 'string') { K.page ??= msg.data.page; K.other = msg.data.page !== K.page; renew(); }
     // A cut0 that cannot save says so right after each hello; one that does not can.
     clearTimeout(mended);
-    if (K.log) mended = setTimeout(() => { K.log = null; tell(); }, MENDED_MS);
+    if (K.log || K.little) mended = setTimeout(() => { K.log = null; K.little = false; tell(); }, MENDED_MS);
   } else if (msg?.event === 'log') {
     clearTimeout(mended);
     const d = msg.data;
     K.log = d?.whole === false && d.saves !== true ? { full: false } : d?.full === true ? { full: true } : null;
+    K.little = d?.little === true;
     // What puts it right is in the answer to this.
     if (K.log && !K.log.full) look();
   }

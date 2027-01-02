@@ -29,6 +29,7 @@ const OTHER = 'cut0 was updated. Reload this page.';
 const CLOSED = 'You are signed out. Sign In';
 const SAVES = 'cut0 cannot save. Why';
 const SLEPT = 'This Mac was asleep. Catching up.';
+const FULL = 'This Mac is almost full. Storage';
 
 // The top lines on the page, the one in front last: what each shows, and whether it stands whole
 // inside the line and left of the views' names.
@@ -55,7 +56,7 @@ async function tell(p, text, ms) {
   assert.ok(l.seen.includes(text), `it can be read: ${JSON.stringify(l)}`);
   assert.ok(l.whole, `it stands whole: ${JSON.stringify(l)}`);
   assert.ok(l.seen.length <= 2, 'the name and it, nothing more');
-  assert.deepEqual(l.fault, [STOPPED, SILENT, SAVES].includes(text) ? [text.slice(0, text.indexOf('.') + 1)] : [], 'what stands in the fault colour');
+  assert.deepEqual(l.fault, [STOPPED, SILENT, SAVES, FULL].includes(text) ? [text.slice(0, text.indexOf('.') + 1)] : [], 'what stands in the fault colour');
   assert.equal(await p.ev("return document.querySelectorAll('dialog, [role=dialog], [role=alert]').length;"), 0);
 }
 const field = (p) => p.ev("const f = document.querySelector('.chapter-ask-field'); return f && { text: f.value, focused: document.activeElement === f };");
@@ -331,6 +332,28 @@ test('started again with other page files, or not knowing him, the page says how
     await q.close();
     clean(p);
   } finally { await chrome.close(); await f.stop().catch(() => {}); }
+});
+
+test('that this Mac is almost full is said before it is, and the press on it opens what takes the room', { skip, timeout: 120000 }, async () => {
+  const f = await film('page-live-room');
+  const chrome = await launchChrome();
+  try {
+    const free = { n: 9e9 };
+    await f.stop(); await f.start({ room: { at: () => ({ free: free.n, total: 500e9 }), second: async () => false } });
+    const p = await open(chrome, f.d.bootstrap, { width: 1380, height: 800 });
+    await ready(p);
+    await tell(p, FULL);
+    await shot(p, '8-almost-full');
+    await p.ev("[...document.querySelectorAll('.frame-act')].at(-1).click();");
+    const row = await p.wait("const r = document.querySelector('.settings-page .st-row.chosen'); return r?.dataset.row === 'space' && [r.querySelector('.st-value').textContent, document.querySelector('.settings-page .st-detail .st-d-name').textContent];");
+    assert.deepEqual(row, ['9.0 GB Free', 'Storage']);
+    await shot(p, '8b-storage');
+    await escape(p);
+    // Once there is room again nothing is said of it any more.
+    free.n = 400e9;
+    await says(p, null, 40000);
+    assert.deepEqual(p.errors, []);
+  } finally { await chrome.close(); await f.stop(); }
 });
 
 test('a log that does not hold together is said before anything else, until it is whole; nothing typed is lost', { skip, timeout: 200000 }, async () => {

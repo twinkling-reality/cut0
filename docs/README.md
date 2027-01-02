@@ -24,7 +24,7 @@ a design.
   a version and a short brief, without the agent having to ask; for Claude Code and any other agent.
 - [Ingest footage](how-to/ingest-footage.md): add a folder from the board or the command line,
   follow its progress, see what failed and why, try it again, skip folders, tune QoS.
-- [Keep cut0 small](how-to/keep-cut0-small.md): what takes room on your Mac, what goes by itself, and one press that
+- [Keep your Mac from filling up](how-to/keep-cut0-small.md): what takes room on your Mac, what goes by itself, and one press that
   frees the rest.
 - [Keep heavy work inside limits](how-to/limit-heavy-work.md): how many jobs run at once, what one may take,
   the memory kept free, and `cut0 run` for what an agent runs.

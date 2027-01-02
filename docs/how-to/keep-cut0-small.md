@@ -1,6 +1,17 @@
-# Keep cut0 small
+# Keep your Mac from filling up
 
-Settings, This Mac, "Storage Used" says how much cut0 takes on your Mac and what takes it.
+Settings, This Mac, "Storage" says how much is free on your Mac, what each film takes, and what cut0 takes itself. When the disk would be
+full within a day at the pace of the last day, the top line says so, and every agent is told before it makes more.
+
+## What a film takes
+
+Most of it is working files: what agents made on the way, such as a shot made ten times or a scene picture by picture. Your footage and the
+movies of your cuts are not among them. cut0 never deletes any of it, because it does not know what is still needed. Ask the chat that leads
+the film. It sees the largest folders, and since when nothing new came into them, with [`cut0 kit room`](../reference/cli.md#kit-room).
+
+"Time Machine: Not set up" means that this Mac copies nothing to another disk by itself.
+
+## What cut0 takes
 
 | What | What it is | What keeps it small |
 | --- | --- | --- |

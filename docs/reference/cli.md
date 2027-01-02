@@ -572,6 +572,21 @@ stories are offered. With a story, or `chosen`, that story as the lines `cut0 ki
 `cut0 kit lay [<folder>] --story [<story>]` lays the story the person chose, or the one named: a part for each of its places,
 with the best seconds and why it stands there. `--say "song <file>, 90 s"` gives it its song.
 
+## kit room
+
+```sh
+cut0 kit room [<dir>] [--project <id>] [--json]
+```
+
+How full this Mac is, and what of the film in this folder takes the room: its footage, the movies of its cuts, and the working files, which are
+all that was made on the way. Then the folders most of the working files are in, each with when the last file came in. It reads the folder as it
+is now, 170,000 files in about ten seconds, and deletes nothing: cut0 does not know which of them are still needed.
+
+A cut0 that runs notes every ten minutes how much is free, and goes through the films once a day, or once an hour while there is little. Out
+of that it says in how many hours the disk is full at the pace of the last day, from six hours on. There is little room when that is less than a
+day, when more came into the films in a day than is free, or with less than 10 GB. Then every answer of `cut0 kit` ends with it, the `brief`
+of an agent has it as `little_room`, and the person reads "This Mac is almost full." in the top line.
+
 ## kit taste
 
 ```sh

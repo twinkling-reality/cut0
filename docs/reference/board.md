@@ -376,6 +376,7 @@ with what to do, on every view, for as long as it is so:
 | --- | --- |
 | cut0 cannot save. Why | Its event log does not hold together, so nothing sent is kept. It stands before all the others. Why opens Settings, This Mac, where "Saving" says what puts it right. |
 | cut0 cannot save. The disk is full. | A write failed because the disk is full, and there is still no room on it. |
+| This Mac is almost full. Storage | At the pace of the last day there is no room left within a day, or less than 10 GB are free. It stands after all the others. Storage opens Settings, This Mac, where "Storage" says what takes the room. |
 | cut0 stopped. This page goes on when it runs again. | Nothing answers. |
 | cut0 is not answering. Trying again. | cut0 takes the call and gives no answer in 10 seconds. |
 | You are signed out. Sign in | cut0 answers and does not know the owner any more. Sign in asks on this Mac, or for the passkey, as the page below does. Signed in from another tab, the page goes on by itself. |

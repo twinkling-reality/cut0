@@ -102,7 +102,7 @@ const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : '
 // listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
 // followed now (claude-code/connector.mjs), or null for none; workFolders(): the work folders
 // followed now (work-folders/follower.mjs), or null for none.
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, places = null, page = null, full = () => false, log = () => {}, ...options } = {}) {
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, places = null, page = null, full = () => false, little = () => null, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
   const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : []), ...(places ? ['places'] : [])];
   const onEvent = places ? [...ON_EVENT, 'places'] : ON_EVENT;
@@ -255,12 +255,12 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
     sent: () => ({ films: sentMarks() }),
-    // Nothing while cut0 can save, so nothing is sent.
+    // Nothing while cut0 can save and there is room for more, so nothing is sent.
     log: () => {
       const t = store.logTrouble?.();
-      const none = full();
-      broke ||= !!t || none;
-      return t ? { whole: false, saves: t.saves, event: t.event, line: t.line } : none ? { whole: true, full: true } : broke ? { whole: true } : undefined;
+      const none = full(); const low = none ? null : little();
+      broke ||= !!t || none || !!low;
+      return t ? { whole: false, saves: t.saves, event: t.event, line: t.line } : none ? { whole: true, full: true } : broke ? { whole: true, ...(low ? { little: true } : {}) } : undefined;
     },
     followed: () => ({ sessions: followed() }),
     work_folders: () => workFolders(),

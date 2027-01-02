@@ -21,6 +21,7 @@ import { columnsUsage } from './columns.mjs';
 import { filesIn } from './files-in.mjs';
 import { filmHere, insideOne, madeInside, whichFilm } from './film-here.mjs';
 import { realFolder } from '../ingest/place.mjs';
+import { foldersOfFilm, goThrough, littleLine, roomLines, roomNow } from '../room.mjs';
 import { memoryShort } from './pace.mjs';
 import { kitUsage } from './usage.mjs';
 import {
@@ -152,10 +153,13 @@ async function versionInCut0(store, project, file, { waitMs = 12000 } = {}) {
   }
 }
 
-function emit(a, given) {
+function emit(a, told) {
+  // While there is little room on this Mac every answer says so: the next command may be the one that fills it.
+  const low = a.records && littleOn(a.records); const given = low ? { ...told, little_room: low, ...(told.line ? { line: `${told.line}\n\n${low}` } : {}) } : told;
   const out = a.made_in ? { ...given, made_in: a.made_in, ...(given.line ? { line: `In ${a.made_in}, where the film of this folder is made.\n${given.line}` } : {}) } : given;
   console.log(withPlaces(a.json ? JSON.stringify(out, null, 2) : out.line ?? JSON.stringify(out, null, 2), a.opens, a.film ?? out.project));
 }
+const littleOn = (dir) => { try { const r = roomNow(dir); return r.little ? littleLine(r) : null; } catch { return null; } };
 // What cut0's records say, for a question that a command can do without: null where they are not there, or not to be read now.
 function fromRecords(a, usual, ask) {
   const file = path.join(path.resolve(a.data ?? usual ?? ''), 'cut0.db'); if (!(a.data || usual) || !fs.existsSync(file)) return null;
@@ -178,6 +182,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   const sub = rest[0];
   const args = rest.slice(1);
   // Where what the person is given to open opens: the Mac app, where it is there.
+  a.records = sub !== 'room' && (a.data ?? usualData) ? path.resolve(a.data ?? usualData) : null;
   const origin = a.opens = port ? (appHere({ dataDir: a.data ?? usualData, port }) ? APP : `http://localhost:${port}`) : null;
   if (!sub || sub === 'help' || a.help !== undefined) {
     const asked = sub === 'help' || a.help !== undefined;
@@ -230,7 +235,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const loose = sub === 'look' && a.file !== undefined && !a.clip.length;
-  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'places', 'compare', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used'].includes(sub) ? usualData : null);
+  const { store, project, unread, films, close } = loose ? recordsFor(a, args[0] ?? '.', usualData) : openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'watched', 'keep-out', 'places', 'compare', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'audition', 'next', 'inspect', 'used', 'room'].includes(sub) ? usualData : null);
   a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
@@ -247,6 +252,14 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null, r
       if (a.sheets === true || a.sheets === '') throw new Said('Say where the picture sheets go: --sheets frames.');
       emit(a, await footageIn(store, project, args[0] ?? '.', { day: a.day ?? null, happening: typeof a.happening === 'string' ? a.happening : null, sheets: a.sheets ?? null, ...(a.limit === undefined ? {} : { limit: Number(a.limit) }) }));
       return 0;
+    }
+
+    // What takes the room on this Mac, of the film of this folder: read as it is now.
+    if (sub === 'room') {
+      const own = path.resolve(args[0] ?? '.'); if (!fs.statSync(own, { throwIfNoEntry: false })?.isDirectory()) throw new Said(`There is no folder ${own}.`);
+      const records = a.data ?? usualData; const now = roomNow(records && fs.existsSync(records) ? records : own);
+      const film = goThrough((store && foldersOfFilm(store, project)) ?? { roots: [fs.realpathSync(own)] });
+      emit(a, { ...(project ? { project } : {}), ...now, ...film, line: roomLines(now, film) }); return 0;
     }
 
     if (sub === 'look') {

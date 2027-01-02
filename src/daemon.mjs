@@ -34,6 +34,7 @@ import { createExtractor } from './extract.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupsApart, scheduleBackups } from './backup.mjs';
 import { createPlayCopies, createSpace } from './space.mjs';
+import { createRoom } from './room.mjs';
 import { createSmallCopies } from './small-copies.mjs';
 import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
@@ -389,7 +390,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The small ones stills are taken from, kept and put away with them (small-copies.mjs).
   const small = createSmallCopies({ store, dataDir: realData, heavy, log, ...(opts.smallMs ? { everyMs: opts.smallMs } : {}) });
   const kept = { old: (ms) => [...copies.old(ms), ...small.old(ms)], putAway: (o) => { const [a, b] = [copies.putAway(o), small.putAway(o)]; return { ...a, copies: a.copies + b.copies, bytes: a.bytes + b.bytes }; } };
-  const space = createSpace({ store, dataDir: realData, backupDir, copies: kept });
+  // How full this Mac is, how fast that goes, and what of each film takes the room (room.mjs).
+  const room = createRoom({ store, dataDir: realData, log, ...(opts.room ?? {}) });
+  const space = createSpace({ store, dataDir: realData, backupDir, copies: kept, room });
   // The page waits a moment for one that has to be made again, as for one that loads. false: it takes longer.
   const copyHere = (id) => Promise.race([copies.here(id).then(() => true, () => true), new Promise((r) => { setTimeout(r, COPY_WAIT_MS, false).unref(); })]);
   const ingest = createIngest({
@@ -472,7 +475,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, small: small.dir, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   // A yes typed in a chat, for what the owner lets one be enough for (said-yes.mjs).
   const saidYes = createSaidYes({ store, dataDir: realData, root: claudeRoot ?? defaultRoot(), skip: claudeCode.skips, log });
-  const door = createDoor({ store, ingest, heavy, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a), loud: (...a) => filmShape.loud(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), reader: (...a) => filmCut.reader(...a), listOf: (...a) => filmCut.listOf(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, songs: { of: (...a) => songEars.of(...a), songs: (...a) => songEars.songs(...a), list: (...a) => songEars.list(...a), reach: (...a) => songEars.reach(...a), songOf: (...a) => songEars.songOf(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, little: room.little, saidYes, dataDir: realData, keyDir: realKeys, origin: opens, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a), loud: (...a) => filmShape.loud(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), reader: (...a) => filmCut.reader(...a), listOf: (...a) => filmCut.listOf(...a), cutsWith: (...a) => filmCut.cutsWith(...a), fits: { at: (...a) => fits.at(...a) }, songs: { of: (...a) => songEars.of(...a), songs: (...a) => songEars.songs(...a), list: (...a) => songEars.list(...a), reach: (...a) => songEars.reach(...a), songOf: (...a) => songEars.songOf(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -579,7 +582,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   const tries = createTries({ rootOf: (id) => inferProjectRoot(store, id), projects: () => store.listProjects().map((p) => p.id), log, ...(opts.triesMs && { noneMs: opts.triesMs }) });
   const placePages = createPlacePages({ store, tries });
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => placePages.state(copiesMade), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, places: () => placePages.state(copiesMade), page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), little: room.little, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   // Every film as a card, from the same reads its own page has.
@@ -808,6 +811,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     isUp = false;
     overTimeOf(store).stop();
     backups?.stop();
+    await room.stop();
     await backupMaker.stop();
     upkeep?.stop();
     copies.stop();
@@ -879,6 +883,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     placesKept?.begin(opts.placesMs ?? 45000);
     if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
+    room.start();
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
     upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: kept.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
     isUp = true;

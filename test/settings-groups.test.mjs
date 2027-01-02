@@ -291,7 +291,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'this-mac');
-        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['first_place', 'First Place', 'None'], ['space', 'Storage Used', '41 GB'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This Browser', 'Signed In']], size);
+        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Parallel Jobs', '10'], ['job_memory_gb', 'Memory per Job', '8 GB'], ['job_minutes', 'Time per Job', '120 min'], ['free_memory_gb', 'Free Memory', '6 GB'], ['first_place', 'First Place', 'None'], ['space', 'Storage', '120 GB Free'], ['look.here', 'Describe on This Mac', 'Off'], ['browser', 'This Browser', 'Signed In']], size);
         const of = ['This Mac', '12 cores, 32 GB'];
         assert.deepEqual((await right(p)).facts, [['Covers', 'Analysis, previews, exports and cut0 run'], ['Default', '10'], of]);
         await look(p, 'mac-1-jobs');
@@ -310,12 +310,12 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         assert.deepEqual(d.acts.at(-1), { op: 'this_mac', first_place: 'other' });
         // What takes the room, largest kinds by name, and one press that gives back what cut0 can make again.
         await toRow(p, 'space');
-        assert.deepEqual((await right(p)).facts, [['Playback copies', '22 GB'], ['Models', '8.3 GB'], ['Backups', '6.3 GB'], ['Record of your films', '1.6 GB'], ['Everything else', '2.1 GB'], ['Free on this Mac', '120 GB']], size);
+        assert.deepEqual((await right(p)).facts, [['A made-up film', '220 GB, 140 GB of it working files'], ['Another film', '30 GB'], ['cut0', '41 GB'], ['Playback copies', '22 GB'], ['Models', '8.3 GB'], ['Backups', '6.3 GB'], ['Record of your films', '1.6 GB'], ['Everything else', '2.1 GB'], ['Time Machine', 'Not set up']], size);
         await look(p, 'mac-5-space');
         // The button beside the facts, and Return, do the same.
         assert.equal(await p.ev("return document.querySelector('.st-detail .st-do')?.textContent"), 'Free 21 GB');
         await p.ev("document.querySelector('.st-detail .st-do').click();");
-        await p.wait("return document.querySelector('.st-row[data-row=\"space\"] .st-value')?.textContent === '19 GB'");
+        await p.wait("return document.querySelector('.st-row[data-row=\"space\"] .st-value')?.textContent === '141 GB Free'");
         assert.deepEqual(d.acts.at(-1), { op: 'free_space' });
         assert.ok((await right(p)).facts.some(([k, v]) => k === 'Playback copies' && v === '900 MB'));
         assert.equal(await p.ev("return !!document.querySelector('.st-detail .st-do')"), false, 'nothing is left to free, so no button');

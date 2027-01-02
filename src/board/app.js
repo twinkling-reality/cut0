@@ -142,7 +142,7 @@ const backIn = createSignIn({
   show: (p) => (SAID.includes(p.name) ? wayIn([`${p.title}.`, p.line, p.action && { text: p.action.label, run: p.action.onClick }]) : location.reload()),
 });
 signsIn((s) => { backIn.knows(s); backIn.press(); });
-whyNot(() => { keepTyped(); goView('settings', 'this-mac'); });
+whyNot((at = 'this-mac') => { keepTyped(); goView('settings', at); });
 
 const onlyFilm = (asks = !st.ask.on) => !st.gone && !!st.read && !st.partsUp && !st.from && !st.chosen && asks && !st.chap.open && !st.chap.about && !st.chap.play;
 const cutWanted = () => !!st.cut?.cut && onlyFilm() && !st.chap.loose && !st.writes && !beforeTyping();

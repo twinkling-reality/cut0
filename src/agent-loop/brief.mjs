@@ -29,6 +29,7 @@ import { outgrown, toldBefore } from '../learned.mjs';
 import { forBrief, shortLines } from '../like-before.mjs';
 import { lovedBefore } from '../loved.mjs';
 import { ownerRulesOf } from '../owner-rules.mjs';
+import { littleLine } from '../room.mjs';
 import { saidSo } from '../whose-words.mjs';
 import { OF_MOMENTS, WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
@@ -80,7 +81,7 @@ function shared(lines) {
 // A line with the record it is of, by the id it begins with.
 const lineOf = (text) => { const id = /^- ([a-z]+\d+) /.exec(text)?.[1]; return { text, ...(id ? { id, event: Number(id.replace(/\D/g, '')) } : {}) }; };
 
-export function createBrief({ store, graph, follows, news, carries, aside, stands }) {
+export function createBrief({ store, graph, follows, news, carries, aside, stands, little = () => null }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const keeps = keepsOf(store);
@@ -292,8 +293,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const known = helper ? null : aside(project, 'What is known of the footage', () => { const line = footageKnown(store, project, reader); return line && [knownLine(knownOf(store, project, reader)), line]; }); if (known) rest.push(...known);
     const lost = helper ? null : aside(project, 'What could not be looked at', () => notLookedLine(notLooked(store, project, SEEN))); if (lost) rest.push(`Of the footage, ${lost}`);
     const here = helper ? null : aside(project, 'How much of the footage is here', () => footageHere(store, project)?.line); if (here) rest.push(here);
-    // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none.
-    const heavy = q.video.get(project) ? [RUN_LINE] : [];
+    // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none. And that there is little room
+    // left on it, which whoever writes large files has to know before.
+    const low = little(); const heavy = [...(q.video.get(project) ? [RUN_LINE] : []), ...(low ? [littleLine(low)] : [])];
     const shown = (b) => b.lines.slice(0, b.n).sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
     const words = (b) => [b.head, ...shown(b).map((l) => l.text), ...(b.n < b.lines.length || (b.key === 'stays' && b.n < every) ? [b.more(b.lines.length - b.n, b.n)] : [])];
     const note = (b) => { for (const l of shown(b)) if (l.id && l.event) told.push({ ref: l.id, event: l.event }, ...(l.older ?? [])); return words(b); };

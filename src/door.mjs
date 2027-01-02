@@ -112,7 +112,7 @@ export function createDoor({
   // A timeline worked on for an export or a base, on a thread of its own.
   thread = (job) => heavy.answer({ kind: 'a timeline' }, () => onThread(job)),
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log, thread }), listener = null,
-  workFolders = null, loopTiming = {}, deliver = null, chatView = null, frames = null, filmShape = null, filmCut = null,
+  workFolders = null, loopTiming = {}, little = () => null, deliver = null, chatView = null, frames = null, filmShape = null, filmCut = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
@@ -480,7 +480,7 @@ export function createDoor({
     saidYes,
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
-    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, filmCut, loopTiming, log,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, little, markClean, redact, workFolders, filmCut, loopTiming, log,
   });
 
   // ---------- lane tokens ----------

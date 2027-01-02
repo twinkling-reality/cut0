@@ -148,6 +148,7 @@ const USAGE = `usage: cut0 <command> [options]
              | compare <dir> --made <picture> --real <picture>... [--project <id>]   (how far the colours and the light of a picture that was built lie outside of those of real ones)
              | song <dir> --names | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
+             | room [<dir>] [--project <id>]   (how full this Mac is, how fast that goes, and which folders of the film take the room)
              | taste [<id>]                 (what they keep for all their films, and where the file and the clip of one lie)
              | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--first-minute|--whole] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
              | used <dir> --name <ver> --list <file> [--songs <file>] [--file <movie>] [--project <id>]   (the pieces and songs a film built elsewhere is made of)
